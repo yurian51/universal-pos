@@ -136,7 +136,7 @@ fun DashboardScreen(
                             when {
                                 state.isOfflineMode -> "OFFLINE MODE"
                                 !hasInternet -> "NO INTERNET"
-                                else -> "ONLINE"
+                                else -> "INTERNET AVAILABLE"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = if (offline) posColors.warning else posColors.success,
