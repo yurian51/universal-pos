@@ -272,15 +272,25 @@ fun AuthScreen(
 
 @Composable
 private fun CapabilityChip(icon: ImageVector, label: String) {
-    AssistChip(
-        onClick = {},
-        label = { Text(label, style = MaterialTheme.typography.labelSmall) },
-        leadingIcon = {
+    // These are capability labels, not actions. A passive surface avoids presenting
+    // an inert chip as an interactive control to touch, keyboard, and accessibility users.
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        shape = RoundedCornerShape(50),
+        border = androidx.compose.foundation.BorderStroke(1.dp, LocalPosColors.current.border)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 modifier = Modifier.size(16.dp)
             )
+            Text(label, style = MaterialTheme.typography.labelSmall)
         }
-    )
+    }
 }
