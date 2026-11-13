@@ -78,7 +78,12 @@ fun FinanceScreen(
     val tz = state.activeBusiness?.timezone ?: "Africa/Dar_es_Salaam"
     val openSession = state.openCashSession
 
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(modifier = Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text("BUSINESS CONTROL", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold)
+            Text("Finance", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("Cash management, payments and financial records", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+        }
         ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
             Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text(state.strings.cashDrawer) })
             Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("${state.strings.expenses} (${state.expenses.size})") })
