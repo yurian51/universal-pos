@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import java.util.TimeZone
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -98,7 +99,7 @@ fun SettingsScreen(
     var editingStaff by remember { mutableStateOf<BusinessMember?>(null) }
 
     val posColors = LocalPosColors.current
-    val tz = state.activeBusiness?.timezone ?: "Africa/Dar_es_Salaam"
+    val tz = state.activeBusiness?.timezone?.takeIf { it.isNotBlank() } ?: TimeZone.getDefault().id
 
     Column(modifier = Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -446,7 +447,7 @@ private fun BusinessSettingsEditor(
                         baseCurrency = currency.trim().ifBlank { "TZS" },
                         fxRatesSummary = fxSummary.trim(),
                         fiscalPeriodLabel = fiscalPeriod.trim().ifBlank { "FY2026" },
-                        timezone = timezone.trim().ifBlank { "Africa/Dar_es_Salaam" },
+                        timezone = timezone.trim().ifBlank { TimeZone.getDefault().id },
                         taxRateBps = bps,
                         tinNumber = tin.trim(),
                         vatNumber = vat.trim(),
