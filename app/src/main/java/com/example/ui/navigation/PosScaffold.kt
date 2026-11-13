@@ -277,7 +277,7 @@ fun PosAppScaffold(
                                 Surface(
                                     onClick = { showBusinessMenu = true },
                                     shape = RoundedCornerShape(8.dp),
-                                    color = posColors.accentBlue.copy(alpha = 0.28f),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
                                     modifier = Modifier.testTag("business_switcher_button")
                                 ) {
                                     Row(
@@ -311,7 +311,7 @@ fun PosAppScaffold(
                                 Surface(
                                     onClick = { showBranchMenu = true },
                                     shape = RoundedCornerShape(8.dp),
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
                                     modifier = Modifier.testTag("branch_switcher_button")
                                 ) {
                                     Row(
@@ -643,7 +643,7 @@ private fun GroupedNavigationSidebar(
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                        border = if (selected) null else null,
+                        border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)) else null,
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { onSelect(dest) }
