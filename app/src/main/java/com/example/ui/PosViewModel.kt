@@ -56,6 +56,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
+import java.time.ZoneId
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
@@ -1300,7 +1301,10 @@ class PosViewModel(
         sales: List<Sale>,
         expenses: List<Expense>
     ): DashboardMetrics {
-        val tz = TimeZone.getTimeZone(business?.timezone?.takeIf { it.isNotBlank() } ?: TimeZone.getDefault().id)
+        val tz = business?.timezone
+            ?.takeIf { it.isNotBlank() }
+            ?.let { configuredZone -> runCatching { TimeZone.getTimeZone(ZoneId.of(configuredZone)) }.getOrNull() }
+            ?: TimeZone.getDefault()
         val nowCal = Calendar.getInstance(tz)
         val todayYear = nowCal.get(Calendar.YEAR)
         val todayDay = nowCal.get(Calendar.DAY_OF_YEAR)
