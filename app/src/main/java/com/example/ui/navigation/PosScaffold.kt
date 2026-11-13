@@ -154,6 +154,7 @@ fun PosAppScaffold(
     state: PosUiState,
     viewModel: PosViewModel,
     isDarkTheme: Boolean = false,
+    hasInternet: Boolean = false,
     onToggleDarkTheme: () -> Unit = {},
     prefs: PosLocalPreferences = PosLocalPreferences(),
     prefsStore: PosPreferencesStore? = null,
@@ -254,16 +255,16 @@ fun PosAppScaffold(
             topBar = {
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = posColors.headerNavy,
-                        titleContentColor = MaterialTheme.colorScheme.onPrimary,
-                        actionIconContentColor = MaterialTheme.colorScheme.onPrimary
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        titleContentColor = MaterialTheme.colorScheme.onSurface,
+                        actionIconContentColor = MaterialTheme.colorScheme.onSurface
                     ),
                     navigationIcon = {
                         IconButton(
                             onClick = { scope.launch { drawerState.open() } },
                             modifier = Modifier.testTag("drawer_menu_button")
                         ) {
-                            Icon(Icons.Filled.Menu, contentDescription = "Open navigation menu", tint = MaterialTheme.colorScheme.onPrimary)
+                            Icon(Icons.Filled.Menu, contentDescription = "Open navigation menu", tint = MaterialTheme.colorScheme.onSurface)
                         }
                     },
                     title = {
@@ -276,7 +277,7 @@ fun PosAppScaffold(
                                 Surface(
                                     onClick = { showBusinessMenu = true },
                                     shape = RoundedCornerShape(8.dp),
-                                    color = posColors.accentBlue.copy(alpha = 0.28f),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
                                     modifier = Modifier.testTag("business_switcher_button")
                                 ) {
                                     Row(
@@ -284,11 +285,11 @@ fun PosAppScaffold(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        Icon(Icons.Filled.Business, contentDescription = "Business", modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onPrimary)
+                                        Icon(Icons.Filled.Business, contentDescription = "Business", modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurface)
                                         Text(
                                             text = (state.activeBusiness?.name ?: "Business").take(14),
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            color = MaterialTheme.colorScheme.onSurface,
                                             maxLines = 1
                                         )
                                     }
@@ -310,7 +311,7 @@ fun PosAppScaffold(
                                 Surface(
                                     onClick = { showBranchMenu = true },
                                     shape = RoundedCornerShape(8.dp),
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
                                     modifier = Modifier.testTag("branch_switcher_button")
                                 ) {
                                     Row(
@@ -318,11 +319,11 @@ fun PosAppScaffold(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        Icon(Icons.Filled.Store, contentDescription = "Branch", modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onPrimary)
+                                        Icon(Icons.Filled.Store, contentDescription = "Branch", modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurface)
                                         Text(
                                             text = (state.activeBranch?.name ?: "Branch").take(12),
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            color = MaterialTheme.colorScheme.onSurface,
                                             maxLines = 1
                                         )
                                     }
@@ -360,15 +361,15 @@ fun PosAppScaffold(
                                 horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 Icon(
-                                    imageVector = if (state.isOfflineMode) Icons.Filled.CloudOff else Icons.Filled.CloudQueue,
+                                    imageVector = if (state.isOfflineMode || !hasInternet) Icons.Filled.CloudOff else Icons.Filled.CloudQueue,
                                     contentDescription = "Sync status",
-                                    tint = if (state.isOfflineMode) posColors.warning else posColors.success,
+                                    tint = if (state.isOfflineMode || !hasInternet) posColors.warning else posColors.success,
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Text(
-                                    text = if (pendingSyncCount + pendingOutboxCount > 0) "${pendingSyncCount + pendingOutboxCount}" else if (state.isOfflineMode) "Off" else "Sync",
+                                    text = if (pendingSyncCount + pendingOutboxCount > 0) "${pendingSyncCount + pendingOutboxCount}" else if (state.isOfflineMode) "Off" else if (!hasInternet) "No net" else "Sync",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (state.isOfflineMode) posColors.warning else MaterialTheme.colorScheme.onPrimary
+                                    color = if (state.isOfflineMode || !hasInternet) posColors.warning else MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         }
@@ -388,8 +389,8 @@ fun PosAppScaffold(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
-                                Icon(Icons.Filled.Notifications, contentDescription = "Notifications", modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onPrimary)
-                                Text(text = "${state.notifications.size}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimary)
+                                Icon(Icons.Filled.Notifications, contentDescription = "Notifications", modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurface)
+                                Text(text = "${state.notifications.size}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
                             }
                         }
                         IconButton(onClick = onToggleDarkTheme, modifier = Modifier.testTag("theme_toggle_button")) {
@@ -402,7 +403,7 @@ fun PosAppScaffold(
                             onClick = { viewModel.switchLanguage(if (state.language == "en") "sw" else "en") },
                             modifier = Modifier.testTag("language_toggle_button")
                         ) {
-                            Text(text = state.language.uppercase(), color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold)
+                            Text(text = state.language.uppercase(), color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
                         }
                         IconButton(onClick = onSignOut, modifier = Modifier.testTag("sign_out_button")) {
                             Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Sign out")
@@ -447,6 +448,7 @@ fun PosAppScaffold(
                         when (activeDest) {
                             PosNavDestination.DASHBOARD -> DashboardScreen(
                                 state = state,
+                                hasInternet = hasInternet,
                                 onNavigateToPos = { activeDest = PosNavDestination.POS },
                                 onNavigateToInventory = { activeDest = PosNavDestination.INVENTORY },
                                 onViewReceipt = { viewModel.showReceiptPreview(it) }
@@ -609,13 +611,24 @@ private fun GroupedNavigationSidebar(
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Text(
-            text = "UNIVERSAL POS",
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Bold,
-            color = posColors.accentBlue,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-        )
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                text = "UNIVERSAL POS",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "BUSINESS WORKSPACE",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = posColors.mutedText
+            )
+        }
+        HorizontalDivider(color = posColors.border, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
         NavGroup.entries.forEach { group ->
             val items = PosNavDestination.entries.filter { it.group == group }
             if (items.isNotEmpty()) {
@@ -629,8 +642,8 @@ private fun GroupedNavigationSidebar(
                     val selected = activeDest == dest
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = if (selected) posColors.accentBlueContainer else MaterialTheme.colorScheme.surface,
-                        border = if (selected) BorderStroke(1.dp, posColors.accentBlue.copy(alpha = 0.5f)) else null,
+                        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                        border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)) else null,
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { onSelect(dest) }
@@ -644,14 +657,14 @@ private fun GroupedNavigationSidebar(
                             Icon(
                                 imageVector = dest.icon,
                                 contentDescription = labelFor(dest),
-                                tint = if (selected) posColors.accentBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
                                 text = labelFor(dest),
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) posColors.accentBlue else MaterialTheme.colorScheme.onSurface
+                                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
