@@ -1300,7 +1300,7 @@ class PosViewModel(
         sales: List<Sale>,
         expenses: List<Expense>
     ): DashboardMetrics {
-        val tz = TimeZone.getTimeZone(business?.timezone?.ifBlank { "Africa/Dar_es_Salaam" } ?: "Africa/Dar_es_Salaam")
+        val tz = TimeZone.getTimeZone(business?.timezone?.takeIf { it.isNotBlank() } ?: TimeZone.getDefault().id)
         val nowCal = Calendar.getInstance(tz)
         val todayYear = nowCal.get(Calendar.YEAR)
         val todayDay = nowCal.get(Calendar.DAY_OF_YEAR)
@@ -1329,19 +1329,22 @@ class PosViewModel(
             totalRefunded += sale.refundedMinor
             totalCogs += sale.costOfGoodsMinor
 
-            val saleDate = sale.createdAt?.toDate() ?: Date()
-            val saleCal = Calendar.getInstance(tz).apply { time = saleDate }
-            if (saleCal.get(Calendar.YEAR) == todayYear && saleCal.get(Calendar.DAY_OF_YEAR) == todayDay) {
-                todaySales += netSale
-            }
-            if (saleCal.get(Calendar.YEAR) == todayYear && saleCal.get(Calendar.MONTH) == todayMonth) {
-                monthSales += netSale
-            }
+            // Missing timestamps must not be silently treated as sales from today.
+            // Keep the sale in lifetime totals, but only dated sales belong in period metrics.
+            sale.createdAt?.toDate()?.let { saleDate ->
+                val saleCal = Calendar.getInstance(tz).apply { time = saleDate }
+                if (saleCal.get(Calendar.YEAR) == todayYear && saleCal.get(Calendar.DAY_OF_YEAR) == todayDay) {
+                    todaySales += netSale
+                }
+                if (saleCal.get(Calendar.YEAR) == todayYear && saleCal.get(Calendar.MONTH) == todayMonth) {
+                    monthSales += netSale
+                }
 
-            val dayKey = dayFmt.format(saleDate)
-            dayBuckets[dayKey]?.let { (s, p) ->
-                val pGain = PosCalculator.grossProfit(sale.totalMinor, sale.costOfGoodsMinor, sale.refundedMinor)
-                dayBuckets[dayKey] = (s + netSale) to (p + pGain)
+                val dayKey = dayFmt.format(saleDate)
+                dayBuckets[dayKey]?.let { (s, p) ->
+                    val pGain = PosCalculator.grossProfit(sale.totalMinor, sale.costOfGoodsMinor, sale.refundedMinor)
+                    dayBuckets[dayKey] = (s + netSale) to (p + pGain)
+                }
             }
 
             val curBr = branchAgg[sale.branchId] ?: (0L to 0)
