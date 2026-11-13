@@ -21,9 +21,9 @@ import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.automirrored.filled.TrendingDown
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.AttachMoney
-import androidx.compose.material.icons.filled.Inventory
+import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.PointOfSale
-import androidx.compose.material.icons.filled.Store
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -31,6 +31,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.domain.finance.MoneyFormatter
 import com.example.domain.model.Sale
@@ -65,36 +67,133 @@ fun DashboardScreen(
     val posColors = LocalPosColors.current
 
     LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = state.activeBusiness?.name ?: "Universal POS",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "${state.activeBranch?.name ?: "All Branches"} • ${state.activeBusiness?.timezone ?: "Africa/Dar_es_Salaam"}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = posColors.mutedText
-                    )
-                }
-                Button(
-                    onClick = onNavigateToPos,
-                    modifier = Modifier.testTag("dashboard_open_pos_button")
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Filled.PointOfSale, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(strings.pos)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("BUSINESS OVERVIEW", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold)
+                        Text(
+                            state.activeBusiness?.name ?: "Universal POS",
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            "${state.activeBranch?.name ?: "All branches"}  ·  ${state.activeBusiness?.timezone ?: "Africa/Dar_es_Salaam"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = posColors.mutedText
+                        )
+                    }
+                    Button(onClick = onNavigateToPos, modifier = Modifier.testTag("dashboard_open_pos_button")) {
+                        Icon(Icons.Filled.PointOfSale, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(7.dp))
+                        Text(strings.pos)
+                    }
+                }
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(13.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, posColors.border)
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(shape = RoundedCornerShape(50), color = if (state.isOfflineMode) posColors.warningContainer else posColors.successContainer, modifier = Modifier.size(9.dp)) {}
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(if (state.isOfflineMode) "Offline workspace" else "Workspace is connected", style = MaterialTheme.typography.labelLarge)
+                            Text(if (state.isOfflineMode) "Sales are stored locally and queued for sync" else "Your local workspace is ready", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                        }
+                        Text(if (state.isOfflineMode) "OFFLINE" else "LIVE", style = MaterialTheme.typography.labelSmall, color = if (state.isOfflineMode) posColors.warning else posColors.success, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SectionHeading("Performance snapshot", "Business totals from recorded activity")
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    maxItemsInEachRow = 2
+                ) {
+                    KpiCard(strings.todaySales, MoneyFormatter.format(metrics.todaySalesMinor, currency), Icons.AutoMirrored.Filled.TrendingUp, posColors.success, Modifier.weight(1f))
+                    KpiCard(strings.monthSales, MoneyFormatter.format(metrics.monthSalesMinor, currency), Icons.Filled.AttachMoney, posColors.accentBlue, Modifier.weight(1f))
+                    KpiCard(strings.grossProfit, MoneyFormatter.format(metrics.grossProfitMinor, currency), Icons.AutoMirrored.Filled.TrendingUp, posColors.success, Modifier.weight(1f))
+                    KpiCard(strings.netProfit, MoneyFormatter.format(metrics.netProfitMinor, currency), Icons.Filled.Storefront, if (metrics.netProfitMinor >= 0) posColors.success else posColors.danger, Modifier.weight(1f))
+                    KpiCard(strings.expenses, MoneyFormatter.format(metrics.totalExpensesMinor, currency), Icons.AutoMirrored.Filled.TrendingDown, posColors.warning, Modifier.weight(1f))
+                    KpiCard(strings.transactions, metrics.transactionCount.toString(), Icons.AutoMirrored.Filled.ReceiptLong, MaterialTheme.colorScheme.tertiary, Modifier.weight(1f))
+                    KpiCard(strings.inventoryValuation, MoneyFormatter.format(metrics.inventoryValuationMinor, currency), Icons.Filled.Inventory2, MaterialTheme.colorScheme.secondary, Modifier.weight(1f))
+                    KpiCard(strings.lowStockAlerts, "${metrics.lowStockProducts.size} low · ${metrics.outOfStockProducts.size} out", Icons.Filled.WarningAmber, if (metrics.outOfStockProducts.isNotEmpty()) posColors.danger else posColors.warning, Modifier.weight(1f))
+                }
+            }
+        }
+
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = androidx.compose.foundation.BorderStroke(1.dp, posColors.border)
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SectionHeading("Sales activity", "Recorded sales and gross profit · last 7 days")
+                    SalesTrendBarChart(metrics.sevenDayTrend, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        LegendDot(MaterialTheme.colorScheme.primary, "Sales")
+                        LegendDot(MaterialTheme.colorScheme.secondary, "Gross profit")
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = androidx.compose.foundation.BorderStroke(1.dp, posColors.border)
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        SectionHeading(strings.lowStockAlerts, "Items that need attention")
+                        OutlinedButton(onClick = onNavigateToInventory) { Text("View stock") }
+                    }
+                    val alerts = (metrics.outOfStockProducts + metrics.lowStockProducts).take(6)
+                    if (alerts.isEmpty()) {
+                        EmptyState("Stock levels look healthy", "No products are currently below their configured minimum.")
+                    } else {
+                        alerts.forEachIndexed { index, prod ->
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Surface(shape = RoundedCornerShape(10.dp), color = if (prod.stockQty <= 0) posColors.dangerContainer else posColors.warningContainer, modifier = Modifier.size(38.dp)) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Filled.Inventory2, contentDescription = null, tint = if (prod.stockQty <= 0) posColors.danger else posColors.warning)
+                                    }
+                                }
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(prod.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                    Text("SKU ${prod.sku}  ·  Minimum ${prod.minStockLevel}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text("${prod.stockQty} ${prod.unit}", style = MaterialTheme.typography.labelLarge, color = if (prod.stockQty <= 0) posColors.danger else posColors.warning)
+                                    Text(if (prod.stockQty <= 0) "OUT OF STOCK" else "LOW STOCK", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                }
+                            }
+                            if (index != alerts.lastIndex) HorizontalDivider(color = posColors.border)
+                        }
+                    }
                 }
             }
         }
@@ -104,221 +203,67 @@ fun DashboardScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
-                maxItemsInEachRow = 3
+                maxItemsInEachRow = 2
             ) {
-                KpiCard(
-                    title = strings.todaySales,
-                    value = MoneyFormatter.format(metrics.todaySalesMinor, currency),
-                    icon = Icons.AutoMirrored.Filled.TrendingUp,
-                    accent = posColors.success,
-                    modifier = Modifier.weight(1f, fill = true)
-                )
-                KpiCard(
-                    title = strings.monthSales,
-                    value = MoneyFormatter.format(metrics.monthSalesMinor, currency),
-                    icon = Icons.Filled.AttachMoney,
-                    accent = MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.weight(1f, fill = true)
-                )
-                KpiCard(
-                    title = strings.grossProfit,
-                    value = MoneyFormatter.format(metrics.grossProfitMinor, currency),
-                    icon = Icons.AutoMirrored.Filled.TrendingUp,
-                    accent = posColors.success,
-                    modifier = Modifier.weight(1f, fill = true)
-                )
-                KpiCard(
-                    title = strings.netProfit,
-                    value = MoneyFormatter.format(metrics.netProfitMinor, currency),
-                    icon = Icons.Filled.Store,
-                    accent = if (metrics.netProfitMinor >= 0) posColors.success else posColors.danger,
-                    modifier = Modifier.weight(1f, fill = true)
-                )
-                KpiCard(
-                    title = strings.expenses,
-                    value = MoneyFormatter.format(metrics.totalExpensesMinor, currency),
-                    icon = Icons.AutoMirrored.Filled.TrendingDown,
-                    accent = posColors.warning,
-                    modifier = Modifier.weight(1f, fill = true)
-                )
-                KpiCard(
-                    title = strings.transactions,
-                    value = metrics.transactionCount.toString(),
-                    icon = Icons.AutoMirrored.Filled.ReceiptLong,
-                    accent = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.weight(1f, fill = true)
-                )
-                KpiCard(
-                    title = strings.inventoryValuation,
-                    value = MoneyFormatter.format(metrics.inventoryValuationMinor, currency),
-                    icon = Icons.Filled.Inventory,
-                    accent = MaterialTheme.colorScheme.tertiary,
-                    modifier = Modifier.weight(1f, fill = true)
-                )
-                KpiCard(
-                    title = strings.lowStockAlerts,
-                    value = "${metrics.lowStockProducts.size} low / ${metrics.outOfStockProducts.size} out",
-                    icon = Icons.Filled.WarningAmber,
-                    accent = if (metrics.outOfStockProducts.isNotEmpty()) posColors.danger else posColors.warning,
-                    modifier = Modifier.weight(1f, fill = true)
-                )
-            }
-        }
-
-        // 7-Day Sales Performance Chart
-        item {
-            Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "7-Day Sales & Gross Profit",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    SalesTrendBarChart(
-                        points = metrics.sevenDayTrend,
-                        salesColor = MaterialTheme.colorScheme.primary,
-                        profitColor = MaterialTheme.colorScheme.secondary
-                    )
-                }
-            }
-        }
-
-        // Stock Alerts & Best Selling Products
-        item {
-            Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "${strings.lowStockAlerts} & ${strings.outOfStock}",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Button(onClick = onNavigateToInventory) {
-                            Text("Manage Stock")
+                DataListCard(
+                    title = "Best-selling products",
+                    subtitle = "Ranked by recorded sales",
+                    modifier = Modifier.weight(1f),
+                    empty = "Complete sales to see product rankings."
+                ) {
+                    metrics.topProducts.take(5).forEach { product ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("${product.name} · ${product.qtySold}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(MoneyFormatter.format(product.revenueMinor, currency), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
                         }
                     }
-                    val alerts = (metrics.outOfStockProducts + metrics.lowStockProducts).take(6)
-                    if (alerts.isEmpty()) {
-                        Text(
-                            text = "All active SKUs are above minimum stock levels.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = posColors.mutedText
-                        )
-                    } else {
-                        alerts.forEach { prod ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column {
-                                    Text(prod.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                                    Text("SKU: ${prod.sku} • Min: ${prod.minStockLevel}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
-                                }
-                                Surface(
-                                    color = if (prod.stockQty <= 0) posColors.dangerContainer else posColors.warningContainer,
-                                    shape = RoundedCornerShape(8.dp)
-                                ) {
-                                    Text(
-                                        text = "${prod.stockQty} ${prod.unit}",
-                                        color = if (prod.stockQty <= 0) posColors.danger else posColors.warning,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
-                                }
-                            }
-                            HorizontalDivider(color = posColors.border)
+                }
+                DataListCard(
+                    title = "Branch performance",
+                    subtitle = "Sales by active branch",
+                    modifier = Modifier.weight(1f),
+                    empty = "Branch activity will appear when recorded."
+                ) {
+                    metrics.branchPerformance.take(5).forEach { branch ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("${branch.branchName} · ${branch.txCount}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(MoneyFormatter.format(branch.salesMinor, currency), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
             }
         }
 
-        // Best Selling Products & Branch Performance
         item {
-            Row(
+            Card(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = androidx.compose.foundation.BorderStroke(1.dp, posColors.border)
             ) {
-                Card(
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Best-Selling Products", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        if (metrics.topProducts.isEmpty()) {
-                            Text("Complete POS sales to rank top products.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
-                        } else {
-                            metrics.topProducts.forEach { tp ->
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("${tp.name} (${tp.qtySold})", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                                    Text(MoneyFormatter.format(tp.revenueMinor, currency), style = MaterialTheme.typography.labelMedium)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Card(
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Branch Performance", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        metrics.branchPerformance.forEach { bp ->
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("${bp.branchName} (${bp.txCount})", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                                Text(MoneyFormatter.format(bp.salesMinor, currency), style = MaterialTheme.typography.labelMedium)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Recent Transactions
-        item {
-            Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Recent Transactions", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SectionHeading("Recent transactions", "Latest completed activity")
                     val recent = state.sales.take(6)
                     if (recent.isEmpty()) {
-                        Text("No completed transactions yet.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                        EmptyState("No transactions yet", "Completed sales will appear here.")
                     } else {
-                        recent.forEach { sale ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("${sale.receiptNumber} • ${sale.customerName}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                                    Text("${sale.paymentSummary} • ${sale.status} • ${sale.syncStatus}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
-                                }
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text(MoneyFormatter.format(sale.totalMinor, currency), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                                    androidx.compose.material3.TextButton(onClick = { onViewReceipt(sale) }) {
-                                        Text("Receipt")
+                        recent.forEachIndexed { index, sale ->
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.size(38.dp)) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, tint = posColors.accentBlue)
                                     }
                                 }
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(sale.receiptNumber, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                    Text("${sale.customerName}  ·  ${sale.paymentSummary}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(MoneyFormatter.format(sale.totalMinor, currency), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                    androidx.compose.material3.TextButton(onClick = { onViewReceipt(sale) }) { Text("Receipt") }
+                                }
                             }
-                            HorizontalDivider(color = posColors.border)
+                            if (index != recent.lastIndex) HorizontalDivider(color = posColors.border)
                         }
                     }
                 }
@@ -328,73 +273,88 @@ fun DashboardScreen(
 }
 
 @Composable
-private fun KpiCard(
-    title: String,
-    value: String,
-    icon: ImageVector,
-    accent: Color,
-    modifier: Modifier = Modifier
-) {
+private fun SectionHeading(title: String, subtitle: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = LocalPosColors.current.mutedText)
+    }
+}
+
+@Composable
+private fun KpiCard(title: String, value: String, icon: ImageVector, accent: Color, modifier: Modifier = Modifier) {
     Card(
         modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = androidx.compose.foundation.BorderStroke(1.dp, LocalPosColors.current.border)
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
-                Text(title, style = MaterialTheme.typography.bodySmall, color = LocalPosColors.current.mutedText)
+        Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(title, style = MaterialTheme.typography.bodySmall, color = LocalPosColors.current.mutedText, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Surface(shape = RoundedCornerShape(9.dp), color = accent.copy(alpha = 0.11f), modifier = Modifier.size(32.dp)) {
+                    Box(contentAlignment = Alignment.Center) { Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(17.dp)) }
+                }
             }
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
 
 @Composable
-private fun SalesTrendBarChart(
-    points: List<DailyChartPoint>,
-    salesColor: Color,
-    profitColor: Color
-) {
+private fun DataListCard(title: String, subtitle: String, modifier: Modifier, empty: String, content: @Composable () -> Unit) {
+    Card(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = androidx.compose.foundation.BorderStroke(1.dp, LocalPosColors.current.border)
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SectionHeading(title, subtitle)
+            content()
+        }
+    }
+}
+
+@Composable
+private fun EmptyState(title: String, subtitle: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = LocalPosColors.current.mutedText)
+    }
+}
+
+@Composable
+private fun LegendDot(color: Color, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Surface(shape = RoundedCornerShape(50), color = color, modifier = Modifier.size(8.dp)) {}
+        Text(label, style = MaterialTheme.typography.labelSmall, color = LocalPosColors.current.mutedText)
+    }
+}
+
+@Composable
+private fun SalesTrendBarChart(points: List<DailyChartPoint>, salesColor: Color, profitColor: Color) {
     if (points.isEmpty()) {
-        Box(modifier = Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
-            Text("No chart data yet", style = MaterialTheme.typography.bodySmall)
+        Box(Modifier.fillMaxWidth().height(128.dp), contentAlignment = Alignment.Center) {
+            Text("No recorded chart data yet", style = MaterialTheme.typography.bodySmall, color = LocalPosColors.current.mutedText)
         }
         return
     }
     val maxVal = max(1L, points.maxOf { max(it.salesMinor, it.profitMinor) })
     Column {
-        Canvas(modifier = Modifier.fillMaxWidth().height(130.dp)) {
+        Canvas(Modifier.fillMaxWidth().height(132.dp)) {
             val groupWidth = size.width / points.size.toFloat()
-            val barWidth = (groupWidth * 0.28f).coerceAtLeast(8f)
-            points.forEachIndexed { idx, pt ->
-                val centerX = idx * groupWidth + groupWidth / 2f
-                val salesH = (pt.salesMinor.toFloat() / maxVal.toFloat()) * (size.height - 16f)
-                val profitH = (pt.profitMinor.coerceAtLeast(0L).toFloat() / maxVal.toFloat()) * (size.height - 16f)
-                drawRoundRect(
-                    color = salesColor,
-                    topLeft = Offset(centerX - barWidth - 2f, size.height - salesH),
-                    size = Size(barWidth, salesH.coerceAtLeast(4f)),
-                    cornerRadius = CornerRadius(4f, 4f)
-                )
-                drawRoundRect(
-                    color = profitColor,
-                    topLeft = Offset(centerX + 2f, size.height - profitH),
-                    size = Size(barWidth, profitH.coerceAtLeast(4f)),
-                    cornerRadius = CornerRadius(4f, 4f)
-                )
+            val barWidth = (groupWidth * 0.25f).coerceAtLeast(7f)
+            points.forEachIndexed { index, point ->
+                val centerX = index * groupWidth + groupWidth / 2f
+                val salesHeight = (point.salesMinor.toFloat() / maxVal.toFloat()) * (size.height - 12f)
+                val profitHeight = (point.profitMinor.coerceAtLeast(0L).toFloat() / maxVal.toFloat()) * (size.height - 12f)
+                drawRoundRect(salesColor, Offset(centerX - barWidth - 2f, size.height - salesHeight), Size(barWidth, salesHeight.coerceAtLeast(3f)), CornerRadius(5f, 5f))
+                drawRoundRect(profitColor, Offset(centerX + 2f, size.height - profitHeight), Size(barWidth, profitHeight.coerceAtLeast(3f)), CornerRadius(5f, 5f))
             }
         }
-        Spacer(Modifier.height(6.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
-            points.forEach {
-                Text(it.label, style = MaterialTheme.typography.labelSmall, color = LocalPosColors.current.mutedText)
-            }
+        Spacer(Modifier.height(5.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
+            points.forEach { Text(it.label, style = MaterialTheme.typography.labelSmall, color = LocalPosColors.current.mutedText) }
         }
     }
 }
