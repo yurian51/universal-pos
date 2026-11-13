@@ -154,6 +154,7 @@ fun PosAppScaffold(
     state: PosUiState,
     viewModel: PosViewModel,
     isDarkTheme: Boolean = false,
+    hasInternet: Boolean = false,
     onToggleDarkTheme: () -> Unit = {},
     prefs: PosLocalPreferences = PosLocalPreferences(),
     prefsStore: PosPreferencesStore? = null,
@@ -360,15 +361,15 @@ fun PosAppScaffold(
                                 horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 Icon(
-                                    imageVector = if (state.isOfflineMode) Icons.Filled.CloudOff else Icons.Filled.CloudQueue,
+                                    imageVector = if (state.isOfflineMode || !hasInternet) Icons.Filled.CloudOff else Icons.Filled.CloudQueue,
                                     contentDescription = "Sync status",
-                                    tint = if (state.isOfflineMode) posColors.warning else posColors.success,
+                                    tint = if (state.isOfflineMode || !hasInternet) posColors.warning else posColors.success,
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Text(
-                                    text = if (pendingSyncCount + pendingOutboxCount > 0) "${pendingSyncCount + pendingOutboxCount}" else if (state.isOfflineMode) "Off" else "Sync",
+                                    text = if (pendingSyncCount + pendingOutboxCount > 0) "${pendingSyncCount + pendingOutboxCount}" else if (state.isOfflineMode) "Off" else if (!hasInternet) "No net" else "Sync",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (state.isOfflineMode) posColors.warning else MaterialTheme.colorScheme.onSurface
+                                    color = if (state.isOfflineMode || !hasInternet) posColors.warning else MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         }
@@ -447,6 +448,7 @@ fun PosAppScaffold(
                         when (activeDest) {
                             PosNavDestination.DASHBOARD -> DashboardScreen(
                                 state = state,
+                                hasInternet = hasInternet,
                                 onNavigateToPos = { activeDest = PosNavDestination.POS },
                                 onNavigateToInventory = { activeDest = PosNavDestination.INVENTORY },
                                 onViewReceipt = { viewModel.showReceiptPreview(it) }
