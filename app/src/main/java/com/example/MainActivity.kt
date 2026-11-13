@@ -86,7 +86,7 @@ class MainActivity : ComponentActivity() {
             val prefsStore = remember(context) { PosPreferencesStore(context.applicationContext) }
             val prefs by prefsStore.preferencesFlow.collectAsStateWithLifecycle(initialValue = PosLocalPreferences())
             val systemDark = isSystemInDarkTheme()
-            val hasInternet by context.networkConnectivityFlow().collectAsStateWithLifecycle(initialValue = false)
+            val hasInternet by remember(context) { context.networkConnectivityFlow() }.collectAsStateWithLifecycle(initialValue = false)
             val isDarkTheme = prefs.darkTheme ?: systemDark
             var showSplash by remember { mutableStateOf(true) }
 
