@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import java.util.TimeZone
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -75,7 +76,7 @@ fun FinanceScreen(
     var reconcileTarget by remember { mutableStateOf<PaymentRecord?>(null) }
 
     val currency = state.activeBusiness?.currency ?: "TZS"
-    val tz = state.activeBusiness?.timezone ?: "Africa/Dar_es_Salaam"
+    val tz = state.activeBusiness?.timezone?.takeIf { it.isNotBlank() } ?: TimeZone.getDefault().id
     val openSession = state.openCashSession
 
     Column(modifier = Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
