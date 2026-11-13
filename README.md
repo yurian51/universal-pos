@@ -59,16 +59,41 @@ Live third-party merchant credentials are **not** bundled and real payments are 
 
 ## Building & Installing the Android APK
 
-1. **Build Debug APK locally**:
-   ```bash
-   gradle :app:assembleDebug
-   sha256sum app/build/outputs/apk/debug/app-debug.apk
-   ```
-   Output APK: `app/build/outputs/apk/debug/app-debug.apk` (Android 8.0+ / API 26+).
-2. **Automated Release CI/CD (`.github/workflows/android-release.yml`)**:
-   - Runs unit & Robolectric tests, builds `app-debug.apk`, computes SHA-256 checksums, and—when GitHub Secrets (`KEYSTORE_BASE64`, `STORE_PASSWORD`, `KEY_PASSWORD`) are configured—signs `app-release.apk` and attaches release artifacts on `v*` tags.
-3. **Sideload on an Android 8.0+ Device**:
-   - Transfer `app-debug.apk` (or signed `app-release.apk`) to an Android device, allow installation from your file manager/browser if prompted, or install via ADB (`adb install -r app/build/outputs/apk/debug/app-debug.apk`).
+### Local build
+The repository currently does not include the Gradle Wrapper scripts/JAR. Install **Gradle 9.3.1** and JDK 17, then run:
+
+```bash
+gradle :app:testDebugUnitTest
+gradle :app:assembleDebug
+sha256sum app/build/outputs/apk/debug/app-debug.apk
+```
+
+Output APK: `app/build/outputs/apk/debug/app-debug.apk` (Android 8.0+ / API 26+).
+
+### Automated GitHub Actions CI/CD
+Workflow: [`.github/workflows/android-release.yml`](.github/workflows/android-release.yml)
+
+- Runs all `:app:testDebugUnitTest` unit/Robolectric tests.
+- Builds the debug APK on pushes, pull requests and manual workflow runs.
+- Calculates and uploads the APK SHA-256 checksum.
+- Builds and uploads a signed release APK when all three repository Actions secrets are configured:
+  - `KEYSTORE_BASE64`: Base64-encoded Java keystore containing the alias `upload`.
+  - `STORE_PASSWORD`: keystore password.
+  - `KEY_PASSWORD`: upload-key password.
+- Publishes `app-release.apk` and its checksum to GitHub Releases when a `v*` tag is pushed and signing secrets are configured.
+
+**Important:** Release signing in `app/build.gradle.kts` currently uses the alias `upload`. Keep the keystore and passwords private; never commit them to the repository. Without signing secrets, CI still builds and uploads the installable debug APK, but it does not publish a release APK.
+
+### Downloading the APK
+- **Debug build:** open the successful GitHub Actions run and download the `universal-pos-debug-apk` artifact.
+- **Signed release:** open the GitHub Release for the version tag and download `app-release.apk`.
+
+### Install on Android
+Transfer the APK to an Android 8.0+ device and allow installation from the selected file manager/browser if Android prompts. With ADB:
+
+```bash
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
 
 ---
 
