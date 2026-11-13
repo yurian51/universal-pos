@@ -1,0 +1,6 @@
+{
+  "name": "Universal POS",
+  "description": "Enterprise Point of Sale and multi-branch business management platform with offline-first sync, inventory, CRM, and accounting.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
