@@ -47,15 +47,15 @@ val LocalPosColors = staticCompositionLocalOf {
 }
 
 private val LightColorScheme = lightColorScheme(
-    primary = Emerald600,
+    primary = AzurePrimary600,
     onPrimary = Color.White,
-    primaryContainer = Emerald100,
-    onPrimaryContainer = Emerald900,
-    secondary = AzurePrimary600,
+    primaryContainer = AzureContainerLight,
+    onPrimaryContainer = AzureContainerDark,
+    secondary = Emerald600,
     onSecondary = Color.White,
-    secondaryContainer = AzureContainerLight,
-    onSecondaryContainer = AzureContainerDark,
-    tertiary = SlateNavy800,
+    secondaryContainer = Emerald100,
+    onSecondaryContainer = Emerald900,
+    tertiary = Cobalt600,
     onTertiary = Color.White,
     background = IvoryBackground,
     onBackground = SlateNavy900,
@@ -71,33 +71,35 @@ private val LightColorScheme = lightColorScheme(
 )
 
 private val DarkColorScheme = darkColorScheme(
-    primary = Emerald500,
+    primary = AzurePrimary500,
     onPrimary = SlateNavy900,
-    primaryContainer = Emerald900,
-    onPrimaryContainer = Emerald100,
-    secondary = AzurePrimary500,
+    primaryContainer = AzureContainerDark,
+    onPrimaryContainer = AzureContainerLight,
+    secondary = Emerald500,
     onSecondary = SlateNavy900,
-    secondaryContainer = AzureContainerDark,
-    onSecondaryContainer = AzureContainerLight,
-    tertiary = SlateNavy700,
-    onTertiary = Color.White,
+    secondaryContainer = Emerald900,
+    onSecondaryContainer = Emerald100,
+    tertiary = Color(0xFF8DA5FF),
+    onTertiary = SlateNavy900,
     background = DarkBackground,
-    onBackground = IvoryBackground,
+    onBackground = Color(0xFFF2F4F7),
     surface = DarkSurface,
-    onSurface = IvoryBackground,
+    onSurface = Color(0xFFF2F4F7),
     surfaceVariant = DarkSurfaceVariant,
-    onSurfaceVariant = SlateBorder200,
+    onSurfaceVariant = Color(0xFFD0D5DD),
     outline = SlateBorderDark,
-    error = Color(0xFFF87171),
+    error = Color(0xFFFF7B83),
     onError = SlateNavy900,
-    errorContainer = Color(0xFF7F1D1D),
-    onErrorContainer = CrimsonErrorContainer
+    errorContainer = Color(0xFF69252B),
+    onErrorContainer = Color(0xFFFFD9DC)
 )
 
 private val AppShapes = Shapes(
-    small = RoundedCornerShape(8.dp),
-    medium = RoundedCornerShape(12.dp),
-    large = RoundedCornerShape(16.dp)
+    extraSmall = RoundedCornerShape(6.dp),
+    small = RoundedCornerShape(9.dp),
+    medium = RoundedCornerShape(13.dp),
+    large = RoundedCornerShape(17.dp),
+    extraLarge = RoundedCornerShape(22.dp)
 )
 
 @Composable
@@ -110,12 +112,12 @@ fun UniversalPosTheme(
         PosSemanticColors(
             success = Emerald500,
             successContainer = Emerald900,
-            warning = Color(0xFFFBBF24),
-            warningContainer = Color(0xFF78350F),
-            danger = Color(0xFFF87171),
-            dangerContainer = Color(0xFF7F1D1D),
+            warning = Color(0xFFFFD166),
+            warningContainer = Color(0xFF5B4315),
+            danger = Color(0xFFFF7B83),
+            dangerContainer = Color(0xFF69252B),
             border = SlateBorderDark,
-            mutedText = Color(0xFF94A3B8),
+            mutedText = Color(0xFF98A2B3),
             headerNavy = DarkSurface,
             accentBlue = AzurePrimary500,
             accentBlueContainer = AzureContainerDark,
