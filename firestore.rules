@@ -152,6 +152,13 @@ service cloud.firestore {
              (!('enablePharmacyModule' in data) || data.enablePharmacyModule is bool) &&
              (!('taxInclusivePricing' in data) || data.taxInclusivePricing is bool) &&
              (!('allowNegativeStock' in data) || data.allowNegativeStock is bool) &&
+             (!('industryProfiles' in data) || (data.industryProfiles is list && data.industryProfiles.size() <= 16)) &&
+             optStr(data, 'baseCurrency', 10) &&
+             optStr(data, 'fxRatesSummary', 200) &&
+             optStr(data, 'fiscalPeriodLabel', 40) &&
+             (!('profitAlertMaxDiscountPct' in data) || (data.profitAlertMaxDiscountPct is int && data.profitAlertMaxDiscountPct >= 1 && data.profitAlertMaxDiscountPct <= 95)) &&
+             (!('profitAlertMinMarginPct' in data) || (data.profitAlertMinMarginPct is int && data.profitAlertMinMarginPct >= 0 && data.profitAlertMinMarginPct <= 90)) &&
+             (!('profitAlertCashVarianceMinor' in data) || (data.profitAlertCashVarianceMinor is int && data.profitAlertCashVarianceMinor >= 0)) &&
              isValidId(data.ownerId) &&
              isValidMemberList(data.memberUids) &&
              data.ownerId in data.memberUids &&
@@ -201,6 +208,9 @@ service cloud.firestore {
              data.category is string && data.category.size() >= 1 && data.category.size() <= 80 &&
              optStr(data, 'brand', 80) &&
              optStr(data, 'variantName', 80) &&
+             optStr(data, 'size', 40) &&
+             optStr(data, 'color', 40) &&
+             optStr(data, 'weightOrMeasure', 60) &&
              data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 30 &&
              data.purchasePriceMinor is int && data.purchasePriceMinor >= 0 &&
              data.sellingPriceMinor is int && data.sellingPriceMinor >= 0 &&
@@ -210,6 +220,7 @@ service cloud.firestore {
              data.minStockLevel is int && data.minStockLevel >= 0 &&
              (!('damagedQty' in data) || (data.damagedQty is int && data.damagedQty >= 0)) &&
              (!('expiredQty' in data) || (data.expiredQty is int && data.expiredQty >= 0)) &&
+             (!('warrantyMonths' in data) || (data.warrantyMonths is int && data.warrantyMonths >= 0 && data.warrantyMonths <= 240)) &&
              optStr(data, 'batchNumber', 64) &&
              optStr(data, 'serialNumber', 80) &&
              optStr(data, 'expiryDateIso', 32) &&
@@ -313,7 +324,7 @@ service cloud.firestore {
     function isValidPayment(data) {
       return isValidId(data.saleId) &&
              data.receiptNumber is string && data.receiptNumber.size() >= 2 && data.receiptNumber.size() <= 64 &&
-             data.method in ['CASH', 'MPESA', 'AIRTEL_MONEY', 'MIXX_BY_YAS', 'HALOPESA', 'BANK_TRANSFER', 'CARD', 'CUSTOMER_CREDIT'] &&
+             data.method in ['CASH', 'MPESA', 'AIRTEL_MONEY', 'MIXX_BY_YAS', 'HALOPESA', 'AZAMPESA', 'BANK_TRANSFER', 'CARD', 'CUSTOMER_CREDIT'] &&
              data.amountMinor is int && data.amountMinor > 0 &&
              data.status in ['CONFIRMED', 'PENDING_VERIFICATION', 'FAILED', 'RECONCILIATION_REQUIRED'] &&
              data.providerRef is string && data.providerRef.size() >= 1 && data.providerRef.size() <= 128 &&
@@ -456,7 +467,7 @@ service cloud.firestore {
                        isValidId(businessId) &&
                        incoming().ownerId == request.auth.uid &&
                        incoming().keys().hasAll(['name', 'businessType', 'country', 'currency', 'timezone', 'taxRateBps', 'ownerId', 'memberUids', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['name', 'businessType', 'country', 'currency', 'timezone', 'taxRateBps', 'tinNumber', 'vatNumber', 'address', 'phone', 'receiptFooter', 'printerWidthMm', 'enableRestaurantModule', 'enablePharmacyModule', 'taxInclusivePricing', 'allowNegativeStock', 'ownerId', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'businessType', 'industryProfiles', 'country', 'currency', 'baseCurrency', 'fxRatesSummary', 'fiscalPeriodLabel', 'timezone', 'taxRateBps', 'tinNumber', 'vatNumber', 'address', 'phone', 'receiptFooter', 'printerWidthMm', 'enableRestaurantModule', 'enablePharmacyModule', 'taxInclusivePricing', 'allowNegativeStock', 'profitAlertMaxDiscountPct', 'profitAlertMinMarginPct', 'profitAlertCashVarianceMinor', 'ownerId', 'memberUids', 'createdAt', 'updatedAt']) &&
                        isValidBusiness(incoming());
       allow update: if isSignedIn() &&
                        isValidId(businessId) &&
@@ -464,7 +475,7 @@ service cloud.firestore {
                        isValidBusiness(incoming()) &&
                        incoming().ownerId == existing().ownerId &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'businessType', 'country', 'currency', 'timezone', 'taxRateBps', 'tinNumber', 'vatNumber', 'address', 'phone', 'receiptFooter', 'printerWidthMm', 'enableRestaurantModule', 'enablePharmacyModule', 'taxInclusivePricing', 'allowNegativeStock', 'memberUids', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'businessType', 'industryProfiles', 'country', 'currency', 'baseCurrency', 'fxRatesSummary', 'fiscalPeriodLabel', 'timezone', 'taxRateBps', 'tinNumber', 'vatNumber', 'address', 'phone', 'receiptFooter', 'printerWidthMm', 'enableRestaurantModule', 'enablePharmacyModule', 'taxInclusivePricing', 'allowNegativeStock', 'profitAlertMaxDiscountPct', 'profitAlertMinMarginPct', 'profitAlertCashVarianceMinor', 'memberUids', 'updatedAt']);
       allow delete: if isSignedIn() && isValidId(businessId) && existing().ownerId == request.auth.uid;
 
       // Branches
@@ -543,7 +554,7 @@ service cloud.firestore {
                             hasPermission(businessId, 'MANAGE_INVENTORY')) ||
                            (incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
                             isBusinessOwner(businessId)) ||
-                           (incoming().diff(existing()).affectedKeys().hasOnly(['branchId', 'warehouseId', 'name', 'sku', 'barcode', 'category', 'brand', 'variantName', 'unit', 'purchasePriceMinor', 'sellingPriceMinor', 'wholesalePriceMinor', 'taxRateBps', 'stockQty', 'minStockLevel', 'damagedQty', 'expiredQty', 'batchNumber', 'serialNumber', 'expiryDateIso', 'requiresPrescription', 'manufacturer', 'registrationRef', 'isQuarantined', 'isActive', 'memberUids', 'updatedAt']) &&
+                           (incoming().diff(existing()).affectedKeys().hasOnly(['branchId', 'warehouseId', 'name', 'sku', 'barcode', 'category', 'brand', 'variantName', 'size', 'color', 'weightOrMeasure', 'unit', 'purchasePriceMinor', 'sellingPriceMinor', 'wholesalePriceMinor', 'taxRateBps', 'stockQty', 'minStockLevel', 'damagedQty', 'expiredQty', 'batchNumber', 'serialNumber', 'warrantyMonths', 'expiryDateIso', 'requiresPrescription', 'manufacturer', 'registrationRef', 'isQuarantined', 'isActive', 'memberUids', 'updatedAt']) &&
                             hasPermission(businessId, 'MANAGE_INVENTORY'))
                          );
         allow delete: if isSignedIn() && isValidId(businessId) && isValidId(productId) && isBusinessOwner(businessId);
@@ -829,6 +840,164 @@ service cloud.firestore {
                          isActiveMember(businessId) &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'seats', 'status', 'activeOrderSummary', 'waiterName', 'kitchenStatus', 'memberUids', 'updatedAt']);
         allow delete: if isSignedIn() && isValidId(businessId) && isValidId(tableId) && isBusinessOwner(businessId);
+      }
+
+      // Engine 03: Profit Protection Risk Alerts
+      match /risk_alerts/{alertId} {
+        allow get: if isSignedIn() && isValidId(businessId) && isValidId(alertId) && isMemberOfDoc(existing());
+        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow create: if isSignedIn() && isValidId(businessId) && isValidId(alertId) &&
+                         incoming().title is string && incoming().title.size() >= 2 && incoming().title.size() <= 160 &&
+                         incoming().status in ['OPEN', 'INVESTIGATING', 'RESOLVED', 'FALSE_POSITIVE'] &&
+                         incoming().severity in ['INFO', 'WARNING', 'CRITICAL'] &&
+                         isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
+                         hasAnyPermission(businessId, ['MANAGE_RISK_ALERTS', 'VIEW_INTELLIGENCE', 'VIEW_REPORTS']) &&
+                         hasBusinessTenantFields(incoming(), businessId);
+        allow update: if isSignedIn() && isValidId(businessId) && isValidId(alertId) &&
+                         isMemberOfDoc(existing()) && immutableTenantFields() &&
+                         incoming().status in ['OPEN', 'INVESTIGATING', 'RESOLVED', 'FALSE_POSITIVE'] &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         hasAnyPermission(businessId, ['MANAGE_RISK_ALERTS', 'VIEW_REPORTS']) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolutionNote', 'assignedUid', 'memberUids', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(businessId) && isValidId(alertId) && isBusinessOwner(businessId);
+      }
+
+      // Engine 02: Digital Twin Simulation Scenarios (Non-Authoritative)
+      match /simulations/{simulationId} {
+        allow get: if isSignedIn() && isValidId(businessId) && isValidId(simulationId) && isMemberOfDoc(existing());
+        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow create: if isSignedIn() && isValidId(businessId) && isValidId(simulationId) &&
+                         incoming().name is string && incoming().name.size() >= 2 && incoming().name.size() <= 140 &&
+                         incoming().createdByUid == request.auth.uid &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         hasAnyPermission(businessId, ['RUN_SIMULATIONS', 'VIEW_REPORTS']) &&
+                         hasBusinessTenantFields(incoming(), businessId);
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(businessId) && isValidId(simulationId) && isMemberOfDoc(existing()) &&
+                         hasAnyPermission(businessId, ['RUN_SIMULATIONS', 'MANAGE_SETTINGS']);
+      }
+
+      // Engine 04: Manufacturing BOMs & Production Orders
+      match /boms/{bomId} {
+        allow get: if isSignedIn() && isValidId(businessId) && isValidId(bomId) && isMemberOfDoc(existing());
+        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow create: if isSignedIn() && isValidId(businessId) && isValidId(bomId) &&
+                         isValidId(incoming().finishedProductId) &&
+                         incoming().outputQtyPerBatch is int && incoming().outputQtyPerBatch >= 1 &&
+                         incoming().components is list && incoming().components.size() >= 1 && incoming().components.size() <= 30 &&
+                         isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
+                         hasAnyPermission(businessId, ['MANAGE_PRODUCTION', 'MANAGE_INVENTORY']) &&
+                         hasBusinessTenantFields(incoming(), businessId);
+        allow update: if isSignedIn() && isValidId(businessId) && isValidId(bomId) &&
+                         isMemberOfDoc(existing()) && immutableTenantFields() &&
+                         hasAnyPermission(businessId, ['MANAGE_PRODUCTION', 'MANAGE_INVENTORY']) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['outputQtyPerBatch', 'components', 'unitProductionCostMinor', 'notes', 'memberUids', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(businessId) && isValidId(bomId) && isBusinessOwner(businessId);
+      }
+
+      match /production_orders/{orderId} {
+        allow get: if isSignedIn() && isValidId(businessId) && isValidId(orderId) && isMemberOfDoc(existing());
+        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow create: if isSignedIn() && isValidId(businessId) && isValidId(orderId) &&
+                         isValidId(incoming().bomId) && isValidId(incoming().finishedProductId) &&
+                         incoming().plannedQty is int && incoming().plannedQty >= 1 &&
+                         incoming().status in ['PLANNED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'] &&
+                         incoming().createdByUid == request.auth.uid &&
+                         isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
+                         hasAnyPermission(businessId, ['MANAGE_PRODUCTION', 'MANAGE_INVENTORY']) &&
+                         hasBusinessTenantFields(incoming(), businessId);
+        allow update: if isSignedIn() && isValidId(businessId) && isValidId(orderId) &&
+                         isMemberOfDoc(existing()) && immutableTenantFields() &&
+                         incoming().status in ['PLANNED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'] &&
+                         hasAnyPermission(businessId, ['MANAGE_PRODUCTION', 'MANAGE_INVENTORY']) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['producedQty', 'wasteQty', 'status', 'memberUids', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      // Engine 06: Digital Commerce Warranties
+      match /warranty_records/{warrantyId} {
+        allow get: if isSignedIn() && isValidId(businessId) && isValidId(warrantyId) && isMemberOfDoc(existing());
+        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow create: if isSignedIn() && isValidId(businessId) && isValidId(warrantyId) &&
+                         isValidId(incoming().productId) &&
+                         incoming().warrantyMonths is int && incoming().warrantyMonths >= 1 &&
+                         incoming().status in ['ACTIVE', 'CLAIMED', 'EXPIRED', 'VOIDED'] &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         hasAnyPermission(businessId, ['CREATE_SALES', 'MANAGE_INVENTORY']) &&
+                         hasBusinessTenantFields(incoming(), businessId);
+        allow update: if isSignedIn() && isValidId(businessId) && isValidId(warrantyId) &&
+                         isMemberOfDoc(existing()) && immutableTenantFields() &&
+                         incoming().status in ['ACTIVE', 'CLAIMED', 'EXPIRED', 'VOIDED'] &&
+                         hasAnyPermission(businessId, ['CREATE_SALES', 'PROCESS_REFUNDS', 'MANAGE_INVENTORY']) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'memberUids']);
+        allow delete: if false;
+      }
+
+      // Engine 08: Business Command Center Conversations & Messages
+      match /conversations/{conversationId} {
+        allow get: if isSignedIn() && isValidId(businessId) && isValidId(conversationId) && isMemberOfDoc(existing());
+        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow create: if isSignedIn() && isValidId(businessId) && isValidId(conversationId) &&
+                         incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 100 &&
+                         incoming().channelType in ['DM', 'GROUP', 'BRANCH', 'CHANNEL', 'ALERTS'] &&
+                         isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
+                         isActiveMember(businessId) &&
+                         hasBusinessTenantFields(incoming(), businessId);
+        allow update: if isSignedIn() && isValidId(businessId) && isValidId(conversationId) &&
+                         isMemberOfDoc(existing()) && immutableTenantFields() &&
+                         isActiveMember(businessId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['topic', 'pinnedMessagePreview', 'lastMessagePreview', 'memberUids', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(businessId) && isValidId(conversationId) && isBusinessOwner(businessId);
+      }
+
+      match /team_messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(businessId) && isValidId(messageId) && isMemberOfDoc(existing());
+        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow create: if isSignedIn() && isValidId(businessId) && isValidId(messageId) &&
+                         isValidId(incoming().conversationId) &&
+                         incoming().senderUid == request.auth.uid &&
+                         incoming().body is string && incoming().body.size() >= 1 && incoming().body.size() <= 1000 &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isActiveMember(businessId) &&
+                         hasBusinessTenantFields(incoming(), businessId);
+        allow update: if isSignedIn() && isValidId(businessId) && isValidId(messageId) &&
+                         isMemberOfDoc(existing()) && immutableTenantFields() &&
+                         isActiveMember(businessId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['reactionsSummary', 'isPinned', 'memberUids']);
+        allow delete: if false;
+      }
+
+      // Engine 09: Business Health Score Snapshots (Immutable History)
+      match /health_snapshots/{snapshotId} {
+        allow get: if isSignedIn() && isValidId(businessId) && isValidId(snapshotId) && isMemberOfDoc(existing());
+        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow create: if isSignedIn() && isValidId(businessId) && isValidId(snapshotId) &&
+                         incoming().overallScore is int && incoming().overallScore >= 0 && incoming().overallScore <= 100 &&
+                         incoming().confidencePct is int && incoming().confidencePct >= 0 && incoming().confidencePct <= 100 &&
+                         incoming().createdByUid == request.auth.uid &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         hasAnyPermission(businessId, ['VIEW_INTELLIGENCE', 'VIEW_REPORTS']) &&
+                         hasBusinessTenantFields(incoming(), businessId);
+        allow update, delete: if false;
+      }
+
+      // Engine 10: Marketplace Integration Connections
+      match /integration_connections/{connectionId} {
+        allow get: if isSignedIn() && isValidId(businessId) && isValidId(connectionId) && isMemberOfDoc(existing());
+        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow create: if isSignedIn() && isValidId(businessId) && isValidId(connectionId) &&
+                         incoming().appKey is string && incoming().appKey.size() >= 2 && incoming().appKey.size() <= 80 &&
+                         incoming().status in ['CATALOG_ONLY', 'CONFIGURED', 'SANDBOX_TESTED', 'DISABLED'] &&
+                         incoming().updatedByUid == request.auth.uid &&
+                         isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
+                         hasAnyPermission(businessId, ['MANAGE_MARKETPLACE', 'MANAGE_SETTINGS']) &&
+                         hasBusinessTenantFields(incoming(), businessId);
+        allow update: if isSignedIn() && isValidId(businessId) && isValidId(connectionId) &&
+                         isMemberOfDoc(existing()) && immutableTenantFields() &&
+                         incoming().status in ['CATALOG_ONLY', 'CONFIGURED', 'SANDBOX_TESTED', 'DISABLED'] &&
+                         hasAnyPermission(businessId, ['MANAGE_MARKETPLACE', 'MANAGE_SETTINGS']) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'webhookUrl', 'maskedApiKey', 'lastTestResult', 'scopesSummary', 'updatedByUid', 'memberUids', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(businessId) && isValidId(connectionId) && isBusinessOwner(businessId);
       }
     }
   }

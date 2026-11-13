@@ -29,7 +29,14 @@ enum class PosPermission(val label: String) {
     ACCESS_FINANCIALS("Access Finance & Cash Drawer"),
     MANAGE_ACCOUNTING("Manage Double-Entry Ledger"),
     MANAGE_SETTINGS("Manage Business & Industry Settings"),
-    DISPENSE_PRESCRIPTION("Dispense Controlled Prescriptions")
+    DISPENSE_PRESCRIPTION("Dispense Controlled Prescriptions"),
+    VIEW_INTELLIGENCE("View BI Analytics & Health Score"),
+    RUN_SIMULATIONS("Run Digital Twin Simulations"),
+    MANAGE_RISK_ALERTS("Investigate & Resolve Profit Protection Alerts"),
+    USE_COMMAND_CENTER("Use Team Command Center & Channels"),
+    MANAGE_MARKETPLACE("Configure Marketplace Integrations"),
+    MANAGE_PRODUCTION("Manage BOMs & Production Orders"),
+    APPROVE_REPLENISHMENT("Approve Auto-Replenishment Purchase Orders")
 }
 
 object RolePermissionMatrix {
@@ -49,7 +56,13 @@ object RolePermissionMatrix {
             PosPermission.MANAGE_INVENTORY,
             PosPermission.VIEW_REPORTS,
             PosPermission.ACCESS_FINANCIALS,
-            PosPermission.DISPENSE_PRESCRIPTION
+            PosPermission.DISPENSE_PRESCRIPTION,
+            PosPermission.VIEW_INTELLIGENCE,
+            PosPermission.RUN_SIMULATIONS,
+            PosPermission.MANAGE_RISK_ALERTS,
+            PosPermission.USE_COMMAND_CENTER,
+            PosPermission.MANAGE_PRODUCTION,
+            PosPermission.APPROVE_REPLENISHMENT
         )
 
         PosRole.FINANCE_MANAGER,
@@ -57,42 +70,59 @@ object RolePermissionMatrix {
             PosPermission.VIEW_SALES,
             PosPermission.VIEW_REPORTS,
             PosPermission.ACCESS_FINANCIALS,
-            PosPermission.MANAGE_ACCOUNTING
+            PosPermission.MANAGE_ACCOUNTING,
+            PosPermission.VIEW_INTELLIGENCE,
+            PosPermission.RUN_SIMULATIONS,
+            PosPermission.MANAGE_RISK_ALERTS,
+            PosPermission.USE_COMMAND_CENTER
         )
 
         PosRole.INVENTORY_MANAGER,
         PosRole.WAREHOUSE_MANAGER -> setOf(
             PosPermission.MANAGE_INVENTORY,
-            PosPermission.VIEW_REPORTS
+            PosPermission.VIEW_REPORTS,
+            PosPermission.VIEW_INTELLIGENCE,
+            PosPermission.USE_COMMAND_CENTER,
+            PosPermission.MANAGE_PRODUCTION,
+            PosPermission.APPROVE_REPLENISHMENT
         )
 
         PosRole.PROCUREMENT_OFFICER -> setOf(
             PosPermission.MANAGE_INVENTORY,
             PosPermission.VIEW_REPORTS,
-            PosPermission.ACCESS_FINANCIALS
+            PosPermission.ACCESS_FINANCIALS,
+            PosPermission.VIEW_INTELLIGENCE,
+            PosPermission.USE_COMMAND_CENTER,
+            PosPermission.APPROVE_REPLENISHMENT
         )
 
         PosRole.CASHIER -> setOf(
             PosPermission.VIEW_SALES,
             PosPermission.CREATE_SALES,
-            PosPermission.ACCESS_FINANCIALS
+            PosPermission.ACCESS_FINANCIALS,
+            PosPermission.USE_COMMAND_CENTER
         )
 
         PosRole.SALESPERSON -> setOf(
             PosPermission.VIEW_SALES,
             PosPermission.CREATE_SALES,
-            PosPermission.APPLY_DISCOUNTS
+            PosPermission.APPLY_DISCOUNTS,
+            PosPermission.USE_COMMAND_CENTER
         )
 
         PosRole.AUDITOR -> setOf(
             PosPermission.VIEW_SALES,
             PosPermission.VIEW_REPORTS,
-            PosPermission.ACCESS_FINANCIALS
+            PosPermission.ACCESS_FINANCIALS,
+            PosPermission.VIEW_INTELLIGENCE,
+            PosPermission.MANAGE_RISK_ALERTS,
+            PosPermission.USE_COMMAND_CENTER
         )
 
         PosRole.CUSTOMER_SUPPORT -> setOf(
             PosPermission.VIEW_SALES,
-            PosPermission.PROCESS_REFUNDS
+            PosPermission.PROCESS_REFUNDS,
+            PosPermission.USE_COMMAND_CENTER
         )
     }
 
@@ -105,6 +135,9 @@ object RolePermissionMatrix {
         ) {
             return true
         }
-        return member.permissions.contains(permission.name)
+        if (member.permissions.contains(permission.name)) return true
+        // Graceful backwards compatibility for existing member records created before new engine permissions
+        val parsedRole = PosRole.entries.firstOrNull { it.name == member.role }
+        return parsedRole != null && defaultPermissionsFor(parsedRole).contains(permission)
     }
 }

@@ -747,3 +747,177 @@ test("Cashier cannot create chart accounts, record unauthorized expenses, or mut
     })
   );
 });
+
+// 13. Innovation Engine collections: tenant isolation, RBAC gating & immutability
+test("Engine collections enforce tenant isolation, RBAC permissions, and immutable audit logs", async () => {
+  await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const cashierDb = testEnv.authenticatedContext(CASHIER_UID).firestore();
+
+  // Digital Twin simulation (cashier lacks RUN_SIMULATIONS -> fails; owner succeeds and cannot update/delete)
+  const simData = {
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID, CASHIER_UID],
+    name: "Branch 2 Expansion",
+    scenarioType: "NEW_BRANCH",
+    horizonDays: 90,
+    parametersSummary: "Price +5%",
+    baseProjectedNetMinor: 250000,
+    bestProjectedNetMinor: 310000,
+    worstProjectedNetMinor: 180000,
+    status: "SAVED_ESTIMATE",
+    createdByUid: ALICE_UID,
+    createdAt: nowTs(),
+  };
+  await assertFails(
+    cashierDb.collection("businesses").doc("biz_1").collection("simulations").doc("sim_cashier").set(simData)
+  );
+  const simRef = aliceDb.collection("businesses").doc("biz_1").collection("simulations").doc("sim_1");
+  await assertSucceeds(simRef.set(simData));
+  await assertFails(simRef.update({ baseProjectedNetMinor: 999999 }));
+  await assertFails(cashierDb.collection("businesses").doc("biz_1").collection("simulations").doc("sim_1").delete());
+  await assertFails(bobDb.collection("businesses").doc("biz_1").collection("simulations").doc("sim_1").delete());
+  await assertSucceeds(simRef.delete());
+
+  // Risk alert create & resolve (cashier lacks MANAGE_RISK_ALERTS -> update fails)
+  const alertRef = aliceDb.collection("businesses").doc("biz_1").collection("risk_alerts").doc("alert_1");
+  await assertSucceeds(
+    alertRef.set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID],
+      branchId: "br_1",
+      category: "EXCESSIVE_DISCOUNT",
+      severity: "WARNING",
+      title: "High discount 25%",
+      explanation: "Exceeded 15% cap",
+      evidenceSummary: "RCP-01",
+      estimatedImpactMinor: 5000,
+      status: "OPEN",
+      resolutionNote: "",
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    })
+  );
+  await assertFails(
+    cashierDb.collection("businesses").doc("biz_1").collection("risk_alerts").doc("alert_1").update({
+      status: "RESOLVED",
+      resolutionNote: "Dismissed",
+      updatedAt: nowTs(),
+    })
+  );
+  await assertSucceeds(
+    alertRef.update({ status: "RESOLVED", resolutionNote: "Verified by owner", updatedAt: nowTs() })
+  );
+
+  // Command Center channels & team messages (append-only except reactions/pinning)
+  const convRef = aliceDb.collection("businesses").doc("biz_1").collection("conversations").doc("ch_general");
+  await assertSucceeds(
+    convRef.set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID],
+      name: "General Operations",
+      channelType: "GROUP",
+      branchId: "br_1",
+      topic: "Shift updates",
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    })
+  );
+  const msgRef = aliceDb.collection("businesses").doc("biz_1").collection("team_messages").doc("msg_1");
+  await assertSucceeds(
+    msgRef.set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID],
+      conversationId: "ch_general",
+      senderUid: ALICE_UID,
+      senderName: "Alice",
+      senderRole: "BUSINESS_OWNER",
+      body: "Drawer opened for morning shift",
+      isPinned: false,
+      isBotResponse: false,
+      createdAt: nowTs(),
+    })
+  );
+  // Cannot mutate message body after sending, only reactions/pin
+  await assertFails(msgRef.update({ body: "Tampered history" }));
+  await assertSucceeds(msgRef.update({ isPinned: true, reactionsSummary: "👍 1" }));
+
+  // Health snapshot & warranty records & marketplace integration connections
+  const hsRef = aliceDb.collection("businesses").doc("biz_1").collection("health_snapshots").doc("hs_1");
+  await assertSucceeds(
+    hsRef.set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID],
+      overallScore: 84,
+      confidencePct: 90,
+      gradeLabel: "Healthy",
+      summary: "Strong margin and balanced GL",
+      createdByUid: ALICE_UID,
+      createdAt: nowTs(),
+    })
+  );
+  await assertFails(hsRef.update({ overallScore: 99 }));
+  await assertFails(hsRef.delete());
+  await assertFails(
+    cashierDb.collection("businesses").doc("biz_1").collection("integration_connections").doc("mpesa_daraja").set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID],
+      appKey: "mpesa_daraja",
+      appName: "M-Pesa",
+      category: "PAYMENTS",
+      status: "CONFIGURED",
+      updatedByUid: CASHIER_UID,
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc("biz_1").collection("integration_connections").doc("mpesa_daraja").set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID],
+      appKey: "mpesa_daraja",
+      appName: "M-Pesa",
+      category: "PAYMENTS",
+      status: "SANDBOX_TESTED",
+      updatedByUid: ALICE_UID,
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    })
+  );
+
+  // AzamPesa payment record accepted as PENDING_VERIFICATION when gateway is unconfigured
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc("biz_1").collection("payments").doc("pay_azampesa_1").set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID],
+      saleId: "sale_1",
+      receiptNumber: "RCP-AZM-1",
+      method: "AZAMPESA",
+      amountMinor: 15000,
+      status: "PENDING_VERIFICATION",
+      providerRef: "AZAMPESA-sale_1",
+      providerTxId: "",
+      gatewayConfigured: false,
+      isOfflineRecorded: false,
+      branchId: "br_1",
+      cashierUid: ALICE_UID,
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    })
+  );
+
+  // Rival Bob cannot read any of Alice's engine collections
+  await assertFails(bobDb.collection("businesses").doc("biz_1").collection("risk_alerts").doc("alert_1").get());
+  await assertFails(bobDb.collection("businesses").doc("biz_1").collection("team_messages").doc("msg_1").get());
+  await assertFails(bobDb.collection("businesses").doc("biz_1").collection("integration_connections").doc("mpesa_daraja").get());
+});
+

@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Discount
@@ -77,6 +78,7 @@ import com.example.domain.model.Product
 import com.example.domain.model.Sale
 import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
+import com.example.ui.hardware.BarcodeScannerDialog
 import com.example.ui.theme.LocalPosColors
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -97,6 +99,7 @@ fun PosTerminalScreen(
     var showQuotationsDialog by remember { mutableStateOf(false) }
     var showTablesDialog by remember { mutableStateOf(false) }
     var showSalesHistoryDialog by remember { mutableStateOf(false) }
+    var showCameraScanner by remember { mutableStateOf(false) }
     var refundTargetSale by remember { mutableStateOf<Sale?>(null) }
 
     val searchFocus = remember { FocusRequester() }
@@ -168,6 +171,7 @@ fun PosTerminalScreen(
                     pharmacyEnabled = pharmacyEnabled,
                     searchHint = state.strings.searchProductsHint,
                     searchFocus = searchFocus,
+                    onOpenCameraScanner = { showCameraScanner = true },
                     onProductTap = { viewModel.addProductToCart(it) }
                 )
                 CartPane(
@@ -202,6 +206,7 @@ fun PosTerminalScreen(
                     pharmacyEnabled = pharmacyEnabled,
                     searchHint = state.strings.searchProductsHint,
                     searchFocus = searchFocus,
+                    onOpenCameraScanner = { showCameraScanner = true },
                     onProductTap = { viewModel.addProductToCart(it) }
                 )
                 CartPane(
@@ -405,6 +410,18 @@ fun PosTerminalScreen(
             }
         )
     }
+
+    if (showCameraScanner) {
+        BarcodeScannerDialog(
+            onBarcodeDetected = { code ->
+                showCameraScanner = false
+                if (!viewModel.scanBarcodeOrSku(code)) {
+                    searchQuery = code
+                }
+            },
+            onDismiss = { showCameraScanner = false }
+        )
+    }
 }
 
 @Composable
@@ -422,6 +439,7 @@ private fun CatalogPane(
     pharmacyEnabled: Boolean,
     searchHint: String,
     searchFocus: FocusRequester,
+    onOpenCameraScanner: () -> Unit,
     onProductTap: (Product) -> Unit
 ) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -436,8 +454,13 @@ private fun CatalogPane(
                 placeholder = { Text(searchHint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Search") },
                 trailingIcon = {
-                    IconButton(onClick = onScanSubmit) {
-                        Icon(Icons.Filled.QrCodeScanner, contentDescription = "Submit barcode or SKU")
+                    Row {
+                        IconButton(onClick = onOpenCameraScanner, modifier = Modifier.testTag("pos_camera_scan_button")) {
+                            Icon(Icons.Filled.CameraAlt, contentDescription = "Scan barcode with camera")
+                        }
+                        IconButton(onClick = onScanSubmit) {
+                            Icon(Icons.Filled.QrCodeScanner, contentDescription = "Submit barcode or SKU")
+                        }
                     }
                 },
                 singleLine = true,

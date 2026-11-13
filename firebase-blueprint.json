@@ -510,6 +510,33 @@
     "/businesses/{businessId}/tables/{tableId}": {
       "schema": { "$ref": "#/entities/DiningTable" },
       "description": "Configurable Restaurant & Hospitality dining tables & KDS status"
+    },
+    "/businesses/{businessId}/risk_alerts/{alertId}": {
+      "description": "Profit protection risk alerts and investigation workflows"
+    },
+    "/businesses/{businessId}/simulations/{simulationId}": {
+      "description": "Saved non-authoritative Business Digital Twin simulation estimates"
+    },
+    "/businesses/{businessId}/boms/{bomId}": {
+      "description": "Manufacturing and recipe Bills of Materials"
+    },
+    "/businesses/{businessId}/production_orders/{orderId}": {
+      "description": "Manufacturing batch production orders"
+    },
+    "/businesses/{businessId}/warranty_records/{warrantyId}": {
+      "description": "Universal Commerce Identity digital warranties and serial provenance"
+    },
+    "/businesses/{businessId}/conversations/{conversationId}": {
+      "description": "Business Command Center channels, branch groups, and DMs"
+    },
+    "/businesses/{businessId}/team_messages/{messageId}": {
+      "description": "Tenant-scoped collaboration messages and @PosBot citations"
+    },
+    "/businesses/{businessId}/health_snapshots/{snapshotId}": {
+      "description": "Immutable persisted 10-dimension Business Health Score snapshots"
+    },
+    "/businesses/{businessId}/integration_connections/{connectionId}": {
+      "description": "Universal POS Marketplace integration configurations and sandbox logs"
     }
   }
 }

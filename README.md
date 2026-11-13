@@ -1,53 +1,86 @@
-# Universal POS — Enterprise Commerce, Retail & Business Operating Platform (v1.0)
+# Universal POS — Enterprise Commerce, Retail & Business Operating Platform (v1.0.0)
 
-**Universal POS** is a multi-tenant, offline-first Android Point of Sale and Business Operating Platform engineered with **Kotlin + Jetpack Compose (Material 3)**, **Room SQLite** offline queueing, and **Firebase Authentication + Cloud Firestore** atomic transactions, configured initially for **Tanzania & East Africa** (`TZS`, 18% VAT, Swahili `sw` + English `en`, and Tanzania Mobile Money payment rails).
+**Developed by Altavox Tech**  
+Website: [https://altavox.space](https://altavox.space)
+
+**Universal POS** (`space.altavox.universalpos`) is a multi-tenant, offline-first Android Point of Sale and Business Operating Platform engineered with **Kotlin + Jetpack Compose (Material 3)**, **Room SQLite v3**, **Android Keystore AES-256-GCM**, **DataStore**, **CameraX + ML Kit Barcode Scanning**, **Bluetooth SPP / USB ESC-POS Thermal Printing**, and **Firebase Authentication + Cloud Firestore + Firebase AI Logic**, configured initially for **Tanzania & East Africa** (`TZS`, 18% VAT, Swahili `sw` + English `en`, and Tanzania Mobile Money rails).
+
+---
+
+## Application Identity & Platform Specs
+
+- **Application Name:** Universal POS
+- **Developer:** Altavox Tech ([https://altavox.space](https://altavox.space))
+- **Application ID / Package Name:** `space.altavox.universalpos`
+- **Minimum Android SDK:** API 26 (Android 8.0 Oreo)
+- **Target Android SDK:** API 36
+- **Version:** `1.0.0` (`versionCode = 1`)
 
 ---
 
 ## Runtime Architecture Overview
 
 ### What Runs Live in This Android Application
-1. **Authentication & Multi-Tenant Isolation**:
-   - Google Sign-In via Jetpack `CredentialManager` (`GetSignInWithGoogleOption`) -> Firebase Authentication.
-   - Multi-tenant workspace bootstrap (`businesses`, `branches`, `warehouses`, `members`, `accounts`, `audit_logs`).
-   - Strict Firestore Security Rules (`firestore.rules`) enforcing tenant membership (`memberUids`), `ownerId` guards, immutable ledgers (`audit_logs`, `stock_movements`, `refunds`, `journal_entries`), and non-negative stock/balances.
-2. **POS Terminal & Industry Modules**:
-   - Barcode/SKU scanning, retail vs. wholesale tier pricing, line & cart discounts, split payments, parked/held carts, **Quotations & Convert-to-Sale**, **Thermal (58mm/80mm)** & **A4 Tax Invoice** HTML/Print formatting, and atomic **Refunds & Exchanges**.
-   - **Configurable Industry Modules** (`Settings -> Configurable Industry Modules`):
-     - *Restaurant & Hospitality*: Dining table management, table assignment during checkout, and Kitchen Display System (`QUEUED -> PREPARING -> READY -> SERVED`) — hidden unless enabled.
-     - *Pharmacy & Health Supply*: FEFO expiry sorting, batch quarantine/release blocking sale of recalled/expired items, TFDA/TMDA registration tracking, and mandatory prescription reference verification at checkout — hidden unless enabled.
+1. **Authentication, Security & Preferences**:
+   - Google Sign-In via Jetpack `CredentialManager` (`GetSignInWithGoogleOption`) -> Firebase Authentication, paired with `AppCheckInit`.
+   - Hardware-backed **Android Keystore (`AndroidKeyStore`) AES-256-GCM** encryption (`AndroidKeystoreVault`) with SHA-256 encrypted backup envelopes (`sealBackupEnvelope` / `unsealBackupEnvelope`) and **DataStore** preferences (`PosPreferencesStore`).
+   - Multi-tenant workspace bootstrap (`businesses`, `branches`, `warehouses`, `members`, `accounts`, `audit_logs`) with strict Fail-Closed Firestore Security Rules (`firestore.rules`).
+2. **POS Terminal, Barcode Scanning & Printing**:
+   - **CameraX + ML Kit Barcode Scanning** (`BarcodeScannerDialog`) with runtime `CAMERA` permission flow + manual/USB-wedge fallback.
+   - Retail vs. wholesale tier pricing, line & cart discounts, split & partial payments, parked carts, **Quotations & Convert-to-Sale**, atomic **Refunds & Exchanges**.
+   - **Bluetooth SPP & USB Host ESC/POS Thermal Printing** (`ThermalPrinterManager`), **58mm/80mm Thermal & A4 Tax Invoice HTML/Print**, and native **A4 PDF Invoice export** (`writeInvoicePdfToUri`), all carrying `"Developed by Altavox Tech"` and `https://altavox.space`.
+   - **Configurable Industry Profiles** (15 business verticals including Supermarkets, Retail, Restaurants, Hotels, Pharmacies, Hardware, Wholesale, Fashion, Electronics, Beauty Salons, Services, E-Commerce, Distributors, Mini-Markets, and Multi-Branch Enterprises).
 3. **Double-Entry Financial Accounting Engine**:
-   - Real-time Chart of Accounts (`1010 Cash`, `1020 Bank & Mobile Money`, `1200 Accounts Receivable`, `1300 Inventory Asset`, `2010 Accounts Payable`, `2100 Output VAT Payable`, `4000 Sales Revenue`, `5000 Cost of Goods Sold`, `6000 Operating Expenses`).
-   - Every sale, refund, goods receipt (GRN), and operating expense posts an immutable, balanced `JournalEntry` enforcing **`TOTAL DEBITS == TOTAL CREDITS`** both in Kotlin (`AccountingEngine`) and in `firestore.rules`.
-   - Live **Trial Balance**, **Balance Sheet Equation (`Assets = Liabilities + Retained Earnings`)**, and **P&L** inside the Finance module.
-4. **Offline-First Room Queue & Notifications Center**:
-   - Room SQLite tables (`cached_products`, `offline_sale_queue`, `parked_carts`) enable offline sales that replay idempotently via `idempotencyKey`.
-   - In-app **Notifications Center** alerts staff to low/out-of-stock SKUs, expiring/quarantined batches, pending offline sync items, payments needing reconciliation, and cash drawer variances.
+   - Real-time Chart of Accounts posting balanced immutable `JournalEntry` records enforcing **`TOTAL DEBITS == TOTAL CREDITS`** in both Kotlin (`AccountingEngine`) and `firestore.rules`.
+   - Live **Trial Balance**, **Balance Sheet (`Assets = Liabilities + Retained Earnings`)**, Cash Drawer Reconciliation, and **P&L**.
+4. **Offline-First Room v3 Queue & 10 Innovation Engines**:
+   - Room SQLite v3 (`PosDatabase`, `MIGRATION_2_3`) offline queueing with idempotency keys (`offline_sale_queue`, `outbox_events`, `simulation_scenarios`) + in-app **Notifications Center**.
+   - 10 domain & AI engines: Business Intelligence, Digital Twin, Profit Protection, Business DNA & Manufacturing BOM, Voice Commerce (Swahili/English), Commerce Identity QR & Warranties, Autonomous Replenishment, Command Center Chat (`@PosBot`), Business Health Score, and Marketplace Integration Catalog.
 5. **14-Role Enterprise RBAC**:
-   - `PLATFORM_SUPER_ADMIN`, `ORGANIZATION_OWNER`, `BUSINESS_OWNER`, `GENERAL_MANAGER`, `BRANCH_MANAGER`, `ACCOUNTANT`, `FINANCE_MANAGER`, `INVENTORY_MANAGER`, `WAREHOUSE_MANAGER`, `CASHIER`, `SALESPERSON`, `PROCUREMENT_OFFICER`, `AUDITOR`, `CUSTOMER_SUPPORT` mapped to 12 granular permissions.
+   - 14 roles mapped to 19 granular permissions across UI (`RbacModels.kt`) and Cloud Firestore rules (`firestore.rules`).
 
 ---
 
 ## Hybrid Cloud & Self-Hosted Infrastructure Templates (`/infra`)
 
-This repository also ships production deployment blueprints for pairing Universal POS with a self-hosted or GCP Cloud Run + PostgreSQL companion stack:
-- `/infra/postgres/001_initial_schema.sql`: Multi-tenant PostgreSQL 16 schema with minor-unit `BIGINT` money columns, `CHECK (total_debit_minor = total_credit_minor)` double-entry constraints, outbox events, and PostgreSQL Row-Level Security (`tenant_isolation_*`).
+This repository also ships deployment blueprints for pairing Universal POS with a self-hosted or GCP Cloud Run + PostgreSQL companion stack:
+- `/infra/postgres/001_initial_schema.sql` & `/infra/postgres/002_intelligence_and_engines.sql`: Multi-tenant PostgreSQL 16 schemas with minor-unit `BIGINT` money columns, double-entry `CHECK` constraints, outbox events, and PostgreSQL Row-Level Security (`tenant_isolation_*`).
 - `/infra/docker-compose.yml` & `/infra/Dockerfile.api`: Docker stack for PostgreSQL 16, Redis 7, and companion sync API container.
 - `/infra/openapi.yaml`: OpenAPI 3.0 contract for companion REST & outbox sync endpoints.
 - `/infra/scripts/cloudrun-deploy.sh` & `/infra/scripts/backup-postgres.sh`: Cloud Run rollout and compressed backup scripts.
 
 ### Explicitly Unconfigured External Gateways (`NOT CONFIGURED`)
-Live third-party credentials are **not** bundled and are never simulated:
-- **Tanzania Mobile Money APIs** (M-Pesa Vodacom, Airtel Money, Mixx by Yas, HaloPesa): `PaymentGatewayRegistry` marks non-cash mobile money records as `PENDING_VERIFICATION` or `RECONCILIATION_REQUIRED` with `gatewayConfigured = false` until real merchant credentials and webhook endpoints are provisioned.
-- **TRA EFD / VFD Fiscal Signing**: Receipt formatting includes TIN/VAT headers; live TRA fiscal signature API calls require official TRA VFD certificates configured in your backend environment.
-- **Docker / PostgreSQL / Cloud Run Companion API**: Provided as deployment templates under `/infra`; the running Android client talks directly to Firebase Auth, Cloud Firestore, and local Room SQLite.
+Live third-party merchant credentials are **not** bundled and real payments are **never** simulated:
+- **Tanzania Mobile Money APIs** (M-Pesa Vodacom, Airtel Money, Mixx by Yas, HaloPesa, **AzamPesa**) & **Bank/Card Gateways**: `PaymentGatewayRegistry` exposes explicit `PaymentTransactionStatus` (`PENDING`, `PROCESSING`, `SUCCESS`, `FAILED`, `CANCELLED`, `REVERSED`) and marks non-cash records as `PENDING_VERIFICATION` or `RECONCILIATION_REQUIRED` with `gatewayConfigured = false` until live merchant API credentials and TLS webhooks are connected.
+- **TRA EFD / VFD Fiscal Signing**: Receipts include TIN/VRN/VAT breakdowns and non-PII QR digests; live TRA fiscal signing requires official TRA VFD certificates on a companion server.
+- **Docker / PostgreSQL / Cloud Run Companion API**: Provided as blueprints under `/infra`; the Android client communicates directly with Firebase Auth, Cloud Firestore, and local Room SQLite.
+
+---
+
+## Building & Installing the Android APK
+
+1. **Build Debug APK locally**:
+   ```bash
+   gradle :app:assembleDebug
+   sha256sum app/build/outputs/apk/debug/app-debug.apk
+   ```
+   Output APK: `app/build/outputs/apk/debug/app-debug.apk` (Android 8.0+ / API 26+).
+2. **Automated Release CI/CD (`.github/workflows/android-release.yml`)**:
+   - Runs unit & Robolectric tests, builds `app-debug.apk`, computes SHA-256 checksums, and—when GitHub Secrets (`KEYSTORE_BASE64`, `STORE_PASSWORD`, `KEY_PASSWORD`) are configured—signs `app-release.apk` and attaches release artifacts on `v*` tags.
+3. **Sideload on an Android 8.0+ Device**:
+   - Transfer `app-debug.apk` (or signed `app-release.apk`) to an Android device, allow installation from your file manager/browser if prompted, or install via ADB (`adb install -r app/build/outputs/apk/debug/app-debug.apk`).
 
 ---
 
 ## Project Structure
-- `app/src/main/java/com/example/domain/` — Models, RBAC matrix, `PosCalculator`, `AccountingEngine`, `PaymentGatewayRegistry`
-- `app/src/main/java/com/example/data/` — Room entities/DAOs (`PosLocalDatabase`) & `PosRepository`
-- `app/src/main/java/com/example/ui/` — `PosViewModel`, Material 3 theme, navigation scaffold, POS/Inventory/Finance/CRM/Settings screens
+- `app/src/main/java/com/example/domain/` — `AppBrand`, models, RBAC matrix, `PosCalculator`, `AccountingEngine`, `PaymentGatewayRegistry`, 10 engines
+- `app/src/main/java/com/example/data/` — Room entities/DAOs (`PosDatabase`), `AndroidKeystoreVault` + `PosPreferencesStore`, `PosRepository`, `EngineRepository`
+- `app/src/main/java/com/example/ui/` — Splash, Auth, `PosViewModel`, M3 themes, `PosScaffold`, `ThermalPrinterManager`, `BarcodeScannerDialog`, `ReceiptAndExportHelper`, all POS & About screens
+- `.github/workflows/android-release.yml` — Automated Android build, test, checksum & APK release workflow
 - `firestore.rules`, `firebase-blueprint.json`, `firestore.test.js` — Security rules, schema contract, and emulator rule test suite
 - `infra/` — PostgreSQL RLS schema, Docker Compose, OpenAPI 3.0 spec, and Cloud Run/backup scripts
-- `docs/` — Architecture and Acceptance/Deployment guides
+- `docs/` — Architecture, Audit, Release Notes, and Acceptance/Deployment guides
+
+---
+
+**Developed by Altavox Tech** · [https://altavox.space](https://altavox.space)

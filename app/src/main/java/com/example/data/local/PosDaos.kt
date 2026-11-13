@@ -35,7 +35,11 @@ interface OfflineSaleQueueDao {
     @Query("SELECT * FROM offline_sale_queue WHERE businessId = :businessId ORDER BY createdEpochMs DESC")
     fun observeQueue(businessId: String): Flow<List<OfflineSaleQueueEntity>>
 
-    @Query("SELECT * FROM offline_sale_queue WHERE businessId = :businessId AND syncStatus IN ('PENDING', 'FAILED') ORDER BY createdEpochMs ASC")
+    @Query(
+        "SELECT * FROM offline_sale_queue WHERE businessId = :businessId " +
+            "AND syncStatus IN ('PENDING', 'FAILED', 'QUEUED', 'FAILED_RETRYABLE', 'UPLOADING') " +
+            "ORDER BY createdEpochMs ASC"
+    )
     suspend fun getPendingItems(businessId: String): List<OfflineSaleQueueEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -58,4 +62,34 @@ interface ParkedCartDao {
 
     @Query("DELETE FROM parked_carts WHERE localId = :localId")
     suspend fun deleteById(localId: String)
+}
+
+@Dao
+interface OutboxEventDao {
+    @Query("SELECT * FROM outbox_events WHERE businessId = :businessId ORDER BY createdEpochMs DESC LIMIT 200")
+    fun observeOutbox(businessId: String): Flow<List<OutboxEventEntity>>
+
+    @Query(
+        "SELECT * FROM outbox_events WHERE businessId = :businessId " +
+            "AND status IN ('QUEUED', 'FAILED_RETRYABLE') ORDER BY createdEpochMs ASC"
+    )
+    suspend fun getPendingEvents(businessId: String): List<OutboxEventEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(event: OutboxEventEntity)
+
+    @Query("UPDATE outbox_events SET status = :status, retryCount = :retryCount, lastError = :error WHERE id = :id")
+    suspend fun updateStatus(id: String, status: String, retryCount: Int, error: String)
+}
+
+@Dao
+interface SimulationScenarioDao {
+    @Query("SELECT * FROM simulation_scenarios WHERE businessId = :businessId ORDER BY createdEpochMs DESC")
+    fun observeScenarios(businessId: String): Flow<List<SimulationScenarioEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(scenario: SimulationScenarioEntity)
+
+    @Query("DELETE FROM simulation_scenarios WHERE id = :id")
+    suspend fun deleteById(id: String)
 }

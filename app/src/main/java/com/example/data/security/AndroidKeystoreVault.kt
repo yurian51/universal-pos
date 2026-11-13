@@ -1,0 +1,195 @@
+package com.example.data.security
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import org.json.JSONObject
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.UUID
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+
+private val Context.posSettingsDataStore by preferencesDataStore(name = "altavox_universal_pos_prefs")
+
+object AndroidKeystoreVault {
+    private const val ANDROID_KEYSTORE = "AndroidKeyStore"
+    private const val KEY_ALIAS = "altavox_universal_pos_aes256_master"
+    private const val TRANSFORMATION = "AES/GCM/NoPadding"
+    private const val TAG_LENGTH_BITS = 128
+
+    @Volatile
+    private var jvmTestFallbackKey: SecretKey? = null
+
+    fun isHardwareKeystoreAvailable(): Boolean = runCatching {
+        KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        true
+    }.getOrDefault(false)
+
+    private fun getOrCreateKey(): Pair<SecretKey, String> {
+        val ksResult = runCatching {
+            val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            val existing = ks.getKey(KEY_ALIAS, null) as? SecretKey
+            if (existing != null) return@runCatching existing to ANDROID_KEYSTORE
+            val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+            val spec = KeyGenParameterSpec.Builder(
+                KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
+            gen.init(spec)
+            gen.generateKey() to ANDROID_KEYSTORE
+        }
+        return ksResult.getOrElse {
+            val key = jvmTestFallbackKey ?: synchronized(this) {
+                jvmTestFallbackKey ?: ByteArray(32).also { SecureRandom().nextBytes(it) }.let {
+                    SecretKeySpec(it, "AES")
+                }.also { jvmTestFallbackKey = it }
+            }
+            key to "JVM_EPHEMERAL_TEST_KEY"
+        }
+    }
+
+    fun getKeystoreStatusSummary(): String {
+        val (_, provider) = getOrCreateKey()
+        return if (provider == ANDROID_KEYSTORE) {
+            "AndroidKeyStore AES-256-GCM active ($KEY_ALIAS)"
+        } else {
+            "Local AES-256-GCM active ($provider)"
+        }
+    }
+
+    fun encrypt(plaintext: String): String {
+        val (key, provider) = getOrCreateKey()
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        val iv = cipher.iv
+        val ciphertext = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
+        val ivB64 = Base64.encodeToString(iv, Base64.NO_WRAP)
+        val ctB64 = Base64.encodeToString(ciphertext, Base64.NO_WRAP)
+        return "v1|$provider|$ivB64|$ctB64"
+    }
+
+    fun decrypt(sealedPayload: String): String {
+        val parts = sealedPayload.split("|")
+        require(parts.size == 4 && parts[0] == "v1") { "Invalid encrypted payload envelope" }
+        val (key, _) = getOrCreateKey()
+        val iv = Base64.decode(parts[2], Base64.NO_WRAP)
+        val ciphertext = Base64.decode(parts[3], Base64.NO_WRAP)
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_LENGTH_BITS, iv))
+        val plain = cipher.doFinal(ciphertext)
+        return String(plain, Charsets.UTF_8)
+    }
+
+    fun sealBackupEnvelope(businessId: String, businessName: String, jsonPayload: String): String {
+        val encrypted = encrypt(jsonPayload)
+        val sha = MessageDigest.getInstance("SHA-256")
+            .digest(jsonPayload.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        return JSONObject().apply {
+            put("format", "UNIVERSAL_POS_ENCRYPTED_BACKUP_V1")
+            put("developer", "Altavox Tech")
+            put("website", "https://altavox.space")
+            put("businessId", businessId)
+            put("businessName", businessName)
+            put("algorithm", TRANSFORMATION)
+            put("plaintextSha256", sha)
+            put("createdEpochMs", System.currentTimeMillis())
+            put("ciphertextEnvelope", encrypted)
+        }.toString(2)
+    }
+
+    fun unsealBackupEnvelope(envelopeJson: String): Result<String> = runCatching {
+        val obj = JSONObject(envelopeJson)
+        require(obj.optString("format") == "UNIVERSAL_POS_ENCRYPTED_BACKUP_V1") {
+            "Unsupported backup envelope format"
+        }
+        val encrypted = obj.getString("ciphertextEnvelope")
+        val plain = decrypt(encrypted)
+        val expectedSha = obj.optString("plaintextSha256")
+        if (expectedSha.isNotBlank()) {
+            val actualSha = MessageDigest.getInstance("SHA-256")
+                .digest(plain.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+            require(actualSha == expectedSha) { "Backup integrity checksum mismatch" }
+        }
+        plain
+    }
+}
+
+data class PosLocalPreferences(
+    val darkTheme: Boolean? = null,
+    val preferredPrinterAddress: String = "",
+    val preferredPrinterName: String = "",
+    val deviceSessionId: String = ""
+)
+
+class PosPreferencesStore(private val context: Context) {
+    private val keyDarkTheme = booleanPreferencesKey("dark_theme")
+    private val keyHasThemeOverride = booleanPreferencesKey("has_theme_override")
+    private val keyPrinterAddr = stringPreferencesKey("printer_address")
+    private val keyPrinterName = stringPreferencesKey("printer_name")
+    private val keyDeviceSessionId = stringPreferencesKey("device_session_id")
+
+    val preferencesFlow: Flow<PosLocalPreferences> = context.posSettingsDataStore.data.map { prefs ->
+        val hasOverride = prefs[keyHasThemeOverride] ?: false
+        PosLocalPreferences(
+            darkTheme = if (hasOverride) (prefs[keyDarkTheme] ?: false) else null,
+            preferredPrinterAddress = prefs[keyPrinterAddr] ?: "",
+            preferredPrinterName = prefs[keyPrinterName] ?: "",
+            deviceSessionId = prefs[keyDeviceSessionId] ?: ""
+        )
+    }
+
+    suspend fun setDarkTheme(enabled: Boolean) {
+        context.posSettingsDataStore.edit { prefs ->
+            prefs[keyHasThemeOverride] = true
+            prefs[keyDarkTheme] = enabled
+        }
+    }
+
+    suspend fun setPreferredPrinter(address: String, name: String) {
+        context.posSettingsDataStore.edit { prefs ->
+            prefs[keyPrinterAddr] = address
+            prefs[keyPrinterName] = name
+        }
+    }
+
+    suspend fun ensureDeviceSessionId(): String {
+        var resolved = ""
+        context.posSettingsDataStore.edit { prefs ->
+            val current = prefs[keyDeviceSessionId]
+            if (current.isNullOrBlank()) {
+                val created = "POS-DEV-${UUID.randomUUID().toString().take(8).uppercase()}"
+                prefs[keyDeviceSessionId] = created
+                resolved = created
+            } else {
+                resolved = current
+            }
+        }
+        return resolved
+    }
+
+    suspend fun rotateDeviceSessionId(): String {
+        val next = "POS-DEV-${UUID.randomUUID().toString().take(8).uppercase()}"
+        context.posSettingsDataStore.edit { prefs ->
+            prefs[keyDeviceSessionId] = next
+        }
+        return next
+    }
+}

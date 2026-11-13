@@ -37,7 +37,7 @@ abstract class FirestoreEmulatorTestBase {
         databaseId = if (resId != 0) {
             context.getString(resId)
         } else {
-            "ai-studio-android-universa-faa3f273-73f6-4e4b-835b-a5c998f61f48"
+            "ai-studio-android-universa-d4177dc6-bd5f-404b-a6a1-3e3ce97006be"
         }
 
         val app = if (FirebaseApp.getApps(context).isEmpty()) {

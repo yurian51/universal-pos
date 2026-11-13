@@ -6,14 +6,36 @@ enum class PaymentMethod(val label: String, val isMobileMoney: Boolean = false) 
     AIRTEL_MONEY("Airtel Money", true),
     MIXX_BY_YAS("Mixx by Yas", true),
     HALOPESA("HaloPesa", true),
+    AZAMPESA("AzamPesa", true),
     BANK_TRANSFER("Bank Transfer"),
     CARD("Card Terminal"),
     CUSTOMER_CREDIT("Customer Credit")
 }
 
+enum class PaymentTransactionStatus {
+    PENDING,
+    PROCESSING,
+    SUCCESS,
+    FAILED,
+    CANCELLED,
+    REVERSED;
+
+    companion object {
+        fun fromLegacyStatus(raw: String): PaymentTransactionStatus = when (raw.uppercase()) {
+            "CONFIRMED", "SUCCESS" -> SUCCESS
+            "PROCESSING" -> PROCESSING
+            "FAILED" -> FAILED
+            "CANCELLED" -> CANCELLED
+            "REVERSED", "REFUNDED" -> REVERSED
+            else -> PENDING
+        }
+    }
+}
+
 enum class GatewayConfigStatus {
     LOCAL_MANUAL,
     NOT_CONFIGURED,
+    SANDBOX_READY,
     CONFIGURED
 }
 
@@ -22,6 +44,7 @@ data class PaymentInitiationResult(
     val amountMinor: Long,
     val providerRef: String,
     val status: String,
+    val txStatus: PaymentTransactionStatus,
     val gatewayConfigured: Boolean,
     val message: String
 )
@@ -51,6 +74,7 @@ class CashPaymentAdapter : PaymentProviderAdapter {
         amountMinor = amountMinor,
         providerRef = reference.ifBlank { "CASH-$saleId" },
         status = "CONFIRMED",
+        txStatus = PaymentTransactionStatus.SUCCESS,
         gatewayConfigured = true,
         message = "Cash tendered at terminal"
     )
@@ -61,7 +85,7 @@ class MobileMoneyProviderAdapter(
     private val apiKeyConfigured: Boolean = false
 ) : PaymentProviderAdapter {
     override val configStatus: GatewayConfigStatus =
-        if (apiKeyConfigured) GatewayConfigStatus.CONFIGURED else GatewayConfigStatus.NOT_CONFIGURED
+        if (apiKeyConfigured) GatewayConfigStatus.SANDBOX_READY else GatewayConfigStatus.NOT_CONFIGURED
 
     override fun initiatePayment(
         saleId: String,
@@ -77,24 +101,27 @@ class MobileMoneyProviderAdapter(
                 amountMinor = amountMinor,
                 providerRef = ref,
                 status = "RECONCILIATION_REQUIRED",
+                txStatus = PaymentTransactionStatus.PENDING,
                 gatewayConfigured = apiKeyConfigured,
-                message = "Recorded offline. Mobile money cannot be verified without network connectivity."
+                message = "Recorded offline. ${method.label} cannot be verified without network connectivity."
             )
             !apiKeyConfigured -> PaymentInitiationResult(
                 method = method,
                 amountMinor = amountMinor,
                 providerRef = ref,
                 status = "PENDING_VERIFICATION",
+                txStatus = PaymentTransactionStatus.PENDING,
                 gatewayConfigured = false,
-                message = "${method.label} API gateway NOT CONFIGURED. Marked pending manual reconciliation."
+                message = "${method.label} merchant gateway NOT CONFIGURED. Marked PENDING for manual reconciliation."
             )
             else -> PaymentInitiationResult(
                 method = method,
                 amountMinor = amountMinor,
                 providerRef = ref,
                 status = "PENDING_VERIFICATION",
+                txStatus = PaymentTransactionStatus.PROCESSING,
                 gatewayConfigured = true,
-                message = "Awaiting server callback confirmation."
+                message = "Awaiting ${method.label} gateway webhook confirmation."
             )
         }
     }
@@ -119,11 +146,13 @@ class DirectSettlementAdapter(
         } else {
             "CONFIRMED"
         }
+        val txStatus = if (status == "CONFIRMED") PaymentTransactionStatus.SUCCESS else PaymentTransactionStatus.PENDING
         return PaymentInitiationResult(
             method = method,
             amountMinor = amountMinor,
             providerRef = ref,
             status = status,
+            txStatus = txStatus,
             gatewayConfigured = true,
             message = "Recorded via ${method.label}"
         )
@@ -138,7 +167,8 @@ object PaymentGatewayRegistry {
         PaymentMethod.MPESA,
         PaymentMethod.AIRTEL_MONEY,
         PaymentMethod.MIXX_BY_YAS,
-        PaymentMethod.HALOPESA -> MobileMoneyProviderAdapter(method, apiKeyConfigured = false)
+        PaymentMethod.HALOPESA,
+        PaymentMethod.AZAMPESA -> MobileMoneyProviderAdapter(method, apiKeyConfigured = false)
         PaymentMethod.BANK_TRANSFER,
         PaymentMethod.CARD,
         PaymentMethod.CUSTOMER_CREDIT -> DirectSettlementAdapter(method)

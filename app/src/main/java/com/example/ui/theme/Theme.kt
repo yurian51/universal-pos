@@ -21,7 +21,11 @@ data class PosSemanticColors(
     val dangerContainer: Color,
     val border: Color,
     val mutedText: Color,
-    val headerNavy: Color
+    val headerNavy: Color,
+    val accentBlue: Color,
+    val accentBlueContainer: Color,
+    val chatBubbleIncoming: Color,
+    val chatBubbleOutgoing: Color
 )
 
 val LocalPosColors = staticCompositionLocalOf {
@@ -34,7 +38,11 @@ val LocalPosColors = staticCompositionLocalOf {
         dangerContainer = CrimsonErrorContainer,
         border = SlateBorder200,
         mutedText = SlateMuted500,
-        headerNavy = SlateNavy900
+        headerNavy = SlateNavy900,
+        accentBlue = AzurePrimary600,
+        accentBlueContainer = AzureContainerLight,
+        chatBubbleIncoming = PureWhiteSurface,
+        chatBubbleOutgoing = AzureContainerLight
     )
 }
 
@@ -43,10 +51,10 @@ private val LightColorScheme = lightColorScheme(
     onPrimary = Color.White,
     primaryContainer = Emerald100,
     onPrimaryContainer = Emerald900,
-    secondary = Cobalt600,
+    secondary = AzurePrimary600,
     onSecondary = Color.White,
-    secondaryContainer = Cobalt100,
-    onSecondaryContainer = Cobalt900,
+    secondaryContainer = AzureContainerLight,
+    onSecondaryContainer = AzureContainerDark,
     tertiary = SlateNavy800,
     onTertiary = Color.White,
     background = IvoryBackground,
@@ -67,10 +75,10 @@ private val DarkColorScheme = darkColorScheme(
     onPrimary = SlateNavy900,
     primaryContainer = Emerald900,
     onPrimaryContainer = Emerald100,
-    secondary = Cobalt600,
-    onSecondary = Color.White,
-    secondaryContainer = Cobalt900,
-    onSecondaryContainer = Cobalt100,
+    secondary = AzurePrimary500,
+    onSecondary = SlateNavy900,
+    secondaryContainer = AzureContainerDark,
+    onSecondaryContainer = AzureContainerLight,
     tertiary = SlateNavy700,
     onTertiary = Color.White,
     background = DarkBackground,
@@ -108,7 +116,11 @@ fun UniversalPosTheme(
             dangerContainer = Color(0xFF7F1D1D),
             border = SlateBorderDark,
             mutedText = Color(0xFF94A3B8),
-            headerNavy = DarkSurface
+            headerNavy = DarkSurface,
+            accentBlue = AzurePrimary500,
+            accentBlueContainer = AzureContainerDark,
+            chatBubbleIncoming = DarkSurfaceVariant,
+            chatBubbleOutgoing = AzureContainerDark
         )
     } else {
         PosSemanticColors(
@@ -120,7 +132,11 @@ fun UniversalPosTheme(
             dangerContainer = CrimsonErrorContainer,
             border = SlateBorder200,
             mutedText = SlateMuted500,
-            headerNavy = SlateNavy900
+            headerNavy = SlateNavy900,
+            accentBlue = AzurePrimary600,
+            accentBlueContainer = AzureContainerLight,
+            chatBubbleIncoming = PureWhiteSurface,
+            chatBubbleOutgoing = AzureContainerLight
         )
     }
 

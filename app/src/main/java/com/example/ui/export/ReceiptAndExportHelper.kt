@@ -9,6 +9,7 @@ import android.print.PrintManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.example.domain.finance.MoneyFormatter
+import com.example.domain.model.AppBrand
 import com.example.domain.model.Branch
 import com.example.domain.model.Business
 import com.example.domain.model.Product
@@ -61,7 +62,11 @@ object ReceiptAndExportHelper {
         }
         sb.appendLine(divider)
         sb.appendLine("REF: ${sale.idempotencyKey.take(18)}")
-        sb.appendLine(business.receiptFooter)
+        if (business.receiptFooter.isNotBlank()) {
+            sb.appendLine(business.receiptFooter)
+        }
+        sb.appendLine(AppBrand.DEVELOPER_ATTRIBUTION)
+        sb.appendLine(AppBrand.OFFICIAL_WEBSITE)
         return sb.toString()
     }
 
@@ -90,6 +95,7 @@ object ReceiptAndExportHelper {
             th, td { padding: 4px 2px; border-bottom: 1px dashed #CBD5E1; text-align: left; }
             .totals { margin-top: 8px; font-size: 13px; }
             .bold { font-weight: bold; font-size: 15px; }
+            .brand { margin-top: 10px; font-size: 11px; color: #475569; text-align: center; }
             </style></head><body>
             <h2>${escapeHtml(business.name)}</h2>
             <p>${escapeHtml(branch?.name ?: "")} | ${escapeHtml(business.address)}</p>
@@ -113,6 +119,7 @@ object ReceiptAndExportHelper {
             <hr/>
             <p>Barcode Ref: ${escapeHtml(sale.receiptNumber)} (${escapeHtml(sale.idempotencyKey.take(12))})</p>
             <p>${escapeHtml(business.receiptFooter)}</p>
+            <div class="brand">${escapeHtml(AppBrand.DEVELOPER_ATTRIBUTION)} &bull; ${escapeHtml(AppBrand.OFFICIAL_WEBSITE)}</div>
             </body></html>
         """.trimIndent()
 
@@ -131,6 +138,22 @@ object ReceiptAndExportHelper {
             }
         }
         webView.loadDataWithBaseURL(null, html, "text/HTML", "UTF-8", null)
+    }
+
+    fun writeInvoicePdfToUri(
+        context: Context,
+        uri: Uri,
+        business: Business,
+        branch: Branch?,
+        sale: Sale
+    ): Result<Unit> {
+        val receiptText = buildThermalReceiptText(business, branch, sale)
+        return writeReportPdfToUri(
+            context = context,
+            uri = uri,
+            title = "${business.name} — TAX INVOICE ${sale.receiptNumber}",
+            lines = receiptText.lines()
+        )
     }
 
     fun exportProductsCsv(products: List<Product>): String {
@@ -160,11 +183,12 @@ object ReceiptAndExportHelper {
                 ).joinToString(",")
             )
         }
+        sb.appendLine("# ${AppBrand.FOOTER_LINE}")
         return sb.toString()
     }
 
     fun parseProductsCsv(csvContent: String, branchId: String): List<Product> {
-        val lines = csvContent.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val lines = csvContent.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }
         if (lines.size <= 1) return emptyList()
         return lines.drop(1).mapNotNull { line ->
             val cols = parseCsvLine(line)
@@ -221,6 +245,7 @@ object ReceiptAndExportHelper {
 
     fun exportSalesCsv(business: Business, sales: List<Sale>): String {
         val sb = StringBuilder()
+        sb.appendLine("# ${AppBrand.APP_NAME} Sales Export | ${AppBrand.FOOTER_LINE}")
         sb.appendLine("receiptNumber,date,branchId,cashier,customer,status,subtotalMinor,discountMinor,taxMinor,totalMinor,paidMinor,refundedMinor,cogsMinor,paymentSummary,syncStatus")
         sales.forEach { s ->
             sb.appendLine(
@@ -243,6 +268,7 @@ object ReceiptAndExportHelper {
                 ).joinToString(",")
             )
         }
+        sb.appendLine("# ${AppBrand.FOOTER_LINE}")
         return sb.toString()
     }
 
@@ -261,12 +287,24 @@ object ReceiptAndExportHelper {
 
             val titlePaint = Paint().apply { textSize = 18f; isFakeBoldText = true }
             val bodyPaint = Paint().apply { textSize = 11f }
+            val footerPaint = Paint().apply { textSize = 9f; alpha = 180 }
+
+            fun drawPageFooter(c: android.graphics.Canvas, pageIdx: Int) {
+                c.drawText(
+                    "${AppBrand.APP_NAME} | ${AppBrand.FOOTER_LINE} | Page $pageIdx",
+                    40f,
+                    824f,
+                    footerPaint
+                )
+            }
+
             var y = 48f
             canvas.drawText(title, 40f, y, titlePaint)
             y += 28f
 
             for (line in lines) {
-                if (y > 800f) {
+                if (y > 790f) {
+                    drawPageFooter(canvas, pageNum)
                     doc.finishPage(page)
                     pageNum++
                     pageInfo = PdfDocument.PageInfo.Builder(595, 842, pageNum).create()
@@ -277,6 +315,7 @@ object ReceiptAndExportHelper {
                 canvas.drawText(line.take(92), 40f, y, bodyPaint)
                 y += 18f
             }
+            drawPageFooter(canvas, pageNum)
             doc.finishPage(page)
 
             context.contentResolver.openOutputStream(uri)?.use { out ->

@@ -2,6 +2,7 @@ package com.example.ui.auth
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,12 +52,15 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
+import com.example.domain.model.AppBrand
 import com.example.ui.theme.LocalPosColors
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -81,6 +85,7 @@ fun AuthScreen(
     }
 
     val posColors = LocalPosColors.current
+    val uriHandler = LocalUriHandler.current
 
     Box(
         modifier = Modifier
@@ -244,6 +249,29 @@ fun AuthScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = posColors.mutedText
                 )
+                Spacer(modifier = Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = AppBrand.DEVELOPER_ATTRIBUTION,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = posColors.mutedText,
+                        modifier = Modifier.testTag("auth_developer_attribution")
+                    )
+                    Text(
+                        text = AppBrand.OFFICIAL_WEBSITE,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = posColors.accentBlue,
+                        textDecoration = TextDecoration.Underline,
+                        modifier = Modifier
+                            .clickable { uriHandler.openUri(AppBrand.OFFICIAL_WEBSITE) }
+                            .testTag("auth_website_link")
+                    )
+                }
             }
         }
     }

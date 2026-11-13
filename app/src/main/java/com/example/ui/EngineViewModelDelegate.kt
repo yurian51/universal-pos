@@ -1,0 +1,564 @@
+package com.example.ui
+
+import com.example.data.local.OutboxEventEntity
+import com.example.data.remote.PosRepository
+import com.example.domain.ai.AiOrchestrator
+import com.example.domain.engines.BusinessDnaEngine
+import com.example.domain.engines.BusinessHealthEngine
+import com.example.domain.engines.BusinessIntelligenceEngine
+import com.example.domain.engines.DigitalTwinEngine
+import com.example.domain.engines.MarketplaceCatalogEngine
+import com.example.domain.engines.ProfitProtectionEngine
+import com.example.domain.engines.ReplenishmentEngine
+import com.example.domain.engines.VoiceCommerceParser
+import com.example.domain.finance.MoneyFormatter
+import com.example.domain.model.BiQueryMessage
+import com.example.domain.model.BiSnapshot
+import com.example.domain.model.BranchTransferSuggestion
+import com.example.domain.model.BusinessHealthEvaluation
+import com.example.domain.model.BusinessHealthSnapshot
+import com.example.domain.model.ConversationChannel
+import com.example.domain.model.IndustryProfile
+import com.example.domain.model.IntegrationConnection
+import com.example.domain.model.MarketplaceAppSpec
+import com.example.domain.model.PosPermission
+import com.example.domain.model.PosRole
+import com.example.domain.model.Product
+import com.example.domain.model.ProductionBom
+import com.example.domain.model.ProductionOrder
+import com.example.domain.model.ReplenishmentRecommendation
+import com.example.domain.model.RiskAlert
+import com.example.domain.model.SimulationComparisonResult
+import com.example.domain.model.SimulationInput
+import com.example.domain.model.SimulationScenarioRecord
+import com.example.domain.model.TeamMessage
+import com.example.domain.model.VoiceActionType
+import com.example.domain.model.VoiceIntentResult
+import com.example.domain.model.WarrantyRecord
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class EngineLocalState(
+    val biQueries: List<BiQueryMessage> = emptyList(),
+    val isBiThinking: Boolean = false,
+    val lastBiError: String? = null,
+    val activeSimulationInput: SimulationInput? = null,
+    val latestSimulationResult: SimulationComparisonResult? = null,
+    val voiceTranscript: String = "",
+    val voiceIntent: VoiceIntentResult? = null,
+    val isVoiceAiProcessing: Boolean = false,
+    val activeConversationId: String = "ch_general"
+)
+
+data class EngineRemoteBundle(
+    val riskAlerts: List<RiskAlert> = emptyList(),
+    val simulations: List<SimulationScenarioRecord> = emptyList(),
+    val boms: List<ProductionBom> = emptyList(),
+    val productionOrders: List<ProductionOrder> = emptyList(),
+    val warranties: List<WarrantyRecord> = emptyList(),
+    val conversations: List<ConversationChannel> = emptyList(),
+    val teamMessages: List<TeamMessage> = emptyList(),
+    val healthSnapshots: List<BusinessHealthSnapshot> = emptyList(),
+    val integrationConnections: List<IntegrationConnection> = emptyList(),
+    val outboxEvents: List<OutboxEventEntity> = emptyList()
+)
+
+data class EngineUiState(
+    val activeProfiles: Set<IndustryProfile> = setOf(IndustryProfile.RETAIL),
+    val biSnapshot: BiSnapshot = BiSnapshot(),
+    val biQueries: List<BiQueryMessage> = emptyList(),
+    val isBiThinking: Boolean = false,
+    val lastBiError: String? = null,
+    val latestSimulationResult: SimulationComparisonResult? = null,
+    val savedSimulations: List<SimulationScenarioRecord> = emptyList(),
+    val evaluatedRiskAlerts: List<RiskAlert> = emptyList(),
+    val persistedRiskAlerts: List<RiskAlert> = emptyList(),
+    val boms: List<ProductionBom> = emptyList(),
+    val productionOrders: List<ProductionOrder> = emptyList(),
+    val voiceTranscript: String = "",
+    val voiceIntent: VoiceIntentResult? = null,
+    val isVoiceAiProcessing: Boolean = false,
+    val warranties: List<WarrantyRecord> = emptyList(),
+    val replenishmentSuggestions: List<ReplenishmentRecommendation> = emptyList(),
+    val transferSuggestions: List<BranchTransferSuggestion> = emptyList(),
+    val conversations: List<ConversationChannel> = emptyList(),
+    val activeConversationId: String = "ch_general",
+    val teamMessages: List<TeamMessage> = emptyList(),
+    val healthEvaluation: BusinessHealthEvaluation = BusinessHealthEngine.evaluate(
+        null, BiSnapshot(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), 0
+    ),
+    val healthSnapshots: List<BusinessHealthSnapshot> = emptyList(),
+    val marketplaceCatalog: List<MarketplaceAppSpec> = MarketplaceCatalogEngine.catalog,
+    val integrationConnections: List<IntegrationConnection> = emptyList(),
+    val outboxEvents: List<OutboxEventEntity> = emptyList()
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class EngineViewModelDelegate(
+    private val scope: CoroutineScope,
+    private val repository: PosRepository,
+    private val activeBizIdFlow: Flow<String>,
+    private val baseStateFlow: StateFlow<PosUiState>,
+    private val notifyFn: (String) -> Unit,
+    private val aiOrchestrator: AiOrchestrator = AiOrchestrator()
+) {
+    private val engineRepo = repository.engineRepo
+    private val localEngineState = MutableStateFlow(EngineLocalState())
+
+    private fun <T> safe(default: T, block: () -> Flow<T>): Flow<T> =
+        block().catch { emit(default) }
+
+    private val remoteBundleFlow: Flow<EngineRemoteBundle> = activeBizIdFlow.flatMapLatest { bizId ->
+        if (bizId.isBlank()) {
+            flowOf(EngineRemoteBundle())
+        } else {
+            val partA = combine(
+                safe(emptyList()) { engineRepo.observeRiskAlerts(bizId) },
+                safe(emptyList()) { engineRepo.observeSimulations(bizId) },
+                safe(emptyList()) { engineRepo.observeBoms(bizId) },
+                safe(emptyList()) { engineRepo.observeProductionOrders(bizId) },
+                safe(emptyList()) { engineRepo.observeWarranties(bizId) }
+            ) { arr -> arr }
+            val partB = combine(
+                safe(emptyList()) { engineRepo.observeConversations(bizId) },
+                safe(emptyList()) { engineRepo.observeTeamMessages(bizId) },
+                safe(emptyList()) { engineRepo.observeHealthSnapshots(bizId) },
+                safe(emptyList()) { engineRepo.observeIntegrationConnections(bizId) },
+                safe(emptyList()) { repository.observeOutboxEvents(bizId) }
+            ) { arr -> arr }
+            combine(partA, partB) { a, b ->
+                @Suppress("UNCHECKED_CAST")
+                EngineRemoteBundle(
+                    riskAlerts = a[0] as List<RiskAlert>,
+                    simulations = a[1] as List<SimulationScenarioRecord>,
+                    boms = a[2] as List<ProductionBom>,
+                    productionOrders = a[3] as List<ProductionOrder>,
+                    warranties = a[4] as List<WarrantyRecord>,
+                    conversations = b[0] as List<ConversationChannel>,
+                    teamMessages = b[1] as List<TeamMessage>,
+                    healthSnapshots = b[2] as List<BusinessHealthSnapshot>,
+                    integrationConnections = b[3] as List<IntegrationConnection>,
+                    outboxEvents = b[4] as List<OutboxEventEntity>
+                )
+            }
+        }
+    }
+
+    val state: StateFlow<EngineUiState> = combine(
+        baseStateFlow,
+        remoteBundleFlow,
+        localEngineState
+    ) { pos, remote, loc ->
+        val currency = pos.activeBusiness?.currency ?: "TZS"
+        val profiles = BusinessDnaEngine.activeProfiles(pos.activeBusiness)
+        val biSnapshot = BusinessIntelligenceEngine.computeSnapshot(
+            products = pos.products,
+            sales = pos.sales,
+            expenses = pos.expenses,
+            customers = pos.customers,
+            suppliers = pos.suppliers,
+            branches = pos.branches,
+            currency = currency
+        )
+        val evaluatedRisks = ProfitProtectionEngine.evaluateRisks(
+            business = pos.activeBusiness,
+            sales = pos.sales,
+            refunds = pos.refunds,
+            payments = pos.payments,
+            cashSessions = pos.cashSessions,
+            products = pos.products,
+            stockMovements = pos.stockMovements,
+            purchases = pos.purchases
+        )
+        val (replenish, transfers) = ReplenishmentEngine.generateRecommendations(
+            products = pos.products,
+            sales = pos.sales,
+            purchases = pos.purchases,
+            suppliers = pos.suppliers,
+            branches = pos.branches
+        )
+        val healthEval = BusinessHealthEngine.evaluate(
+            business = pos.activeBusiness,
+            snapshot = biSnapshot,
+            products = pos.products,
+            sales = pos.sales,
+            payments = pos.payments,
+            purchases = pos.purchases,
+            cashSessions = pos.cashSessions,
+            journals = pos.journalEntries,
+            offlinePendingCount = pos.offlineQueue.count { it.syncStatus != "SYNCHRONIZED" && it.syncStatus != "VERIFIED" }
+        )
+
+        val effectiveSimResult = loc.latestSimulationResult
+            ?: loc.activeSimulationInput?.let { DigitalTwinEngine.runSimulation(it, biSnapshot) }
+
+        EngineUiState(
+            activeProfiles = profiles,
+            biSnapshot = biSnapshot,
+            biQueries = loc.biQueries,
+            isBiThinking = loc.isBiThinking,
+            lastBiError = loc.lastBiError,
+            latestSimulationResult = effectiveSimResult,
+            savedSimulations = remote.simulations,
+            evaluatedRiskAlerts = evaluatedRisks,
+            persistedRiskAlerts = remote.riskAlerts,
+            boms = remote.boms,
+            productionOrders = remote.productionOrders,
+            voiceTranscript = loc.voiceTranscript,
+            voiceIntent = loc.voiceIntent,
+            isVoiceAiProcessing = loc.isVoiceAiProcessing,
+            warranties = remote.warranties,
+            replenishmentSuggestions = replenish,
+            transferSuggestions = transfers,
+            conversations = remote.conversations,
+            activeConversationId = loc.activeConversationId,
+            teamMessages = remote.teamMessages,
+            healthEvaluation = healthEval,
+            healthSnapshots = remote.healthSnapshots,
+            integrationConnections = remote.integrationConnections,
+            outboxEvents = remote.outboxEvents
+        )
+    }.stateIn(scope, SharingStarted.WhileSubscribed(5000L), EngineUiState())
+
+    // -------------------------------------------------------------------------
+    // Engine 01: Business Intelligence Q&A (Grounded + Firebase AI Logic)
+    // -------------------------------------------------------------------------
+    fun askBiQuestion(question: String) {
+        val clean = question.trim()
+        if (clean.isEmpty()) return
+        val pos = baseStateFlow.value
+        val curEngine = state.value
+        val currency = pos.activeBusiness?.currency ?: "TZS"
+        val bizName = pos.activeBusiness?.name ?: "Universal POS"
+
+        localEngineState.update { it.copy(isBiThinking = true, lastBiError = null) }
+        scope.launch {
+            val groundedCtx = BusinessIntelligenceEngine.buildGroundedPromptContext(
+                snapshot = curEngine.biSnapshot,
+                currency = currency,
+                businessName = bizName
+            )
+            val aiRes = aiOrchestrator.answerBiQuestion(
+                question = clean,
+                groundedDataContext = groundedCtx,
+                language = pos.language
+            )
+            val msg = aiRes.fold(
+                onSuccess = { ans ->
+                    BiQueryMessage(
+                        id = "bi_${System.nanoTime()}",
+                        question = clean,
+                        answer = ans.answer,
+                        calculationNote = ans.calculationNote,
+                        sourceRefs = ans.sourceRefs,
+                        isAiGenerated = true
+                    )
+                },
+                onFailure = { err ->
+                    localEngineState.update {
+                        it.copy(lastBiError = err.localizedMessage ?: "AI unreachable; showing deterministic metrics.")
+                    }
+                    BusinessIntelligenceEngine.answerDeterministically(
+                        question = clean,
+                        snapshot = curEngine.biSnapshot,
+                        currency = currency,
+                        language = pos.language
+                    )
+                }
+            )
+            localEngineState.update {
+                it.copy(
+                    isBiThinking = false,
+                    biQueries = listOf(msg) + it.biQueries
+                )
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Engine 02: Digital Twin Simulation
+    // -------------------------------------------------------------------------
+    fun runSimulation(input: SimulationInput) {
+        val res = DigitalTwinEngine.runSimulation(input, state.value.biSnapshot)
+        localEngineState.update {
+            it.copy(activeSimulationInput = input, latestSimulationResult = res)
+        }
+    }
+
+    fun saveSimulationScenario(input: SimulationInput) {
+        val pos = baseStateFlow.value
+        val biz = pos.activeBusiness ?: return
+        if (!pos.hasPermission(PosPermission.RUN_SIMULATIONS)) {
+            notifyFn("Permission denied: RUN_SIMULATIONS required")
+            return
+        }
+        val res = DigitalTwinEngine.runSimulation(input, state.value.biSnapshot)
+        localEngineState.update {
+            it.copy(activeSimulationInput = input, latestSimulationResult = res)
+        }
+        scope.launch {
+            engineRepo.saveSimulation(biz, input, res)
+                .onSuccess { notifyFn("Saved simulation estimate '${input.name}' (Non-authoritative)") }
+                .onFailure { notifyFn(it.message ?: "Failed to save simulation") }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Engine 03: Profit Protection Alerts
+    // -------------------------------------------------------------------------
+    fun syncProfitProtectionAlerts() {
+        val pos = baseStateFlow.value
+        val biz = pos.activeBusiness ?: return
+        val alerts = state.value.evaluatedRiskAlerts
+        scope.launch {
+            engineRepo.syncRiskAlerts(biz, alerts)
+                .onSuccess { count -> notifyFn(if (count > 0) "Synced $count new risk alert(s)" else "All ${alerts.size} risk checks up to date") }
+                .onFailure { notifyFn(it.message ?: "Alert sync failed") }
+        }
+    }
+
+    fun updateRiskAlertStatus(alert: RiskAlert, newStatus: String, note: String) {
+        val pos = baseStateFlow.value
+        val biz = pos.activeBusiness ?: return
+        if (!pos.hasPermission(PosPermission.MANAGE_RISK_ALERTS)) {
+            notifyFn("Permission denied: MANAGE_RISK_ALERTS required")
+            return
+        }
+        scope.launch {
+            engineRepo.updateRiskAlertStatus(biz, alert.id, newStatus, note)
+                .onSuccess { notifyFn("Alert marked $newStatus") }
+                .onFailure { notifyFn(it.message ?: "Failed to update alert") }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Engine 04: Manufacturing BOMs & Production Orders
+    // -------------------------------------------------------------------------
+    fun saveBom(finishedProduct: Product, componentProduct: Product, componentQty: Long, outputQtyPerBatch: Long, notes: String) {
+        val pos = baseStateFlow.value
+        val biz = pos.activeBusiness ?: return
+        if (!pos.hasPermission(PosPermission.MANAGE_PRODUCTION)) {
+            notifyFn("Permission denied: MANAGE_PRODUCTION required")
+            return
+        }
+        scope.launch {
+            engineRepo.saveBom(biz, finishedProduct, componentProduct, componentQty, outputQtyPerBatch, notes)
+                .onSuccess { notifyFn("Saved BOM for ${finishedProduct.name}") }
+                .onFailure { notifyFn(it.message ?: "Failed to save BOM") }
+        }
+    }
+
+    fun runProductionOrder(bom: ProductionBom, batches: Long) {
+        val pos = baseStateFlow.value
+        val biz = pos.activeBusiness ?: return
+        val branch = pos.activeBranch ?: return
+        if (!pos.hasPermission(PosPermission.MANAGE_PRODUCTION)) {
+            notifyFn("Permission denied: MANAGE_PRODUCTION required")
+            return
+        }
+        scope.launch {
+            val map = pos.products.associateBy { it.id }
+            engineRepo.createAndCompleteProductionOrder(biz, bom, branch.id, batches, map)
+                .onSuccess { ord -> notifyFn("Completed production order $ord (+${bom.outputQtyPerBatch * batches} units)") }
+                .onFailure { notifyFn(it.message ?: "Production failed") }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Engine 05: Voice Commerce Interpretation (Deterministic + AI Disambiguation)
+    // -------------------------------------------------------------------------
+    fun interpretVoiceCommand(rawText: String, useAiDisambiguation: Boolean = true) {
+        val pos = baseStateFlow.value
+        val parsed = VoiceCommerceParser.parse(rawText, pos.products, pos.customers)
+        localEngineState.update {
+            it.copy(voiceTranscript = rawText, voiceIntent = parsed)
+        }
+        if (useAiDisambiguation && (parsed.actionType == VoiceActionType.UNKNOWN || parsed.warnings.isNotEmpty())) {
+            localEngineState.update { it.copy(isVoiceAiProcessing = true) }
+            scope.launch {
+                val catalogHints = pos.products.filter { it.isActive }.take(25)
+                    .joinToString(", ") { "${it.name} (${it.unit})" }
+                aiOrchestrator.disambiguateVoiceCommand(rawText, catalogHints)
+                    .onSuccess { aiVoice ->
+                        if (aiVoice.items.isNotEmpty()) {
+                            val reParsed = VoiceCommerceParser.parse(
+                                aiVoice.items.joinToString(" and ") { "${it.second} ${it.first}" },
+                                pos.products,
+                                pos.customers
+                            ).copy(
+                                rawText = rawText,
+                                humanReadableSummary = "${aiVoice.summary} (AI assisted — verify before confirming)"
+                            )
+                            localEngineState.update { it.copy(voiceIntent = reParsed, isVoiceAiProcessing = false) }
+                        } else {
+                            localEngineState.update { it.copy(isVoiceAiProcessing = false) }
+                        }
+                    }
+                    .onFailure {
+                        localEngineState.update { it.copy(isVoiceAiProcessing = false) }
+                    }
+            }
+        }
+    }
+
+    fun clearVoiceIntent() {
+        localEngineState.update { it.copy(voiceTranscript = "", voiceIntent = null, isVoiceAiProcessing = false) }
+    }
+
+    // -------------------------------------------------------------------------
+    // Engine 06: Digital Warranty Issuance
+    // -------------------------------------------------------------------------
+    fun issueWarranty(product: Product, receiptNumber: String, saleId: String, customerName: String, serialNumber: String, months: Long) {
+        val pos = baseStateFlow.value
+        val biz = pos.activeBusiness ?: return
+        scope.launch {
+            val expiryIso = "Term: ${months}m from purchase"
+            engineRepo.issueWarrantyRecord(biz, product, receiptNumber, saleId, customerName, serialNumber, months, expiryIso)
+                .onSuccess { upi -> notifyFn("Issued Digital Warranty $upi") }
+                .onFailure { notifyFn(it.message ?: "Failed to issue warranty") }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Engine 08: Business Command Center & @PosBot
+    // -------------------------------------------------------------------------
+    fun ensureCommandCenterChannels() {
+        val pos = baseStateFlow.value
+        val biz = pos.activeBusiness ?: return
+        val br = pos.activeBranch ?: return
+        scope.launch { engineRepo.ensureDefaultChannels(biz, br.id) }
+    }
+
+    fun selectConversation(conversationId: String) {
+        localEngineState.update { it.copy(activeConversationId = conversationId) }
+    }
+
+    fun createChannel(name: String, type: String, topic: String) {
+        val pos = baseStateFlow.value
+        val biz = pos.activeBusiness ?: return
+        val br = pos.activeBranch ?: return
+        scope.launch {
+            engineRepo.createChannel(biz, name, type, br.id, topic)
+                .onSuccess { id ->
+                    localEngineState.update { it.copy(activeConversationId = id) }
+                    notifyFn("Created channel #$name")
+                }
+                .onFailure { notifyFn(it.message ?: "Failed to create channel") }
+        }
+    }
+
+    fun sendCommandMessage(
+        body: String,
+        replyToId: String = "",
+        replyPreview: String = "",
+        linkedEntityType: String = "",
+        linkedEntityId: String = ""
+    ) {
+        val pos = baseStateFlow.value
+        val biz = pos.activeBusiness ?: return
+        val convId = state.value.activeConversationId
+        val senderName = pos.activeMember?.displayName ?: pos.userProfile?.displayName ?: "Staff"
+        val senderRole = pos.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+
+        scope.launch {
+            engineRepo.ensureDefaultChannels(biz, pos.activeBranch?.id ?: "")
+            engineRepo.sendTeamMessage(
+                business = biz,
+                conversationId = convId,
+                senderName = senderName,
+                senderRole = senderRole,
+                body = body,
+                replyToId = replyToId,
+                replyPreview = replyPreview,
+                linkedEntityType = linkedEntityType,
+                linkedEntityId = linkedEntityId
+            )
+
+            // Read-only @PosBot trigger citing real tenant state
+            if (body.contains("@PosBot", ignoreCase = true) || body.startsWith("/bot", ignoreCase = true)) {
+                val snap = state.value.biSnapshot
+                val currency = biz.currency
+                val botReply = "PosBot Summary (${biz.name}): ${snap.completedSalesCount} sales = ${MoneyFormatter.format(snap.totalRevenueMinor, currency)}, Net Profit = ${MoneyFormatter.format(snap.netProfitMinor, currency)}, Open Alerts = ${state.value.evaluatedRiskAlerts.size}, Health Score = ${state.value.healthEvaluation.overallScore ?: "Insufficient data"}."
+                engineRepo.sendTeamMessage(
+                    business = biz,
+                    conversationId = convId,
+                    senderName = "@PosBot Assistant",
+                    senderRole = "READ_ONLY_BOT",
+                    body = botReply,
+                    linkedEntityType = "REPORT",
+                    linkedEntityId = biz.id,
+                    isBotResponse = true
+                )
+            }
+        }
+    }
+
+    fun toggleMessageReaction(message: TeamMessage, reaction: String?, togglePin: Boolean) {
+        val bizId = baseStateFlow.value.activeBusiness?.id ?: return
+        scope.launch {
+            engineRepo.toggleMessageReactionOrPin(bizId, message, reaction, togglePin)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Engine 09: Save Business Health Snapshot
+    // -------------------------------------------------------------------------
+    fun saveHealthSnapshot() {
+        val pos = baseStateFlow.value
+        val biz = pos.activeBusiness ?: return
+        scope.launch {
+            engineRepo.saveHealthSnapshot(biz, state.value.healthEvaluation)
+                .onSuccess { notifyFn("Business Health Score snapshot saved") }
+                .onFailure { notifyFn(it.message ?: "Failed to save health snapshot") }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Engine 10: Marketplace Connections & Sandbox Runner
+    // -------------------------------------------------------------------------
+    fun saveIntegrationConnection(
+        spec: MarketplaceAppSpec,
+        webhookUrl: String,
+        rawApiKey: String,
+        runSandboxTest: Boolean
+    ) {
+        val pos = baseStateFlow.value
+        val biz = pos.activeBusiness ?: return
+        if (!pos.hasPermission(PosPermission.MANAGE_MARKETPLACE)) {
+            notifyFn("Permission denied: MANAGE_MARKETPLACE required")
+            return
+        }
+        val existingConn = state.value.integrationConnections.firstOrNull { it.appKey == spec.appKey }
+        val masked = if (rawApiKey.isNotBlank()) {
+            MarketplaceCatalogEngine.maskApiKey(rawApiKey)
+        } else {
+            existingConn?.maskedApiKey ?: ""
+        }
+        val status = when {
+            webhookUrl.isBlank() && masked.isBlank() -> "CATALOG_ONLY"
+            runSandboxTest -> "SANDBOX_TESTED"
+            else -> "CONFIGURED"
+        }
+        val testRes = if (runSandboxTest) {
+            "Sandbox payload built at ${System.currentTimeMillis() % 100000}; external settlement requires live server connector."
+        } else {
+            "Configuration saved (${status})"
+        }
+        scope.launch {
+            engineRepo.saveIntegrationConnection(biz, spec, webhookUrl, masked, status, testRes)
+                .onSuccess { notifyFn("${spec.name} saved as $status") }
+                .onFailure { notifyFn(it.message ?: "Failed to save integration") }
+        }
+    }
+}

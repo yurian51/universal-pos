@@ -3,6 +3,20 @@ package com.example.data.local
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
+object OfflineSyncStates {
+    const val QUEUED = "QUEUED"
+    const val UPLOADING = "UPLOADING"
+    const val ACCEPTED = "ACCEPTED"
+    const val VERIFIED = "VERIFIED"
+    const val FAILED_RETRYABLE = "FAILED_RETRYABLE"
+    const val FAILED_PERMANENT = "FAILED_PERMANENT"
+    const val CONFLICT_REQUIRES_REVIEW = "CONFLICT_REQUIRES_REVIEW"
+    // Legacy compatibility labels preserved
+    const val PENDING = "PENDING"
+    const val SYNCHRONIZED = "SYNCHRONIZED"
+    const val FAILED = "FAILED"
+}
+
 @Entity(tableName = "cached_products")
 data class CachedProductEntity(
     @PrimaryKey val id: String,
@@ -14,6 +28,9 @@ data class CachedProductEntity(
     val category: String,
     val brand: String,
     val variantName: String,
+    val size: String = "",
+    val color: String = "",
+    val weightOrMeasure: String = "",
     val unit: String,
     val purchasePriceMinor: Long,
     val sellingPriceMinor: Long,
@@ -24,6 +41,7 @@ data class CachedProductEntity(
     val damagedQty: Long = 0L,
     val expiredQty: Long = 0L,
     val batchNumber: String,
+    val warrantyMonths: Long = 0L,
     val expiryDateIso: String,
     val requiresPrescription: Boolean = false,
     val manufacturer: String = "",
@@ -53,6 +71,10 @@ data class OfflineSaleQueueEntity(
     val branchId: String,
     val receiptNumber: String,
     val idempotencyKey: String,
+    val transactionId: String = "",
+    val terminalId: String = "POS-01",
+    val localSequence: Long = 0L,
+    val payloadVersion: Int = 2,
     val cashierUid: String,
     val cashierName: String,
     val customerId: String,
@@ -72,7 +94,7 @@ data class OfflineSaleQueueEntity(
     val notes: String = "",
     val prescriptionRef: String = "",
     val tableName: String = "",
-    val syncStatus: String, // PENDING, SYNCHRONIZED, FAILED, RECONCILIATION_REQUIRED
+    val syncStatus: String,
     val retryCount: Int = 0,
     val lastError: String = "",
     val createdEpochMs: Long = System.currentTimeMillis()
@@ -89,5 +111,32 @@ data class ParkedCartEntity(
     val discountPercent: Int,
     val itemsJson: String,
     val note: String,
+    val createdEpochMs: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "outbox_events")
+data class OutboxEventEntity(
+    @PrimaryKey val id: String,
+    val businessId: String,
+    val branchId: String,
+    val eventType: String, // SALE_COMPLETED, SALE_QUEUED_OFFLINE, REFUND_ISSUED, PURCHASE_RECEIVED, STOCK_ADJUSTED, PRODUCTION_COMPLETED
+    val correlationId: String,
+    val payloadVersion: Int = 1,
+    val payloadJson: String,
+    val status: String = OfflineSyncStates.QUEUED,
+    val retryCount: Int = 0,
+    val lastError: String = "",
+    val createdEpochMs: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "simulation_scenarios")
+data class SimulationScenarioEntity(
+    @PrimaryKey val id: String,
+    val businessId: String,
+    val name: String,
+    val scenarioType: String,
+    val parametersJson: String,
+    val resultJson: String,
+    val createdByUid: String,
     val createdEpochMs: Long = System.currentTimeMillis()
 )

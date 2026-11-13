@@ -346,6 +346,10 @@ class PosViewModel(
                     manufacturer = cp.manufacturer,
                     registrationRef = cp.registrationRef,
                     isQuarantined = cp.isQuarantined,
+                    size = cp.size,
+                    color = cp.color,
+                    weightOrMeasure = cp.weightOrMeasure,
+                    warrantyMonths = cp.warrantyMonths,
                     isActive = cp.isActive
                 )
             }
@@ -420,6 +424,14 @@ class PosViewModel(
         initialValue = PosUiState()
     )
 
+    val engines = EngineViewModelDelegate(
+        scope = viewModelScope,
+        repository = repository,
+        activeBizIdFlow = activeBizIdFlow,
+        baseStateFlow = uiState,
+        notifyFn = { notify(it) }
+    )
+
     // -------------------------------------------------------------------------
     // Cart & POS Actions
     // -------------------------------------------------------------------------
@@ -460,6 +472,53 @@ class PosViewModel(
             }
             cur.copy(cartItems = nextCart)
         }
+    }
+
+    fun addProductQtyToCart(product: Product, qtyToAdd: Long) {
+        if (qtyToAdd <= 0L) return
+        if (product.isQuarantined) {
+            notify("${product.name} is quarantined and blocked from sale")
+            return
+        }
+        val state = uiState.value
+        val useWholesale = state.selectedCustomer?.priceTier == "WHOLESALE" && product.wholesalePriceMinor > 0L
+        val unitPrice = if (useWholesale) product.wholesalePriceMinor else product.sellingPriceMinor
+        localState.update { cur ->
+            val existing = cur.cartItems.firstOrNull { it.productId == product.id }
+            val nextQty = ((existing?.qty ?: 0L) + qtyToAdd).coerceAtMost(product.stockQty.coerceAtLeast(1L))
+            val nextCart = if (existing != null) {
+                cur.cartItems.map { if (it.productId == product.id) it.copy(qty = nextQty) else it }
+            } else {
+                if (product.stockQty <= 0L) {
+                    return@update cur.copy(snackbarMessage = "${product.name} is out of stock")
+                }
+                cur.cartItems + CartItem(
+                    productId = product.id,
+                    name = product.name,
+                    sku = product.sku,
+                    unit = product.unit,
+                    qty = nextQty,
+                    availableStock = product.stockQty,
+                    unitCostMinor = product.purchasePriceMinor,
+                    unitPriceMinor = unitPrice,
+                    taxRateBps = product.taxRateBps,
+                    requiresPrescription = product.requiresPrescription,
+                    expiryDateIso = product.expiryDateIso
+                )
+            }
+            cur.copy(cartItems = nextCart)
+        }
+    }
+
+    fun removeProductFromCart(productId: String) {
+        localState.update { cur ->
+            cur.copy(cartItems = cur.cartItems.filterNot { it.productId == productId })
+        }
+    }
+
+    fun selectCustomerById(customerId: String) {
+        val customer = uiState.value.customers.firstOrNull { it.id == customerId } ?: return
+        selectCustomer(customer)
     }
 
     fun scanBarcodeOrSku(code: String): Boolean {
@@ -1150,6 +1209,57 @@ class PosViewModel(
             repository.createBranch(biz, name, code, address, phone, manager)
                 .onSuccess { notify("Branch $name created") }
                 .onFailure { notify(it.message ?: "Failed to create branch") }
+        }
+    }
+
+    fun switchBusiness(businessId: String) {
+        if (businessId.isBlank() || businessId == localState.value.activeBusinessId) return
+        activeBizIdFlow.value = businessId
+        localState.update {
+            it.copy(
+                activeBusinessId = businessId,
+                activeBranchId = "",
+                cartItems = emptyList(),
+                selectedCustomer = null
+            )
+        }
+        viewModelScope.launch {
+            repository.updateUserWorkspaceSelection(businessId, "", localState.value.language)
+            notify("Switched active business workspace")
+        }
+    }
+
+    fun createAdditionalBusiness(
+        name: String,
+        businessType: String,
+        industryProfiles: List<String>,
+        currency: String,
+        country: String
+    ) {
+        viewModelScope.launch {
+            repository.engineRepo.createAdditionalBusiness(
+                name = name,
+                businessType = businessType,
+                industryProfiles = industryProfiles,
+                currency = currency,
+                country = country,
+                ownerDisplayName = userDisplayName,
+                ownerEmail = userEmail
+            ).onSuccess { (bizId, brId) ->
+                activeBizIdFlow.value = bizId
+                localState.update {
+                    it.copy(
+                        activeBusinessId = bizId,
+                        activeBranchId = brId,
+                        cartItems = emptyList(),
+                        selectedCustomer = null
+                    )
+                }
+                repository.updateUserWorkspaceSelection(bizId, brId, localState.value.language)
+                notify("Created workspace '$name'")
+            }.onFailure {
+                notify(it.message ?: "Failed to create business")
+            }
         }
     }
 

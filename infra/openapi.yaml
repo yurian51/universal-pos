@@ -71,6 +71,15 @@ components:
         enablePharmacyModule: { type: boolean }
         taxInclusivePricing: { type: boolean }
         allowNegativeStock: { type: boolean }
+        industryProfiles:
+          type: array
+          items: { type: string }
+        baseCurrency: { type: string }
+        fxRatesSummary: { type: string }
+        fiscalPeriodLabel: { type: string }
+        profitAlertMaxDiscountPct: { type: integer }
+        profitAlertMinMarginPct: { type: integer }
+        profitAlertCashVarianceMinor: { type: integer, format: int64 }
         ownerId: { type: string }
     Branch:
       type: object
@@ -409,6 +418,127 @@ components:
         entityId: { type: string }
         details: { type: string }
         createdAt: { type: string, format: date-time }
+    SimulationScenario:
+      type: object
+      required: [id, businessId, name, scenarioType, horizonDays, baseProjectedNetMinor, bestProjectedNetMinor, worstProjectedNetMinor, status]
+      properties:
+        id: { type: string, format: uuid }
+        businessId: { type: string, format: uuid }
+        name: { type: string }
+        scenarioType: { type: string }
+        horizonDays: { type: integer }
+        parametersSummary: { type: string }
+        baseProjectedNetMinor: { type: integer, format: int64 }
+        bestProjectedNetMinor: { type: integer, format: int64 }
+        worstProjectedNetMinor: { type: integer, format: int64 }
+        status: { type: string }
+    RiskAlert:
+      type: object
+      required: [id, businessId, category, severity, title, explanation, status]
+      properties:
+        id: { type: string }
+        businessId: { type: string, format: uuid }
+        branchId: { type: string }
+        category: { type: string }
+        severity: { type: string, enum: [INFO, WARNING, CRITICAL] }
+        title: { type: string }
+        explanation: { type: string }
+        evidenceSummary: { type: string }
+        estimatedImpactMinor: { type: integer, format: int64 }
+        status: { type: string, enum: [OPEN, INVESTIGATING, RESOLVED, FALSE_POSITIVE] }
+        resolutionNote: { type: string }
+    ProductionBom:
+      type: object
+      required: [id, businessId, finishedProductId, finishedProductName, outputQtyPerBatch, unitProductionCostMinor]
+      properties:
+        id: { type: string, format: uuid }
+        businessId: { type: string, format: uuid }
+        finishedProductId: { type: string, format: uuid }
+        finishedProductName: { type: string }
+        outputQtyPerBatch: { type: integer, format: int64 }
+        unitProductionCostMinor: { type: integer, format: int64 }
+        notes: { type: string }
+    ProductionOrder:
+      type: object
+      required: [id, businessId, orderNumber, bomId, finishedProductId, branchId, plannedQty, producedQty, status]
+      properties:
+        id: { type: string, format: uuid }
+        businessId: { type: string, format: uuid }
+        orderNumber: { type: string }
+        bomId: { type: string, format: uuid }
+        finishedProductId: { type: string, format: uuid }
+        branchId: { type: string, format: uuid }
+        plannedQty: { type: integer, format: int64 }
+        producedQty: { type: integer, format: int64 }
+        estimatedCostMinor: { type: integer, format: int64 }
+        status: { type: string, enum: [PLANNED, IN_PROGRESS, COMPLETED, CANCELLED] }
+    WarrantyRecord:
+      type: object
+      required: [id, businessId, upiCode, productId, productName, serialNumber, warrantyMonths, verificationHash, status]
+      properties:
+        id: { type: string }
+        businessId: { type: string, format: uuid }
+        upiCode: { type: string }
+        saleId: { type: string }
+        receiptNumber: { type: string }
+        productId: { type: string }
+        productName: { type: string }
+        serialNumber: { type: string }
+        customerName: { type: string }
+        warrantyMonths: { type: integer, format: int64 }
+        verificationHash: { type: string }
+        status: { type: string, enum: [ACTIVE, CLAIMED, EXPIRED, VOIDED] }
+    ConversationChannel:
+      type: object
+      required: [id, businessId, name, channelType]
+      properties:
+        id: { type: string }
+        businessId: { type: string, format: uuid }
+        name: { type: string }
+        channelType: { type: string, enum: [DM, GROUP, BRANCH, CHANNEL, ALERTS] }
+        branchId: { type: string }
+        topic: { type: string }
+        lastMessagePreview: { type: string }
+    TeamMessage:
+      type: object
+      required: [id, businessId, conversationId, senderUid, senderName, body]
+      properties:
+        id: { type: string }
+        businessId: { type: string, format: uuid }
+        conversationId: { type: string }
+        senderUid: { type: string }
+        senderName: { type: string }
+        senderRole: { type: string }
+        body: { type: string }
+        replyToId: { type: string }
+        linkedEntityType: { type: string }
+        linkedEntityId: { type: string }
+        isPinned: { type: boolean }
+        isBotResponse: { type: boolean }
+    BusinessHealthSnapshot:
+      type: object
+      required: [id, businessId, overallScore, confidencePct, gradeLabel, summary]
+      properties:
+        id: { type: string }
+        businessId: { type: string, format: uuid }
+        overallScore: { type: integer }
+        confidencePct: { type: integer }
+        gradeLabel: { type: string }
+        summary: { type: string }
+        dimensionScoresSummary: { type: string }
+    IntegrationConnection:
+      type: object
+      required: [id, businessId, appKey, appName, category, status]
+      properties:
+        id: { type: string }
+        businessId: { type: string, format: uuid }
+        appKey: { type: string }
+        appName: { type: string }
+        category: { type: string }
+        status: { type: string, enum: [CATALOG_ONLY, CONFIGURED, SANDBOX_TESTED, DISABLED] }
+        webhookUrl: { type: string }
+        maskedApiKey: { type: string }
+        lastTestResult: { type: string }
 paths:
   /health:
     get:
@@ -867,3 +997,166 @@ paths:
       responses:
         "200":
           description: Sync summary (synchronized, reconciliation_required, failed)
+  /intelligence/bi-snapshot:
+    get:
+      summary: Engine 01 - Compute ledger-grounded Business Intelligence snapshot & explainable insights
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+      responses:
+        "200":
+          description: Grounded BI KPIs, SKU profitability, slow movers, and branch comparison
+  /intelligence/ask:
+    post:
+      summary: Engine 01 - Grounded natural-language BI Q&A (EN/SW) with source citations
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [question]
+              properties:
+                question: { type: string }
+                language: { type: string, enum: [en, sw] }
+      responses:
+        "200":
+          description: Grounded explanation citing real ledger references
+  /simulations:
+    get:
+      summary: Engine 02 - List saved non-authoritative Digital Twin scenarios
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+      responses:
+        "200":
+          description: Saved simulation scenarios
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/SimulationScenario" }
+    post:
+      summary: Engine 02 - Run Best/Base/Worst Digital Twin financial projection without mutating real ledger
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+      responses:
+        "201":
+          description: Best/Base/Worst estimate projection saved
+  /risk-alerts:
+    get:
+      summary: Engine 03 - List Profit Protection leakage, negative-margin, discount & cash variance alerts
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+      responses:
+        "200":
+          description: Risk alerts list
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/RiskAlert" }
+  /production/boms:
+    get:
+      summary: Engine 04 - List manufacturing bills of materials
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+      responses:
+        "200":
+          description: BOM definitions
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ProductionBom" }
+  /production/orders:
+    post:
+      summary: Engine 04 - Execute atomic raw-material-to-finished-goods production order
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      responses:
+        "201":
+          description: Production order completed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProductionOrder" }
+  /voice/parse:
+    post:
+      summary: Engine 05 - Parse bilingual Swahili/English voice transcript into confirmable POS intent preview
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+      responses:
+        "200":
+          description: Structured preview requiring explicit confirmation
+  /identity/warranties:
+    get:
+      summary: Engine 06 - List UPI-backed Digital Warranty certificates
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+      responses:
+        "200":
+          description: Warranty records
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/WarrantyRecord" }
+  /replenishment/recommendations:
+    get:
+      summary: Engine 07 - Sales-velocity reorder PO and inter-branch stock rebalancing recommendations
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+      responses:
+        "200":
+          description: Reorder and branch transfer suggestions
+  /command-center/channels:
+    get:
+      summary: Engine 08 - List operational team chat channels
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+      responses:
+        "200":
+          description: Channels list
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ConversationChannel" }
+  /command-center/messages:
+    post:
+      summary: Engine 08 - Send channel message with optional reply, entity link, or @PosBot summary
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+      responses:
+        "201":
+          description: Message posted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TeamMessage" }
+  /health/score:
+    get:
+      summary: Engine 09 - Compute 10-dimension Business Health telemetry score & confidence
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+      responses:
+        "200":
+          description: Health evaluation & snapshot history
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/BusinessHealthSnapshot" }
+  /marketplace/connections:
+    get:
+      summary: Engine 10 - List Marketplace integration catalog and sandbox/configured connectors
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+      responses:
+        "200":
+          description: Integration connections
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/IntegrationConnection" }

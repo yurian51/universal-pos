@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Upload
@@ -62,6 +63,7 @@ import com.example.domain.model.Product
 import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
 import com.example.ui.export.ReceiptAndExportHelper
+import com.example.ui.hardware.BarcodeScannerDialog
 import com.example.ui.theme.LocalPosColors
 
 @Composable
@@ -186,6 +188,15 @@ fun InventoryScreen(
                                     if (prod.expiryDateIso.isNotBlank() || prod.batchNumber.isNotBlank()) {
                                         Text("Batch ${prod.batchNumber} Exp ${prod.expiryDateIso}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                                     }
+                                }
+                                val attrSummary = listOfNotNull(
+                                    prod.size.takeIf { it.isNotBlank() }?.let { "Size: $it" },
+                                    prod.color.takeIf { it.isNotBlank() }?.let { "Color: $it" },
+                                    prod.weightOrMeasure.takeIf { it.isNotBlank() }?.let { "Measure: $it" },
+                                    prod.warrantyMonths.takeIf { it > 0L }?.let { "Warranty: ${it}m" }
+                                ).joinToString(" • ")
+                                if (attrSummary.isNotBlank()) {
+                                    Text(attrSummary, style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue)
                                 }
                                 if (pharmacyEnabled && (prod.requiresPrescription || prod.isQuarantined || prod.registrationRef.isNotBlank())) {
                                     Text(
@@ -403,6 +414,21 @@ private fun ProductEditorDialog(
     var requiresRx by remember { mutableStateOf(existing?.requiresPrescription ?: false) }
     var manufacturer by remember { mutableStateOf(existing?.manufacturer ?: "") }
     var regRef by remember { mutableStateOf(existing?.registrationRef ?: "") }
+    var sizeAttr by remember { mutableStateOf(existing?.size ?: "") }
+    var colorAttr by remember { mutableStateOf(existing?.color ?: "") }
+    var weightAttr by remember { mutableStateOf(existing?.weightOrMeasure ?: "") }
+    var warrantyMonths by remember { mutableStateOf(existing?.warrantyMonths?.takeIf { it > 0L }?.toString() ?: "") }
+    var showBarcodeScanner by remember { mutableStateOf(false) }
+
+    if (showBarcodeScanner) {
+        BarcodeScannerDialog(
+            onBarcodeDetected = { code ->
+                barcode = code
+                showBarcodeScanner = false
+            },
+            onDismiss = { showBarcodeScanner = false }
+        )
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -412,7 +438,18 @@ private fun ProductEditorDialog(
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Product Name*") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("product_name_input"))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = sku, onValueChange = { sku = it }, label = { Text("SKU*") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = barcode, onValueChange = { barcode = it }, label = { Text("Barcode") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(
+                        value = barcode,
+                        onValueChange = { barcode = it },
+                        label = { Text("Barcode") },
+                        trailingIcon = {
+                            IconButton(onClick = { showBarcodeScanner = true }) {
+                                Icon(Icons.Filled.QrCodeScanner, contentDescription = "Scan barcode")
+                            }
+                        },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Category") }, singleLine = true, modifier = Modifier.weight(1f))
@@ -433,6 +470,14 @@ private fun ProductEditorDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = batch, onValueChange = { batch = it }, label = { Text("Batch #") }, singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = expiry, onValueChange = { expiry = it }, label = { Text("Expiry YYYY-MM-DD") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = sizeAttr, onValueChange = { sizeAttr = it }, label = { Text("Size (Fashion/Pack)") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = colorAttr, onValueChange = { colorAttr = it }, label = { Text("Color / Finish") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = weightAttr, onValueChange = { weightAttr = it }, label = { Text("Weight / Measure") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = warrantyMonths, onValueChange = { warrantyMonths = it.filter { c -> c.isDigit() } }, label = { Text("Warranty (Months)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
                 }
                 if (pharmacyEnabled) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -474,6 +519,10 @@ private fun ProductEditorDialog(
                             requiresPrescription = requiresRx,
                             manufacturer = manufacturer.trim(),
                             registrationRef = regRef.trim(),
+                            size = sizeAttr.trim(),
+                            color = colorAttr.trim(),
+                            weightOrMeasure = weightAttr.trim(),
+                            warrantyMonths = warrantyMonths.toLongOrNull() ?: 0L,
                             isActive = true
                         )
                     )

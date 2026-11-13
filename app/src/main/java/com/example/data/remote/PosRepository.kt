@@ -5,6 +5,8 @@ import com.example.R
 import com.example.data.local.CachedCustomerEntity
 import com.example.data.local.CachedProductEntity
 import com.example.data.local.OfflineSaleQueueEntity
+import com.example.data.local.OfflineSyncStates
+import com.example.data.local.OutboxEventEntity
 import com.example.data.local.ParkedCartEntity
 import com.example.data.local.PosDatabase
 import com.example.domain.finance.AccountingEngine
@@ -76,6 +78,10 @@ class PosRepository(
         localDb = PosDatabase.getInstance(context.applicationContext),
         auth = Firebase.auth
     )
+
+    val engineRepo: EngineRepository by lazy {
+        EngineRepository(db = db, localDb = localDb, auth = auth)
+    }
 
     private fun requireUserId(): String =
         auth.currentUser?.uid
@@ -413,6 +419,10 @@ class PosRepository(
                                 manufacturer = p.manufacturer,
                                 registrationRef = p.registrationRef,
                                 isQuarantined = p.isQuarantined,
+                                size = p.size,
+                                color = p.color,
+                                weightOrMeasure = p.weightOrMeasure,
+                                warrantyMonths = p.warrantyMonths,
                                 isActive = p.isActive
                             )
                         }
@@ -427,6 +437,9 @@ class PosRepository(
 
     fun observeOfflineQueue(businessId: String): Flow<List<OfflineSaleQueueEntity>> =
         localDb?.offlineSaleQueueDao()?.observeQueue(businessId) ?: flow { emit(emptyList()) }
+
+    fun observeOutboxEvents(businessId: String): Flow<List<OutboxEventEntity>> =
+        localDb?.outboxEventDao()?.observeOutbox(businessId) ?: flow { emit(emptyList()) }
 
     fun observeParkedCarts(businessId: String): Flow<List<ParkedCartEntity>> =
         localDb?.parkedCartDao()?.observeParkedCarts(businessId) ?: flow { emit(emptyList()) }
@@ -603,8 +616,12 @@ class PosRepository(
                 mapOf(
                     "name" to business.name.take(120),
                     "businessType" to business.businessType.take(60),
+                    "industryProfiles" to business.industryProfiles.take(16),
                     "country" to business.country.take(80),
                     "currency" to business.currency.take(10),
+                    "baseCurrency" to business.baseCurrency.ifBlank { business.currency }.take(10),
+                    "fxRatesSummary" to business.fxRatesSummary.take(200),
+                    "fiscalPeriodLabel" to business.fiscalPeriodLabel.take(40),
                     "timezone" to business.timezone.take(80),
                     "taxRateBps" to business.taxRateBps.coerceIn(0L, 5000L),
                     "tinNumber" to business.tinNumber.take(60),
@@ -617,6 +634,9 @@ class PosRepository(
                     "enablePharmacyModule" to business.enablePharmacyModule,
                     "taxInclusivePricing" to business.taxInclusivePricing,
                     "allowNegativeStock" to business.allowNegativeStock,
+                    "profitAlertMaxDiscountPct" to business.profitAlertMaxDiscountPct.coerceIn(1L, 95L),
+                    "profitAlertMinMarginPct" to business.profitAlertMinMarginPct.coerceIn(0L, 90L),
+                    "profitAlertCashVarianceMinor" to business.profitAlertCashVarianceMinor.coerceAtLeast(0L),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -730,6 +750,9 @@ class PosRepository(
                         "category" to product.category.ifBlank { "General" }.take(80),
                         "brand" to product.brand.take(80),
                         "variantName" to product.variantName.take(80),
+                        "size" to product.size.take(40),
+                        "color" to product.color.take(40),
+                        "weightOrMeasure" to product.weightOrMeasure.take(60),
                         "unit" to product.unit.ifBlank { "Pcs" }.take(30),
                         "purchasePriceMinor" to product.purchasePriceMinor.coerceAtLeast(0L),
                         "sellingPriceMinor" to product.sellingPriceMinor.coerceAtLeast(0L),
@@ -741,6 +764,7 @@ class PosRepository(
                         "expiredQty" to 0L,
                         "batchNumber" to product.batchNumber.take(64),
                         "serialNumber" to product.serialNumber.take(80),
+                        "warrantyMonths" to product.warrantyMonths.coerceIn(0L, 240L),
                         "expiryDateIso" to product.expiryDateIso.take(32),
                         "requiresPrescription" to product.requiresPrescription,
                         "manufacturer" to product.manufacturer.take(120),
@@ -797,6 +821,9 @@ class PosRepository(
                         "category" to product.category.ifBlank { "General" }.take(80),
                         "brand" to product.brand.take(80),
                         "variantName" to product.variantName.take(80),
+                        "size" to product.size.take(40),
+                        "color" to product.color.take(40),
+                        "weightOrMeasure" to product.weightOrMeasure.take(60),
                         "unit" to product.unit.ifBlank { "Pcs" }.take(30),
                         "purchasePriceMinor" to product.purchasePriceMinor.coerceAtLeast(0L),
                         "sellingPriceMinor" to product.sellingPriceMinor.coerceAtLeast(0L),
@@ -805,6 +832,7 @@ class PosRepository(
                         "minStockLevel" to product.minStockLevel.coerceAtLeast(0L),
                         "batchNumber" to product.batchNumber.take(64),
                         "serialNumber" to product.serialNumber.take(80),
+                        "warrantyMonths" to product.warrantyMonths.coerceIn(0L, 240L),
                         "expiryDateIso" to product.expiryDateIso.take(32),
                         "requiresPrescription" to product.requiresPrescription,
                         "manufacturer" to product.manufacturer.take(120),
@@ -1542,6 +1570,10 @@ class PosRepository(
                 branchId = branchId,
                 receiptNumber = receiptNumber,
                 idempotencyKey = idempotencyKey,
+                transactionId = idempotencyKey,
+                terminalId = "POS-01",
+                localSequence = System.currentTimeMillis() % 1_000_000L,
+                payloadVersion = 2,
                 cashierUid = cashierUid,
                 cashierName = cashierName,
                 customerId = customer?.id ?: "",
@@ -1561,8 +1593,20 @@ class PosRepository(
                 notes = notes.take(300),
                 prescriptionRef = prescriptionRef.take(120),
                 tableName = tableName.take(80),
-                syncStatus = "PENDING",
+                syncStatus = OfflineSyncStates.QUEUED,
                 lastError = if (hasMobileMoney) "Contains offline mobile money requiring reconciliation" else reason
+            )
+        )
+        localDb.outboxEventDao().upsert(
+            OutboxEventEntity(
+                id = newDocId("out"),
+                businessId = business.id,
+                branchId = branchId,
+                eventType = "SALE_QUEUED_OFFLINE",
+                correlationId = idempotencyKey,
+                payloadVersion = 2,
+                payloadJson = "{\"receiptNumber\":\"$receiptNumber\",\"totalMinor\":${totals.totalMinor}}",
+                status = OfflineSyncStates.QUEUED
             )
         )
 

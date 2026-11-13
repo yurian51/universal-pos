@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -30,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,6 +42,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.domain.engines.CommerceIdentityEngine
 import com.example.domain.finance.MoneyFormatter
 import com.example.domain.finance.PaymentGatewayRegistry
 import com.example.domain.finance.PaymentMethod
@@ -48,8 +53,11 @@ import com.example.domain.model.Business
 import com.example.domain.model.Customer
 import com.example.domain.model.Sale
 import com.example.ui.export.ReceiptAndExportHelper
+import com.example.ui.hardware.ThermalPrinterManager
+import com.example.ui.screens.engines.QrMatrixCanvas
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalPosColors
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -281,24 +289,67 @@ fun CheckoutDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ReceiptPreviewDialog(
     business: Business?,
     branch: Branch?,
     sale: Sale,
+    preferredPrinterAddress: String = "",
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val biz = business ?: Business(name = "Universal POS")
     val receiptText = remember(biz, branch, sale) {
         ReceiptAndExportHelper.buildThermalReceiptText(biz, branch, sale)
+    }
+    var hardwareStatus by remember { mutableStateOf<String?>(null) }
+
+    val qrPayload = remember(biz, sale) {
+        CommerceIdentityEngine.buildReceiptVerificationPayload(sale, biz.currency)
+    }
+
+    val pdfInvoiceLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        if (uri != null) {
+            val res = ReceiptAndExportHelper.writeInvoicePdfToUri(context, uri, biz, branch, sale)
+            hardwareStatus = if (res.isSuccess) "PDF invoice saved." else "PDF save failed: ${res.exceptionOrNull()?.message}"
+        }
+    }
+
+    fun triggerEscPosPrint() {
+        val target = preferredPrinterAddress.ifBlank {
+            ThermalPrinterManager.listAvailablePrinters(context).firstOrNull()?.id.orEmpty()
+        }
+        if (target.isBlank()) {
+            hardwareStatus = "No paired Bluetooth/USB ESC/POS printer found. Configure printer in Settings."
+            return
+        }
+        scope.launch {
+            val bytes = ThermalPrinterManager.buildEscPosBytes(biz, branch, sale)
+            val res = ThermalPrinterManager.printEscPos(context, target, bytes)
+            hardwareStatus = res.getOrElse { "Print error: ${it.message}" }
+        }
+    }
+
+    val btPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) triggerEscPosPrint()
+        else hardwareStatus = "Bluetooth permission denied. Pair or grant permission in Settings."
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Receipt ${sale.receiptNumber}") },
         text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
                 Surface(
                     shape = RoundedCornerShape(8.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
@@ -311,6 +362,38 @@ fun ReceiptPreviewDialog(
                         modifier = Modifier.padding(12.dp)
                     )
                 }
+                QrMatrixCanvas(content = qrPayload, sizeDp = 124.dp)
+                Text(
+                    text = "Non-PII Receipt Verification QR",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = LocalPosColors.current.mutedText
+                )
+                hardwareStatus?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = LocalPosColors.current.accentBlue
+                    )
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { pdfInvoiceLauncher.launch("invoice_${sale.receiptNumber}.pdf") }
+                    ) { Text("Save PDF") }
+                    OutlinedButton(
+                        onClick = {
+                            if (!ThermalPrinterManager.hasBluetoothPermission(context) &&
+                                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                            ) {
+                                btPermLauncher.launch(android.Manifest.permission.BLUETOOTH_CONNECT)
+                            } else {
+                                triggerEscPosPrint()
+                            }
+                        }
+                    ) { Text("BT/USB ESC-POS") }
+                }
             }
         },
         confirmButton = {
@@ -319,7 +402,7 @@ fun ReceiptPreviewDialog(
                     onClick = {
                         ReceiptAndExportHelper.printReceiptHtml(context, biz, branch, sale, isA4Invoice = false)
                     }
-                ) { Text("${biz.printerWidthMm}mm Thermal") }
+                ) { Text("${biz.printerWidthMm}mm Print") }
                 Button(
                     onClick = {
                         ReceiptAndExportHelper.printReceiptHtml(context, biz, branch, sale, isA4Invoice = true)

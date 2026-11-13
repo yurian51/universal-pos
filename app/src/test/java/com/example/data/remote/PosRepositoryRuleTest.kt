@@ -410,6 +410,97 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
         assertEquals(20000L, adjJournals.first().totalCreditMinor)
     }
 
+    @Test
+    fun engineRepository_persistsSimulationsAlertsProductionWarrantiesChatAndHealth() = runBlocking {
+        val ownerEmail = "owner_eng_${UUID.randomUUID().toString().take(6)}@pos.co.tz"
+        signInTestUser(ownerEmail)
+        val repo = PosRepository(firestore, localDb = null, auth = auth)
+        val profile = withTimeout(TIMEOUT_MS) {
+            repo.ensureWorkspaceBootstrapped("Neema Intelligence", ownerEmail).getOrThrow()
+        }
+        val business = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeBusinesses().first { it.any { b -> b.id == profile.activeBusinessId } }
+        }.first { it.id == profile.activeBusinessId }
+
+        val rawMatId = withTimeout(TIMEOUT_MS) {
+            repo.saveProduct(
+                business = business,
+                product = Product(branchId = profile.activeBranchId, name = "Wheat Flour 1kg", sku = "FLR-1", stockQty = 40L, purchasePriceMinor = 1500L, sellingPriceMinor = 2200L),
+                actorName = "Neema",
+                actorRole = "BUSINESS_OWNER"
+            ).getOrThrow()
+        }
+        val finProdId = withTimeout(TIMEOUT_MS) {
+            repo.saveProduct(
+                business = business,
+                product = Product(branchId = profile.activeBranchId, name = "Fresh Bread", sku = "BRD-1", stockQty = 5L, purchasePriceMinor = 800L, sellingPriceMinor = 1500L, warrantyMonths = 0L),
+                actorName = "Neema",
+                actorRole = "BUSINESS_OWNER"
+            ).getOrThrow()
+        }
+
+        val products = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeProducts(business.id).first { list -> list.any { it.id == rawMatId } && list.any { it.id == finProdId } }
+        }
+        val rawMat = products.first { it.id == rawMatId }
+        val finProd = products.first { it.id == finProdId }
+
+        val bomId = withTimeout(TIMEOUT_MS) {
+            repo.engineRepo.saveBom(business, finProd, rawMat, componentQty = 1L, outputQtyPerBatch = 5L, notes = "Bakery batch").getOrThrow()
+        }
+        val savedBom = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.engineRepo.observeBoms(business.id).first { it.any { b -> b.id == bomId } }
+        }.first { it.id == bomId }
+
+        withTimeout(TIMEOUT_MS) {
+            repo.engineRepo.createAndCompleteProductionOrder(
+                business = business,
+                bom = savedBom,
+                branchId = profile.activeBranchId,
+                batches = 2L,
+                productsById = products.associateBy { it.id }
+            ).getOrThrow()
+        }
+
+        val afterProd = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeProducts(business.id).first { list ->
+                list.firstOrNull { it.id == finProdId }?.stockQty == 15L &&
+                    list.firstOrNull { it.id == rawMatId }?.stockQty == 38L
+            }
+        }
+        assertEquals(15L, afterProd.first { it.id == finProdId }.stockQty)
+        assertEquals(38L, afterProd.first { it.id == rawMatId }.stockQty)
+
+        withTimeout(TIMEOUT_MS) {
+            repo.engineRepo.ensureDefaultChannels(business, profile.activeBranchId)
+            repo.engineRepo.sendTeamMessage(
+                business = business,
+                conversationId = "ch_general",
+                senderName = "Neema",
+                senderRole = "BUSINESS_OWNER",
+                body = "Morning production batch ready"
+            ).getOrThrow()
+            repo.engineRepo.issueWarrantyRecord(
+                business = business,
+                product = finProd,
+                receiptNumber = "RCP-001",
+                saleId = "s_1",
+                customerName = "Juma",
+                serialNumber = "SER-001",
+                warrantyMonths = 12L,
+                expiryIso = "12m"
+            ).getOrThrow()
+        }
+        val msgs = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.engineRepo.observeTeamMessages(business.id).first { it.isNotEmpty() }
+        }
+        assertTrue(msgs.any { it.body.contains("Morning production") })
+        val warranties = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.engineRepo.observeWarranties(business.id).first { it.isNotEmpty() }
+        }
+        assertTrue(warranties.first().upiCode.startsWith("UPI-"))
+    }
+
     private companion object {
         const val TIMEOUT_MS = 8000L
         const val FLOW_TIMEOUT_MS = 5000L
