@@ -2,18 +2,34 @@ name: Universal POS Android Release CI
 
 on:
   push:
-    branches: [ main, master ]
-    tags: [ 'v*' ]
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
   pull_request:
-    branches: [ main, master ]
+    branches:
+      - main
+      - master
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: universal-pos-android-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build_and_test:
-    name: Build, Test & Package Release APK
+    name: Build, Test and Package Android APK
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+      STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
 
     steps:
       - name: Checkout repository
@@ -23,58 +39,142 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
-          cache: gradle
+          java-version: "17"
 
-      - name: Setup Android SDK
+      - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Decode Release Keystore (if configured)
-        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
-        run: |
-          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 --decode > "${{ runner.temp }}/release-upload-key.jks"
-          echo "KEYSTORE_PATH=${{ runner.temp }}/release-upload-key.jks" >> "$GITHUB_ENV"
+      # The repository currently has gradle-wrapper.properties but does not
+      # contain gradlew or gradle-wrapper.jar. Install the exact pinned Gradle
+      # version instead of calling a missing wrapper.
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
 
-      - name: Run Unit & Robolectric Tests
-        run: gradle :app:testDebugUnitTest --tests 'com.example.platform.*' --tests 'com.example.domain.*' --tests 'com.example.data.local.*' --tests 'com.example.ExampleUnitTest' --tests 'com.example.ExampleRobolectricTest'
+      - name: Verify Android project
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f settings.gradle.kts
+          test -f build.gradle.kts
+          test -f app/build.gradle.kts
+          gradle --version
+
+      - name: Validate release signing configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          has_keystore=false
+          has_store_password=false
+          has_key_password=false
+
+          [[ -n "$KEYSTORE_BASE64" ]] && has_keystore=true
+          [[ -n "$STORE_PASSWORD" ]] && has_store_password=true
+          [[ -n "$KEY_PASSWORD" ]] && has_key_password=true
+
+          if [[ "$has_keystore" == true || "$has_store_password" == true || "$has_key_password" == true ]]; then
+            if [[ "$has_keystore" != true || "$has_store_password" != true || "$has_key_password" != true ]]; then
+              echo "::error::Configure all three secrets: KEYSTORE_BASE64, STORE_PASSWORD and KEY_PASSWORD."
+              exit 1
+            fi
+            echo "RELEASE_SIGNING_CONFIGURED=true" >> "$GITHUB_ENV"
+          else
+            echo "RELEASE_SIGNING_CONFIGURED=false" >> "$GITHUB_ENV"
+            echo "::notice::Release signing secrets are not configured. Debug APK will still be built."
+          fi
+
+      - name: Decode and validate release keystore
+        if: ${{ env.RELEASE_SIGNING_CONFIGURED == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          KEYSTORE_FILE="${RUNNER_TEMP}/universal-pos-upload-key.jks"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
+          test -s "$KEYSTORE_FILE"
+          keytool -list -keystore "$KEYSTORE_FILE" -storepass "$STORE_PASSWORD" -alias upload >/dev/null
+          echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+
+      - name: Run all debug unit and Robolectric tests
+        run: gradle :app:testDebugUnitTest --stacktrace
 
       - name: Build Debug APK
-        run: gradle :app:assembleDebug
+        run: gradle :app:assembleDebug --stacktrace
 
-      - name: Build Release APK (when keystore secrets are present)
-        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
+      - name: Verify Debug APK and calculate SHA-256
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          sha256sum "$APK" | tee "${APK}.sha256"
+
+      - name: Build signed Release APK
+        if: ${{ env.RELEASE_SIGNING_CONFIGURED == 'true' }}
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          gradle :app:assembleRelease
-          sha256sum app/build/outputs/apk/release/app-release.apk | tee app/build/outputs/apk/release/app-release.apk.sha256
+        run: gradle :app:assembleRelease --stacktrace
 
-      - name: Compute Debug APK SHA-256 Checksum
+      - name: Verify Release APK and calculate SHA-256
+        if: ${{ env.RELEASE_SIGNING_CONFIGURED == 'true' }}
+        shell: bash
         run: |
-          sha256sum app/build/outputs/apk/debug/app-debug.apk | tee app/build/outputs/apk/debug/app-debug.apk.sha256
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          test -s "$APK"
+          sha256sum "$APK" | tee "${APK}.sha256"
+          apksigner verify --verbose "$APK"
 
-      - name: Upload Debug APK Artifact
+      - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: universal-pos-debug-apk
           path: |
             app/build/outputs/apk/debug/app-debug.apk
             app/build/outputs/apk/debug/app-debug.apk.sha256
+          if-no-files-found: error
+          retention-days: 30
 
-      - name: Upload Release APK Artifact
-        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
+      - name: Upload signed Release APK artifact
+        if: ${{ env.RELEASE_SIGNING_CONFIGURED == 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: universal-pos-release-apk
           path: |
             app/build/outputs/apk/release/app-release.apk
             app/build/outputs/apk/release/app-release.apk.sha256
+          if-no-files-found: error
+          retention-days: 90
 
-      - name: Publish GitHub Release on Tag
-        if: startsWith(github.ref, 'refs/tags/v') && secrets.KEYSTORE_BASE64 != ''
+      - name: Publish GitHub Release for version tag
+        if: ${{ startsWith(github.ref, 'refs/tags/v') && env.RELEASE_SIGNING_CONFIGURED == 'true' }}
         uses: softprops/action-gh-release@v2
         with:
+          name: Universal POS ${{ github.ref_name }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
             app/build/outputs/apk/release/app-release.apk
             app/build/outputs/apk/release/app-release.apk.sha256
+
+      - name: Write build summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "# Universal POS Android CI"
+            echo ""
+            echo "- Developer: Altavox Tech"
+            echo "- Website: https://altavox.space"
+            echo "- Ref: ${GITHUB_REF}"
+            echo "- Commit: ${GITHUB_SHA}"
+            echo "- Gradle: 9.3.1"
+            echo "- Debug APK: generated only if build step succeeds"
+            if [[ "${RELEASE_SIGNING_CONFIGURED:-false}" == "true" ]]; then
+              echo "- Signed release: enabled"
+            else
+              echo "- Signed release: skipped (signing secrets not configured)"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
