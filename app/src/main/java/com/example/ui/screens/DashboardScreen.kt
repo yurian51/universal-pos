@@ -58,6 +58,7 @@ import kotlin.math.max
 @Composable
 fun DashboardScreen(
     state: PosUiState,
+    hasInternet: Boolean = false,
     onNavigateToPos: () -> Unit,
     onNavigateToInventory: () -> Unit,
     onViewReceipt: (Sale) -> Unit
@@ -110,12 +111,37 @@ fun DashboardScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Surface(shape = RoundedCornerShape(50), color = if (state.isOfflineMode) posColors.warningContainer else posColors.successContainer, modifier = Modifier.size(9.dp)) {}
+                        val offline = state.isOfflineMode || !hasInternet
+                        Surface(shape = RoundedCornerShape(50), color = if (offline) posColors.warningContainer else posColors.successContainer, modifier = Modifier.size(9.dp)) {}
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                            Text(if (state.isOfflineMode) "Offline workspace" else "Workspace is connected", style = MaterialTheme.typography.labelLarge)
-                            Text(if (state.isOfflineMode) "Sales are stored locally and queued for sync" else "Your local workspace is ready", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                            Text(
+                                when {
+                                    state.isOfflineMode -> "Offline terminal mode enabled"
+                                    !hasInternet -> "No validated internet connection"
+                                    else -> "Internet connection available"
+                                },
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            Text(
+                                when {
+                                    state.isOfflineMode -> "Local sales are queued for synchronization"
+                                    !hasInternet -> "Use available offline workflows; sync will resume when online"
+                                    else -> "Cloud access may still depend on service availability"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = posColors.mutedText
+                            )
                         }
-                        Text(if (state.isOfflineMode) "OFFLINE" else "LIVE", style = MaterialTheme.typography.labelSmall, color = if (state.isOfflineMode) posColors.warning else posColors.success, fontWeight = FontWeight.Bold)
+                        Text(
+                            when {
+                                state.isOfflineMode -> "OFFLINE MODE"
+                                !hasInternet -> "NO INTERNET"
+                                else -> "ONLINE"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (offline) posColors.warning else posColors.success,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
