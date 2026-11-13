@@ -1,6 +1,10 @@
 package com.example
 
 import android.os.Bundle
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -64,6 +68,7 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -81,6 +86,7 @@ class MainActivity : ComponentActivity() {
             val prefsStore = remember(context) { PosPreferencesStore(context.applicationContext) }
             val prefs by prefsStore.preferencesFlow.collectAsStateWithLifecycle(initialValue = PosLocalPreferences())
             val systemDark = isSystemInDarkTheme()
+            val hasInternet by context.networkConnectivityFlow().collectAsStateWithLifecycle(initialValue = false)
             val isDarkTheme = prefs.darkTheme ?: systemDark
             var showSplash by remember { mutableStateOf(true) }
 
@@ -101,6 +107,7 @@ class MainActivity : ComponentActivity() {
                         AppNavigation(
                             auth = Firebase.auth,
                             isDarkTheme = isDarkTheme,
+                    hasInternet = hasInternet,
                             prefs = prefs,
                             prefsStore = prefsStore,
                             onToggleDarkTheme = {
@@ -174,6 +181,38 @@ private fun SplashScreenView(onDismiss: () -> Unit) {
     }
 }
 
+
+private fun Context.networkConnectivityFlow(): Flow<Boolean> = callbackFlow {
+    val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    fun hasValidatedInternet(): Boolean {
+        val network = manager.activeNetwork ?: return false
+        val capabilities = manager.getNetworkCapabilities(network) ?: return false
+        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
+    val callback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            trySend(hasValidatedInternet())
+        }
+
+        override fun onLost(network: Network) {
+            trySend(hasValidatedInternet())
+        }
+
+        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+            trySend(
+                networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            )
+        }
+    }
+
+    trySend(hasValidatedInternet())
+    manager.registerDefaultNetworkCallback(callback)
+    awaitClose { manager.unregisterNetworkCallback(callback) }
+}.distinctUntilChanged()
+
 private fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
     val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
         trySend(firebaseAuth.currentUser)
@@ -188,7 +227,8 @@ fun AppNavigation(
     isDarkTheme: Boolean = false,
     prefs: PosLocalPreferences = PosLocalPreferences(),
     prefsStore: PosPreferencesStore? = null,
-    onToggleDarkTheme: () -> Unit = {}
+    onToggleDarkTheme: () -> Unit = {},
+    hasInternet: Boolean = false
 ) {
     val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
     val context = LocalContext.current
@@ -245,6 +285,7 @@ fun AppNavigation(
                     state = uiState,
                     viewModel = viewModel,
                     isDarkTheme = isDarkTheme,
+                    hasInternet = hasInternet,
                     onToggleDarkTheme = onToggleDarkTheme,
                     prefs = prefs,
                     prefsStore = prefsStore,
