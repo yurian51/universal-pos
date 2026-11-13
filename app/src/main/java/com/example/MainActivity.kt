@@ -107,7 +107,7 @@ class MainActivity : ComponentActivity() {
                         AppNavigation(
                             auth = Firebase.auth,
                             isDarkTheme = isDarkTheme,
-                    hasInternet = hasInternet,
+                            hasInternet = hasInternet,
                             prefs = prefs,
                             prefsStore = prefsStore,
                             onToggleDarkTheme = {
