@@ -1,0 +1,485 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.example.domain.finance.MoneyFormatter
+import com.example.domain.model.PosPermission
+import com.example.domain.model.Product
+import com.example.ui.PosUiState
+import com.example.ui.PosViewModel
+import com.example.ui.export.ReceiptAndExportHelper
+import com.example.ui.theme.LocalPosColors
+
+@Composable
+fun InventoryScreen(
+    state: PosUiState,
+    viewModel: PosViewModel
+) {
+    val context = LocalContext.current
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var search by remember { mutableStateOf("") }
+    var editingProduct by remember { mutableStateOf<Product?>(null) }
+    var showAddProduct by remember { mutableStateOf(false) }
+    var adjustTarget by remember { mutableStateOf<Product?>(null) }
+    var transferTarget by remember { mutableStateOf<Product?>(null) }
+
+    val canManage = state.hasPermission(PosPermission.MANAGE_INVENTORY)
+    val currency = state.activeBusiness?.currency ?: "TZS"
+    val posColors = LocalPosColors.current
+
+    val exportCsvLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri != null) {
+            val csv = ReceiptAndExportHelper.exportProductsCsv(state.products)
+            context.contentResolver.openOutputStream(uri)?.use { it.write(csv.toByteArray()) }
+            viewModel.notify("Products exported to CSV")
+        }
+    }
+
+    val importCsvLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val content = context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText().orEmpty()
+            val branchId = state.activeBranch?.id ?: ""
+            val parsed = ReceiptAndExportHelper.parseProductsCsv(content, branchId)
+            if (parsed.isNotEmpty()) {
+                viewModel.importProducts(parsed)
+            } else {
+                viewModel.notify("No valid rows found in CSV")
+            }
+        }
+    }
+
+    Scaffold(
+        floatingActionButton = {
+            if (canManage && selectedTab == 0) {
+                FloatingActionButton(
+                    onClick = { showAddProduct = true },
+                    modifier = Modifier.testTag("add_product_fab")
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = state.strings.addProduct)
+                }
+            }
+        }
+    ) { pad ->
+        Column(modifier = Modifier.fillMaxSize().padding(pad).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            TabRow(selectedTabIndex = selectedTab) {
+                Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Products (${state.products.size})") })
+                Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Movements (${state.stockMovements.size})") })
+            }
+
+            if (selectedTab == 0) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = search,
+                        onValueChange = { search = it },
+                        label = { Text("Filter SKU, barcode, name") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(onClick = { exportCsvLauncher.launch("universal_pos_products.csv") }) {
+                        Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("CSV")
+                    }
+                    if (canManage) {
+                        OutlinedButton(onClick = { importCsvLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain")) }) {
+                            Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Import")
+                        }
+                    }
+                }
+
+                val pharmacyEnabled = state.activeBusiness?.enablePharmacyModule == true
+                val filtered = state.products.filter {
+                    search.isBlank() || it.name.contains(search, true) || it.sku.contains(search, true) || it.barcode.contains(search, true)
+                }.let { list ->
+                    if (pharmacyEnabled) list.sortedBy { it.expiryDateIso.ifBlank { "9999-12-31" } } else list
+                }
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(filtered, key = { it.id }) { prod ->
+                        Card(
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(prod.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                        Text("SKU: ${prod.sku} • ${prod.category} • ${prod.brand.ifBlank { "Standard" }}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (prod.stockQty <= 0) posColors.dangerContainer else if (prod.stockQty <= prod.minStockLevel) posColors.warningContainer else posColors.successContainer
+                                    ) {
+                                        Text(
+                                            text = "${prod.stockQty} ${prod.unit}",
+                                            color = if (prod.stockQty <= 0) posColors.danger else if (prod.stockQty <= prod.minStockLevel) posColors.warning else posColors.success,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Buy: ${MoneyFormatter.format(prod.purchasePriceMinor, currency)} | Sell: ${MoneyFormatter.format(prod.sellingPriceMinor, currency)}", style = MaterialTheme.typography.bodySmall)
+                                    if (prod.expiryDateIso.isNotBlank() || prod.batchNumber.isNotBlank()) {
+                                        Text("Batch ${prod.batchNumber} Exp ${prod.expiryDateIso}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                    }
+                                }
+                                if (pharmacyEnabled && (prod.requiresPrescription || prod.isQuarantined || prod.registrationRef.isNotBlank())) {
+                                    Text(
+                                        text = listOfNotNull(
+                                            if (prod.requiresPrescription) "Rx Controlled" else null,
+                                            if (prod.isQuarantined) "QUARANTINED" else null,
+                                            prod.manufacturer.takeIf { it.isNotBlank() },
+                                            prod.registrationRef.takeIf { it.isNotBlank() }?.let { "Reg: $it" }
+                                        ).joinToString(" • "),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (prod.isQuarantined) posColors.danger else MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                if (canManage) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(onClick = { editingProduct = prod }) {
+                                            Icon(Icons.Filled.Edit, contentDescription = "Edit product")
+                                        }
+                                        IconButton(onClick = { adjustTarget = prod }) {
+                                            Icon(Icons.Filled.Tune, contentDescription = "Adjust stock")
+                                        }
+                                        if (state.branches.size > 1) {
+                                            IconButton(onClick = { transferTarget = prod }) {
+                                                Icon(Icons.Filled.SwapHoriz, contentDescription = "Transfer stock")
+                                            }
+                                        }
+                                        if (pharmacyEnabled) {
+                                            TextButton(
+                                                onClick = {
+                                                    viewModel.toggleProductQuarantine(
+                                                        prod,
+                                                        !prod.isQuarantined,
+                                                        if (!prod.isQuarantined) "FEFO expiry quarantine" else "Batch cleared"
+                                                    )
+                                                }
+                                            ) {
+                                                Text(if (prod.isQuarantined) "Release" else "Quarantine")
+                                            }
+                                        }
+                                        IconButton(onClick = { viewModel.archiveProduct(prod) }) {
+                                            Icon(Icons.Filled.Archive, contentDescription = "Archive product")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(state.stockMovements, key = { it.id }) { mov ->
+                        Card(
+                            shape = RoundedCornerShape(10.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("${mov.productName} (${mov.type})", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                    Text("${mov.reason} • By ${mov.performedByName}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                }
+                                Text(
+                                    text = "${if (mov.quantityDelta >= 0) "+" else ""}${mov.quantityDelta} (${mov.previousQty} -> ${mov.newQty})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (mov.quantityDelta >= 0) posColors.success else posColors.danger
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAddProduct || editingProduct != null) {
+        ProductEditorDialog(
+            existing = editingProduct,
+            branchId = state.activeBranch?.id ?: "",
+            currency = currency,
+            defaultTaxBps = state.activeBusiness?.taxRateBps ?: 1800L,
+            pharmacyEnabled = state.activeBusiness?.enablePharmacyModule == true,
+            onDismiss = {
+                showAddProduct = false
+                editingProduct = null
+            },
+            onSave = { prod ->
+                viewModel.saveProduct(prod)
+                showAddProduct = false
+                editingProduct = null
+            }
+        )
+    }
+
+    adjustTarget?.let { prod ->
+        var type by remember { mutableStateOf("ADJUSTMENT") }
+        var qtyStr by remember { mutableStateOf("") }
+        var reason by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { adjustTarget = null },
+            title = { Text("Adjust Stock: ${prod.name}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("ADJUSTMENT", "STOCK_COUNT", "DAMAGED", "EXPIRED").forEach { t ->
+                            FilterChip(selected = type == t, onClick = { type = t }, label = { Text(t, style = MaterialTheme.typography.labelSmall) })
+                        }
+                    }
+                    OutlinedTextField(
+                        value = qtyStr,
+                        onValueChange = { qtyStr = it },
+                        label = { Text(if (type == "DAMAGED" || type == "EXPIRED") "Quantity lost (e.g. 2)" else "Delta (+5 or -2)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = reason,
+                        onValueChange = { reason = it },
+                        label = { Text("Audit Reason (required)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = (qtyStr.toLongOrNull() ?: 0L) != 0L && reason.trim().length >= 2,
+                    onClick = {
+                        val raw = qtyStr.toLongOrNull() ?: 0L
+                        val delta = if ((type == "DAMAGED" || type == "EXPIRED") && raw > 0) -raw else raw
+                        viewModel.adjustStock(prod.id, type, delta, reason.trim())
+                        adjustTarget = null
+                    }
+                ) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { adjustTarget = null }) { Text("Cancel") } }
+        )
+    }
+
+    transferTarget?.let { prod ->
+        val otherBranches = state.branches.filter { it.id != prod.branchId }
+        var selectedBranchId by remember { mutableStateOf(otherBranches.firstOrNull()?.id ?: "") }
+        var qtyStr by remember { mutableStateOf("1") }
+        var reason by remember { mutableStateOf("Branch restock") }
+        AlertDialog(
+            onDismissRequest = { transferTarget = null },
+            title = { Text("Transfer ${prod.name}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Available: ${prod.stockQty} ${prod.unit}", style = MaterialTheme.typography.bodySmall)
+                    otherBranches.forEach { br ->
+                        FilterChip(
+                            selected = selectedBranchId == br.id,
+                            onClick = { selectedBranchId = br.id },
+                            label = { Text(br.name) }
+                        )
+                    }
+                    OutlinedTextField(
+                        value = qtyStr,
+                        onValueChange = { qtyStr = it.filter { ch -> ch.isDigit() } },
+                        label = { Text("Quantity") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = reason,
+                        onValueChange = { reason = it },
+                        label = { Text("Transfer Note") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = selectedBranchId.isNotBlank() && (qtyStr.toLongOrNull() ?: 0L) > 0L,
+                    onClick = {
+                        viewModel.transferStock(prod, selectedBranchId, qtyStr.toLongOrNull() ?: 0L, reason)
+                        transferTarget = null
+                    }
+                ) { Text("Transfer") }
+            },
+            dismissButton = { TextButton(onClick = { transferTarget = null }) { Text("Cancel") } }
+        )
+    }
+}
+
+@Composable
+private fun ProductEditorDialog(
+    existing: Product?,
+    branchId: String,
+    currency: String,
+    defaultTaxBps: Long,
+    pharmacyEnabled: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (Product) -> Unit
+) {
+    var name by remember { mutableStateOf(existing?.name ?: "") }
+    var sku by remember { mutableStateOf(existing?.sku ?: "SKU-${(1000..9999).random()}") }
+    var barcode by remember { mutableStateOf(existing?.barcode ?: "") }
+    var category by remember { mutableStateOf(existing?.category ?: "General") }
+    var brand by remember { mutableStateOf(existing?.brand ?: "") }
+    var unit by remember { mutableStateOf(existing?.unit ?: "Pcs") }
+    var buyPrice by remember { mutableStateOf(existing?.purchasePriceMinor?.toString() ?: "") }
+    var sellPrice by remember { mutableStateOf(existing?.sellingPriceMinor?.toString() ?: "") }
+    var wholesalePrice by remember { mutableStateOf(existing?.wholesalePriceMinor?.toString() ?: "") }
+    var stockQty by remember { mutableStateOf(existing?.stockQty?.toString() ?: "0") }
+    var minStock by remember { mutableStateOf(existing?.minStockLevel?.toString() ?: "5") }
+    var batch by remember { mutableStateOf(existing?.batchNumber ?: "") }
+    var expiry by remember { mutableStateOf(existing?.expiryDateIso ?: "") }
+    var requiresRx by remember { mutableStateOf(existing?.requiresPrescription ?: false) }
+    var manufacturer by remember { mutableStateOf(existing?.manufacturer ?: "") }
+    var regRef by remember { mutableStateOf(existing?.registrationRef ?: "") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (existing == null) "Add Product" else "Edit Product") },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Product Name*") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("product_name_input"))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = sku, onValueChange = { sku = it }, label = { Text("SKU*") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = barcode, onValueChange = { barcode = it }, label = { Text("Barcode") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Category") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = brand, onValueChange = { brand = it }, label = { Text("Brand") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = buyPrice, onValueChange = { buyPrice = it }, label = { Text("Cost ($currency)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = sellPrice, onValueChange = { sellPrice = it }, label = { Text("Sell ($currency)*") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = wholesalePrice, onValueChange = { wholesalePrice = it }, label = { Text("Wholesale") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = unit, onValueChange = { unit = it }, label = { Text("Unit") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = stockQty, onValueChange = { stockQty = it.filter { c -> c.isDigit() } }, enabled = existing == null, label = { Text("Opening Stock") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = minStock, onValueChange = { minStock = it.filter { c -> c.isDigit() } }, label = { Text("Min Alert") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = batch, onValueChange = { batch = it }, label = { Text("Batch #") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = expiry, onValueChange = { expiry = it }, label = { Text("Expiry YYYY-MM-DD") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                if (pharmacyEnabled) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Requires Prescription (Rx)", style = MaterialTheme.typography.bodySmall)
+                        Switch(checked = requiresRx, onCheckedChange = { requiresRx = it })
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = manufacturer, onValueChange = { manufacturer = it }, label = { Text("Manufacturer") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = regRef, onValueChange = { regRef = it }, label = { Text("TFDA / TMDA Ref") }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = name.isNotBlank() && sku.isNotBlank(),
+                modifier = Modifier.testTag("save_product_button"),
+                onClick = {
+                    val sell = MoneyFormatter.parseInputToMinor(sellPrice, currency)
+                    val buy = MoneyFormatter.parseInputToMinor(buyPrice, currency)
+                    val whole = if (wholesalePrice.isBlank()) sell else MoneyFormatter.parseInputToMinor(wholesalePrice, currency)
+                    onSave(
+                        (existing ?: Product()).copy(
+                            branchId = existing?.branchId?.ifBlank { branchId } ?: branchId,
+                            name = name.trim(),
+                            sku = sku.trim(),
+                            barcode = barcode.trim(),
+                            category = category.trim().ifBlank { "General" },
+                            brand = brand.trim(),
+                            unit = unit.trim().ifBlank { "Pcs" },
+                            purchasePriceMinor = buy,
+                            sellingPriceMinor = sell,
+                            wholesalePriceMinor = whole,
+                            taxRateBps = existing?.taxRateBps ?: defaultTaxBps,
+                            stockQty = existing?.stockQty ?: (stockQty.toLongOrNull() ?: 0L),
+                            minStockLevel = minStock.toLongOrNull() ?: 5L,
+                            batchNumber = batch.trim(),
+                            expiryDateIso = expiry.trim(),
+                            requiresPrescription = requiresRx,
+                            manufacturer = manufacturer.trim(),
+                            registrationRef = regRef.trim(),
+                            isActive = true
+                        )
+                    )
+                }
+            ) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}

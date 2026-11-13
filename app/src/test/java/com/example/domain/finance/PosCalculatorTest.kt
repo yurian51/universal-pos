@@ -1,0 +1,269 @@
+package com.example.domain.finance
+
+import com.example.domain.model.BusinessMember
+import com.example.domain.model.PosPermission
+import com.example.domain.model.PosRole
+import com.example.domain.model.RolePermissionMatrix
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PosCalculatorTest {
+
+    @Test
+    fun calculateSaleTotals_withLineAndCartDiscounts_andVat() {
+        val items = listOf(
+            CartItem(
+                productId = "p1",
+                name = "Coffee Beans 500g",
+                sku = "COF-500",
+                unit = "Bag",
+                qty = 2L,
+                availableStock = 10L,
+                unitCostMinor = 8000L,
+                unitPriceMinor = 12000L,
+                lineDiscountMinor = 2000L,
+                taxRateBps = 1800L
+            )
+        )
+        // Gross = 24000, line discount = 2000 -> after line = 22000
+        // Cart discount 10% = 2200 -> taxable = 19800
+        // Tax 18% of 19800 = 3564 -> total = 23364
+        val totals = PosCalculator.calculateSaleTotals(
+            items = items,
+            cartDiscountMinor = 0L,
+            cartDiscountPercent = 10
+        )
+        assertEquals(24000L, totals.subtotalMinor)
+        assertEquals(4200L, totals.totalDiscountMinor)
+        assertEquals(19800L, totals.taxableAmountMinor)
+        assertEquals(3564L, totals.taxMinor)
+        assertEquals(23364L, totals.totalMinor)
+        assertEquals(16000L, totals.costOfGoodsMinor)
+    }
+
+    @Test
+    fun calculateSaleTotals_taxInclusivePricing_extractsTaxAndBalancesJournal() {
+        val items = listOf(
+            CartItem(
+                productId = "p1",
+                name = "Inclusive Item",
+                sku = "INC-1",
+                unit = "Pcs",
+                qty = 1L,
+                availableStock = 5L,
+                unitCostMinor = 7000L,
+                unitPriceMinor = 11800L,
+                lineDiscountMinor = 0L,
+                taxRateBps = 1800L
+            )
+        )
+        val totals = PosCalculator.calculateSaleTotals(
+            items = items,
+            taxInclusivePricing = true
+        )
+        assertEquals(11800L, totals.totalMinor)
+        assertEquals(1800L, totals.taxMinor)
+        assertEquals(10000L, totals.taxableAmountMinor)
+
+        val saleJournal = AccountingEngine.buildSaleJournal(
+            saleId = "sale_inc",
+            receiptNumber = "RCP-INC",
+            totals = totals,
+            payments = listOf(SplitPaymentEntry(PaymentMethod.CASH, 11800L))
+        )
+        assertEquals(saleJournal.totalDebitMinor, saleJournal.totalCreditMinor)
+
+        val creditPayJournal = AccountingEngine.buildCustomerCreditPaymentJournal(
+            paymentRefId = "crp_1",
+            customerName = "Asha Traders",
+            amountMinor = 5000L
+        )
+        assertEquals(5000L, creditPayJournal.totalDebitMinor)
+        assertEquals(5000L, creditPayJournal.totalCreditMinor)
+    }
+
+    @Test
+    fun splitPayments_calculatesChangeAndBalanceProperly() {
+        val partial = PosCalculator.calculatePayments(
+            totalDueMinor = 50000L,
+            payments = listOf(SplitPaymentEntry(PaymentMethod.MPESA, 30000L, "MP-123"))
+        )
+        assertFalse(partial.isFullyCovered)
+        assertEquals(20000L, partial.balanceDueMinor)
+        assertEquals(0L, partial.changeDueMinor)
+
+        val splitFull = PosCalculator.calculatePayments(
+            totalDueMinor = 50000L,
+            payments = listOf(
+                SplitPaymentEntry(PaymentMethod.MPESA, 30000L, "MP-123"),
+                SplitPaymentEntry(PaymentMethod.CASH, 25000L)
+            )
+        )
+        assertTrue(splitFull.isFullyCovered)
+        assertEquals(0L, splitFull.balanceDueMinor)
+        assertEquals(5000L, splitFull.changeDueMinor)
+    }
+
+    @Test
+    fun refundValidation_neverExceedsRefundableAmount() {
+        assertTrue(PosCalculator.isRefundValid(5000L, 10000L, 4000L))
+        assertTrue(PosCalculator.isRefundValid(6000L, 10000L, 4000L))
+        assertFalse(PosCalculator.isRefundValid(6001L, 10000L, 4000L))
+        assertFalse(PosCalculator.isRefundValid(0L, 10000L, 0L))
+    }
+
+    @Test
+    fun cashVariance_andProfitCalculations_areExact() {
+        val (expected, variance) = PosCalculator.calculateCashVariance(
+            openingMinor = 50000L,
+            cashSalesMinor = 120000L,
+            cashInMinor = 10000L,
+            cashOutMinor = 25000L,
+            actualClosingMinor = 154000L
+        )
+        assertEquals(155000L, expected)
+        assertEquals(-1000L, variance)
+
+        val gross = PosCalculator.grossProfit(revenueMinor = 200000L, cogsMinor = 130000L, refundedMinor = 10000L)
+        assertEquals(60000L, gross)
+        val net = PosCalculator.netProfit(gross, expensesMinor = 22000L)
+        assertEquals(38000L, net)
+    }
+
+    @Test
+    fun mobileMoneyAdapter_neverClaimsConfirmedWithoutGateway_andPreventsDuplicateCallback() {
+        PaymentGatewayRegistry.resetCallbacksForTest()
+        val mpesa = PaymentGatewayRegistry.adapterFor(PaymentMethod.MPESA)
+        val onlineRes = mpesa.initiatePayment("sale_1", 10000L, "REF1", isOffline = false)
+        assertEquals("PENDING_VERIFICATION", onlineRes.status)
+        assertFalse(onlineRes.gatewayConfigured)
+
+        val offlineRes = mpesa.initiatePayment("sale_2", 10000L, "REF2", isOffline = true)
+        assertEquals("RECONCILIATION_REQUIRED", offlineRes.status)
+
+        assertTrue(PaymentGatewayRegistry.acceptCallbackOnce("TX-998877"))
+        assertFalse(PaymentGatewayRegistry.acceptCallbackOnce("TX-998877"))
+    }
+
+    @Test
+    fun rbacPermissions_enforcesGranularCashierVsOwnerBoundaries() {
+        val cashier = BusinessMember(
+            userId = "u_cashier",
+            role = PosRole.CASHIER.name,
+            permissions = RolePermissionMatrix.defaultPermissionsFor(PosRole.CASHIER).map { it.name },
+            isActive = true
+        )
+        assertTrue(RolePermissionMatrix.hasPermission(cashier, PosPermission.CREATE_SALES))
+        assertFalse(RolePermissionMatrix.hasPermission(cashier, PosPermission.PROCESS_REFUNDS))
+        assertFalse(RolePermissionMatrix.hasPermission(cashier, PosPermission.MANAGE_EMPLOYEES))
+        assertFalse(RolePermissionMatrix.hasPermission(cashier, PosPermission.APPLY_DISCOUNTS))
+
+        val owner = BusinessMember(
+            userId = "u_owner",
+            role = PosRole.BUSINESS_OWNER.name,
+            permissions = emptyList(),
+            isActive = true
+        )
+        assertTrue(RolePermissionMatrix.hasPermission(owner, PosPermission.MANAGE_EMPLOYEES))
+        assertTrue(RolePermissionMatrix.hasPermission(owner, PosPermission.PROCESS_REFUNDS))
+        assertTrue(RolePermissionMatrix.hasPermission(owner, PosPermission.MANAGE_ACCOUNTING))
+        assertTrue(RolePermissionMatrix.hasPermission(owner, PosPermission.DISPENSE_PRESCRIPTION))
+
+        assertEquals(14, PosRole.entries.size)
+        val financeMgr = BusinessMember(
+            userId = "u_fin",
+            role = PosRole.FINANCE_MANAGER.name,
+            permissions = RolePermissionMatrix.defaultPermissionsFor(PosRole.FINANCE_MANAGER).map { it.name },
+            isActive = true
+        )
+        assertTrue(RolePermissionMatrix.hasPermission(financeMgr, PosPermission.MANAGE_ACCOUNTING))
+        assertFalse(RolePermissionMatrix.hasPermission(financeMgr, PosPermission.MANAGE_EMPLOYEES))
+    }
+
+    @Test
+    fun accountingEngine_enforcesDoubleEntryBalance_andComputesBalancedTrialBalanceAndSheet() {
+        val saleTotals = SaleTotals(
+            subtotalMinor = 10000L,
+            lineDiscountsMinor = 0L,
+            cartDiscountMinor = 0L,
+            totalDiscountMinor = 0L,
+            taxableAmountMinor = 10000L,
+            taxMinor = 1800L,
+            totalMinor = 11800L,
+            costOfGoodsMinor = 7000L
+        )
+        val saleJournal = AccountingEngine.buildSaleJournal(
+            saleId = "sale_1",
+            receiptNumber = "RCP-0001",
+            totals = saleTotals,
+            payments = listOf(
+                SplitPaymentEntry(PaymentMethod.CASH, 10000L),
+                SplitPaymentEntry(PaymentMethod.MPESA, 5000L, "MP-1")
+            )
+        )
+        assertEquals(saleJournal.totalDebitMinor, saleJournal.totalCreditMinor)
+        assertTrue(saleJournal.totalDebitMinor > 0L)
+
+        val poJournal = AccountingEngine.buildPurchaseReceiveJournal(
+            purchaseId = "po_1",
+            poNumber = "PO-001",
+            totalCostMinor = 50000L,
+            paidMinor = 20000L
+        )
+        assertEquals(50000L, poJournal.totalDebitMinor)
+        assertEquals(50000L, poJournal.totalCreditMinor)
+
+        val expJournal = AccountingEngine.buildExpenseJournal(
+            expenseId = "exp_1",
+            title = "Electricity",
+            amountMinor = 5000L,
+            paymentMethod = "CASH"
+        )
+        assertEquals(5000L, expJournal.totalDebitMinor)
+        assertEquals(5000L, expJournal.totalCreditMinor)
+
+        val refundJournal = AccountingEngine.buildRefundJournal(
+            refundId = "ref_1",
+            receiptNumber = "RCP-0001",
+            refundAmountMinor = 5900L,
+            saleTotalMinor = 11800L,
+            saleTaxMinor = 1800L,
+            cogsRestoreMinor = 3500L
+        )
+        assertEquals(refundJournal.totalDebitMinor, refundJournal.totalCreditMinor)
+
+        val entries = listOf(saleJournal, poJournal, expJournal, refundJournal).mapIndexed { idx, p ->
+            com.example.domain.model.JournalEntry(
+                id = "j_$idx",
+                entryNumber = p.entryNumber,
+                sourceType = p.sourceType,
+                sourceId = p.sourceId,
+                description = p.description,
+                totalDebitMinor = p.totalDebitMinor,
+                totalCreditMinor = p.totalCreditMinor,
+                lines = p.lines
+            )
+        }
+        val tb = AccountingEngine.computeTrialBalance(emptyList(), entries)
+        assertEquals(tb.sumOf { it.debitTotalMinor }, tb.sumOf { it.creditTotalMinor })
+        val bs = AccountingEngine.computeBalanceSheet(tb)
+        assertTrue(bs.isBalanced)
+        assertEquals(bs.totalAssetsMinor, bs.totalLiabilitiesAndEquityMinor)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun accountingEngine_rejectsUnbalancedJournal() {
+        AccountingEngine.buildValidatedJournal(
+            entryNumber = "JRN-BAD",
+            sourceType = "ADJUSTMENT",
+            sourceId = "bad_1",
+            description = "Unbalanced test",
+            rawLines = listOf(
+                JournalLineInput("1010", "Cash", debitMinor = 1000L),
+                JournalLineInput("4000", "Sales Revenue", creditMinor = 900L)
+            )
+        )
+    }
+}

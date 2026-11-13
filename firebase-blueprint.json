@@ -1,0 +1,515 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile and active workspace preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "activeBusinessId": { "type": "string" },
+        "activeBranchId": { "type": "string" },
+        "language": { "type": "string", "enum": ["en", "sw"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Client submits FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Client submits FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "displayName", "language", "createdAt", "updatedAt"]
+    },
+    "Business": {
+      "title": "Business",
+      "description": "Tenant business organization with country, currency, tax, and receipt configuration.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "businessType": { "type": "string" },
+        "country": { "type": "string" },
+        "currency": { "type": "string" },
+        "timezone": { "type": "string" },
+        "taxRateBps": { "type": "integer", "description": "Tax rate in basis points (1800 = 18.00%)" },
+        "tinNumber": { "type": "string" },
+        "vatNumber": { "type": "string" },
+        "address": { "type": "string" },
+        "phone": { "type": "string" },
+        "receiptFooter": { "type": "string" },
+        "printerWidthMm": { "type": "integer", "enum": [58, 80] },
+        "enableRestaurantModule": { "type": "boolean" },
+        "enablePharmacyModule": { "type": "boolean" },
+        "taxInclusivePricing": { "type": "boolean" },
+        "allowNegativeStock": { "type": "boolean" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "businessType", "country", "currency", "timezone", "taxRateBps", "ownerId", "memberUids", "createdAt", "updatedAt"]
+    },
+    "Branch": {
+      "title": "Branch",
+      "description": "Physical store or business branch.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "name": { "type": "string" },
+        "code": { "type": "string" },
+        "address": { "type": "string" },
+        "phone": { "type": "string" },
+        "managerName": { "type": "string" },
+        "isMain": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "memberUids", "name", "code", "isMain", "isActive", "createdAt", "updatedAt"]
+    },
+    "Warehouse": {
+      "title": "Warehouse",
+      "description": "Storage warehouse assigned to a branch.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "branchId": { "type": "string" },
+        "name": { "type": "string" },
+        "location": { "type": "string" },
+        "isDefault": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "memberUids", "branchId", "name", "isDefault", "createdAt", "updatedAt"]
+    },
+    "BusinessMember": {
+      "title": "BusinessMember",
+      "description": "Staff user role and granular permissions within a business.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "role": { "type": "string", "enum": ["PLATFORM_SUPER_ADMIN", "ORGANIZATION_OWNER", "BUSINESS_OWNER", "GENERAL_MANAGER", "BRANCH_MANAGER", "ACCOUNTANT", "FINANCE_MANAGER", "INVENTORY_MANAGER", "WAREHOUSE_MANAGER", "CASHIER", "SALESPERSON", "PROCUREMENT_OFFICER", "AUDITOR", "CUSTOMER_SUPPORT", "SUPER_ADMIN"] },
+        "branchId": { "type": "string" },
+        "permissions": { "type": "array" },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "memberUids", "userId", "displayName", "role", "permissions", "isActive", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Catalog SKU with pricing in integer minor units, stock, expiry, and batch tracking.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "branchId": { "type": "string" },
+        "warehouseId": { "type": "string" },
+        "name": { "type": "string" },
+        "sku": { "type": "string" },
+        "barcode": { "type": "string" },
+        "category": { "type": "string" },
+        "brand": { "type": "string" },
+        "variantName": { "type": "string" },
+        "unit": { "type": "string" },
+        "purchasePriceMinor": { "type": "integer" },
+        "sellingPriceMinor": { "type": "integer" },
+        "wholesalePriceMinor": { "type": "integer" },
+        "taxRateBps": { "type": "integer" },
+        "stockQty": { "type": "integer" },
+        "minStockLevel": { "type": "integer" },
+        "damagedQty": { "type": "integer" },
+        "expiredQty": { "type": "integer" },
+        "batchNumber": { "type": "string" },
+        "serialNumber": { "type": "string" },
+        "expiryDateIso": { "type": "string" },
+        "requiresPrescription": { "type": "boolean" },
+        "manufacturer": { "type": "string" },
+        "registrationRef": { "type": "string" },
+        "isQuarantined": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "memberUids", "branchId", "name", "sku", "category", "unit", "purchasePriceMinor", "sellingPriceMinor", "wholesalePriceMinor", "taxRateBps", "stockQty", "minStockLevel", "isActive", "createdAt", "updatedAt"]
+    },
+    "StockMovement": {
+      "title": "StockMovement",
+      "description": "Immutable inventory ledger movement record.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "productId": { "type": "string" },
+        "productName": { "type": "string" },
+        "branchId": { "type": "string" },
+        "warehouseId": { "type": "string" },
+        "targetBranchId": { "type": "string" },
+        "type": { "type": "string", "enum": ["SALE", "REFUND", "PURCHASE_RECEIVE", "ADJUSTMENT", "TRANSFER_OUT", "TRANSFER_IN", "DAMAGED", "EXPIRED", "STOCK_COUNT"] },
+        "quantityDelta": { "type": "integer" },
+        "previousQty": { "type": "integer" },
+        "newQty": { "type": "integer" },
+        "reason": { "type": "string" },
+        "referenceId": { "type": "string" },
+        "batchNumber": { "type": "string" },
+        "performedByUid": { "type": "string" },
+        "performedByName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "memberUids", "productId", "productName", "branchId", "type", "quantityDelta", "previousQty", "newQty", "reason", "referenceId", "performedByUid", "createdAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "CRM customer profile, credit account, and loyalty balance.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "name": { "type": "string" },
+        "phone": { "type": "string" },
+        "email": { "type": "string" },
+        "category": { "type": "string" },
+        "priceTier": { "type": "string", "enum": ["RETAIL", "WHOLESALE"] },
+        "creditLimitMinor": { "type": "integer" },
+        "outstandingBalanceMinor": { "type": "integer" },
+        "loyaltyPoints": { "type": "integer" },
+        "totalSpentMinor": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "memberUids", "name", "phone", "category", "priceTier", "creditLimitMinor", "outstandingBalanceMinor", "loyaltyPoints", "totalSpentMinor", "createdAt", "updatedAt"]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Supplier profile and accounts payable balance.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "name": { "type": "string" },
+        "contactPerson": { "type": "string" },
+        "phone": { "type": "string" },
+        "email": { "type": "string" },
+        "address": { "type": "string" },
+        "outstandingBalanceMinor": { "type": "integer" },
+        "totalPurchasedMinor": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "memberUids", "name", "phone", "outstandingBalanceMinor", "totalPurchasedMinor", "createdAt", "updatedAt"]
+    },
+    "PurchaseOrder": {
+      "title": "PurchaseOrder",
+      "description": "Purchase order and goods received record.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "poNumber": { "type": "string" },
+        "supplierId": { "type": "string" },
+        "supplierName": { "type": "string" },
+        "branchId": { "type": "string" },
+        "warehouseId": { "type": "string" },
+        "status": { "type": "string", "enum": ["ORDERED", "PARTIAL", "RECEIVED", "RETURNED", "CANCELLED"] },
+        "totalCostMinor": { "type": "integer" },
+        "paidAmountMinor": { "type": "integer" },
+        "invoiceNumber": { "type": "string" },
+        "notes": { "type": "string" },
+        "items": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "memberUids", "poNumber", "supplierId", "supplierName", "branchId", "status", "totalCostMinor", "paidAmountMinor", "items", "createdAt", "updatedAt"]
+    },
+    "Sale": {
+      "title": "Sale",
+      "description": "Completed or held POS transaction with line items and idempotency key.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "receiptNumber": { "type": "string" },
+        "idempotencyKey": { "type": "string" },
+        "branchId": { "type": "string" },
+        "cashierUid": { "type": "string" },
+        "cashierName": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "status": { "type": "string", "enum": ["HELD", "QUOTATION", "COMPLETED", "PARTIALLY_REFUNDED", "REFUNDED", "CANCELLED"] },
+        "subtotalMinor": { "type": "integer" },
+        "discountMinor": { "type": "integer" },
+        "taxMinor": { "type": "integer" },
+        "totalMinor": { "type": "integer" },
+        "paidMinor": { "type": "integer" },
+        "balanceMinor": { "type": "integer" },
+        "refundedMinor": { "type": "integer" },
+        "costOfGoodsMinor": { "type": "integer" },
+        "paymentSummary": { "type": "string" },
+        "syncStatus": { "type": "string", "enum": ["SYNCHRONIZED", "PENDING", "FAILED", "RECONCILIATION_REQUIRED"] },
+        "items": { "type": "array" },
+        "notes": { "type": "string" },
+        "prescriptionRef": { "type": "string" },
+        "tableName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "memberUids", "receiptNumber", "idempotencyKey", "branchId", "cashierUid", "status", "subtotalMinor", "discountMinor", "taxMinor", "totalMinor", "paidMinor", "balanceMinor", "refundedMinor", "costOfGoodsMinor", "syncStatus", "items", "createdAt", "updatedAt"]
+    },
+    "PaymentRecord": {
+      "title": "PaymentRecord",
+      "description": "Payment transaction record with provider verification state.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "saleId": { "type": "string" },
+        "receiptNumber": { "type": "string" },
+        "method": { "type": "string", "enum": ["CASH", "MPESA", "AIRTEL_MONEY", "MIXX_BY_YAS", "HALOPESA", "BANK_TRANSFER", "CARD", "CUSTOMER_CREDIT"] },
+        "amountMinor": { "type": "integer" },
+        "status": { "type": "string", "enum": ["CONFIRMED", "PENDING_VERIFICATION", "FAILED", "RECONCILIATION_REQUIRED"] },
+        "providerRef": { "type": "string" },
+        "providerTxId": { "type": "string" },
+        "gatewayConfigured": { "type": "boolean" },
+        "isOfflineRecorded": { "type": "boolean" },
+        "branchId": { "type": "string" },
+        "cashierUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "memberUids", "saleId", "receiptNumber", "method", "amountMinor", "status", "providerRef", "gatewayConfigured", "isOfflineRecorded", "branchId", "cashierUid", "createdAt", "updatedAt"]
+    },
+    "RefundRecord": {
+      "title": "RefundRecord",
+      "description": "Immutable refund or exchange transaction referencing an original sale.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "saleId": { "type": "string" },
+        "receiptNumber": { "type": "string" },
+        "branchId": { "type": "string" },
+        "processedByUid": { "type": "string" },
+        "reason": { "type": "string" },
+        "amountMinor": { "type": "integer" },
+        "isExchange": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "memberUids", "saleId", "receiptNumber", "branchId", "processedByUid", "reason", "amountMinor", "isExchange", "createdAt"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Operating expense record for P&L and cash flow.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "title": { "type": "string" },
+        "category": { "type": "string" },
+        "amountMinor": { "type": "integer" },
+        "paymentMethod": { "type": "string" },
+        "branchId": { "type": "string" },
+        "recordedByUid": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "memberUids", "title", "category", "amountMinor", "paymentMethod", "branchId", "recordedByUid", "createdAt", "updatedAt"]
+    },
+    "CashSession": {
+      "title": "CashSession",
+      "description": "POS cash drawer shift opening, movements, and reconciliation.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "branchId": { "type": "string" },
+        "terminalName": { "type": "string" },
+        "cashierUid": { "type": "string" },
+        "cashierName": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "CLOSED"] },
+        "openingBalanceMinor": { "type": "integer" },
+        "cashSalesMinor": { "type": "integer" },
+        "cashInMinor": { "type": "integer" },
+        "cashOutMinor": { "type": "integer" },
+        "expectedClosingMinor": { "type": "integer" },
+        "actualClosingMinor": { "type": "integer" },
+        "varianceMinor": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "memberUids", "branchId", "terminalName", "cashierUid", "status", "openingBalanceMinor", "cashSalesMinor", "cashInMinor", "cashOutMinor", "expectedClosingMinor", "actualClosingMinor", "varianceMinor", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable audit trail for security-sensitive and financial actions.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "actorUid": { "type": "string" },
+        "actorName": { "type": "string" },
+        "actorRole": { "type": "string" },
+        "action": { "type": "string" },
+        "entityType": { "type": "string" },
+        "entityId": { "type": "string" },
+        "details": { "type": "string" },
+        "branchId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "memberUids", "actorUid", "action", "entityType", "entityId", "details", "createdAt"]
+    },
+    "LedgerAccount": {
+      "title": "LedgerAccount",
+      "description": "Double-entry Chart of Accounts node.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "code": { "type": "string" },
+        "name": { "type": "string" },
+        "accountType": { "type": "string", "enum": ["ASSET", "LIABILITY", "EQUITY", "REVENUE", "EXPENSE"] },
+        "normalSide": { "type": "string", "enum": ["DEBIT", "CREDIT"] },
+        "isSystem": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "memberUids", "code", "name", "accountType", "normalSide", "isSystem", "createdAt", "updatedAt"]
+    },
+    "JournalEntry": {
+      "title": "JournalEntry",
+      "description": "Immutable balanced double-entry journal posting.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "branchId": { "type": "string" },
+        "entryNumber": { "type": "string" },
+        "sourceType": { "type": "string" },
+        "sourceId": { "type": "string" },
+        "description": { "type": "string" },
+        "totalDebitMinor": { "type": "integer" },
+        "totalCreditMinor": { "type": "integer" },
+        "lines": { "type": "array" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "memberUids", "entryNumber", "sourceType", "sourceId", "description", "totalDebitMinor", "totalCreditMinor", "lines", "createdByUid", "createdAt"]
+    },
+    "DiningTable": {
+      "title": "DiningTable",
+      "description": "Restaurant / Hospitality table and kitchen ticket status.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "branchId": { "type": "string" },
+        "name": { "type": "string" },
+        "seats": { "type": "integer" },
+        "status": { "type": "string", "enum": ["AVAILABLE", "OCCUPIED", "RESERVED"] },
+        "activeOrderSummary": { "type": "string" },
+        "waiterName": { "type": "string" },
+        "kitchenStatus": { "type": "string", "enum": ["QUEUED", "PREPARING", "READY", "SERVED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "memberUids", "branchId", "name", "seats", "status", "kitchenStatus", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profiles isolated per authenticated UID"
+    },
+    "/businesses/{businessId}": {
+      "schema": { "$ref": "#/entities/Business" },
+      "description": "Business tenant root documents"
+    },
+    "/businesses/{businessId}/branches/{branchId}": {
+      "schema": { "$ref": "#/entities/Branch" },
+      "description": "Business branches"
+    },
+    "/businesses/{businessId}/warehouses/{warehouseId}": {
+      "schema": { "$ref": "#/entities/Warehouse" },
+      "description": "Branch warehouses"
+    },
+    "/businesses/{businessId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/BusinessMember" },
+      "description": "RBAC employee memberships"
+    },
+    "/businesses/{businessId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Product catalog and real-time stock"
+    },
+    "/businesses/{businessId}/stock_movements/{movementId}": {
+      "schema": { "$ref": "#/entities/StockMovement" },
+      "description": "Immutable inventory movement history"
+    },
+    "/businesses/{businessId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "CRM customer records and credit accounts"
+    },
+    "/businesses/{businessId}/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/Supplier" },
+      "description": "Supplier records and balances"
+    },
+    "/businesses/{businessId}/purchases/{purchaseId}": {
+      "schema": { "$ref": "#/entities/PurchaseOrder" },
+      "description": "Purchase orders and GRNs"
+    },
+    "/businesses/{businessId}/sales/{saleId}": {
+      "schema": { "$ref": "#/entities/Sale" },
+      "description": "POS transactions and parked carts"
+    },
+    "/businesses/{businessId}/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/PaymentRecord" },
+      "description": "Payment records and mobile money verification states"
+    },
+    "/businesses/{businessId}/refunds/{refundId}": {
+      "schema": { "$ref": "#/entities/RefundRecord" },
+      "description": "Refund and exchange ledger"
+    },
+    "/businesses/{businessId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Business expense records"
+    },
+    "/businesses/{businessId}/cash_sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/CashSession" },
+      "description": "Cash drawer sessions and daily reconciliation"
+    },
+    "/businesses/{businessId}/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable audit trail"
+    },
+    "/businesses/{businessId}/accounts/{accountId}": {
+      "schema": { "$ref": "#/entities/LedgerAccount" },
+      "description": "Double-entry Chart of Accounts"
+    },
+    "/businesses/{businessId}/journal_entries/{entryId}": {
+      "schema": { "$ref": "#/entities/JournalEntry" },
+      "description": "Immutable balanced General Ledger journal entries"
+    },
+    "/businesses/{businessId}/tables/{tableId}": {
+      "schema": { "$ref": "#/entities/DiningTable" },
+      "description": "Configurable Restaurant & Hospitality dining tables & KDS status"
+    }
+  }
+}

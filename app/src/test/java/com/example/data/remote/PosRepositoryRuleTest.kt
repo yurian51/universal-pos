@@ -1,0 +1,417 @@
+package com.example.data.remote
+
+import com.example.base.FirestoreEmulatorTestBase
+import com.example.domain.finance.CartItem
+import com.example.domain.finance.PaymentMethod
+import com.example.domain.finance.PosCalculator
+import com.example.domain.finance.SplitPaymentEntry
+import com.example.domain.model.Customer
+import com.example.domain.model.Product
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.UUID
+
+class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
+
+    @Test
+    fun bootstrapWorkspace_and_createProduct_and_completeAtomicSale_and_refund() = runBlocking {
+        val aliceEmail = "alice_${UUID.randomUUID().toString().take(6)}@pos.co.tz"
+        signInTestUser(aliceEmail)
+        val repo = PosRepository(firestore, localDb = null, auth = auth)
+
+        val profile = withTimeout(TIMEOUT_MS) {
+            repo.ensureWorkspaceBootstrapped("Alice Mushi", aliceEmail).getOrThrow()
+        }
+        assertTrue(profile.activeBusinessId.isNotBlank())
+        assertTrue(profile.activeBranchId.isNotBlank())
+
+        val businesses = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeBusinesses().first { it.any { b -> b.id == profile.activeBusinessId } }
+        }
+        val business = businesses.first { it.id == profile.activeBusinessId }
+
+        val sku = "SKU-${UUID.randomUUID().toString().take(6)}"
+        val prodId = withTimeout(TIMEOUT_MS) {
+            repo.saveProduct(
+                business = business,
+                product = Product(
+                    branchId = profile.activeBranchId,
+                    name = "Azam Mango Juice 1L",
+                    sku = sku,
+                    barcode = "620123456789",
+                    category = "Beverages",
+                    unit = "Pack",
+                    purchasePriceMinor = 2000L,
+                    sellingPriceMinor = 3000L,
+                    wholesalePriceMinor = 2600L,
+                    taxRateBps = 1800L,
+                    stockQty = 20L,
+                    minStockLevel = 5L
+                ),
+                actorName = "Alice Mushi",
+                actorRole = "BUSINESS_OWNER"
+            ).getOrThrow()
+        }
+
+        val products = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeProducts(business.id).first { list -> list.any { it.id == prodId } }
+        }
+        val savedProduct = products.first { it.id == prodId }
+        assertEquals(20L, savedProduct.stockQty)
+
+        val cartItem = CartItem(
+            productId = savedProduct.id,
+            name = savedProduct.name,
+            sku = savedProduct.sku,
+            unit = savedProduct.unit,
+            qty = 3L,
+            availableStock = savedProduct.stockQty,
+            unitCostMinor = savedProduct.purchasePriceMinor,
+            unitPriceMinor = savedProduct.sellingPriceMinor,
+            taxRateBps = savedProduct.taxRateBps
+        )
+        val totals = PosCalculator.calculateSaleTotals(listOf(cartItem))
+        val idempotencyKey = "idem_${UUID.randomUUID()}"
+
+        val saleRes = withTimeout(TIMEOUT_MS) {
+            repo.completeSaleAtomic(
+                business = business,
+                branchId = profile.activeBranchId,
+                cashierName = "Alice Mushi",
+                cashierRole = "BUSINESS_OWNER",
+                customer = null,
+                cartItems = listOf(cartItem),
+                cartDiscountMinor = 0L,
+                cartDiscountPercent = 0,
+                payments = listOf(SplitPaymentEntry(PaymentMethod.CASH, totals.totalMinor)),
+                activeCashSessionId = null,
+                idempotencyKey = idempotencyKey
+            ).getOrThrow()
+        }
+        assertTrue(saleRes is SaleSubmissionResult.Synchronized)
+
+        // Duplicate idempotencyKey replay does not double-deduct stock
+        val dupRes = withTimeout(TIMEOUT_MS) {
+            repo.completeSaleAtomic(
+                business = business,
+                branchId = profile.activeBranchId,
+                cashierName = "Alice Mushi",
+                cashierRole = "BUSINESS_OWNER",
+                customer = null,
+                cartItems = listOf(cartItem),
+                cartDiscountMinor = 0L,
+                cartDiscountPercent = 0,
+                payments = listOf(SplitPaymentEntry(PaymentMethod.CASH, totals.totalMinor)),
+                activeCashSessionId = null,
+                idempotencyKey = idempotencyKey
+            ).getOrThrow()
+        }
+        assertTrue(dupRes is SaleSubmissionResult.Synchronized)
+
+        val updatedProducts = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeProducts(business.id).first { list ->
+                list.firstOrNull { it.id == prodId }?.stockQty == 17L
+            }
+        }
+        assertEquals(17L, updatedProducts.first { it.id == prodId }.stockQty)
+
+        // Refund restores stock and locks sale status
+        val sales = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeSales(business.id).first { list -> list.any { it.idempotencyKey == idempotencyKey } }
+        }
+        val completedSale = sales.first { it.idempotencyKey == idempotencyKey }
+
+        withTimeout(TIMEOUT_MS) {
+            repo.processRefundAtomic(
+                business = business,
+                sale = completedSale,
+                refundAmountMinor = completedSale.totalMinor,
+                reason = "Damaged seal",
+                isExchange = false,
+                restoreInventory = true,
+                actorName = "Alice Mushi",
+                actorRole = "BUSINESS_OWNER"
+            ).getOrThrow()
+        }
+
+        val restoredProducts = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeProducts(business.id).first { list ->
+                list.firstOrNull { it.id == prodId }?.stockQty == 20L
+            }
+        }
+        assertEquals(20L, restoredProducts.first { it.id == prodId }.stockQty)
+
+        val journals = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeJournalEntries(business.id).first { list ->
+                list.any { it.sourceType == "SALE" } && list.any { it.sourceType == "REFUND" }
+            }
+        }
+        val saleJournal = journals.first { it.sourceType == "SALE" }
+        val refundJournal = journals.first { it.sourceType == "REFUND" }
+        assertTrue(saleJournal.totalDebitMinor > 0L)
+        assertEquals(saleJournal.totalDebitMinor, saleJournal.totalCreditMinor)
+        assertTrue(refundJournal.totalDebitMinor > 0L)
+        assertEquals(refundJournal.totalDebitMinor, refundJournal.totalCreditMinor)
+    }
+
+    @Test
+    fun crossBusinessIsolation_and_unauthenticated_rejection() = runBlocking {
+        val aliceEmail = "alice_iso_${UUID.randomUUID().toString().take(6)}@pos.co.tz"
+        val bobEmail = "bob_iso_${UUID.randomUUID().toString().take(6)}@pos.co.tz"
+
+        signInTestUser(aliceEmail)
+        val aliceRepo = PosRepository(firestore, localDb = null, auth = auth)
+        val aliceProfile = withTimeout(TIMEOUT_MS) {
+            aliceRepo.ensureWorkspaceBootstrapped("Alice", aliceEmail).getOrThrow()
+        }
+
+        // Bob signs in and tries to read Alice's business products -> must receive empty (never Alice's data)
+        signInTestUser(bobEmail)
+        val bobRepo = PosRepository(firestore, localDb = null, auth = auth)
+        val bobProducts = withTimeout(FLOW_TIMEOUT_MS) {
+            bobRepo.observeProducts(aliceProfile.activeBusinessId).first()
+        }
+        assertTrue(bobProducts.isEmpty())
+
+        // Unauthenticated query must fail fast before Firestore call or reject via rules
+        auth.signOut()
+        var threw = false
+        try {
+            withTimeout(FLOW_TIMEOUT_MS) {
+                bobRepo.observeProducts(aliceProfile.activeBusinessId).first()
+            }
+        } catch (e: Exception) {
+            threw = true
+            val fsEx = e.unwrapFirestoreException()
+            assertTrue(
+                e is IllegalStateException ||
+                    fsEx?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+            )
+        }
+        assertTrue(threw)
+    }
+
+    @Test
+    fun transferStock_acrossBranches_updatesBothBranchesAtomically() = runBlocking {
+        val ownerEmail = "owner_trf_${UUID.randomUUID().toString().take(6)}@pos.co.tz"
+        signInTestUser(ownerEmail)
+        val repo = PosRepository(firestore, localDb = null, auth = auth)
+        val profile = withTimeout(TIMEOUT_MS) {
+            repo.ensureWorkspaceBootstrapped("Juma Owner", ownerEmail).getOrThrow()
+        }
+        val business = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeBusinesses().first { it.any { b -> b.id == profile.activeBusinessId } }
+        }.first { it.id == profile.activeBusinessId }
+
+        val secondBranchId = withTimeout(TIMEOUT_MS) {
+            repo.createBranch(business, "Arusha Branch", "ARU-02", "Arusha CBD", "+255700000111", "Neema").getOrThrow()
+        }
+
+        val prodId = withTimeout(TIMEOUT_MS) {
+            repo.saveProduct(
+                business = business,
+                product = Product(
+                    branchId = profile.activeBranchId,
+                    name = "Simba Cement 50kg",
+                    sku = "CEM-50",
+                    category = "Hardware",
+                    unit = "Bag",
+                    purchasePriceMinor = 15000L,
+                    sellingPriceMinor = 18500L,
+                    wholesalePriceMinor = 17500L,
+                    taxRateBps = 1800L,
+                    stockQty = 50L,
+                    minStockLevel = 10L
+                ),
+                actorName = "Juma Owner",
+                actorRole = "BUSINESS_OWNER"
+            ).getOrThrow()
+        }
+        val srcProduct = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeProducts(business.id).first { it.any { p -> p.id == prodId } }
+        }.first { it.id == prodId }
+
+        withTimeout(TIMEOUT_MS) {
+            repo.transferStockAtomic(
+                business = business,
+                sourceProduct = srcProduct,
+                targetBranchId = secondBranchId,
+                quantity = 12L,
+                reason = "Restock Arusha",
+                actorName = "Juma Owner",
+                actorRole = "BUSINESS_OWNER"
+            ).getOrThrow()
+        }
+
+        val afterProducts = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeProducts(business.id).first { list ->
+                list.any { it.branchId == secondBranchId && it.sku == "CEM-50" }
+            }
+        }
+        val srcAfter = afterProducts.first { it.id == prodId }
+        val destAfter = afterProducts.first { it.branchId == secondBranchId && it.sku == "CEM-50" }
+        assertEquals(38L, srcAfter.stockQty)
+        assertEquals(12L, destAfter.stockQty)
+        assertNotNull(srcAfter.createdAt)
+        assertFalse(srcAfter.id == destAfter.id)
+    }
+
+    @Test
+    fun customerCreditPayment_and_quotationCheckout_enforceTransactionalIntegrity() = runBlocking {
+        val ownerEmail = "owner_crp_${UUID.randomUUID().toString().take(6)}@pos.co.tz"
+        signInTestUser(ownerEmail)
+        val repo = PosRepository(firestore, localDb = null, auth = auth)
+        val profile = withTimeout(TIMEOUT_MS) {
+            repo.ensureWorkspaceBootstrapped("Amina Owner", ownerEmail).getOrThrow()
+        }
+        val business = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeBusinesses().first { it.any { b -> b.id == profile.activeBusinessId } }
+        }.first { it.id == profile.activeBusinessId }
+
+        val prodId = withTimeout(TIMEOUT_MS) {
+            repo.saveProduct(
+                business = business,
+                product = Product(
+                    branchId = profile.activeBranchId,
+                    name = "Cooking Oil 5L",
+                    sku = "OIL-5L",
+                    category = "Groceries",
+                    unit = "Jerrican",
+                    purchasePriceMinor = 18000L,
+                    sellingPriceMinor = 25000L,
+                    wholesalePriceMinor = 23000L,
+                    taxRateBps = 1800L,
+                    stockQty = 15L,
+                    minStockLevel = 3L
+                ),
+                actorName = "Amina Owner",
+                actorRole = "BUSINESS_OWNER"
+            ).getOrThrow()
+        }
+        val custId = withTimeout(TIMEOUT_MS) {
+            repo.saveCustomer(
+                business = business,
+                customer = Customer(
+                    name = "Kariakoo Wholesaler",
+                    phone = "+255711223344",
+                    creditLimitMinor = 500000L
+                )
+            ).getOrThrow()
+        }
+
+        val product = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeProducts(business.id).first { it.any { p -> p.id == prodId } }
+        }.first { it.id == prodId }
+        val customer = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeCustomers(business.id).first { it.any { c -> c.id == custId } }
+        }.first { it.id == custId }
+
+        val cartItem = CartItem(
+            productId = product.id,
+            name = product.name,
+            sku = product.sku,
+            unit = product.unit,
+            qty = 2L,
+            availableStock = product.stockQty,
+            unitCostMinor = product.purchasePriceMinor,
+            unitPriceMinor = product.sellingPriceMinor,
+            taxRateBps = product.taxRateBps
+        )
+        val totals = PosCalculator.calculateSaleTotals(listOf(cartItem))
+
+        // 1. Save quotation (must NOT deduct stock)
+        val quoteNum = withTimeout(TIMEOUT_MS) {
+            repo.saveQuotation(
+                business = business,
+                branchId = profile.activeBranchId,
+                cashierName = "Amina Owner",
+                customer = customer,
+                cartItems = listOf(cartItem),
+                cartDiscountMinor = 0L,
+                cartDiscountPercent = 0,
+                notes = "Proforma quote"
+            ).getOrThrow()
+        }
+        val savedQuote = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeSales(business.id).first { list -> list.any { it.receiptNumber == quoteNum } }
+        }.first { it.receiptNumber == quoteNum }
+        val quoteId = savedQuote.id
+        val stockAfterQuote = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeProducts(business.id).first { it.any { p -> p.id == prodId } }
+        }.first { it.id == prodId }.stockQty
+        assertEquals(15L, stockAfterQuote)
+
+        // 2. Convert quotation to credit sale atomically
+        val saleIdem = "idem_qt_${UUID.randomUUID()}"
+        withTimeout(TIMEOUT_MS) {
+            repo.completeSaleAtomic(
+                business = business,
+                branchId = profile.activeBranchId,
+                cashierName = "Amina Owner",
+                cashierRole = "BUSINESS_OWNER",
+                customer = customer,
+                cartItems = listOf(cartItem),
+                cartDiscountMinor = 0L,
+                cartDiscountPercent = 0,
+                payments = listOf(SplitPaymentEntry(PaymentMethod.CUSTOMER_CREDIT, totals.totalMinor)),
+                activeCashSessionId = null,
+                idempotencyKey = saleIdem,
+                sourceQuotationId = quoteId
+            ).getOrThrow()
+        }
+
+        val salesAfter = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeSales(business.id).first { list ->
+                list.firstOrNull { it.id == quoteId }?.status == "CANCELLED" &&
+                    list.any { it.idempotencyKey == saleIdem }
+            }
+        }
+        assertEquals("CANCELLED", salesAfter.first { it.id == quoteId }.status)
+
+        val custAfterCredit = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeCustomers(business.id).first { list ->
+                (list.firstOrNull { it.id == custId }?.outstandingBalanceMinor ?: 0L) == totals.totalMinor
+            }
+        }.first { it.id == custId }
+        assertEquals(totals.totalMinor, custAfterCredit.outstandingBalanceMinor)
+
+        // 3. Settle customer credit and verify balanced ADJUSTMENT journal entry
+        withTimeout(TIMEOUT_MS) {
+            repo.recordCustomerCreditPayment(
+                business = business,
+                customer = custAfterCredit,
+                paymentMinor = 20000L,
+                actorName = "Amina Owner",
+                actorRole = "BUSINESS_OWNER"
+            ).getOrThrow()
+        }
+
+        val custAfterPay = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeCustomers(business.id).first { list ->
+                (list.firstOrNull { it.id == custId }?.outstandingBalanceMinor ?: -1L) == (totals.totalMinor - 20000L)
+            }
+        }.first { it.id == custId }
+        assertEquals(totals.totalMinor - 20000L, custAfterPay.outstandingBalanceMinor)
+
+        val adjJournals = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeJournalEntries(business.id).first { list ->
+                list.any { it.sourceType == "ADJUSTMENT" }
+            }
+        }.filter { it.sourceType == "ADJUSTMENT" }
+        assertTrue(adjJournals.isNotEmpty())
+        assertEquals(20000L, adjJournals.first().totalDebitMinor)
+        assertEquals(20000L, adjJournals.first().totalCreditMinor)
+    }
+
+    private companion object {
+        const val TIMEOUT_MS = 8000L
+        const val FLOW_TIMEOUT_MS = 5000L
+    }
+}

@@ -1,0 +1,749 @@
+const {
+  initializeTestEnvironment,
+  assertFails,
+  assertSucceeds,
+} = require("@firebase/rules-unit-testing");
+const { test, before, after, beforeEach } = require("node:test");
+const fs = require("node:fs");
+const nowTs = () => new Date(Date.now() - 1000);
+
+let testEnv;
+const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
+const ALICE_UID = "alice_owner_123";
+const BOB_UID = "bob_rival_456";
+const CASHIER_UID = "carol_cashier_789";
+
+const [emulatorHost, emulatorPortStr] = (
+  process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
+).split(":");
+const emulatorPort = parseInt(emulatorPortStr, 10);
+
+before(async () => {
+  const rules = fs.readFileSync("./firestore.rules", "utf8");
+  testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: {
+      rules,
+      host: emulatorHost,
+      port: emulatorPort,
+    },
+  });
+});
+
+after(async () => {
+  if (testEnv) {
+    await testEnv.cleanup();
+  }
+});
+
+beforeEach(async () => {
+  if (testEnv) {
+    await testEnv.clearFirestore();
+  }
+});
+
+async function seedBusiness(bizId = "biz_1", members = [ALICE_UID]) {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("businesses").doc(bizId).set({
+      name: "Karibu Mart",
+      businessType: "Supermarket",
+      country: "Tanzania",
+      currency: "TZS",
+      timezone: "Africa/Dar_es_Salaam",
+      taxRateBps: 1800,
+      ownerId: ALICE_UID,
+      memberUids: members,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    if (members.includes(CASHIER_UID)) {
+      await db
+        .collection("businesses")
+        .doc(bizId)
+        .collection("members")
+        .doc(CASHIER_UID)
+        .set({
+          businessId: bizId,
+          ownerId: ALICE_UID,
+          memberUids: members,
+          userId: CASHIER_UID,
+          displayName: "Carol Cashier",
+          email: "carol@karibu.co.tz",
+          role: "CASHIER",
+          branchId: "br_1",
+          permissions: ["VIEW_SALES", "CREATE_SALES"],
+          isActive: true,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        });
+    }
+  });
+}
+
+// 1. Unauthenticated access rejection
+test("Unauthenticated user cannot read or write businesses, products, or sales", async () => {
+  await seedBusiness();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  await assertFails(unauthDb.collection("businesses").get());
+  await assertFails(unauthDb.collection("businesses").doc("biz_1").get());
+  await assertFails(
+    unauthDb.collection("businesses").doc("biz_1").collection("products").get()
+  );
+  await assertFails(
+    unauthDb.collection("businesses").doc("biz_1").collection("sales").get()
+  );
+});
+
+// 2. PII user profile isolation
+test("User profile can only be read/written by owner and never listed", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice Owner",
+      email: "alice@karibu.co.tz",
+      language: "en",
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    })
+  );
+
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(bobDb.collection("users").get());
+});
+
+// 3. Business creation & ownership spoofing defense
+test("Business owner can create business; spoofing another ownerId fails", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc("biz_alice").set({
+      name: "Mlimani Retail",
+      businessType: "Retail",
+      country: "Tanzania",
+      currency: "TZS",
+      timezone: "Africa/Dar_es_Salaam",
+      taxRateBps: 1800,
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID],
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    })
+  );
+
+  // Bob tries to create a business pretending Alice is owner
+  await assertFails(
+    bobDb.collection("businesses").doc("biz_spoof").set({
+      name: "Spoof Shop",
+      businessType: "Retail",
+      country: "Tanzania",
+      currency: "TZS",
+      timezone: "Africa/Dar_es_Salaam",
+      taxRateBps: 1800,
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    })
+  );
+});
+
+// 4. Cross-business / cross-user isolation & Query Enforcer
+test("Rival user cannot query or read another business's products or sales", async () => {
+  await seedBusiness("biz_1", [ALICE_UID]);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db
+      .collection("businesses")
+      .doc("biz_1")
+      .collection("products")
+      .doc("prod_1")
+      .set({
+        businessId: "biz_1",
+        ownerId: ALICE_UID,
+        memberUids: [ALICE_UID],
+        branchId: "branch_main",
+        name: "Kilimanjaro Water 1L",
+        sku: "KW-1000",
+        category: "Beverages",
+        unit: "Bottle",
+        purchasePriceMinor: 500,
+        sellingPriceMinor: 1000,
+        wholesalePriceMinor: 800,
+        taxRateBps: 1800,
+        stockQty: 100,
+        minStockLevel: 10,
+        isActive: true,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  // Aligned query succeeds for Alice
+  await assertSucceeds(
+    aliceDb
+      .collection("businesses")
+      .doc("biz_1")
+      .collection("products")
+      .where("memberUids", "array-contains", ALICE_UID)
+      .get()
+  );
+
+  // Unfiltered query fails even for Alice (Rules are not filters)
+  await assertFails(
+    aliceDb.collection("businesses").doc("biz_1").collection("products").get()
+  );
+
+  // Rival Bob fails unfiltered query, query for Alice's UID, and direct doc get
+  await assertFails(
+    bobDb
+      .collection("businesses")
+      .doc("biz_1")
+      .collection("products")
+      .get()
+  );
+  await assertFails(
+    bobDb
+      .collection("businesses")
+      .doc("biz_1")
+      .collection("products")
+      .where("memberUids", "array-contains", ALICE_UID)
+      .get()
+  );
+  await assertFails(
+    bobDb
+      .collection("businesses")
+      .doc("biz_1")
+      .collection("products")
+      .doc("prod_1")
+      .get()
+  );
+});
+
+// 5. Privilege escalation guard on members
+test("Non-owner staff cannot self-assign or escalate role in members collection", async () => {
+  await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
+  const cashierDb = testEnv.authenticatedContext(CASHIER_UID).firestore();
+
+  await assertFails(
+    cashierDb
+      .collection("businesses")
+      .doc("biz_1")
+      .collection("members")
+      .doc(CASHIER_UID)
+      .set({
+        businessId: "biz_1",
+        ownerId: ALICE_UID,
+        memberUids: [ALICE_UID, CASHIER_UID],
+        userId: CASHIER_UID,
+        displayName: "Carol",
+        role: "SUPER_ADMIN",
+        permissions: ["MANAGE_EMPLOYEES"],
+        isActive: true,
+        createdAt: nowTs(),
+        updatedAt: nowTs(),
+      })
+  );
+});
+
+// 6. Financial Integrity: Completed sales cannot be deleted or tampered with, only refunded by authorized role
+test("Completed sale cannot be deleted or edited arbitrarily, and refund requires PROCESS_REFUNDS permission", async () => {
+  await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const cashierDb = testEnv.authenticatedContext(CASHIER_UID).firestore();
+
+  const cashierSaleRef = cashierDb
+    .collection("businesses")
+    .doc("biz_1")
+    .collection("sales")
+    .doc("sale_001");
+  const ownerSaleRef = aliceDb
+    .collection("businesses")
+    .doc("biz_1")
+    .collection("sales")
+    .doc("sale_001");
+
+  await assertSucceeds(
+    cashierSaleRef.set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID],
+      receiptNumber: "RCP-2026-0001",
+      idempotencyKey: "idem_001",
+      branchId: "branch_main",
+      cashierUid: CASHIER_UID,
+      cashierName: "Carol",
+      status: "COMPLETED",
+      subtotalMinor: 10000,
+      discountMinor: 0,
+      taxMinor: 1800,
+      totalMinor: 11800,
+      paidMinor: 11800,
+      balanceMinor: 0,
+      refundedMinor: 0,
+      costOfGoodsMinor: 7000,
+      paymentSummary: "CASH",
+      syncStatus: "SYNCHRONIZED",
+      items: [{ productId: "prod_1", name: "Item", qty: 1, unitPriceMinor: 10000 }],
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    })
+  );
+
+  // Silent deletion forbidden
+  await assertFails(cashierSaleRef.delete());
+  await assertFails(ownerSaleRef.delete());
+
+  // Arbitrary total tampering forbidden
+  await assertFails(
+    cashierSaleRef.update({
+      totalMinor: 100,
+      updatedAt: nowTs(),
+    })
+  );
+
+  // Cashier without PROCESS_REFUNDS permission cannot refund sale
+  await assertFails(
+    cashierSaleRef.update({
+      status: "REFUNDED",
+      refundedMinor: 11800,
+      updatedAt: nowTs(),
+    })
+  );
+
+  // Valid refund state transition succeeds for owner
+  await assertSucceeds(
+    ownerSaleRef.update({
+      status: "REFUNDED",
+      refundedMinor: 11800,
+      updatedAt: nowTs(),
+    })
+  );
+
+  // Terminal state lock: once REFUNDED, cannot update again
+  await assertFails(
+    ownerSaleRef.update({
+      status: "COMPLETED",
+      refundedMinor: 0,
+      updatedAt: nowTs(),
+    })
+  );
+});
+
+// 7. Immutable ledger collections (audit_logs, stock_movements, refunds)
+test("Audit logs and stock movements are append-only and reject updates/deletes", async () => {
+  await seedBusiness("biz_1", [ALICE_UID]);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const logRef = aliceDb
+    .collection("businesses")
+    .doc("biz_1")
+    .collection("audit_logs")
+    .doc("log_1");
+
+  await assertSucceeds(
+    logRef.set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID],
+      actorUid: ALICE_UID,
+      actorName: "Alice",
+      actorRole: "BUSINESS_OWNER",
+      action: "CREATE_SALE",
+      entityType: "SALE",
+      entityId: "sale_001",
+      details: "Completed sale RCP-2026-0001",
+      createdAt: nowTs(),
+    })
+  );
+
+  await assertFails(logRef.update({ details: "Tampered" }));
+  await assertFails(logRef.delete());
+});
+
+// 8. Negative stock & ID poisoning guards
+test("Negative stock and oversized invalid document IDs are rejected", async () => {
+  await seedBusiness("biz_1", [ALICE_UID]);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+
+  await assertFails(
+    aliceDb
+      .collection("businesses")
+      .doc("biz_1")
+      .collection("products")
+      .doc("prod_neg")
+      .set({
+        businessId: "biz_1",
+        ownerId: ALICE_UID,
+        memberUids: [ALICE_UID],
+        branchId: "branch_main",
+        name: "Bad Stock",
+        sku: "NEG-1",
+        category: "General",
+        unit: "Pcs",
+        purchasePriceMinor: 100,
+        sellingPriceMinor: 200,
+        wholesalePriceMinor: 150,
+        taxRateBps: 1800,
+        stockQty: -5,
+        minStockLevel: 1,
+        isActive: true,
+        createdAt: nowTs(),
+        updatedAt: nowTs(),
+      })
+  );
+
+  const badId = "bad_id_" + "x".repeat(140);
+  await assertFails(
+    aliceDb
+      .collection("businesses")
+      .doc("biz_1")
+      .collection("branches")
+      .doc(badId)
+      .set({
+        businessId: "biz_1",
+        ownerId: ALICE_UID,
+        memberUids: [ALICE_UID],
+        name: "Bad Branch",
+        code: "BAD",
+        isMain: false,
+        isActive: true,
+        createdAt: nowTs(),
+        updatedAt: nowTs(),
+      })
+  );
+});
+
+// 9. Workspace bootstrap (business created first, then branch + warehouse + member + audit_log)
+test("Workspace owner can bootstrap business, branch, warehouse, member, and audit_log", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bizRef = aliceDb.collection("businesses").doc("biz_boot_1");
+  await assertSucceeds(bizRef.set({
+    name: "Alice Enterprise",
+    businessType: "Retail",
+    country: "Tanzania",
+    currency: "TZS",
+    timezone: "Africa/Dar_es_Salaam",
+    taxRateBps: 1800,
+    tinNumber: "",
+    vatNumber: "",
+    address: "Dar es Salaam, Tanzania",
+    phone: "",
+    receiptFooter: "Thank you for shopping with us! Karibu tena.",
+    printerWidthMm: 80,
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID],
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+  const batch = aliceDb.batch();
+  batch.set(bizRef.collection("branches").doc("br_1"), {
+    businessId: "biz_boot_1",
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID],
+    name: "Headquarters Branch",
+    code: "HQ-01",
+    address: "Dar es Salaam",
+    phone: "",
+    managerName: "Alice",
+    isMain: true,
+    isActive: true,
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  });
+  await assertSucceeds(batch.commit());
+  await assertSucceeds(bizRef.collection("products").doc("non_existent_prd").get());
+  await assertSucceeds(bizRef.collection("sales").doc("non_existent_sale").get());
+});
+
+// 10. Double-Entry General Ledger invariants & immutability
+test("Balanced journal entries succeed and are immutable; unbalanced journal entries fail", async () => {
+  await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const journalRef = aliceDb
+    .collection("businesses")
+    .doc("biz_1")
+    .collection("journal_entries")
+    .doc("jrn_valid_1");
+
+  await assertSucceeds(
+    journalRef.set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID],
+      branchId: "br_1",
+      entryNumber: "JRN-S-0001",
+      sourceType: "SALE",
+      sourceId: "sale_1",
+      description: "POS Sale RCP-0001",
+      totalDebitMinor: 11800,
+      totalCreditMinor: 11800,
+      lines: [
+        { accountCode: "1010", accountName: "Cash", debitMinor: 11800, creditMinor: 0 },
+        { accountCode: "4000", accountName: "Sales Revenue", debitMinor: 0, creditMinor: 10000 },
+        { accountCode: "2100", accountName: "Output VAT", debitMinor: 0, creditMinor: 1800 },
+      ],
+      createdByUid: ALICE_UID,
+      createdAt: nowTs(),
+    })
+  );
+
+  // Immutable ledger: cannot update or delete journal entries
+  await assertFails(journalRef.update({ totalDebitMinor: 12000 }));
+  await assertFails(journalRef.delete());
+
+  // Unbalanced entry must be rejected by Firestore rules
+  await assertFails(
+    aliceDb
+      .collection("businesses")
+      .doc("biz_1")
+      .collection("journal_entries")
+      .doc("jrn_unbalanced")
+      .set({
+        businessId: "biz_1",
+        ownerId: ALICE_UID,
+        memberUids: [ALICE_UID],
+        branchId: "br_1",
+        entryNumber: "JRN-BAD",
+        sourceType: "ADJUSTMENT",
+        sourceId: "adj_1",
+        description: "Unbalanced debit vs credit",
+        totalDebitMinor: 5000,
+        totalCreditMinor: 4500,
+        lines: [
+          { accountCode: "1010", accountName: "Cash", debitMinor: 5000, creditMinor: 0 },
+          { accountCode: "4000", accountName: "Sales", debitMinor: 0, creditMinor: 4500 },
+        ],
+        createdByUid: ALICE_UID,
+        createdAt: nowTs(),
+      })
+  );
+});
+
+// 11. Enterprise roles, restaurant dining tables, and quotation -> completed sale workflow
+test("Enterprise RBAC roles, dining tables, and quotation conversion pass rules", async () => {
+  await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const cashierDb = testEnv.authenticatedContext(CASHIER_UID).firestore();
+
+  await assertSucceeds(
+    aliceDb
+      .collection("businesses")
+      .doc("biz_1")
+      .collection("members")
+      .doc("mem_fin")
+      .set({
+        businessId: "biz_1",
+        ownerId: ALICE_UID,
+        memberUids: [ALICE_UID, CASHIER_UID],
+        userId: "fin_user_1",
+        displayName: "Neema Finance",
+        email: "neema@karibu.co.tz",
+        role: "FINANCE_MANAGER",
+        branchId: "br_1",
+        permissions: ["VIEW_SALES", "VIEW_REPORTS", "ACCESS_FINANCIALS", "MANAGE_ACCOUNTING"],
+        isActive: true,
+        createdAt: nowTs(),
+        updatedAt: nowTs(),
+      })
+  );
+
+  await assertSucceeds(
+    cashierDb
+      .collection("businesses")
+      .doc("biz_1")
+      .collection("tables")
+      .doc("tbl_1")
+      .set({
+        businessId: "biz_1",
+        ownerId: ALICE_UID,
+        memberUids: [ALICE_UID, CASHIER_UID],
+        branchId: "br_1",
+        name: "Table 01",
+        seats: 4,
+        status: "OCCUPIED",
+        activeOrderSummary: "2x Nyama Choma",
+        waiterName: "Carol",
+        kitchenStatus: "PREPARING",
+        createdAt: nowTs(),
+        updatedAt: nowTs(),
+      })
+  );
+
+  const quoteRef = cashierDb
+    .collection("businesses")
+    .doc("biz_1")
+    .collection("sales")
+    .doc("quote_001");
+  await assertSucceeds(
+    quoteRef.set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID],
+      receiptNumber: "QT-2026-0001",
+      idempotencyKey: "qt_001",
+      branchId: "br_1",
+      cashierUid: CASHIER_UID,
+      cashierName: "Carol",
+      status: "QUOTATION",
+      subtotalMinor: 20000,
+      discountMinor: 0,
+      taxMinor: 3600,
+      totalMinor: 23600,
+      paidMinor: 0,
+      balanceMinor: 23600,
+      refundedMinor: 0,
+      costOfGoodsMinor: 12000,
+      paymentSummary: "QUOTATION",
+      syncStatus: "SYNCHRONIZED",
+      items: [{ productId: "prod_1", name: "Item", qty: 2, unitPriceMinor: 10000 }],
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    })
+  );
+
+  await assertSucceeds(
+    quoteRef.update({
+      status: "COMPLETED",
+      paidMinor: 23600,
+      balanceMinor: 0,
+      paymentSummary: "CASH",
+      updatedAt: nowTs(),
+    })
+  );
+});
+
+// 12. Server-side RBAC enforcement & expense immutability
+test("Cashier cannot create chart accounts, record unauthorized expenses, or mutate posted expenses", async () => {
+  await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const cashierDb = testEnv.authenticatedContext(CASHIER_UID).firestore();
+
+  // Cashier lacks MANAGE_ACCOUNTING -> cannot add ledger accounts
+  await assertFails(
+    cashierDb
+      .collection("businesses")
+      .doc("biz_1")
+      .collection("accounts")
+      .doc("acc_9999")
+      .set({
+        businessId: "biz_1",
+        ownerId: ALICE_UID,
+        memberUids: [ALICE_UID, CASHIER_UID],
+        code: "9999",
+        name: "Rogue Account",
+        accountType: "EXPENSE",
+        normalSide: "DEBIT",
+        isSystem: false,
+        createdAt: nowTs(),
+        updatedAt: nowTs(),
+      })
+  );
+
+  // Cashier lacks ACCESS_FINANCIALS -> cannot record expenses
+  await assertFails(
+    cashierDb
+      .collection("businesses")
+      .doc("biz_1")
+      .collection("expenses")
+      .doc("exp_rogue")
+      .set({
+        businessId: "biz_1",
+        ownerId: ALICE_UID,
+        memberUids: [ALICE_UID, CASHIER_UID],
+        title: "Unauthorized Expense",
+        category: "Misc",
+        amountMinor: 5000,
+        paymentMethod: "CASH",
+        branchId: "br_1",
+        recordedByUid: CASHIER_UID,
+        createdAt: nowTs(),
+        updatedAt: nowTs(),
+      })
+  );
+
+  // Owner creates expense, and expense cannot be silently updated or deleted afterward
+  const expRef = aliceDb
+    .collection("businesses")
+    .doc("biz_1")
+    .collection("expenses")
+    .doc("exp_power");
+  await assertSucceeds(
+    expRef.set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID],
+      title: "TANESCO Electricity",
+      category: "Utilities",
+      amountMinor: 50000,
+      paymentMethod: "CASH",
+      branchId: "br_1",
+      recordedByUid: ALICE_UID,
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    })
+  );
+  await assertFails(expRef.update({ amountMinor: 1000, updatedAt: nowTs() }));
+  await assertFails(expRef.delete());
+
+  // Non-owner Manager WITH PROCESS_REFUNDS succeeds in refunding a completed sale
+  const MANAGER_UID = "user_manager";
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await db.collection("businesses").doc("biz_1").update({
+      memberUids: [ALICE_UID, CASHIER_UID, MANAGER_UID],
+    });
+    await db.collection("businesses").doc("biz_1").collection("members").doc(MANAGER_UID).set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID, MANAGER_UID],
+      userId: MANAGER_UID,
+      displayName: "Grace Manager",
+      email: "grace@karibu.co.tz",
+      role: "BRANCH_MANAGER",
+      branchId: "br_1",
+      permissions: ["VIEW_SALES", "CREATE_SALES", "PROCESS_REFUNDS"],
+      isActive: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    await db.collection("businesses").doc("biz_1").collection("sales").doc("sale_mgr_1").set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID, MANAGER_UID],
+      receiptNumber: "RCP-2026-0099",
+      idempotencyKey: "idem_mgr_0099",
+      branchId: "br_1",
+      cashierUid: CASHIER_UID,
+      cashierName: "Carol",
+      status: "COMPLETED",
+      subtotalMinor: 10000,
+      discountMinor: 0,
+      taxMinor: 1800,
+      totalMinor: 11800,
+      paidMinor: 11800,
+      balanceMinor: 0,
+      refundedMinor: 0,
+      costOfGoodsMinor: 7000,
+      paymentSummary: "CASH",
+      syncStatus: "SYNCHRONIZED",
+      items: [{ productId: "prod_1", name: "Item", qty: 1, unitPriceMinor: 10000 }],
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    });
+  });
+  const managerDb = testEnv.authenticatedContext(MANAGER_UID).firestore();
+  await assertSucceeds(
+    managerDb.collection("businesses").doc("biz_1").collection("sales").doc("sale_mgr_1").update({
+      status: "REFUNDED",
+      refundedMinor: 11800,
+      updatedAt: nowTs(),
+    })
+  );
+});

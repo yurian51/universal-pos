@@ -1,0 +1,869 @@
+openapi: 3.0.3
+info:
+  title: Universal POS Hybrid Sync & Commerce API
+  version: "1.0.0"
+  description: >
+    Target REST contract for hybrid cloud synchronization between Android POS
+    terminals and a self-hosted / Cloud Run Node.js + PostgreSQL service.
+    NOTE: In this Android build workspace, the companion PostgreSQL + Node.js API
+    server is NOT yet implemented or deployed; the live Android app executes
+    transactions directly against Cloud Firestore + Room offline queue.
+servers:
+  - url: https://api.universalpos.example/api/v1
+    description: Target Production Cloud Run / Self-Hosted Gateway (Not Yet Deployed)
+security:
+  - BearerAuth: []
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Firebase ID token or platform JWT verified on every request.
+  parameters:
+    BusinessIdHeader:
+      name: X-Business-Id
+      in: header
+      required: true
+      description: Active tenant business UUID used to set PostgreSQL `app.current_business_id`.
+      schema:
+        type: string
+        format: uuid
+    IdempotencyKeyHeader:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Client-generated unique key guaranteeing idempotent financial mutations.
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 128
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        details:
+          type: object
+          additionalProperties: true
+    Business:
+      type: object
+      required: [id, name, businessType, country, currency, timezone, taxRateBps, printerWidthMm, enableRestaurantModule, enablePharmacyModule, taxInclusivePricing, allowNegativeStock, ownerId]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        businessType: { type: string }
+        country: { type: string }
+        currency: { type: string }
+        timezone: { type: string }
+        taxRateBps: { type: integer, minimum: 0, maximum: 5000 }
+        tinNumber: { type: string }
+        vatNumber: { type: string }
+        address: { type: string }
+        phone: { type: string }
+        receiptFooter: { type: string }
+        printerWidthMm: { type: integer, enum: [58, 80] }
+        enableRestaurantModule: { type: boolean }
+        enablePharmacyModule: { type: boolean }
+        taxInclusivePricing: { type: boolean }
+        allowNegativeStock: { type: boolean }
+        ownerId: { type: string }
+    Branch:
+      type: object
+      required: [id, businessId, name, code, isMain, isActive]
+      properties:
+        id: { type: string, format: uuid }
+        businessId: { type: string, format: uuid }
+        name: { type: string }
+        code: { type: string }
+        address: { type: string }
+        phone: { type: string }
+        managerName: { type: string }
+        isMain: { type: boolean }
+        isActive: { type: boolean }
+    Warehouse:
+      type: object
+      required: [id, businessId, branchId, name, isDefault]
+      properties:
+        id: { type: string, format: uuid }
+        businessId: { type: string, format: uuid }
+        branchId: { type: string, format: uuid }
+        name: { type: string }
+        location: { type: string }
+        isDefault: { type: boolean }
+    Product:
+      type: object
+      required: [id, businessId, branchId, name, sku, category, unit, purchasePriceMinor, sellingPriceMinor, wholesalePriceMinor, taxRateBps, stockQty, minStockLevel, isActive]
+      properties:
+        id: { type: string, format: uuid }
+        businessId: { type: string, format: uuid }
+        branchId: { type: string, format: uuid }
+        warehouseId: { type: string, format: uuid, nullable: true }
+        name: { type: string }
+        sku: { type: string }
+        barcode: { type: string }
+        category: { type: string }
+        brand: { type: string }
+        variantName: { type: string }
+        unit: { type: string }
+        purchasePriceMinor: { type: integer, format: int64, minimum: 0 }
+        sellingPriceMinor: { type: integer, format: int64, minimum: 0 }
+        wholesalePriceMinor: { type: integer, format: int64, minimum: 0 }
+        taxRateBps: { type: integer, minimum: 0, maximum: 5000 }
+        stockQty: { type: integer, format: int64, minimum: 0 }
+        minStockLevel: { type: integer, format: int64, minimum: 0 }
+        damagedQty: { type: integer, format: int64, minimum: 0 }
+        expiredQty: { type: integer, format: int64, minimum: 0 }
+        batchNumber: { type: string }
+        serialNumber: { type: string }
+        expiryDateIso: { type: string }
+        requiresPrescription: { type: boolean }
+        manufacturer: { type: string }
+        registrationRef: { type: string }
+        isQuarantined: { type: boolean }
+        isActive: { type: boolean }
+    StockMovement:
+      type: object
+      required: [id, businessId, productId, productName, branchId, type, quantityDelta, previousQty, newQty, reason, referenceId, performedByUid, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        businessId: { type: string, format: uuid }
+        productId: { type: string, format: uuid }
+        productName: { type: string }
+        branchId: { type: string, format: uuid }
+        warehouseId: { type: string, format: uuid, nullable: true }
+        targetBranchId: { type: string, format: uuid, nullable: true }
+        type: { type: string, enum: [SALE, REFUND, PURCHASE_RECEIVE, ADJUSTMENT, TRANSFER_OUT, TRANSFER_IN, DAMAGED, EXPIRED, STOCK_COUNT] }
+        quantityDelta: { type: integer, format: int64 }
+        previousQty: { type: integer, format: int64 }
+        newQty: { type: integer, format: int64 }
+        reason: { type: string }
+        referenceId: { type: string }
+        batchNumber: { type: string }
+        performedByUid: { type: string }
+        performedByName: { type: string }
+        createdAt: { type: string, format: date-time }
+    Customer:
+      type: object
+      required: [id, businessId, name, phone, priceTier, creditLimitMinor, outstandingBalanceMinor, loyaltyPoints, totalSpentMinor]
+      properties:
+        id: { type: string, format: uuid }
+        businessId: { type: string, format: uuid }
+        name: { type: string }
+        phone: { type: string }
+        email: { type: string }
+        category: { type: string }
+        priceTier: { type: string, enum: [RETAIL, WHOLESALE] }
+        creditLimitMinor: { type: integer, format: int64, minimum: 0 }
+        outstandingBalanceMinor: { type: integer, format: int64, minimum: 0 }
+        loyaltyPoints: { type: integer, format: int64, minimum: 0 }
+        totalSpentMinor: { type: integer, format: int64, minimum: 0 }
+    Supplier:
+      type: object
+      required: [id, businessId, name, phone, outstandingBalanceMinor, totalPurchasedMinor]
+      properties:
+        id: { type: string, format: uuid }
+        businessId: { type: string, format: uuid }
+        name: { type: string }
+        contactPerson: { type: string }
+        phone: { type: string }
+        email: { type: string }
+        address: { type: string }
+        outstandingBalanceMinor: { type: integer, format: int64, minimum: 0 }
+        totalPurchasedMinor: { type: integer, format: int64, minimum: 0 }
+    SaleLineItem:
+      type: object
+      required: [productId, productName, sku, qty, unitCostMinor, unitPriceMinor, discountMinor, taxRateBps, taxMinor, lineTotalMinor]
+      properties:
+        productId: { type: string, format: uuid }
+        productName: { type: string }
+        sku: { type: string }
+        qty: { type: integer, format: int64, minimum: 1 }
+        unitCostMinor: { type: integer, format: int64, minimum: 0 }
+        unitPriceMinor: { type: integer, format: int64, minimum: 0 }
+        discountMinor: { type: integer, format: int64, minimum: 0 }
+        taxRateBps: { type: integer, minimum: 0, maximum: 5000 }
+        taxMinor: { type: integer, format: int64, minimum: 0 }
+        lineTotalMinor: { type: integer, format: int64, minimum: 0 }
+    PaymentInput:
+      type: object
+      required: [method, amountMinor]
+      properties:
+        method: { type: string, enum: [CASH, MPESA, AIRTEL_MONEY, MIXX_BY_YAS, HALOPESA, BANK_TRANSFER, CARD, CUSTOMER_CREDIT] }
+        amountMinor: { type: integer, format: int64, minimum: 1 }
+        providerRef: { type: string }
+    SaleCreateRequest:
+      type: object
+      required: [branchId, items, payments, idempotencyKey]
+      properties:
+        branchId: { type: string, format: uuid }
+        customerId: { type: string, format: uuid, nullable: true }
+        cashSessionId: { type: string, format: uuid, nullable: true }
+        sourceQuotationId: { type: string, format: uuid, nullable: true }
+        idempotencyKey: { type: string }
+        cartDiscountMinor: { type: integer, format: int64, minimum: 0 }
+        cartDiscountPercent: { type: integer, minimum: 0, maximum: 100 }
+        notes: { type: string }
+        prescriptionRef: { type: string }
+        tableName: { type: string }
+        items:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/SaleLineItem" }
+        payments:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/PaymentInput" }
+    Sale:
+      type: object
+      required: [id, businessId, branchId, receiptNumber, idempotencyKey, status, subtotalMinor, discountMinor, taxMinor, totalMinor, paidMinor, balanceMinor, changeDueMinor, refundedMinor, costOfGoodsMinor, syncStatus, items, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        businessId: { type: string, format: uuid }
+        branchId: { type: string, format: uuid }
+        customerId: { type: string, format: uuid, nullable: true }
+        customerName: { type: string }
+        receiptNumber: { type: string }
+        idempotencyKey: { type: string }
+        cashierUid: { type: string }
+        cashierName: { type: string }
+        status: { type: string, enum: [HELD, QUOTATION, COMPLETED, PARTIALLY_REFUNDED, REFUNDED, CANCELLED] }
+        subtotalMinor: { type: integer, format: int64 }
+        discountMinor: { type: integer, format: int64 }
+        taxMinor: { type: integer, format: int64 }
+        totalMinor: { type: integer, format: int64 }
+        paidMinor: { type: integer, format: int64 }
+        balanceMinor: { type: integer, format: int64, description: "Remaining amount owed (0 on fully paid sales)." }
+        changeDueMinor: { type: integer, format: int64, description: "Cash change returned when tender exceeds total." }
+        refundedMinor: { type: integer, format: int64 }
+        costOfGoodsMinor: { type: integer, format: int64 }
+        paymentSummary: { type: string }
+        syncStatus: { type: string, enum: [SYNCHRONIZED, PENDING, FAILED, RECONCILIATION_REQUIRED] }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/SaleLineItem" }
+        notes: { type: string }
+        prescriptionRef: { type: string }
+        tableName: { type: string }
+        createdAt: { type: string, format: date-time }
+    PaymentRecord:
+      type: object
+      required: [id, businessId, saleId, branchId, method, amountMinor, status, providerRef, gatewayConfigured, isOfflineRecorded, cashierUid, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        businessId: { type: string, format: uuid }
+        saleId: { type: string, format: uuid }
+        receiptNumber: { type: string }
+        branchId: { type: string, format: uuid }
+        method: { type: string, enum: [CASH, MPESA, AIRTEL_MONEY, MIXX_BY_YAS, HALOPESA, BANK_TRANSFER, CARD, CUSTOMER_CREDIT] }
+        amountMinor: { type: integer, format: int64 }
+        status: { type: string, enum: [CONFIRMED, PENDING_VERIFICATION, FAILED, RECONCILIATION_REQUIRED] }
+        providerRef: { type: string }
+        providerTxId: { type: string }
+        gatewayConfigured: { type: boolean }
+        isOfflineRecorded: { type: boolean }
+        cashierUid: { type: string }
+        createdAt: { type: string, format: date-time }
+    RefundRequest:
+      type: object
+      required: [saleId, amountMinor, reason, isExchange, restoreInventory]
+      properties:
+        saleId: { type: string, format: uuid }
+        amountMinor: { type: integer, format: int64, minimum: 1 }
+        reason: { type: string }
+        isExchange: { type: boolean }
+        restoreInventory: { type: boolean }
+        cashSessionId: { type: string, format: uuid, nullable: true }
+    RefundRecord:
+      type: object
+      required: [id, businessId, saleId, receiptNumber, branchId, processedByUid, reason, amountMinor, isExchange, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        businessId: { type: string, format: uuid }
+        saleId: { type: string, format: uuid }
+        receiptNumber: { type: string }
+        branchId: { type: string, format: uuid }
+        processedByUid: { type: string }
+        reason: { type: string }
+        amountMinor: { type: integer, format: int64 }
+        isExchange: { type: boolean }
+        createdAt: { type: string, format: date-time }
+    PurchaseOrderRequest:
+      type: object
+      required: [supplierId, branchId, items, paidAmountMinor]
+      properties:
+        supplierId: { type: string, format: uuid }
+        branchId: { type: string, format: uuid }
+        warehouseId: { type: string, format: uuid, nullable: true }
+        invoiceNumber: { type: string }
+        notes: { type: string }
+        paidAmountMinor: { type: integer, format: int64, minimum: 0 }
+        items:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [productId, qty, unitCostMinor]
+            properties:
+              productId: { type: string, format: uuid }
+              qty: { type: integer, format: int64, minimum: 1 }
+              unitCostMinor: { type: integer, format: int64, minimum: 0 }
+    Expense:
+      type: object
+      required: [id, businessId, branchId, title, category, amountMinor, paymentMethod, recordedByUid, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        businessId: { type: string, format: uuid }
+        branchId: { type: string, format: uuid }
+        title: { type: string }
+        category: { type: string }
+        amountMinor: { type: integer, format: int64, minimum: 1 }
+        paymentMethod: { type: string }
+        recordedByUid: { type: string }
+        notes: { type: string }
+        createdAt: { type: string, format: date-time }
+    CashSession:
+      type: object
+      required: [id, businessId, branchId, terminalName, cashierUid, status, openingBalanceMinor, cashSalesMinor, cashInMinor, cashOutMinor, expectedClosingMinor, actualClosingMinor, varianceMinor, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        businessId: { type: string, format: uuid }
+        branchId: { type: string, format: uuid }
+        terminalName: { type: string }
+        cashierUid: { type: string }
+        cashierName: { type: string }
+        status: { type: string, enum: [OPEN, CLOSED] }
+        openingBalanceMinor: { type: integer, format: int64 }
+        cashSalesMinor: { type: integer, format: int64 }
+        cashInMinor: { type: integer, format: int64 }
+        cashOutMinor: { type: integer, format: int64 }
+        expectedClosingMinor: { type: integer, format: int64 }
+        actualClosingMinor: { type: integer, format: int64 }
+        varianceMinor: { type: integer, format: int64 }
+        createdAt: { type: string, format: date-time }
+    DiningTable:
+      type: object
+      required: [id, businessId, branchId, name, seats, status, kitchenStatus]
+      properties:
+        id: { type: string, format: uuid }
+        businessId: { type: string, format: uuid }
+        branchId: { type: string, format: uuid }
+        name: { type: string }
+        seats: { type: integer }
+        status: { type: string, enum: [AVAILABLE, OCCUPIED, RESERVED] }
+        activeOrderSummary: { type: string }
+        waiterName: { type: string }
+        kitchenStatus: { type: string, enum: [QUEUED, PREPARING, READY, SERVED] }
+    JournalLine:
+      type: object
+      required: [accountCode, accountName, debitMinor, creditMinor]
+      properties:
+        accountCode: { type: string }
+        accountName: { type: string }
+        debitMinor: { type: integer, format: int64, minimum: 0 }
+        creditMinor: { type: integer, format: int64, minimum: 0 }
+    JournalEntry:
+      type: object
+      required: [id, businessId, entryNumber, sourceType, sourceId, description, totalDebitMinor, totalCreditMinor, lines, createdByUid, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        businessId: { type: string, format: uuid }
+        branchId: { type: string, format: uuid, nullable: true }
+        entryNumber: { type: string }
+        sourceType: { type: string, enum: [SALE, REFUND, PURCHASE, EXPENSE, ADJUSTMENT] }
+        sourceId: { type: string }
+        description: { type: string }
+        totalDebitMinor: { type: integer, format: int64 }
+        totalCreditMinor: { type: integer, format: int64 }
+        lines:
+          type: array
+          minItems: 2
+          items: { $ref: "#/components/schemas/JournalLine" }
+        createdByUid: { type: string }
+        createdAt: { type: string, format: date-time }
+    TrialBalanceRow:
+      type: object
+      required: [accountCode, accountName, accountType, debitTotalMinor, creditTotalMinor]
+      properties:
+        accountCode: { type: string }
+        accountName: { type: string }
+        accountType: { type: string, enum: [ASSET, LIABILITY, EQUITY, REVENUE, EXPENSE] }
+        debitTotalMinor: { type: integer, format: int64 }
+        creditTotalMinor: { type: integer, format: int64 }
+    AuditLog:
+      type: object
+      required: [id, businessId, actorUid, action, entityType, entityId, details, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        businessId: { type: string, format: uuid }
+        branchId: { type: string, format: uuid, nullable: true }
+        actorUid: { type: string }
+        actorName: { type: string }
+        actorRole: { type: string }
+        action: { type: string }
+        entityType: { type: string }
+        entityId: { type: string }
+        details: { type: string }
+        createdAt: { type: string, format: date-time }
+paths:
+  /health:
+    get:
+      summary: Liveness and dependency readiness probe
+      security: []
+      responses:
+        "200":
+          description: PostgreSQL and Redis readiness payload
+  /businesses:
+    get:
+      summary: List businesses accessible to authenticated user
+      responses:
+        "200":
+          description: List of tenant businesses
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Business" }
+    patch:
+      summary: Update active business configuration and module toggles
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Business" }
+      responses:
+        "200":
+          description: Updated business
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Business" }
+  /branches:
+    get:
+      summary: List branches for active business
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+      responses:
+        "200":
+          description: Branch list
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Branch" }
+    post:
+      summary: Create branch and default warehouse
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Branch" }
+      responses:
+        "201":
+          description: Branch created
+  /warehouses:
+    get:
+      summary: List warehouses for active business
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+      responses:
+        "200":
+          description: Warehouse list
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Warehouse" }
+  /products:
+    get:
+      summary: List branch inventory catalog (supports FEFO sorting for pharmacy)
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+        - in: query
+          name: branchId
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Product catalog
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Product" }
+    post:
+      summary: Create or update catalog SKU
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Product" }
+      responses:
+        "201":
+          description: Product saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Product" }
+  /products/{productId}/quarantine:
+    post:
+      summary: Toggle pharmacy quarantine recall hold on a batch/SKU
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+        - in: path
+          name: productId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [quarantined, reason]
+              properties:
+                quarantined: { type: boolean }
+                reason: { type: string }
+      responses:
+        "200":
+          description: Quarantine state updated with audit trail
+  /stock/adjust:
+    post:
+      summary: Execute atomic stock adjustment, damage/expiry write-off, or physical stock count
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [productId, movementType, quantityDelta, reason]
+              properties:
+                productId: { type: string, format: uuid }
+                movementType: { type: string, enum: [ADJUSTMENT, DAMAGED, EXPIRED, STOCK_COUNT] }
+                quantityDelta: { type: integer, format: int64 }
+                reason: { type: string }
+      responses:
+        "201":
+          description: Stock updated and StockMovement recorded
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StockMovement" }
+  /stock/transfer:
+    post:
+      summary: Atomically transfer inventory across branches
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sourceProductId, targetBranchId, quantity, reason]
+              properties:
+                sourceProductId: { type: string, format: uuid }
+                targetBranchId: { type: string, format: uuid }
+                quantity: { type: integer, format: int64, minimum: 1 }
+                reason: { type: string }
+      responses:
+        "201":
+          description: Paired TRANSFER_OUT / TRANSFER_IN movements committed
+  /customers:
+    get:
+      summary: List CRM customers
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+      responses:
+        "200":
+          description: Customer list
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Customer" }
+    post:
+      summary: Create or update CRM customer
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Customer" }
+      responses:
+        "201":
+          description: Customer saved
+  /customers/{customerId}/credit-payments:
+    post:
+      summary: Settle customer accounts receivable balance atomically with balanced journal entry
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+        - in: path
+          name: customerId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amountMinor]
+              properties:
+                amountMinor: { type: integer, format: int64, minimum: 1 }
+      responses:
+        "201":
+          description: Receivable settled and DR 1010 / CR 1200 journal posted
+  /suppliers:
+    get:
+      summary: List suppliers
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+      responses:
+        "200":
+          description: Supplier list
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Supplier" }
+    post:
+      summary: Create or update supplier
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Supplier" }
+      responses:
+        "201":
+          description: Supplier saved
+  /sales:
+    post:
+      summary: Submit atomic POS sale with idempotency key and balanced journal entry
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SaleCreateRequest" }
+      responses:
+        "201":
+          description: Sale recorded and posted to general ledger
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Sale" }
+        "409":
+          description: Duplicate idempotency key or insufficient stock
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+  /quotations:
+    post:
+      summary: Save quotation (non-stock-deducting) and later convert to sale
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SaleCreateRequest" }
+      responses:
+        "201":
+          description: Quotation saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Sale" }
+  /payments/{paymentId}/reconcile:
+    post:
+      summary: Reconcile pending Mobile Money / Bank / Card payment with verified provider transaction ID
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+        - in: path
+          name: paymentId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [providerTxId]
+              properties:
+                providerTxId: { type: string }
+      responses:
+        "200":
+          description: Payment reconciled to CONFIRMED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PaymentRecord" }
+  /refunds:
+    post:
+      summary: Process refund or exchange with stock restoration and ledger reversal
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RefundRequest" }
+      responses:
+        "201":
+          description: Refund processed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RefundRecord" }
+  /purchases:
+    post:
+      summary: Record supplier purchase order and Goods Received Note (GRN)
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PurchaseOrderRequest" }
+      responses:
+        "201":
+          description: Purchase recorded, inventory incremented, and journal entry posted
+  /expenses:
+    post:
+      summary: Record immutable business operating expense and balanced journal entry
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Expense" }
+      responses:
+        "201":
+          description: Expense recorded
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Expense" }
+  /cash-sessions:
+    get:
+      summary: List cash drawer shifts
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+      responses:
+        "200":
+          description: Cash sessions list
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/CashSession" }
+    post:
+      summary: Open cash drawer shift
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [branchId, terminalName, openingBalanceMinor]
+              properties:
+                branchId: { type: string, format: uuid }
+                terminalName: { type: string }
+                openingBalanceMinor: { type: integer, format: int64, minimum: 0 }
+      responses:
+        "201":
+          description: Cash session opened
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CashSession" }
+  /accounting/journal-entries:
+    get:
+      summary: List immutable General Ledger journal entries
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+      responses:
+        "200":
+          description: Journal entries
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/JournalEntry" }
+  /accounting/trial-balance:
+    get:
+      summary: Compute Trial Balance & Balance Sheet from immutable journal entries
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+      responses:
+        "200":
+          description: Balanced trial balance report
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/TrialBalanceRow" }
+  /tables:
+    get:
+      summary: List restaurant dining tables and KDS kitchen ticket states
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+      responses:
+        "200":
+          description: Dining tables list
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/DiningTable" }
+  /audit-logs:
+    get:
+      summary: Query immutable compliance audit log
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+      responses:
+        "200":
+          description: Audit trail entries
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AuditLog" }
+  /sync/outbox:
+    post:
+      summary: Replay offline Room/SQLite outbox events idempotently
+      parameters:
+        - $ref: "#/components/parameters/BusinessIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sales]
+              properties:
+                sales:
+                  type: array
+                  items: { $ref: "#/components/schemas/SaleCreateRequest" }
+      responses:
+        "200":
+          description: Sync summary (synchronized, reconciliation_required, failed)

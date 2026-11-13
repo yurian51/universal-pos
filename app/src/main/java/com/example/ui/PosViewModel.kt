@@ -1,0 +1,1375 @@
+package com.example.ui
+
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.local.CachedProductEntity
+import com.example.data.local.OfflineSaleQueueEntity
+import com.example.data.local.ParkedCartEntity
+import com.example.data.remote.PosRepository
+import com.example.data.remote.SaleSubmissionResult
+import com.example.domain.finance.AccountingEngine
+import com.example.domain.finance.BalanceSheetSummary
+import com.example.domain.finance.CartItem
+import com.example.domain.finance.PosCalculator
+import com.example.domain.finance.SaleTotals
+import com.example.domain.finance.SplitPaymentEntry
+import com.example.domain.finance.TrialBalanceRow
+import com.example.domain.model.AuditLog
+import com.example.domain.model.Branch
+import com.example.domain.model.Business
+import com.example.domain.model.BusinessMember
+import com.example.domain.model.CashSession
+import com.example.domain.model.Customer
+import com.example.domain.model.DiningTable
+import com.example.domain.model.Expense
+import com.example.domain.model.JournalEntry
+import com.example.domain.model.LedgerAccount
+import com.example.domain.model.NotificationSeverity
+import com.example.domain.model.PaymentRecord
+import com.example.domain.model.PosLocalization
+import com.example.domain.model.PosNotification
+import com.example.domain.model.PosPermission
+import com.example.domain.model.PosRole
+import com.example.domain.model.PosStrings
+import com.example.domain.model.Product
+import com.example.domain.model.PurchaseOrder
+import com.example.domain.model.RefundRecord
+import com.example.domain.model.RolePermissionMatrix
+import com.example.domain.model.Sale
+import com.example.domain.model.StockMovement
+import com.example.domain.model.Supplier
+import com.example.domain.model.UserProfile
+import com.example.domain.model.Warehouse
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.UUID
+
+data class DailyChartPoint(val label: String, val salesMinor: Long, val profitMinor: Long)
+data class BranchMetric(val branchId: String, val branchName: String, val salesMinor: Long, val txCount: Int)
+data class TopProductMetric(val name: String, val qtySold: Long, val revenueMinor: Long)
+
+data class DashboardMetrics(
+    val todaySalesMinor: Long = 0L,
+    val monthSalesMinor: Long = 0L,
+    val grossProfitMinor: Long = 0L,
+    val netProfitMinor: Long = 0L,
+    val totalExpensesMinor: Long = 0L,
+    val transactionCount: Int = 0,
+    val inventoryValuationMinor: Long = 0L,
+    val lowStockProducts: List<Product> = emptyList(),
+    val outOfStockProducts: List<Product> = emptyList(),
+    val topProducts: List<TopProductMetric> = emptyList(),
+    val branchPerformance: List<BranchMetric> = emptyList(),
+    val sevenDayTrend: List<DailyChartPoint> = emptyList()
+)
+
+data class PosLocalState(
+    val isBootstrapping: Boolean = true,
+    val userProfile: UserProfile? = null,
+    val activeBusinessId: String = "",
+    val activeBranchId: String = "",
+    val language: String = "en",
+    val isOfflineMode: Boolean = false,
+    val cartItems: List<CartItem> = emptyList(),
+    val selectedCustomer: Customer? = null,
+    val cartDiscountMinor: Long = 0L,
+    val cartDiscountPercent: Int = 0,
+    val loadedQuotationId: String? = null,
+    val lastCompletedSale: Sale? = null,
+    val snackbarMessage: String? = null,
+    val errorMessage: String? = null
+)
+
+data class PosUiState(
+    val isBootstrapping: Boolean = true,
+    val errorMessage: String? = null,
+    val snackbarMessage: String? = null,
+    val userProfile: UserProfile? = null,
+    val businesses: List<Business> = emptyList(),
+    val activeBusiness: Business? = null,
+    val branches: List<Branch> = emptyList(),
+    val activeBranch: Branch? = null,
+    val warehouses: List<Warehouse> = emptyList(),
+    val members: List<BusinessMember> = emptyList(),
+    val activeMember: BusinessMember? = null,
+    val products: List<Product> = emptyList(),
+    val cachedProducts: List<CachedProductEntity> = emptyList(),
+    val stockMovements: List<StockMovement> = emptyList(),
+    val customers: List<Customer> = emptyList(),
+    val suppliers: List<Supplier> = emptyList(),
+    val purchases: List<PurchaseOrder> = emptyList(),
+    val sales: List<Sale> = emptyList(),
+    val payments: List<PaymentRecord> = emptyList(),
+    val refunds: List<RefundRecord> = emptyList(),
+    val expenses: List<Expense> = emptyList(),
+    val cashSessions: List<CashSession> = emptyList(),
+    val auditLogs: List<AuditLog> = emptyList(),
+    val ledgerAccounts: List<LedgerAccount> = emptyList(),
+    val journalEntries: List<JournalEntry> = emptyList(),
+    val trialBalance: List<TrialBalanceRow> = emptyList(),
+    val balanceSheet: BalanceSheetSummary = AccountingEngine.computeBalanceSheet(emptyList()),
+    val diningTables: List<DiningTable> = emptyList(),
+    val notifications: List<PosNotification> = emptyList(),
+    val offlineQueue: List<OfflineSaleQueueEntity> = emptyList(),
+    val parkedCarts: List<ParkedCartEntity> = emptyList(),
+    val isOfflineMode: Boolean = false,
+    val language: String = "en",
+    val strings: PosStrings = PosLocalization.english,
+    val cartItems: List<CartItem> = emptyList(),
+    val selectedCustomer: Customer? = null,
+    val cartDiscountMinor: Long = 0L,
+    val cartDiscountPercent: Int = 0,
+    val cartTotals: SaleTotals = PosCalculator.calculateSaleTotals(emptyList()),
+    val lastCompletedSale: Sale? = null,
+    val dashboard: DashboardMetrics = DashboardMetrics()
+) {
+    fun hasPermission(permission: PosPermission): Boolean {
+        if (activeMember != null) return RolePermissionMatrix.hasPermission(activeMember, permission)
+        if (activeBusiness != null && activeBusiness.ownerId == userProfile?.userId) return true
+        return false
+    }
+
+    val openCashSession: CashSession?
+        get() = cashSessions.firstOrNull {
+            it.status == "OPEN" && (activeBranch == null || it.branchId == activeBranch.id)
+        }
+
+    val quotations: List<Sale>
+        get() = sales.filter { it.status == "QUOTATION" }
+}
+
+private data class CoreBusinessData(
+    val businesses: List<Business> = emptyList(),
+    val branches: List<Branch> = emptyList(),
+    val warehouses: List<Warehouse> = emptyList(),
+    val members: List<BusinessMember> = emptyList(),
+    val products: List<Product> = emptyList(),
+    val cachedProducts: List<CachedProductEntity> = emptyList()
+)
+
+private data class LedgerBusinessData(
+    val stockMovements: List<StockMovement> = emptyList(),
+    val customers: List<Customer> = emptyList(),
+    val suppliers: List<Supplier> = emptyList(),
+    val purchases: List<PurchaseOrder> = emptyList(),
+    val sales: List<Sale> = emptyList(),
+    val payments: List<PaymentRecord> = emptyList(),
+    val refunds: List<RefundRecord> = emptyList(),
+    val expenses: List<Expense> = emptyList(),
+    val cashSessions: List<CashSession> = emptyList(),
+    val auditLogs: List<AuditLog> = emptyList(),
+    val ledgerAccounts: List<LedgerAccount> = emptyList(),
+    val journalEntries: List<JournalEntry> = emptyList(),
+    val diningTables: List<DiningTable> = emptyList(),
+    val offlineQueue: List<OfflineSaleQueueEntity> = emptyList(),
+    val parkedCarts: List<ParkedCartEntity> = emptyList()
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class PosViewModel(
+    private val repository: PosRepository,
+    private val currentUserId: String,
+    private val userDisplayName: String,
+    private val userEmail: String
+) : ViewModel() {
+
+    private val localState = MutableStateFlow(PosLocalState())
+    private val activeBizIdFlow = MutableStateFlow("")
+
+    init {
+        viewModelScope.launch {
+            val res = repository.ensureWorkspaceBootstrapped(userDisplayName, userEmail)
+            res.onSuccess { profile ->
+                activeBizIdFlow.value = profile.activeBusinessId
+                localState.update {
+                    it.copy(
+                        isBootstrapping = false,
+                        userProfile = profile,
+                        activeBusinessId = profile.activeBusinessId,
+                        activeBranchId = profile.activeBranchId,
+                        language = profile.language.ifBlank { "en" }
+                    )
+                }
+            }.onFailure { err ->
+                Log.e(TAG, "Bootstrap failed", err)
+                localState.update {
+                    it.copy(
+                        isBootstrapping = false,
+                        errorMessage = err.localizedMessage ?: "Failed to initialize POS workspace"
+                    )
+                }
+            }
+        }
+    }
+
+    private fun <T> safeRepoFlow(defaultValue: T, factory: () -> Flow<T>): Flow<T> =
+        factory().catch { error ->
+            val fsError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (fsError == null && error is CancellationException) throw error
+            val root = fsError ?: error
+            Log.w(TAG, "Firestore stream error", root)
+            localState.update { it.copy(errorMessage = root.message ?: "Data sync error") }
+            emit(defaultValue)
+        }
+
+    private val coreDataFlow: Flow<CoreBusinessData> = activeBizIdFlow.flatMapLatest { bizId ->
+        if (bizId.isBlank()) {
+            flowOf(CoreBusinessData())
+        } else {
+            combine(
+                safeRepoFlow(emptyList()) { repository.observeBusinesses() },
+                safeRepoFlow(emptyList()) { repository.observeBranches(bizId) },
+                safeRepoFlow(emptyList()) { repository.observeWarehouses(bizId) },
+                safeRepoFlow(emptyList()) { repository.observeMembers(bizId) },
+                safeRepoFlow(emptyList()) { repository.observeProducts(bizId) },
+                repository.observeCachedProducts(bizId)
+            ) { values ->
+                @Suppress("UNCHECKED_CAST")
+                CoreBusinessData(
+                    businesses = values[0] as List<Business>,
+                    branches = values[1] as List<Branch>,
+                    warehouses = values[2] as List<Warehouse>,
+                    members = values[3] as List<BusinessMember>,
+                    products = values[4] as List<Product>,
+                    cachedProducts = values[5] as List<CachedProductEntity>
+                )
+            }
+        }
+    }
+
+    private val ledgerDataFlow: Flow<LedgerBusinessData> = activeBizIdFlow.flatMapLatest { bizId ->
+        if (bizId.isBlank()) {
+            flowOf(LedgerBusinessData())
+        } else {
+            val partA = combine(
+                safeRepoFlow(emptyList()) { repository.observeStockMovements(bizId) },
+                safeRepoFlow(emptyList()) { repository.observeCustomers(bizId) },
+                safeRepoFlow(emptyList()) { repository.observeSuppliers(bizId) },
+                safeRepoFlow(emptyList()) { repository.observePurchases(bizId) },
+                safeRepoFlow(emptyList()) { repository.observeSales(bizId) },
+                safeRepoFlow(emptyList()) { repository.observePayments(bizId) }
+            ) { arr -> arr }
+            val partB = combine(
+                safeRepoFlow(emptyList()) { repository.observeRefunds(bizId) },
+                safeRepoFlow(emptyList()) { repository.observeExpenses(bizId) },
+                safeRepoFlow(emptyList()) { repository.observeCashSessions(bizId) },
+                safeRepoFlow(emptyList()) { repository.observeAuditLogs(bizId) },
+                repository.observeOfflineQueue(bizId),
+                repository.observeParkedCarts(bizId)
+            ) { arr -> arr }
+            val partC = combine(
+                safeRepoFlow(emptyList()) { repository.observeLedgerAccounts(bizId) },
+                safeRepoFlow(emptyList()) { repository.observeJournalEntries(bizId) },
+                safeRepoFlow(emptyList()) { repository.observeDiningTables(bizId) }
+            ) { accounts, journals, tables -> Triple(accounts, journals, tables) }
+
+            combine(partA, partB, partC) { a, b, c ->
+                @Suppress("UNCHECKED_CAST")
+                LedgerBusinessData(
+                    stockMovements = a[0] as List<StockMovement>,
+                    customers = a[1] as List<Customer>,
+                    suppliers = a[2] as List<Supplier>,
+                    purchases = a[3] as List<PurchaseOrder>,
+                    sales = (a[4] as List<Sale>).sortedByDescending { it.createdAt?.seconds ?: 0L },
+                    payments = (a[5] as List<PaymentRecord>).sortedByDescending { it.createdAt?.seconds ?: 0L },
+                    refunds = b[0] as List<RefundRecord>,
+                    expenses = (b[1] as List<Expense>).sortedByDescending { it.createdAt?.seconds ?: 0L },
+                    cashSessions = (b[2] as List<CashSession>).sortedByDescending { it.createdAt?.seconds ?: 0L },
+                    auditLogs = (b[3] as List<AuditLog>).sortedByDescending { it.createdAt?.seconds ?: 0L },
+                    ledgerAccounts = c.first.sortedBy { it.code },
+                    journalEntries = c.second.sortedByDescending { it.createdAt?.seconds ?: 0L },
+                    diningTables = c.third.sortedBy { it.name },
+                    offlineQueue = b[4] as List<OfflineSaleQueueEntity>,
+                    parkedCarts = b[5] as List<ParkedCartEntity>
+                )
+            }
+        }
+    }
+
+    val uiState: StateFlow<PosUiState> = combine(
+        localState,
+        coreDataFlow,
+        ledgerDataFlow
+    ) { local, core, ledger ->
+        val activeBiz = core.businesses.firstOrNull { it.id == local.activeBusinessId }
+            ?: core.businesses.firstOrNull()
+        val activeBranch = core.branches.firstOrNull { it.id == local.activeBranchId }
+            ?: core.branches.firstOrNull { it.isMain }
+            ?: core.branches.firstOrNull()
+        val activeMember = core.members.firstOrNull { it.userId == currentUserId }
+        val effectiveProducts = if (core.products.isNotEmpty() || !local.isOfflineMode) {
+            core.products.filter { it.isActive }
+        } else {
+            core.cachedProducts.filter { it.isActive }.map { cp ->
+                Product(
+                    id = cp.id,
+                    businessId = cp.businessId,
+                    branchId = cp.branchId,
+                    name = cp.name,
+                    sku = cp.sku,
+                    barcode = cp.barcode,
+                    category = cp.category,
+                    brand = cp.brand,
+                    variantName = cp.variantName,
+                    unit = cp.unit,
+                    purchasePriceMinor = cp.purchasePriceMinor,
+                    sellingPriceMinor = cp.sellingPriceMinor,
+                    wholesalePriceMinor = cp.wholesalePriceMinor,
+                    taxRateBps = cp.taxRateBps,
+                    stockQty = cp.stockQty,
+                    minStockLevel = cp.minStockLevel,
+                    damagedQty = cp.damagedQty,
+                    expiredQty = cp.expiredQty,
+                    batchNumber = cp.batchNumber,
+                    expiryDateIso = cp.expiryDateIso,
+                    requiresPrescription = cp.requiresPrescription,
+                    manufacturer = cp.manufacturer,
+                    registrationRef = cp.registrationRef,
+                    isQuarantined = cp.isQuarantined,
+                    isActive = cp.isActive
+                )
+            }
+        }
+        val totals = PosCalculator.calculateSaleTotals(
+            items = local.cartItems,
+            cartDiscountMinor = local.cartDiscountMinor,
+            cartDiscountPercent = local.cartDiscountPercent,
+            taxInclusivePricing = activeBiz?.taxInclusivePricing ?: false
+        )
+        val metrics = computeDashboardMetrics(
+            business = activeBiz,
+            branches = core.branches,
+            products = effectiveProducts,
+            sales = ledger.sales,
+            expenses = ledger.expenses
+        )
+        val trialBalance = AccountingEngine.computeTrialBalance(ledger.ledgerAccounts, ledger.journalEntries)
+        val balanceSheet = AccountingEngine.computeBalanceSheet(trialBalance)
+        val notifications = computeNotifications(
+            products = effectiveProducts,
+            offlineQueue = ledger.offlineQueue,
+            payments = ledger.payments,
+            cashSessions = ledger.cashSessions
+        )
+        PosUiState(
+            isBootstrapping = local.isBootstrapping,
+            errorMessage = local.errorMessage,
+            snackbarMessage = local.snackbarMessage,
+            userProfile = local.userProfile,
+            businesses = core.businesses,
+            activeBusiness = activeBiz,
+            branches = core.branches,
+            activeBranch = activeBranch,
+            warehouses = core.warehouses,
+            members = core.members,
+            activeMember = activeMember,
+            products = effectiveProducts,
+            cachedProducts = core.cachedProducts,
+            stockMovements = ledger.stockMovements.sortedByDescending { it.createdAt?.seconds ?: 0L },
+            customers = ledger.customers,
+            suppliers = ledger.suppliers,
+            purchases = ledger.purchases.sortedByDescending { it.createdAt?.seconds ?: 0L },
+            sales = ledger.sales,
+            payments = ledger.payments,
+            refunds = ledger.refunds,
+            expenses = ledger.expenses,
+            cashSessions = ledger.cashSessions,
+            auditLogs = ledger.auditLogs,
+            ledgerAccounts = ledger.ledgerAccounts,
+            journalEntries = ledger.journalEntries,
+            trialBalance = trialBalance,
+            balanceSheet = balanceSheet,
+            diningTables = ledger.diningTables,
+            notifications = notifications,
+            offlineQueue = ledger.offlineQueue,
+            parkedCarts = ledger.parkedCarts,
+            isOfflineMode = local.isOfflineMode,
+            language = local.language,
+            strings = PosLocalization.forLanguage(local.language),
+            cartItems = local.cartItems,
+            selectedCustomer = local.selectedCustomer,
+            cartDiscountMinor = local.cartDiscountMinor,
+            cartDiscountPercent = local.cartDiscountPercent,
+            cartTotals = totals,
+            lastCompletedSale = local.lastCompletedSale,
+            dashboard = metrics
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = PosUiState()
+    )
+
+    // -------------------------------------------------------------------------
+    // Cart & POS Actions
+    // -------------------------------------------------------------------------
+    fun addProductToCart(product: Product) {
+        if (product.isQuarantined) {
+            notify("${product.name} is quarantined and blocked from sale")
+            return
+        }
+        val state = uiState.value
+        val useWholesale = state.selectedCustomer?.priceTier == "WHOLESALE" && product.wholesalePriceMinor > 0L
+        val unitPrice = if (useWholesale) product.wholesalePriceMinor else product.sellingPriceMinor
+        localState.update { cur ->
+            val existing = cur.cartItems.firstOrNull { it.productId == product.id }
+            val nextCart = if (existing != null) {
+                if (existing.qty + 1L > product.stockQty) {
+                    return@update cur.copy(snackbarMessage = "Only ${product.stockQty} ${product.unit} in stock for ${product.name}")
+                }
+                cur.cartItems.map {
+                    if (it.productId == product.id) it.copy(qty = it.qty + 1L) else it
+                }
+            } else {
+                if (product.stockQty <= 0L) {
+                    return@update cur.copy(snackbarMessage = "${product.name} is out of stock")
+                }
+                cur.cartItems + CartItem(
+                    productId = product.id,
+                    name = product.name,
+                    sku = product.sku,
+                    unit = product.unit,
+                    qty = 1L,
+                    availableStock = product.stockQty,
+                    unitCostMinor = product.purchasePriceMinor,
+                    unitPriceMinor = unitPrice,
+                    taxRateBps = product.taxRateBps,
+                    requiresPrescription = product.requiresPrescription,
+                    expiryDateIso = product.expiryDateIso
+                )
+            }
+            cur.copy(cartItems = nextCart)
+        }
+    }
+
+    fun scanBarcodeOrSku(code: String): Boolean {
+        val clean = code.trim()
+        if (clean.isEmpty()) return false
+        val state = uiState.value
+        val branchId = state.activeBranch?.id
+        val candidates = state.products.filter { branchId == null || it.branchId == branchId }
+        val match = candidates.firstOrNull {
+            it.barcode.equals(clean, ignoreCase = true) || it.sku.equals(clean, ignoreCase = true)
+        } ?: state.products.firstOrNull {
+            it.barcode.equals(clean, ignoreCase = true) || it.sku.equals(clean, ignoreCase = true)
+        }
+        return if (match != null) {
+            addProductToCart(match)
+            true
+        } else {
+            notify("No product matching '$clean'")
+            false
+        }
+    }
+
+    fun updateCartQuantity(productId: String, delta: Long) {
+        localState.update { cur ->
+            val updated = cur.cartItems.mapNotNull { item ->
+                if (item.productId != productId) item
+                else {
+                    val next = item.qty + delta
+                    when {
+                        next <= 0L -> null
+                        next > item.availableStock -> item
+                        else -> item.copy(qty = next)
+                    }
+                }
+            }
+            cur.copy(cartItems = updated)
+        }
+    }
+
+    fun applyLineDiscount(productId: String, discountMinor: Long) {
+        if (!uiState.value.hasPermission(PosPermission.APPLY_DISCOUNTS)) {
+            notify("Permission denied: APPLY_DISCOUNTS required")
+            return
+        }
+        localState.update { cur ->
+            cur.copy(
+                cartItems = cur.cartItems.map {
+                    if (it.productId == productId) it.copy(lineDiscountMinor = discountMinor.coerceAtLeast(0L)) else it
+                }
+            )
+        }
+    }
+
+    fun applyCartDiscount(discountMinor: Long, discountPercent: Int) {
+        if (!uiState.value.hasPermission(PosPermission.APPLY_DISCOUNTS)) {
+            notify("Permission denied: APPLY_DISCOUNTS required")
+            return
+        }
+        localState.update {
+            it.copy(
+                cartDiscountMinor = discountMinor.coerceAtLeast(0L),
+                cartDiscountPercent = discountPercent.coerceIn(0, 100)
+            )
+        }
+    }
+
+    fun selectCustomer(customer: Customer?) {
+        localState.update { it.copy(selectedCustomer = customer) }
+    }
+
+    fun clearCart() {
+        localState.update {
+            it.copy(
+                cartItems = emptyList(),
+                selectedCustomer = null,
+                cartDiscountMinor = 0L,
+                cartDiscountPercent = 0,
+                loadedQuotationId = null
+            )
+        }
+    }
+
+    fun holdCurrentSale(note: String) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        val branch = state.activeBranch ?: return
+        if (state.cartItems.isEmpty()) return
+        viewModelScope.launch {
+            repository.parkCartLocally(
+                businessId = biz.id,
+                branchId = branch.id,
+                customer = state.selectedCustomer,
+                cartItems = state.cartItems,
+                discountMinor = state.cartDiscountMinor,
+                discountPercent = state.cartDiscountPercent,
+                note = note
+            )
+            clearCart()
+            notify("Sale parked offline")
+        }
+    }
+
+    fun resumeParkedCart(parked: ParkedCartEntity) {
+        val state = uiState.value
+        val items = repository.parseCartItemsJson(parked.itemsJson)
+        val customer = state.customers.firstOrNull { it.id == parked.customerId }
+        localState.update {
+            it.copy(
+                cartItems = items,
+                selectedCustomer = customer,
+                cartDiscountMinor = parked.discountMinor,
+                cartDiscountPercent = parked.discountPercent
+            )
+        }
+        viewModelScope.launch {
+            repository.removeParkedCart(parked.localId)
+            notify("Resumed parked cart")
+        }
+    }
+
+    fun deleteParkedCart(localId: String) {
+        if (!uiState.value.hasPermission(PosPermission.EDIT_TRANSACTIONS)) {
+            notify("Permission denied: EDIT_TRANSACTIONS required")
+            return
+        }
+        viewModelScope.launch {
+            repository.removeParkedCart(localId)
+            notify("Parked transaction cancelled")
+        }
+    }
+
+    fun submitSale(
+        payments: List<SplitPaymentEntry>,
+        notes: String = "",
+        prescriptionRef: String = "",
+        tableName: String = ""
+    ) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        val branch = state.activeBranch ?: return
+        if (!state.hasPermission(PosPermission.CREATE_SALES)) {
+            notify("Permission denied: CREATE_SALES required")
+            return
+        }
+        val needsRx = state.cartItems.any { it.requiresPrescription }
+        if (needsRx && biz.enablePharmacyModule) {
+            if (!state.hasPermission(PosPermission.DISPENSE_PRESCRIPTION)) {
+                notify("Permission denied: DISPENSE_PRESCRIPTION required for controlled medication")
+                return
+            }
+            if (prescriptionRef.isBlank()) {
+                notify("Prescription reference is required for controlled products")
+                return
+            }
+        }
+        val actorName = state.activeMember?.displayName ?: userDisplayName
+        val actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+        val idempotencyKey = "idem_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+
+        val sourceQuoteId = localState.value.loadedQuotationId
+
+        viewModelScope.launch {
+            val res = repository.completeSaleAtomic(
+                business = biz,
+                branchId = branch.id,
+                cashierName = actorName,
+                cashierRole = actorRole,
+                customer = state.selectedCustomer,
+                cartItems = state.cartItems,
+                cartDiscountMinor = state.cartDiscountMinor,
+                cartDiscountPercent = state.cartDiscountPercent,
+                payments = payments,
+                activeCashSessionId = state.openCashSession?.id,
+                idempotencyKey = idempotencyKey,
+                notes = notes,
+                isOfflineMode = state.isOfflineMode,
+                prescriptionRef = prescriptionRef,
+                tableName = tableName,
+                sourceQuotationId = sourceQuoteId
+            )
+            res.onSuccess { sub ->
+                val totals = state.cartTotals
+                val receiptSale = Sale(
+                    id = when (sub) {
+                        is SaleSubmissionResult.Synchronized -> sub.saleId
+                        is SaleSubmissionResult.QueuedOffline -> sub.localId
+                    },
+                    businessId = biz.id,
+                    branchId = branch.id,
+                    receiptNumber = when (sub) {
+                        is SaleSubmissionResult.Synchronized -> sub.receiptNumber
+                        is SaleSubmissionResult.QueuedOffline -> sub.receiptNumber
+                    },
+                    idempotencyKey = idempotencyKey,
+                    cashierUid = currentUserId,
+                    cashierName = actorName,
+                    customerName = state.selectedCustomer?.name ?: "Walk-in Customer",
+                    status = "COMPLETED",
+                    subtotalMinor = totals.subtotalMinor,
+                    discountMinor = totals.totalDiscountMinor,
+                    taxMinor = totals.taxMinor,
+                    totalMinor = totals.totalMinor,
+                    paidMinor = payments.sumOf { it.amountMinor },
+                    balanceMinor = (payments.sumOf { it.amountMinor } - totals.totalMinor).coerceAtLeast(0L),
+                    paymentSummary = payments.joinToString(" + ") { it.method.label },
+                    syncStatus = if (sub is SaleSubmissionResult.Synchronized) "SYNCHRONIZED" else "PENDING",
+                    prescriptionRef = prescriptionRef,
+                    tableName = tableName,
+                    items = state.cartItems.map { ci ->
+                        mapOf(
+                            "productId" to ci.productId,
+                            "name" to ci.name,
+                            "qty" to ci.qty,
+                            "unitPriceMinor" to ci.unitPriceMinor,
+                            "netLineMinor" to ci.netLineMinor
+                        )
+                    }
+                )
+                localState.update {
+                    it.copy(
+                        cartItems = emptyList(),
+                        selectedCustomer = null,
+                        cartDiscountMinor = 0L,
+                        cartDiscountPercent = 0,
+                        loadedQuotationId = null,
+                        lastCompletedSale = receiptSale,
+                        snackbarMessage = when (sub) {
+                            is SaleSubmissionResult.Synchronized -> "Sale ${sub.receiptNumber} completed & posted to ledger"
+                            is SaleSubmissionResult.QueuedOffline -> "Offline sale ${sub.receiptNumber} queued for sync"
+                        }
+                    )
+                }
+            }.onFailure { err ->
+                notify(err.message ?: "Checkout failed")
+            }
+        }
+    }
+
+    fun saveAsQuotation(notes: String = "") {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        val branch = state.activeBranch ?: return
+        if (state.cartItems.isEmpty()) return
+        viewModelScope.launch {
+            repository.saveQuotation(
+                business = biz,
+                branchId = branch.id,
+                cashierName = state.activeMember?.displayName ?: userDisplayName,
+                customer = state.selectedCustomer,
+                cartItems = state.cartItems,
+                cartDiscountMinor = state.cartDiscountMinor,
+                cartDiscountPercent = state.cartDiscountPercent,
+                notes = notes
+            ).onSuccess { quoteNum ->
+                clearCart()
+                notify("Quotation $quoteNum saved")
+            }.onFailure { err ->
+                notify(err.message ?: "Failed to save quotation")
+            }
+        }
+    }
+
+    fun convertQuotationToCart(quote: Sale) {
+        val state = uiState.value
+        val loadedItems = quote.items.mapNotNull { m ->
+            val pid = m["productId"] as? String ?: return@mapNotNull null
+            val prod = state.products.firstOrNull { it.id == pid }
+            val qty = (m["qty"] as? Number)?.toLong() ?: 1L
+            val price = (m["unitPriceMinor"] as? Number)?.toLong() ?: (prod?.sellingPriceMinor ?: 0L)
+            CartItem(
+                productId = pid,
+                name = m["name"] as? String ?: prod?.name ?: "Item",
+                sku = m["sku"] as? String ?: prod?.sku ?: "",
+                unit = prod?.unit ?: "Pcs",
+                qty = qty,
+                availableStock = prod?.stockQty ?: qty,
+                unitCostMinor = (m["unitCostMinor"] as? Number)?.toLong() ?: prod?.purchasePriceMinor ?: 0L,
+                unitPriceMinor = price,
+                lineDiscountMinor = (m["lineDiscountMinor"] as? Number)?.toLong() ?: 0L,
+                taxRateBps = (m["taxRateBps"] as? Number)?.toLong() ?: prod?.taxRateBps ?: 1800L,
+                requiresPrescription = prod?.requiresPrescription ?: false,
+                expiryDateIso = prod?.expiryDateIso ?: ""
+            )
+        }
+        val customer = state.customers.firstOrNull { it.id == quote.customerId }
+        val lineDiscSum = loadedItems.sumOf { it.lineDiscountMinor }
+        val remainingCartDiscount = (quote.discountMinor - lineDiscSum).coerceAtLeast(0L)
+        localState.update {
+            it.copy(
+                cartItems = loadedItems,
+                selectedCustomer = customer,
+                cartDiscountMinor = remainingCartDiscount,
+                cartDiscountPercent = 0,
+                loadedQuotationId = quote.id,
+                snackbarMessage = "Loaded quotation ${quote.receiptNumber} into POS cart"
+            )
+        }
+    }
+
+    fun saveDiningTable(table: DiningTable) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        val branch = state.activeBranch ?: return
+        viewModelScope.launch {
+            repository.saveDiningTable(biz, branch.id, table)
+                .onSuccess { notify("Table ${table.name} updated") }
+                .onFailure { notify(it.message ?: "Failed to update table") }
+        }
+    }
+
+    fun toggleProductQuarantine(product: Product, quarantine: Boolean, reason: String) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
+            notify("Permission denied: MANAGE_INVENTORY required")
+            return
+        }
+        viewModelScope.launch {
+            repository.toggleProductQuarantine(
+                business = biz,
+                product = product,
+                quarantine = quarantine,
+                reason = reason,
+                actorName = state.activeMember?.displayName ?: userDisplayName,
+                actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+            ).onSuccess {
+                notify(if (quarantine) "${product.name} quarantined" else "${product.name} released")
+            }.onFailure {
+                notify(it.message ?: "Quarantine update failed")
+            }
+        }
+    }
+
+    fun dismissLastReceipt() {
+        localState.update { it.copy(lastCompletedSale = null) }
+    }
+
+    fun showReceiptPreview(sale: Sale) {
+        localState.update { it.copy(lastCompletedSale = sale) }
+    }
+
+    fun processRefund(
+        sale: Sale,
+        amountMinor: Long,
+        reason: String,
+        isExchange: Boolean,
+        restoreInventory: Boolean
+    ) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.PROCESS_REFUNDS)) {
+            notify("Permission denied: PROCESS_REFUNDS required")
+            return
+        }
+        viewModelScope.launch {
+            repository.processRefundAtomic(
+                business = biz,
+                sale = sale,
+                refundAmountMinor = amountMinor,
+                reason = reason,
+                isExchange = isExchange,
+                restoreInventory = restoreInventory,
+                actorName = state.activeMember?.displayName ?: userDisplayName,
+                actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name,
+                activeCashSessionId = state.openCashSession?.id
+            ).onSuccess {
+                notify(if (isExchange) "Exchange processed" else "Refund processed")
+            }.onFailure {
+                notify(it.message ?: "Refund failed")
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Offline Sync, Workspace, Inventory, CRM, Finance & Admin Actions
+    // -------------------------------------------------------------------------
+    fun toggleOfflineMode(enabled: Boolean) {
+        localState.update {
+            it.copy(
+                isOfflineMode = enabled,
+                snackbarMessage = if (enabled) "Switched to Offline Mode — sales queue locally" else "Online Mode active"
+            )
+        }
+        if (!enabled) {
+            syncOfflineQueueNow()
+        }
+    }
+
+    fun syncOfflineQueueNow() {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (state.isOfflineMode) {
+            notify("Disable Offline Mode to sync queued transactions")
+            return
+        }
+        viewModelScope.launch {
+            val summary = repository.syncPendingOfflineSales(
+                business = biz,
+                cashierName = state.activeMember?.displayName ?: userDisplayName,
+                cashierRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+            )
+            notify("Sync complete: ${summary.syncedCount} synced, ${summary.reconciliationCount} need reconciliation, ${summary.failedCount} failed")
+        }
+    }
+
+    fun switchBranch(branchId: String) {
+        val state = uiState.value
+        val bizId = state.activeBusiness?.id ?: return
+        localState.update { it.copy(activeBranchId = branchId) }
+        viewModelScope.launch {
+            repository.updateUserWorkspaceSelection(bizId, branchId, state.language)
+        }
+    }
+
+    fun switchLanguage(lang: String) {
+        val state = uiState.value
+        val bizId = state.activeBusiness?.id ?: return
+        val brId = state.activeBranch?.id ?: ""
+        localState.update { it.copy(language = lang) }
+        viewModelScope.launch {
+            repository.updateUserWorkspaceSelection(bizId, brId, lang)
+        }
+    }
+
+    fun saveProduct(product: Product) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
+            notify("Permission denied: MANAGE_INVENTORY required")
+            return
+        }
+        viewModelScope.launch {
+            repository.saveProduct(
+                business = biz,
+                product = product,
+                actorName = state.activeMember?.displayName ?: userDisplayName,
+                actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+            ).onSuccess { notify("Product saved") }
+                .onFailure { notify(it.message ?: "Failed to save product") }
+        }
+    }
+
+    fun importProducts(products: List<Product>) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
+            notify("Permission denied: MANAGE_INVENTORY required")
+            return
+        }
+        viewModelScope.launch {
+            var count = 0
+            products.forEach { p ->
+                val res = repository.saveProduct(
+                    business = biz,
+                    product = p,
+                    actorName = state.activeMember?.displayName ?: userDisplayName,
+                    actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+                )
+                if (res.isSuccess) count++
+            }
+            notify("Imported $count products from CSV")
+        }
+    }
+
+    fun archiveProduct(product: Product) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
+            notify("Permission denied")
+            return
+        }
+        viewModelScope.launch {
+            repository.archiveProductWithAudit(
+                biz,
+                product,
+                state.activeMember?.displayName ?: userDisplayName,
+                state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+            ).onSuccess { notify("Product archived with audit log") }
+        }
+    }
+
+    fun adjustStock(productId: String, type: String, delta: Long, reason: String) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
+            notify("Permission denied")
+            return
+        }
+        viewModelScope.launch {
+            repository.adjustStockAtomic(
+                biz,
+                productId,
+                type,
+                delta,
+                reason,
+                state.activeMember?.displayName ?: userDisplayName,
+                state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+            ).onSuccess { notify("Stock adjusted ($type)") }
+                .onFailure { notify(it.message ?: "Adjustment failed") }
+        }
+    }
+
+    fun transferStock(sourceProduct: Product, targetBranchId: String, qty: Long, reason: String) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
+            notify("Permission denied")
+            return
+        }
+        viewModelScope.launch {
+            repository.transferStockAtomic(
+                biz,
+                sourceProduct,
+                targetBranchId,
+                qty,
+                reason,
+                state.activeMember?.displayName ?: userDisplayName,
+                state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+            ).onSuccess { notify("Stock transferred") }
+                .onFailure { notify(it.message ?: "Transfer failed") }
+        }
+    }
+
+    fun saveCustomer(customer: Customer) {
+        val biz = uiState.value.activeBusiness ?: return
+        viewModelScope.launch {
+            repository.saveCustomer(biz, customer)
+                .onSuccess { notify("Customer saved") }
+                .onFailure { notify(it.message ?: "Failed to save customer") }
+        }
+    }
+
+    fun recordCustomerCreditPayment(customer: Customer, amountMinor: Long) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        viewModelScope.launch {
+            repository.recordCustomerCreditPayment(
+                biz,
+                customer,
+                amountMinor,
+                state.activeMember?.displayName ?: userDisplayName,
+                state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+            ).onSuccess { notify("Credit payment recorded") }
+                .onFailure { notify(it.message ?: "Payment failed") }
+        }
+    }
+
+    fun saveSupplier(supplier: Supplier) {
+        val biz = uiState.value.activeBusiness ?: return
+        viewModelScope.launch {
+            repository.saveSupplier(biz, supplier)
+                .onSuccess { notify("Supplier saved") }
+                .onFailure { notify(it.message ?: "Failed to save supplier") }
+        }
+    }
+
+    fun createPurchaseOrder(
+        supplier: Supplier,
+        product: Product,
+        qty: Long,
+        unitCostMinor: Long,
+        paidMinor: Long,
+        invoiceNumber: String,
+        receiveImmediately: Boolean
+    ) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        val branch = state.activeBranch ?: return
+        viewModelScope.launch {
+            repository.createPurchaseOrder(
+                business = biz,
+                supplier = supplier,
+                branchId = branch.id,
+                product = product,
+                orderedQty = qty,
+                unitCostMinor = unitCostMinor,
+                paidMinor = paidMinor,
+                invoiceNumber = invoiceNumber,
+                receiveImmediately = receiveImmediately,
+                actorName = state.activeMember?.displayName ?: userDisplayName,
+                actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+            ).onSuccess { notify(if (receiveImmediately) "Stock received & PO recorded" else "Purchase order created") }
+                .onFailure { notify(it.message ?: "Purchase order failed") }
+        }
+    }
+
+    fun receivePendingPurchase(po: PurchaseOrder) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        viewModelScope.launch {
+            repository.receivePendingPurchaseAtomic(
+                biz,
+                po,
+                state.activeMember?.displayName ?: userDisplayName,
+                state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+            ).onSuccess { notify("Goods received for ${po.poNumber}") }
+                .onFailure { notify(it.message ?: "GRN failed") }
+        }
+    }
+
+    fun recordExpense(title: String, category: String, amountMinor: Long, method: String, notes: String) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        val branch = state.activeBranch ?: return
+        viewModelScope.launch {
+            repository.recordExpense(biz, branch.id, title, category, amountMinor, method, notes)
+                .onSuccess { notify("Expense recorded") }
+                .onFailure { notify(it.message ?: "Failed to record expense") }
+        }
+    }
+
+    fun openCashDrawer(terminalName: String, openingBalanceMinor: Long) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        val branch = state.activeBranch ?: return
+        viewModelScope.launch {
+            repository.openCashSession(
+                biz,
+                branch.id,
+                terminalName,
+                state.activeMember?.displayName ?: userDisplayName,
+                openingBalanceMinor
+            ).onSuccess { notify("Cash drawer opened") }
+                .onFailure { notify(it.message ?: "Failed to open drawer") }
+        }
+    }
+
+    fun cashInOut(session: CashSession, isCashIn: Boolean, amountMinor: Long) {
+        val biz = uiState.value.activeBusiness ?: return
+        viewModelScope.launch {
+            repository.cashInOutSession(biz, session, isCashIn, amountMinor)
+                .onSuccess { notify(if (isCashIn) "Cash In recorded" else "Cash Out recorded") }
+                .onFailure { notify(it.message ?: "Failed to update cash drawer") }
+        }
+    }
+
+    fun closeCashDrawer(session: CashSession, actualClosingMinor: Long) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        viewModelScope.launch {
+            repository.closeCashSession(
+                biz,
+                session,
+                actualClosingMinor,
+                state.activeMember?.displayName ?: userDisplayName,
+                state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+            ).onSuccess { notify("Cash drawer reconciled & closed") }
+                .onFailure { notify(it.message ?: "Failed to close drawer") }
+        }
+    }
+
+    fun reconcilePayment(payment: PaymentRecord, newStatus: String, providerTxId: String) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        viewModelScope.launch {
+            repository.verifyPaymentReconciliation(
+                biz,
+                payment,
+                newStatus,
+                providerTxId,
+                state.activeMember?.displayName ?: userDisplayName,
+                state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+            ).onSuccess { notify("Payment ${payment.method} marked $newStatus") }
+                .onFailure { notify(it.message ?: "Reconciliation failed") }
+        }
+    }
+
+    fun updateBusinessSettings(business: Business) {
+        if (!uiState.value.hasPermission(PosPermission.MANAGE_SETTINGS)) {
+            notify("Permission denied: MANAGE_SETTINGS required")
+            return
+        }
+        viewModelScope.launch {
+            repository.updateBusinessSettings(business)
+                .onSuccess { notify("Business settings updated") }
+                .onFailure { notify(it.message ?: "Update failed") }
+        }
+    }
+
+    fun createBranch(name: String, code: String, address: String, phone: String, manager: String) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_SETTINGS)) {
+            notify("Permission denied: MANAGE_SETTINGS required")
+            return
+        }
+        viewModelScope.launch {
+            repository.createBranch(biz, name, code, address, phone, manager)
+                .onSuccess { notify("Branch $name created") }
+                .onFailure { notify(it.message ?: "Failed to create branch") }
+        }
+    }
+
+    fun saveStaffMember(
+        staffUid: String,
+        name: String,
+        email: String,
+        role: PosRole,
+        branchId: String,
+        permissions: List<String>,
+        isActive: Boolean
+    ) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_EMPLOYEES)) {
+            notify("Permission denied: MANAGE_EMPLOYEES required")
+            return
+        }
+        viewModelScope.launch {
+            repository.saveStaffMember(biz, staffUid, name, email, role, branchId, permissions, isActive)
+                .onSuccess { notify("Staff role saved") }
+                .onFailure { notify(it.message ?: "Failed to save staff") }
+        }
+    }
+
+    fun clearSnackbar() {
+        localState.update { it.copy(snackbarMessage = null, errorMessage = null) }
+    }
+
+    fun notify(message: String) {
+        localState.update { it.copy(snackbarMessage = message) }
+    }
+
+    private fun computeDashboardMetrics(
+        business: Business?,
+        branches: List<Branch>,
+        products: List<Product>,
+        sales: List<Sale>,
+        expenses: List<Expense>
+    ): DashboardMetrics {
+        val tz = TimeZone.getTimeZone(business?.timezone?.ifBlank { "Africa/Dar_es_Salaam" } ?: "Africa/Dar_es_Salaam")
+        val nowCal = Calendar.getInstance(tz)
+        val todayYear = nowCal.get(Calendar.YEAR)
+        val todayDay = nowCal.get(Calendar.DAY_OF_YEAR)
+        val todayMonth = nowCal.get(Calendar.MONTH)
+
+        val validSales = sales.filter { it.status == "COMPLETED" || it.status == "PARTIALLY_REFUNDED" || it.status == "REFUNDED" }
+
+        var todaySales = 0L
+        var monthSales = 0L
+        var totalRevenue = 0L
+        var totalRefunded = 0L
+        var totalCogs = 0L
+
+        val dayFmt = SimpleDateFormat("dd/MM", Locale.US).apply { timeZone = tz }
+        val dayBuckets = (6 downTo 0).map { offset ->
+            val cal = Calendar.getInstance(tz).apply { add(Calendar.DAY_OF_YEAR, -offset) }
+            dayFmt.format(cal.time) to (0L to 0L)
+        }.toMap().toMutableMap()
+
+        val productAgg = mutableMapOf<String, Pair<Long, Long>>()
+        val branchAgg = mutableMapOf<String, Pair<Long, Int>>()
+
+        for (sale in validSales) {
+            val netSale = (sale.totalMinor - sale.refundedMinor).coerceAtLeast(0L)
+            totalRevenue += sale.totalMinor
+            totalRefunded += sale.refundedMinor
+            totalCogs += sale.costOfGoodsMinor
+
+            val saleDate = sale.createdAt?.toDate() ?: Date()
+            val saleCal = Calendar.getInstance(tz).apply { time = saleDate }
+            if (saleCal.get(Calendar.YEAR) == todayYear && saleCal.get(Calendar.DAY_OF_YEAR) == todayDay) {
+                todaySales += netSale
+            }
+            if (saleCal.get(Calendar.YEAR) == todayYear && saleCal.get(Calendar.MONTH) == todayMonth) {
+                monthSales += netSale
+            }
+
+            val dayKey = dayFmt.format(saleDate)
+            dayBuckets[dayKey]?.let { (s, p) ->
+                val pGain = PosCalculator.grossProfit(sale.totalMinor, sale.costOfGoodsMinor, sale.refundedMinor)
+                dayBuckets[dayKey] = (s + netSale) to (p + pGain)
+            }
+
+            val curBr = branchAgg[sale.branchId] ?: (0L to 0)
+            branchAgg[sale.branchId] = (curBr.first + netSale) to (curBr.second + 1)
+
+            for (item in sale.items) {
+                val pName = item["name"] as? String ?: continue
+                val qty = (item["qty"] as? Number)?.toLong() ?: 0L
+                val line = (item["netLineMinor"] as? Number)?.toLong() ?: 0L
+                val cur = productAgg[pName] ?: (0L to 0L)
+                productAgg[pName] = (cur.first + qty) to (cur.second + line)
+            }
+        }
+
+        val totalExpenses = expenses.sumOf { it.amountMinor }
+        val grossProfit = PosCalculator.grossProfit(totalRevenue, totalCogs, totalRefunded)
+        val netProfit = PosCalculator.netProfit(grossProfit, totalExpenses)
+
+        val activeProducts = products.filter { it.isActive }
+        val inventoryValuation = activeProducts.sumOf { it.stockQty * it.purchasePriceMinor }
+        val lowStock = activeProducts.filter { it.stockQty in 1..it.minStockLevel }
+        val outOfStock = activeProducts.filter { it.stockQty <= 0L }
+
+        val topProducts = productAgg.entries
+            .sortedByDescending { it.value.second }
+            .take(5)
+            .map { TopProductMetric(it.key, it.value.first, it.value.second) }
+
+        val branchPerf = branches.map { br ->
+            val agg = branchAgg[br.id] ?: (0L to 0)
+            BranchMetric(br.id, br.name, agg.first, agg.second)
+        }
+
+        val trend = dayBuckets.entries.map { DailyChartPoint(it.key, it.value.first, it.value.second) }
+
+        return DashboardMetrics(
+            todaySalesMinor = todaySales,
+            monthSalesMinor = monthSales,
+            grossProfitMinor = grossProfit,
+            netProfitMinor = netProfit,
+            totalExpensesMinor = totalExpenses,
+            transactionCount = validSales.size,
+            inventoryValuationMinor = inventoryValuation,
+            lowStockProducts = lowStock,
+            outOfStockProducts = outOfStock,
+            topProducts = topProducts,
+            branchPerformance = branchPerf,
+            sevenDayTrend = trend
+        )
+    }
+
+    private fun computeNotifications(
+        products: List<Product>,
+        offlineQueue: List<OfflineSaleQueueEntity>,
+        payments: List<PaymentRecord>,
+        cashSessions: List<CashSession>
+    ): List<PosNotification> {
+        val list = mutableListOf<PosNotification>()
+        val outCount = products.count { it.stockQty <= 0L }
+        if (outCount > 0) {
+            list.add(
+                PosNotification(
+                    id = "notif_out_stock",
+                    severity = NotificationSeverity.CRITICAL,
+                    category = "Inventory",
+                    title = "$outCount Out-of-Stock SKU(s)",
+                    message = "Replenish stock or raise a Purchase Order in CRM & Supply."
+                )
+            )
+        }
+        val lowCount = products.count { it.stockQty in 1..it.minStockLevel }
+        if (lowCount > 0) {
+            list.add(
+                PosNotification(
+                    id = "notif_low_stock",
+                    severity = NotificationSeverity.WARNING,
+                    category = "Inventory",
+                    title = "$lowCount Low-Stock Alert(s)",
+                    message = "Items at or below configured minimum reorder levels."
+                )
+            )
+        }
+        val cutoffIso = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(
+            Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, 90) }.time
+        )
+        val quarantined = products.count { it.isQuarantined }
+        val expiring = products.count { it.expiryDateIso.isNotBlank() && it.expiryDateIso <= cutoffIso }
+        if (quarantined > 0 || expiring > 0) {
+            list.add(
+                PosNotification(
+                    id = "notif_expiry",
+                    severity = NotificationSeverity.WARNING,
+                    category = "FEFO / Expiry",
+                    title = "$quarantined Quarantined • $expiring Expiring Batch(es)",
+                    message = "Review batch expiry dates and quarantine status in Inventory."
+                )
+            )
+        }
+        val pendingSync = offlineQueue.count { it.syncStatus != "SYNCHRONIZED" }
+        if (pendingSync > 0) {
+            list.add(
+                PosNotification(
+                    id = "notif_offline_sync",
+                    severity = NotificationSeverity.INFO,
+                    category = "Offline Sync",
+                    title = "$pendingSync Queued Offline Sale(s)",
+                    message = "Go online and tap Sync Now to commit pending transactions."
+                )
+            )
+        }
+        val unverifiedPay = payments.count { it.status == "PENDING_VERIFICATION" || it.status == "RECONCILIATION_REQUIRED" }
+        if (unverifiedPay > 0) {
+            list.add(
+                PosNotification(
+                    id = "notif_pay_recon",
+                    severity = NotificationSeverity.WARNING,
+                    category = "Payments",
+                    title = "$unverifiedPay Payment(s) Need Reconciliation",
+                    message = "Mobile Money / unverified callbacks awaiting manual confirmation in Finance."
+                )
+            )
+        }
+        val varianceSessions = cashSessions.count { it.status == "CLOSED" && it.varianceMinor != 0L }
+        if (varianceSessions > 0) {
+            list.add(
+                PosNotification(
+                    id = "notif_cash_variance",
+                    severity = NotificationSeverity.INFO,
+                    category = "Cash Drawer",
+                    title = "$varianceSessions Shift(s) Closed with Variance",
+                    message = "Inspect cash drawer reconciliation history in Finance."
+                )
+            )
+        }
+        return list
+    }
+
+    private companion object {
+        const val TAG = "PosViewModel"
+    }
+}
