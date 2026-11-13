@@ -90,7 +90,7 @@ fun DashboardScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            "${state.activeBranch?.name ?: "All branches"}  ·  ${state.activeBusiness?.timezone ?: "Africa/Dar_es_Salaam"}",
+                            "${state.activeBranch?.name ?: "All branches"}  ·  ${state.activeBusiness?.timezone?.takeIf { it.isNotBlank() } ?: "Local business time"}",
                             style = MaterialTheme.typography.bodySmall,
                             color = posColors.mutedText
                         )
