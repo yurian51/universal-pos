@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -123,20 +124,27 @@ fun DashboardScreen(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SectionHeading("Performance snapshot", "Business totals from recorded activity")
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    maxItemsInEachRow = 2
-                ) {
-                    KpiCard(strings.todaySales, MoneyFormatter.format(metrics.todaySalesMinor, currency), Icons.AutoMirrored.Filled.TrendingUp, posColors.success, Modifier.weight(1f))
-                    KpiCard(strings.monthSales, MoneyFormatter.format(metrics.monthSalesMinor, currency), Icons.Filled.AttachMoney, posColors.accentBlue, Modifier.weight(1f))
-                    KpiCard(strings.grossProfit, MoneyFormatter.format(metrics.grossProfitMinor, currency), Icons.AutoMirrored.Filled.TrendingUp, posColors.success, Modifier.weight(1f))
-                    KpiCard(strings.netProfit, MoneyFormatter.format(metrics.netProfitMinor, currency), Icons.Filled.Storefront, if (metrics.netProfitMinor >= 0) posColors.success else posColors.danger, Modifier.weight(1f))
-                    KpiCard(strings.expenses, MoneyFormatter.format(metrics.totalExpensesMinor, currency), Icons.AutoMirrored.Filled.TrendingDown, posColors.warning, Modifier.weight(1f))
-                    KpiCard(strings.transactions, metrics.transactionCount.toString(), Icons.AutoMirrored.Filled.ReceiptLong, MaterialTheme.colorScheme.tertiary, Modifier.weight(1f))
-                    KpiCard(strings.inventoryValuation, MoneyFormatter.format(metrics.inventoryValuationMinor, currency), Icons.Filled.Inventory2, MaterialTheme.colorScheme.secondary, Modifier.weight(1f))
-                    KpiCard(strings.lowStockAlerts, "${metrics.lowStockProducts.size} low · ${metrics.outOfStockProducts.size} out", Icons.Filled.WarningAmber, if (metrics.outOfStockProducts.isNotEmpty()) posColors.danger else posColors.warning, Modifier.weight(1f))
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val columns = when {
+                        maxWidth >= 1100.dp -> 4
+                        maxWidth >= 620.dp -> 3
+                        else -> 2
+                    }
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        maxItemsInEachRow = columns
+                    ) {
+                        KpiCard(strings.todaySales, MoneyFormatter.format(metrics.todaySalesMinor, currency), Icons.AutoMirrored.Filled.TrendingUp, posColors.success, Modifier.weight(1f))
+                        KpiCard(strings.monthSales, MoneyFormatter.format(metrics.monthSalesMinor, currency), Icons.Filled.AttachMoney, posColors.accentBlue, Modifier.weight(1f))
+                        KpiCard(strings.grossProfit, MoneyFormatter.format(metrics.grossProfitMinor, currency), Icons.AutoMirrored.Filled.TrendingUp, posColors.success, Modifier.weight(1f))
+                        KpiCard(strings.netProfit, MoneyFormatter.format(metrics.netProfitMinor, currency), Icons.Filled.Storefront, if (metrics.netProfitMinor >= 0) posColors.success else posColors.danger, Modifier.weight(1f))
+                        KpiCard(strings.expenses, MoneyFormatter.format(metrics.totalExpensesMinor, currency), Icons.AutoMirrored.Filled.TrendingDown, posColors.warning, Modifier.weight(1f))
+                        KpiCard(strings.transactions, metrics.transactionCount.toString(), Icons.AutoMirrored.Filled.ReceiptLong, MaterialTheme.colorScheme.tertiary, Modifier.weight(1f))
+                        KpiCard(strings.inventoryValuation, MoneyFormatter.format(metrics.inventoryValuationMinor, currency), Icons.Filled.Inventory2, MaterialTheme.colorScheme.secondary, Modifier.weight(1f))
+                        KpiCard(strings.lowStockAlerts, "${metrics.lowStockProducts.size} low · ${metrics.outOfStockProducts.size} out", Icons.Filled.WarningAmber, if (metrics.outOfStockProducts.isNotEmpty()) posColors.danger else posColors.warning, Modifier.weight(1f))
+                    }
                 }
             }
         }
@@ -199,35 +207,40 @@ fun DashboardScreen(
         }
 
         item {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                maxItemsInEachRow = 2
-            ) {
-                DataListCard(
-                    title = "Best-selling products",
-                    subtitle = "Ranked by recorded sales",
-                    modifier = Modifier.weight(1f),
-                    empty = "Complete sales to see product rankings."
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val columns = if (maxWidth >= 720.dp) 2 else 1
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    maxItemsInEachRow = columns
                 ) {
-                    metrics.topProducts.take(5).forEach { product ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("${product.name} · ${product.qtySold}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(MoneyFormatter.format(product.revenueMinor, currency), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                    DataListCard(
+                        title = "Best-selling products",
+                        subtitle = "Ranked by recorded sales",
+                        modifier = Modifier.weight(1f),
+                        empty = "Complete sales to see product rankings."
+                    ) {
+                        if (metrics.topProducts.isEmpty()) EmptyState("No product rankings yet", "Recorded sales will build this list.")
+                        metrics.topProducts.take(5).forEach { product ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("${product.name} · ${product.qtySold}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(MoneyFormatter.format(product.revenueMinor, currency), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
-                }
-                DataListCard(
-                    title = "Branch performance",
-                    subtitle = "Sales by active branch",
-                    modifier = Modifier.weight(1f),
-                    empty = "Branch activity will appear when recorded."
-                ) {
-                    metrics.branchPerformance.take(5).forEach { branch ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("${branch.branchName} · ${branch.txCount}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(MoneyFormatter.format(branch.salesMinor, currency), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                    DataListCard(
+                        title = "Branch performance",
+                        subtitle = "Sales by active branch",
+                        modifier = Modifier.weight(1f),
+                        empty = "Branch activity will appear when recorded."
+                    ) {
+                        if (metrics.branchPerformance.isEmpty()) EmptyState("No branch activity yet", "Recorded branch sales will appear here.")
+                        metrics.branchPerformance.take(5).forEach { branch ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("${branch.branchName} · ${branch.txCount}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(MoneyFormatter.format(branch.salesMinor, currency), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
                 }
