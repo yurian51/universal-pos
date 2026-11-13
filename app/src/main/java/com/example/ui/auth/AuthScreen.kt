@@ -48,7 +48,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -90,14 +89,7 @@ fun AuthScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        posColors.headerNavy,
-                        MaterialTheme.colorScheme.background
-                    )
-                )
-            )
+.background(MaterialTheme.colorScheme.background)
             .safeDrawingPadding()
             .padding(16.dp),
         contentAlignment = Alignment.Center
@@ -109,7 +101,8 @@ fun AuthScreen(
                 .verticalScroll(rememberScrollState()),
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+            border = androidx.compose.foundation.BorderStroke(1.dp, posColors.border),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
         ) {
             Column(modifier = Modifier.padding(24.dp)) {
                 Row(
@@ -151,7 +144,7 @@ fun AuthScreen(
                     contentDescription = "Enterprise POS terminal and inventory management illustration",
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(190.dp)
+                        .height(168.dp)
                         .clip(RoundedCornerShape(14.dp)),
                     contentScale = ContentScale.Crop
                 )
