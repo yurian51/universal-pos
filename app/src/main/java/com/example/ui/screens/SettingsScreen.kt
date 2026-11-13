@@ -100,7 +100,12 @@ fun SettingsScreen(
     val posColors = LocalPosColors.current
     val tz = state.activeBusiness?.timezone ?: "Africa/Dar_es_Salaam"
 
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(modifier = Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text("WORKSPACE", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold)
+            Text("Settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("Business profile, team access, devices and security", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+        }
         ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
             Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Business") })
             Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text(state.strings.branches) })
