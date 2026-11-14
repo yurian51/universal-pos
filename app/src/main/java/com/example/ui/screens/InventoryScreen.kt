@@ -129,6 +129,7 @@ fun InventoryScreen(
             TabRow(selectedTabIndex = selectedTab) {
                 Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Products (${state.products.size})") })
                 Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Movements (${state.stockMovements.size})") })
+                Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Local Room") })
             }
 
             if (selectedTab == 0) {
@@ -258,7 +259,7 @@ fun InventoryScreen(
                         }
                     }
                 }
-            } else {
+            } else if (selectedTab == 1) {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(state.stockMovements, key = { it.id }) { mov ->
                         Card(
@@ -283,6 +284,8 @@ fun InventoryScreen(
                         }
                     }
                 }
+            } else {
+                ProductListScreen(modifier = Modifier.fillMaxSize())
             }
         }
     }

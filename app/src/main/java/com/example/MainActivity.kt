@@ -38,12 +38,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
-import com.example.data.local.PosDatabase
-import com.example.data.remote.PosRepository
 import com.example.data.security.PosLocalPreferences
 import com.example.data.security.PosPreferencesStore
 import com.example.domain.model.AppBrand
@@ -55,18 +51,21 @@ import com.example.ui.navigation.PosAppScaffold
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalPosColors
 import com.example.ui.theme.UniversalPosTheme
-import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestore
+import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
+import javax.inject.Inject
 
+@AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+    @Inject
+    lateinit var auth: FirebaseAuth
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -99,7 +98,7 @@ class MainActivity : ComponentActivity() {
                         SplashScreenView(onDismiss = { showSplash = false })
                     } else {
                         AppNavigation(
-                            auth = Firebase.auth,
+                            auth = auth,
                             isDarkTheme = isDarkTheme,
                             prefs = prefs,
                             prefsStore = prefsStore,
@@ -200,24 +199,15 @@ fun AppNavigation(
         AuthScreen(onAuthSuccess = {})
     } else {
         key(signedInUser.uid) {
-            val viewModel: PosViewModel = viewModel(
-                key = signedInUser.uid,
-                factory = viewModelFactory {
-                    initializer {
-                        val appContext = context.applicationContext
-                        val databaseId = appContext.getString(R.string.firestore_database_id)
-                        val db = FirebaseFirestore.getInstance(databaseId)
-                        val localDb = PosDatabase.getInstance(appContext)
-                        val repository = PosRepository(db, localDb, auth)
-                        PosViewModel(
-                            repository = repository,
-                            currentUserId = signedInUser.uid,
-                            userDisplayName = signedInUser.displayName ?: "Store Manager",
-                            userEmail = signedInUser.email ?: ""
-                        )
-                    }
-                }
-            )
+            val viewModel = hiltViewModel<PosViewModel, PosViewModel.Factory>(
+                key = signedInUser.uid
+            ) { factory ->
+                factory.create(
+                    currentUserId = signedInUser.uid,
+                    userDisplayName = signedInUser.displayName ?: "Store Manager",
+                    userEmail = signedInUser.email ?: ""
+                )
+            }
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             if (uiState.isBootstrapping) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

@@ -6,8 +6,14 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.local.CachedProductEntity
 import com.example.data.local.OfflineSaleQueueEntity
 import com.example.data.local.ParkedCartEntity
+import com.example.data.local.Product as LocalProduct
+import com.example.data.local.ProductDao
 import com.example.data.remote.PosRepository
 import com.example.data.remote.SaleSubmissionResult
+import dagger.assisted.Assisted
+import dagger.assisted.AssistedFactory
+import dagger.assisted.AssistedInject
+import dagger.hilt.android.lifecycle.HiltViewModel
 import com.example.domain.finance.AccountingEngine
 import com.example.domain.finance.BalanceSheetSummary
 import com.example.domain.finance.CartItem
@@ -184,12 +190,30 @@ private data class LedgerBusinessData(
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class PosViewModel(
+@HiltViewModel(assistedFactory = PosViewModel.Factory::class)
+class PosViewModel @AssistedInject constructor(
     private val repository: PosRepository,
-    private val currentUserId: String,
-    private val userDisplayName: String,
-    private val userEmail: String
+    private val productDao: ProductDao,
+    @Assisted("currentUserId") private val currentUserId: String,
+    @Assisted("userDisplayName") private val userDisplayName: String,
+    @Assisted("userEmail") private val userEmail: String
 ) : ViewModel() {
+
+    @AssistedFactory
+    interface Factory {
+        fun create(
+            @Assisted("currentUserId") currentUserId: String,
+            @Assisted("userDisplayName") userDisplayName: String,
+            @Assisted("userEmail") userEmail: String
+        ): PosViewModel
+    }
+
+    val localProducts: StateFlow<List<LocalProduct>> = productDao.observeAll()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = emptyList()
+        )
 
     private val localState = MutableStateFlow(PosLocalState())
     private val activeBizIdFlow = MutableStateFlow("")
@@ -431,6 +455,33 @@ class PosViewModel(
         baseStateFlow = uiState,
         notifyFn = { notify(it) }
     )
+
+    // -------------------------------------------------------------------------
+    // Local Room Product Catalog Actions (via Hilt-injected ProductDao)
+    // -------------------------------------------------------------------------
+    fun saveLocalProduct(product: LocalProduct) {
+        viewModelScope.launch {
+            if (product.id == 0) {
+                productDao.insert(product)
+            } else {
+                productDao.update(product)
+            }
+        }
+    }
+
+    fun deleteLocalProduct(product: LocalProduct) {
+        viewModelScope.launch {
+            productDao.delete(product)
+        }
+    }
+
+    suspend fun findLocalProductByBarcode(barcode: String): LocalProduct? {
+        return productDao.findByBarcode(barcode)
+    }
+
+    suspend fun getLocalProductById(id: Int): LocalProduct? {
+        return productDao.getById(id)
+    }
 
     // -------------------------------------------------------------------------
     // Cart & POS Actions
