@@ -109,7 +109,7 @@ dependencies {
   implementation(libs.androidx.room.ktx)
   implementation(libs.androidx.room.runtime)
   implementation(libs.hilt.android)
-  implementation(libs.androidx.hilt.lifecycle.viewmodel.compose)
+  implementation(libs.androidx.hilt.navigation.compose)
   // implementation(libs.coil.compose)
   // implementation(libs.converter.moshi)
   implementation(libs.firebase.ai)
