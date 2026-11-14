@@ -53,6 +53,7 @@ import com.example.ui.theme.LocalPosColors
 import com.example.ui.theme.UniversalPosTheme
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
+import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
@@ -64,13 +65,15 @@ import javax.inject.Inject
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     @Inject
-    lateinit var auth: FirebaseAuth
+    lateinit var authLazy: Lazy<FirebaseAuth>
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         // STEP 1: Configure Firebase App Check with launch intent before any UI or Firebase calls
         configureAppCheck(this, intent)
+
+        val auth = authLazy.get()
 
         // STEP 2: Enable edge-to-edge and mount Compose UI
         enableEdgeToEdge()

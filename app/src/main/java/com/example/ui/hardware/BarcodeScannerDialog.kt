@@ -38,6 +38,7 @@ fun BarcodeScannerDialog(
     onDismiss: () -> Unit,
     title: String = "Scan Product Barcode / QR",
     products: List<Product> = emptyList(),
+    localProducts: List<com.example.data.local.Product> = emptyList(),
     currency: String = "TZS",
     allowContinuousMode: Boolean = false,
     onScanResult: ((BarcodeScanResult) -> Unit)? = null
@@ -94,6 +95,7 @@ fun BarcodeScannerDialog(
 
                 ProductBarcodeScannerView(
                     products = products,
+                    localProducts = localProducts,
                     currency = currency,
                     allowContinuousMode = allowContinuousMode,
                     onBarcodeScanned = { result ->

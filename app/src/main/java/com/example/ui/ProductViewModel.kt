@@ -17,10 +17,20 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+data class ProductFormDraft(
+    val existingProductId: Int? = null,
+    val name: String = "",
+    val priceText: String = "",
+    val barcode: String = "",
+    val stockQuantityText: String = "0",
+    val autoFilledFromRoom: Boolean = false
+)
+
 data class ProductUiState(
     val products: List<Product> = emptyList(),
     val searchQuery: String = "",
     val selectedProduct: Product? = null,
+    val formDraft: ProductFormDraft? = null,
     val isProcessing: Boolean = false,
     val statusMessage: String? = null,
     val errorMessage: String? = null
@@ -29,6 +39,7 @@ data class ProductUiState(
 private data class ProductLocalMutationState(
     val searchQuery: String = "",
     val selectedProduct: Product? = null,
+    val formDraft: ProductFormDraft? = null,
     val isProcessing: Boolean = false,
     val statusMessage: String? = null,
     val errorMessage: String? = null
@@ -69,6 +80,7 @@ class ProductViewModel @Inject constructor(
             products = filtered,
             searchQuery = local.searchQuery,
             selectedProduct = local.selectedProduct,
+            formDraft = local.formDraft,
             isProcessing = local.isProcessing,
             statusMessage = local.statusMessage,
             errorMessage = local.errorMessage
@@ -281,6 +293,146 @@ class ProductViewModel @Inject constructor(
 
     fun selectProduct(product: Product?) {
         localMutationState.update { it.copy(selectedProduct = product, errorMessage = null) }
+    }
+
+    fun openNewProductDraft(initialBarcode: String = "") {
+        localMutationState.update {
+            it.copy(
+                formDraft = ProductFormDraft(barcode = initialBarcode.trim()),
+                errorMessage = null
+            )
+        }
+    }
+
+    fun openEditProductDraft(product: Product) {
+        localMutationState.update {
+            it.copy(
+                formDraft = ProductFormDraft(
+                    existingProductId = product.id,
+                    name = product.name,
+                    priceText = product.price.toString(),
+                    barcode = product.barcode,
+                    stockQuantityText = product.stockQuantity.toString(),
+                    autoFilledFromRoom = true
+                ),
+                selectedProduct = product,
+                errorMessage = null
+            )
+        }
+    }
+
+    fun updateFormDraft(transform: (ProductFormDraft) -> ProductFormDraft) {
+        localMutationState.update { cur ->
+            val base = cur.formDraft ?: ProductFormDraft()
+            cur.copy(formDraft = transform(base), errorMessage = null)
+        }
+    }
+
+    fun dismissFormDraft() {
+        localMutationState.update { it.copy(formDraft = null) }
+    }
+
+    /**
+     * Looks up a scanned barcode in Room via [ProductDao] and auto-fills [ProductFormDraft]
+     * with existing product details when matched, or pre-fills the scanned barcode for a new item.
+     */
+    fun onBarcodeScannedForAutoFill(rawBarcode: String) {
+        val cleanBarcode = rawBarcode.trim()
+        if (cleanBarcode.isBlank()) {
+            reportError("Scanned barcode was empty.")
+            return
+        }
+        viewModelScope.launch {
+            localMutationState.update {
+                it.copy(isProcessing = true, errorMessage = null, statusMessage = null)
+            }
+            try {
+                val existing = productDao.findByBarcode(cleanBarcode)
+                localMutationState.update { cur ->
+                    if (existing != null) {
+                        cur.copy(
+                            isProcessing = false,
+                            selectedProduct = existing,
+                            formDraft = ProductFormDraft(
+                                existingProductId = existing.id,
+                                name = existing.name,
+                                priceText = existing.price.toString(),
+                                barcode = existing.barcode,
+                                stockQuantityText = existing.stockQuantity.toString(),
+                                autoFilledFromRoom = true
+                            ),
+                            statusMessage = "Auto-filled details for ${existing.name}."
+                        )
+                    } else {
+                        val currentDraft = cur.formDraft ?: ProductFormDraft()
+                        cur.copy(
+                            isProcessing = false,
+                            formDraft = currentDraft.copy(
+                                existingProductId = null,
+                                barcode = cleanBarcode,
+                                autoFilledFromRoom = false
+                            ),
+                            statusMessage = "Barcode $cleanBarcode ready — enter product details to save."
+                        )
+                    }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                localMutationState.update {
+                    it.copy(
+                        isProcessing = false,
+                        errorMessage = t.localizedMessage ?: "Failed to inspect scanned barcode."
+                    )
+                }
+            }
+        }
+    }
+
+    fun saveFormDraft() {
+        val draft = localMutationState.value.formDraft ?: return
+        val cleanName = draft.name.trim()
+        val cleanBarcode = draft.barcode.trim()
+        val parsedPrice = draft.priceText.trim().toDoubleOrNull()
+        val parsedStock = draft.stockQuantityText.trim().toIntOrNull()
+
+        if (cleanName.isBlank()) {
+            reportError("Product name cannot be empty.")
+            return
+        }
+        if (cleanBarcode.isBlank()) {
+            reportError("Product barcode cannot be empty.")
+            return
+        }
+        if (parsedPrice == null || parsedPrice < 0.0) {
+            reportError("Enter a valid non-negative price.")
+            return
+        }
+        if (parsedStock == null || parsedStock < 0) {
+            reportError("Enter a valid non-negative stock quantity.")
+            return
+        }
+
+        val existingId = draft.existingProductId
+        if (existingId != null && existingId > 0) {
+            updateProduct(
+                Product(
+                    id = existingId,
+                    name = cleanName,
+                    price = parsedPrice,
+                    barcode = cleanBarcode,
+                    stockQuantity = parsedStock
+                )
+            )
+        } else {
+            createProduct(
+                name = cleanName,
+                price = parsedPrice,
+                barcode = cleanBarcode,
+                stockQuantity = parsedStock
+            )
+        }
+        localMutationState.update { it.copy(formDraft = null) }
     }
 
     fun clearFeedback() {

@@ -79,6 +79,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -102,6 +103,7 @@ data class BarcodeScanResult(
     val rawValue: String,
     val formatLabel: String,
     val matchedProduct: Product? = null,
+    val matchedLocalProduct: com.example.data.local.Product? = null,
     val isContinuousScan: Boolean = false
 )
 
@@ -116,6 +118,7 @@ data class BarcodeScanResult(
 fun ProductBarcodeScannerView(
     modifier: Modifier = Modifier,
     products: List<Product> = emptyList(),
+    localProducts: List<com.example.data.local.Product> = emptyList(),
     currency: String = "TZS",
     allowContinuousMode: Boolean = false,
     autoRequestPermission: Boolean = false,
@@ -124,14 +127,26 @@ fun ProductBarcodeScannerView(
         val matched = products.firstOrNull {
             it.barcode.equals(code, ignoreCase = true) || it.sku.equals(code, ignoreCase = true)
         }
-        onBarcodeScanned(BarcodeScanResult(rawValue = code, formatLabel = "MANUAL", matchedProduct = matched))
+        val matchedLocal = localProducts.firstOrNull {
+            it.barcode.equals(code, ignoreCase = true)
+        }
+        onBarcodeScanned(
+            BarcodeScanResult(
+                rawValue = code,
+                formatLabel = "MANUAL",
+                matchedProduct = matched,
+                matchedLocalProduct = matchedLocal
+            )
+        )
     }
 ) {
     val context = LocalContext.current
+    val isInspectionMode = LocalInspectionMode.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val posColors = LocalPosColors.current
     val latestOnScanned by rememberUpdatedState(onBarcodeScanned)
     val latestProducts by rememberUpdatedState(products)
+    val latestLocalProducts by rememberUpdatedState(localProducts)
 
     var hasCameraPermission by remember {
         mutableStateOf(hasCameraPermission(context))
@@ -204,7 +219,23 @@ fun ProductBarcodeScannerView(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        if (hasCameraPermission) {
+        if (isInspectionMode) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(220.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "CameraX Barcode Preview (Live on device)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        } else if (hasCameraPermission) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -273,10 +304,14 @@ fun ProductBarcodeScannerView(
                                                             it.barcode.equals(raw, ignoreCase = true) ||
                                                                 it.sku.equals(raw, ignoreCase = true)
                                                         }
+                                                        val matchedLocal = latestLocalProducts.firstOrNull {
+                                                            it.barcode.equals(raw, ignoreCase = true)
+                                                        }
                                                         val scanResult = BarcodeScanResult(
                                                             rawValue = raw,
                                                             formatLabel = barcodeFormatLabel(barcode?.format ?: Barcode.FORMAT_UNKNOWN),
                                                             matchedProduct = matched,
+                                                            matchedLocalProduct = matchedLocal,
                                                             isContinuousScan = true
                                                         )
                                                         lastScanResult = scanResult
@@ -289,10 +324,14 @@ fun ProductBarcodeScannerView(
                                                         it.barcode.equals(raw, ignoreCase = true) ||
                                                             it.sku.equals(raw, ignoreCase = true)
                                                     }
+                                                    val matchedLocal = latestLocalProducts.firstOrNull {
+                                                        it.barcode.equals(raw, ignoreCase = true)
+                                                    }
                                                     val scanResult = BarcodeScanResult(
                                                         rawValue = raw,
                                                         formatLabel = barcodeFormatLabel(barcode?.format ?: Barcode.FORMAT_UNKNOWN),
-                                                        matchedProduct = matched
+                                                        matchedProduct = matched,
+                                                        matchedLocalProduct = matchedLocal
                                                     )
                                                     lastScanResult = scanResult
                                                     latestOnScanned(scanResult)
@@ -307,10 +346,15 @@ fun ProductBarcodeScannerView(
                                         }
                                 }
 
+                                val cameraSelector = when {
+                                    provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) -> CameraSelector.DEFAULT_BACK_CAMERA
+                                    provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) -> CameraSelector.DEFAULT_FRONT_CAMERA
+                                    else -> throw IllegalStateException("No camera hardware available on this device.")
+                                }
                                 provider.unbindAll()
                                 val camera = provider.bindToLifecycle(
                                     lifecycleOwner,
-                                    CameraSelector.DEFAULT_BACK_CAMERA,
+                                    cameraSelector,
                                     preview,
                                     analysis
                                 )
@@ -527,6 +571,14 @@ fun ProductBarcodeScannerView(
                                 val p = result.matchedProduct
                                 Text(
                                     text = "${p.name} • ${MoneyFormatter.format(p.sellingPriceMinor, currency)} • Stock: ${p.stockQty}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            } else if (result.matchedLocalProduct != null) {
+                                val lp = result.matchedLocalProduct
+                                Text(
+                                    text = "${lp.name} • ${String.format("%.2f", lp.price)} • Stock: ${lp.stockQuantity}",
                                     style = MaterialTheme.typography.bodySmall,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis

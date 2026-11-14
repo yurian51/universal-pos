@@ -145,4 +145,58 @@ class ProductViewModelTest {
 
         collectorJob.cancel()
     }
+
+    @Test
+    fun barcodeScanAutoFill_populatesExistingProductAndPreparesNewBarcodeDraft() = runTest(testDispatcher) {
+        val collectorJob = launch { viewModel.uiState.collect {} }
+
+        viewModel.createProduct(
+            name = "Sukari 1Kg",
+            price = 3200.0,
+            barcode = "6205554443332",
+            stockQuantity = 14
+        )
+        withTimeout(5_000L) {
+            viewModel.uiState.first { it.products.size == 1 }
+        }
+
+        // Scanning an existing barcode auto-fills name, price, barcode, stockQuantity, and existing ID
+        viewModel.onBarcodeScannedForAutoFill("6205554443332")
+        val autoFilledState = withTimeout(5_000L) {
+            viewModel.uiState.first { it.formDraft?.autoFilledFromRoom == true }
+        }
+        val draft = autoFilledState.formDraft!!
+        assertEquals("Sukari 1Kg", draft.name)
+        assertEquals("3200.0", draft.priceText)
+        assertEquals("6205554443332", draft.barcode)
+        assertEquals("14", draft.stockQuantityText)
+        assertNotNull(draft.existingProductId)
+
+        // Updating and saving via form draft updates Room record
+        viewModel.updateFormDraft { it.copy(priceText = "3500.0", stockQuantityText = "20") }
+        viewModel.saveFormDraft()
+        val updated = viewModel.findProductByBarcode("6205554443332")
+        assertEquals(3500.0, updated?.price ?: 0.0, 0.001)
+        assertEquals(20, updated?.stockQuantity)
+
+        // Scanning an unknown barcode pre-fills barcode in a new product draft
+        viewModel.onBarcodeScannedForAutoFill("6200001112223")
+        val newBarcodeState = withTimeout(5_000L) {
+            viewModel.uiState.first {
+                it.formDraft?.barcode == "6200001112223" && it.formDraft?.existingProductId == null
+            }
+        }
+        assertEquals(false, newBarcodeState.formDraft?.autoFilledFromRoom)
+
+        viewModel.updateFormDraft {
+            it.copy(name = "Chumvi 500g", priceText = "700.0", stockQuantityText = "40")
+        }
+        viewModel.saveFormDraft()
+        val newlySaved = withTimeout(5_000L) {
+            viewModel.uiState.first { it.products.size == 2 }
+        }
+        assertTrue(newlySaved.products.any { it.barcode == "6200001112223" && it.name == "Chumvi 500g" })
+
+        collectorJob.cancel()
+    }
 }

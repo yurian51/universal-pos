@@ -23,4 +23,6 @@
     <string name="local_products_field_stock">Stock Qty</string>
     <string name="local_products_save">Save</string>
     <string name="local_products_cancel">Cancel</string>
+    <string name="local_products_scan_autofill">Scan &amp; Auto-Fill</string>
+    <string name="local_products_autofilled_badge">Auto-filled from Room</string>
 </resources>

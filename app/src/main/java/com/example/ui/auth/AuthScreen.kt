@@ -37,10 +37,13 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -73,6 +76,7 @@ fun AuthScreen(
     val credentialManager = remember(context) { CredentialManager.create(context) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var selectedAuthTab by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
         attemptAutoSignIn(
@@ -193,7 +197,47 @@ fun AuthScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(18.dp))
+
+                TabRow(
+                    selectedTabIndex = selectedAuthTab,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                ) {
+                    Tab(
+                        selected = selectedAuthTab == 0,
+                        onClick = {
+                            selectedAuthTab = 0
+                            errorMessage = null
+                        },
+                        text = { Text("Sign In") },
+                        modifier = Modifier.testTag("auth_tab_sign_in")
+                    )
+                    Tab(
+                        selected = selectedAuthTab == 1,
+                        onClick = {
+                            selectedAuthTab = 1
+                            errorMessage = null
+                        },
+                        text = { Text("Sign Up") },
+                        modifier = Modifier.testTag("auth_tab_sign_up")
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Text(
+                    text = if (selectedAuthTab == 0) {
+                        "Sign in with your Google account to sync your branches, stock, and POS register."
+                    } else {
+                        "Create a new Universal POS store account instantly using your Google account."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
 
                 Button(
                     onClick = {
@@ -233,10 +277,10 @@ fun AuthScreen(
                             strokeWidth = 2.dp
                         )
                         Spacer(modifier = Modifier.width(10.dp))
-                        Text("Signing in...")
+                        Text(if (selectedAuthTab == 0) "Signing in..." else "Creating account...")
                     } else {
                         Text(
-                            text = "Sign in with Google",
+                            text = if (selectedAuthTab == 0) "Sign in with Google" else "Sign up with Google",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -245,7 +289,7 @@ fun AuthScreen(
 
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
-                    text = "Secured by Firebase Authentication & Zero-Trust Business Isolation",
+                    text = "Secured by Firebase Authentication (Google Sign-In) & Zero-Trust Business Isolation",
                     style = MaterialTheme.typography.bodySmall,
                     color = posColors.mutedText
                 )

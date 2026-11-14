@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -33,6 +34,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,17 +58,20 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.local.Product
+import com.example.ui.ProductFormDraft
 import com.example.ui.ProductUiState
 import com.example.ui.ProductViewModel
 import com.example.ui.hardware.BarcodeScannerDialog
 import com.example.ui.hardware.rememberCameraPermissionForScanner
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalPosColors
+import com.example.ui.theme.UniversalPosTheme
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -80,8 +85,12 @@ fun ProductListScreen(
     ProductListContent(
         uiState = uiState,
         onSearchQueryChange = viewModel::onSearchQueryChange,
-        onCreateProduct = viewModel::createProduct,
-        onUpdateProduct = viewModel::updateProduct,
+        onOpenNewDraft = { viewModel.openNewProductDraft() },
+        onOpenEditDraft = viewModel::openEditProductDraft,
+        onUpdateFormDraft = viewModel::updateFormDraft,
+        onSaveFormDraft = viewModel::saveFormDraft,
+        onDismissFormDraft = viewModel::dismissFormDraft,
+        onBarcodeScannedForAutoFill = viewModel::onBarcodeScannedForAutoFill,
         onDeleteProduct = viewModel::deleteProduct,
         onDecrementStock = viewModel::decrementStock,
         onClearFeedback = viewModel::clearFeedback,
@@ -93,25 +102,26 @@ fun ProductListScreen(
 fun ProductListContent(
     uiState: ProductUiState,
     onSearchQueryChange: (String) -> Unit,
-    onCreateProduct: (name: String, price: Double, barcode: String, stockQuantity: Int) -> Unit,
-    onUpdateProduct: (Product) -> Unit,
+    onOpenNewDraft: () -> Unit,
+    onOpenEditDraft: (Product) -> Unit,
+    onUpdateFormDraft: ((ProductFormDraft) -> ProductFormDraft) -> Unit,
+    onSaveFormDraft: () -> Unit,
+    onDismissFormDraft: () -> Unit,
+    onBarcodeScannedForAutoFill: (String) -> Unit,
     onDeleteProduct: (Product) -> Unit,
     onDecrementStock: (productId: Int, quantity: Int) -> Unit,
     onClearFeedback: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val posColors = LocalPosColors.current
-    var showAddDialog by remember { mutableStateOf(false) }
-    var editingProduct by remember { mutableStateOf<Product?>(null) }
     var showSearchScanner by remember { mutableStateOf(false) }
-    var scannedBarcodeForEditor by remember { mutableStateOf<String?>(null) }
-    var showEditorScanner by remember { mutableStateOf(false) }
+    var showAutoFillScanner by remember { mutableStateOf(false) }
 
     val launchSearchScanner = rememberCameraPermissionForScanner(
         onLaunchScanner = { showSearchScanner = true }
     )
-    val launchEditorScanner = rememberCameraPermissionForScanner(
-        onLaunchScanner = { showEditorScanner = true }
+    val launchAutoFillScanner = rememberCameraPermissionForScanner(
+        onLaunchScanner = { showAutoFillScanner = true }
     )
 
     val totalUnits = remember(uiState.products) {
@@ -122,11 +132,7 @@ fun ProductListContent(
         modifier = modifier.fillMaxSize(),
         floatingActionButton = {
             FloatingActionButton(
-                onClick = {
-                    scannedBarcodeForEditor = null
-                    editingProduct = null
-                    showAddDialog = true
-                },
+                onClick = onOpenNewDraft,
                 modifier = Modifier.testTag("local_product_add_fab")
             ) {
                 Icon(
@@ -149,7 +155,7 @@ fun ProductListContent(
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Header summary card
+                // Header summary card with quick Scan & Auto-Fill action
                 Surface(
                     shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.surfaceVariant,
@@ -164,12 +170,29 @@ fun ProductListContent(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.local_products_title),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.local_products_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = posColors.accentBlueContainer
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.local_products_room_badge),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Medium,
+                                        color = posColors.accentBlue,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
                             Text(
                                 text = stringResource(
                                     R.string.local_products_summary,
@@ -180,22 +203,30 @@ fun ProductListContent(
                                 color = posColors.mutedText
                             )
                         }
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = posColors.accentBlueContainer
+
+                        Spacer(Modifier.width(8.dp))
+
+                        FilledTonalButton(
+                            onClick = launchAutoFillScanner,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("local_product_scan_autofill_button")
                         ) {
+                            Icon(
+                                imageVector = Icons.Filled.QrCodeScanner,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
                             Text(
-                                text = stringResource(R.string.local_products_room_badge),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Medium,
-                                color = posColors.accentBlue,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                text = stringResource(R.string.local_products_scan_autofill),
+                                maxLines = 1
                             )
                         }
                     }
                 }
 
-                // Search bar with barcode scan trigger
+                // Search bar with barcode scan filter trigger
                 OutlinedTextField(
                     value = uiState.searchQuery,
                     onValueChange = onSearchQueryChange,
@@ -335,11 +366,7 @@ fun ProductListContent(
                         items(uiState.products, key = { it.id }) { product ->
                             LocalProductCard(
                                 product = product,
-                                onEdit = {
-                                    scannedBarcodeForEditor = null
-                                    editingProduct = product
-                                    showAddDialog = true
-                                },
+                                onEdit = { onOpenEditDraft(product) },
                                 onDecrementStock = { onDecrementStock(product.id, 1) },
                                 onDelete = { onDeleteProduct(product) }
                             )
@@ -350,39 +377,19 @@ fun ProductListContent(
         }
     }
 
-    if (showAddDialog) {
+    uiState.formDraft?.let { draft ->
         LocalProductEditorDialog(
-            initialProduct = editingProduct,
-            scannedBarcodeOverride = scannedBarcodeForEditor,
-            onScanBarcode = launchEditorScanner,
-            onDismiss = {
-                showAddDialog = false
-                editingProduct = null
-                scannedBarcodeForEditor = null
-            },
-            onSave = { name, price, barcode, stock ->
-                val target = editingProduct
-                if (target == null) {
-                    onCreateProduct(name, price, barcode, stock)
-                } else {
-                    onUpdateProduct(
-                        target.copy(
-                            name = name,
-                            price = price,
-                            barcode = barcode,
-                            stockQuantity = stock
-                        )
-                    )
-                }
-                showAddDialog = false
-                editingProduct = null
-                scannedBarcodeForEditor = null
-            }
+            draft = draft,
+            onUpdateDraft = onUpdateFormDraft,
+            onScanBarcode = launchAutoFillScanner,
+            onDismiss = onDismissFormDraft,
+            onSave = onSaveFormDraft
         )
     }
 
     if (showSearchScanner) {
         BarcodeScannerDialog(
+            localProducts = uiState.products,
             onBarcodeDetected = { scanned ->
                 onSearchQueryChange(scanned)
                 showSearchScanner = false
@@ -391,13 +398,15 @@ fun ProductListContent(
         )
     }
 
-    if (showEditorScanner) {
+    if (showAutoFillScanner) {
         BarcodeScannerDialog(
+            title = stringResource(R.string.local_products_scan_autofill),
+            localProducts = uiState.products,
             onBarcodeDetected = { scanned ->
-                scannedBarcodeForEditor = scanned
-                showEditorScanner = false
+                onBarcodeScannedForAutoFill(scanned)
+                showAutoFillScanner = false
             },
-            onDismiss = { showEditorScanner = false }
+            onDismiss = { showAutoFillScanner = false }
         )
     }
 }
@@ -547,27 +556,17 @@ private fun LocalProductCard(
 
 @Composable
 private fun LocalProductEditorDialog(
-    initialProduct: Product?,
-    scannedBarcodeOverride: String?,
+    draft: ProductFormDraft,
+    onUpdateDraft: ((ProductFormDraft) -> ProductFormDraft) -> Unit,
     onScanBarcode: () -> Unit,
     onDismiss: () -> Unit,
-    onSave: (name: String, price: Double, barcode: String, stockQuantity: Int) -> Unit
+    onSave: () -> Unit
 ) {
-    var name by remember(initialProduct) { mutableStateOf(initialProduct?.name.orEmpty()) }
-    var priceText by remember(initialProduct) {
-        mutableStateOf(initialProduct?.price?.toString().orEmpty())
-    }
-    var barcode by remember(initialProduct, scannedBarcodeOverride) {
-        mutableStateOf(scannedBarcodeOverride ?: initialProduct?.barcode.orEmpty())
-    }
-    var stockText by remember(initialProduct) {
-        mutableStateOf((initialProduct?.stockQuantity ?: 0).toString())
-    }
-
-    val parsedPrice = priceText.toDoubleOrNull()
-    val parsedStock = stockText.toIntOrNull()
-    val isValid = name.isNotBlank() &&
-        barcode.isNotBlank() &&
+    val posColors = LocalPosColors.current
+    val parsedPrice = draft.priceText.trim().toDoubleOrNull()
+    val parsedStock = draft.stockQuantityText.trim().toIntOrNull()
+    val isValid = draft.name.isNotBlank() &&
+        draft.barcode.isNotBlank() &&
         parsedPrice != null &&
         parsedPrice >= 0.0 &&
         parsedStock != null &&
@@ -577,7 +576,7 @@ private fun LocalProductEditorDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = if (initialProduct == null) {
+                text = if (draft.existingProductId == null) {
                     stringResource(R.string.local_products_add)
                 } else {
                     stringResource(R.string.local_products_edit_title)
@@ -586,9 +585,36 @@ private fun LocalProductEditorDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (draft.autoFilledFromRoom) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = posColors.successContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AutoAwesome,
+                                contentDescription = null,
+                                tint = posColors.success,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.local_products_autofilled_badge),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = posColors.success,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+
                 OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
+                    value = draft.name,
+                    onValueChange = { value -> onUpdateDraft { it.copy(name = value) } },
                     label = { Text(stringResource(R.string.local_products_field_name)) },
                     singleLine = true,
                     modifier = Modifier
@@ -596,13 +622,15 @@ private fun LocalProductEditorDialog(
                         .testTag("local_product_name_input")
                 )
                 OutlinedTextField(
-                    value = barcode,
-                    onValueChange = { barcode = it },
+                    value = draft.barcode,
+                    onValueChange = { value -> onUpdateDraft { it.copy(barcode = value) } },
                     label = { Text(stringResource(R.string.local_products_field_barcode)) },
                     trailingIcon = {
                         IconButton(
                             onClick = onScanBarcode,
-                            modifier = Modifier.minimumInteractiveComponentSize()
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("local_product_editor_scan_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.QrCodeScanner,
@@ -617,8 +645,8 @@ private fun LocalProductEditorDialog(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
-                        value = priceText,
-                        onValueChange = { priceText = it },
+                        value = draft.priceText,
+                        onValueChange = { value -> onUpdateDraft { it.copy(priceText = value) } },
                         label = { Text(stringResource(R.string.local_products_field_price)) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
@@ -628,8 +656,11 @@ private fun LocalProductEditorDialog(
                     )
                     Spacer(Modifier.width(4.dp))
                     OutlinedTextField(
-                        value = stockText,
-                        onValueChange = { stockText = it.filter { ch -> ch.isDigit() } },
+                        value = draft.stockQuantityText,
+                        onValueChange = { value ->
+                            val digitsOnly = value.filter { ch -> ch.isDigit() }
+                            onUpdateDraft { it.copy(stockQuantityText = digitsOnly) }
+                        },
                         label = { Text(stringResource(R.string.local_products_field_stock)) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
@@ -643,14 +674,7 @@ private fun LocalProductEditorDialog(
         confirmButton = {
             Button(
                 enabled = isValid,
-                onClick = {
-                    onSave(
-                        name.trim(),
-                        parsedPrice ?: 0.0,
-                        barcode.trim(),
-                        parsedStock ?: 0
-                    )
-                },
+                onClick = onSave,
                 modifier = Modifier.testTag("local_product_save_button")
             ) {
                 Text(stringResource(R.string.local_products_save))
@@ -662,4 +686,41 @@ private fun LocalProductEditorDialog(
             }
         }
     )
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun ProductListContentPreview() {
+    UniversalPosTheme {
+        ProductListContent(
+            uiState = ProductUiState(
+                products = listOf(
+                    Product(
+                        id = 1,
+                        name = "Kilimanjaro Water 1L",
+                        price = 1500.0,
+                        barcode = "6201234567890",
+                        stockQuantity = 24
+                    ),
+                    Product(
+                        id = 2,
+                        name = "Azam Mango Juice 500ml",
+                        price = 2000.0,
+                        barcode = "6209988776655",
+                        stockQuantity = 4
+                    )
+                )
+            ),
+            onSearchQueryChange = {},
+            onOpenNewDraft = {},
+            onOpenEditDraft = {},
+            onUpdateFormDraft = {},
+            onSaveFormDraft = {},
+            onDismissFormDraft = {},
+            onBarcodeScannedForAutoFill = {},
+            onDeleteProduct = {},
+            onDecrementStock = { _, _ -> },
+            onClearFeedback = {}
+        )
+    }
 }
