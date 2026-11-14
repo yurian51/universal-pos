@@ -9,6 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
+        Product::class,
         CachedProductEntity::class,
         CachedCustomerEntity::class,
         OfflineSaleQueueEntity::class,
@@ -16,10 +17,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         OutboxEventEntity::class,
         SimulationScenarioEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class PosDatabase : RoomDatabase() {
+    abstract fun productDao(): ProductDao
     abstract fun productCacheDao(): ProductCacheDao
     abstract fun customerCacheDao(): CustomerCacheDao
     abstract fun offlineSaleQueueDao(): OfflineSaleQueueDao
@@ -78,13 +80,30 @@ abstract class PosDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS products (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        name TEXT NOT NULL,
+                        price REAL NOT NULL,
+                        barcode TEXT NOT NULL,
+                        stock_quantity INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_products_barcode ON products (barcode)")
+            }
+        }
+
         fun getInstance(context: Context): PosDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     PosDatabase::class.java,
                     "universal_pos_offline.db"
-                ).addMigrations(MIGRATION_2_3)
+                ).addMigrations(MIGRATION_2_3, MIGRATION_3_4)
                     .build().also { INSTANCE = it }
             }
         }

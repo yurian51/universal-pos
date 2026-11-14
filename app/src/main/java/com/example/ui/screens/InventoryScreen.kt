@@ -64,6 +64,7 @@ import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
 import com.example.ui.export.ReceiptAndExportHelper
 import com.example.ui.hardware.BarcodeScannerDialog
+import com.example.ui.hardware.rememberCameraPermissionForScanner
 import com.example.ui.theme.LocalPosColors
 
 @Composable
@@ -78,6 +79,10 @@ fun InventoryScreen(
     var showAddProduct by remember { mutableStateOf(false) }
     var adjustTarget by remember { mutableStateOf<Product?>(null) }
     var transferTarget by remember { mutableStateOf<Product?>(null) }
+    var showSearchScanner by remember { mutableStateOf(false) }
+    val launchSearchScanner = rememberCameraPermissionForScanner(
+        onLaunchScanner = { showSearchScanner = true }
+    )
 
     val canManage = state.hasPermission(PosPermission.MANAGE_INVENTORY)
     val currency = state.activeBusiness?.currency ?: "TZS"
@@ -136,6 +141,14 @@ fun InventoryScreen(
                         value = search,
                         onValueChange = { search = it },
                         label = { Text("Filter SKU, barcode, name") },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = launchSearchScanner,
+                                modifier = Modifier.testTag("inventory_camera_scan_button")
+                            ) {
+                                Icon(Icons.Filled.QrCodeScanner, contentDescription = "Scan barcode to filter inventory")
+                            }
+                        },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
@@ -386,6 +399,19 @@ fun InventoryScreen(
             dismissButton = { TextButton(onClick = { transferTarget = null }) { Text("Cancel") } }
         )
     }
+
+    if (showSearchScanner) {
+        BarcodeScannerDialog(
+            title = "Find Product by Barcode",
+            products = state.products,
+            currency = currency,
+            onBarcodeDetected = { code ->
+                search = code
+                showSearchScanner = false
+            },
+            onDismiss = { showSearchScanner = false }
+        )
+    }
 }
 
 @Composable
@@ -419,9 +445,14 @@ private fun ProductEditorDialog(
     var weightAttr by remember { mutableStateOf(existing?.weightOrMeasure ?: "") }
     var warrantyMonths by remember { mutableStateOf(existing?.warrantyMonths?.takeIf { it > 0L }?.toString() ?: "") }
     var showBarcodeScanner by remember { mutableStateOf(false) }
+    val launchProductBarcodeScanner = rememberCameraPermissionForScanner(
+        onLaunchScanner = { showBarcodeScanner = true }
+    )
 
     if (showBarcodeScanner) {
         BarcodeScannerDialog(
+            title = "Assign Product Barcode",
+            currency = currency,
             onBarcodeDetected = { code ->
                 barcode = code
                 showBarcodeScanner = false
@@ -443,7 +474,7 @@ private fun ProductEditorDialog(
                         onValueChange = { barcode = it },
                         label = { Text("Barcode") },
                         trailingIcon = {
-                            IconButton(onClick = { showBarcodeScanner = true }) {
+                            IconButton(onClick = launchProductBarcodeScanner) {
                                 Icon(Icons.Filled.QrCodeScanner, contentDescription = "Scan barcode")
                             }
                         },

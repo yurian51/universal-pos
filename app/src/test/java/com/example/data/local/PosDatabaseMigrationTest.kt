@@ -25,7 +25,7 @@ class PosDatabaseMigrationTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         db = Room.inMemoryDatabaseBuilder(context, PosDatabase::class.java)
             .allowMainThreadQueries()
-            .addMigrations(PosDatabase.MIGRATION_2_3)
+            .addMigrations(PosDatabase.MIGRATION_2_3, PosDatabase.MIGRATION_3_4)
             .build()
     }
 
@@ -108,5 +108,52 @@ class PosDatabaseMigrationTest {
         val saved = db.simulationScenarioDao().observeScenarios("biz_1").first()
         assertEquals(1, saved.size)
         assertEquals("Expansion Test", saved.first().name)
+    }
+
+    @Test
+    fun productDao_insertsUpdatesDeletesAndQueriesByBarcodeOrId() = runBlocking {
+        val insertedId = db.productDao().insert(
+            Product(
+                name = "Kilimanjaro Drinking Water 1L",
+                price = 1500.0,
+                barcode = "6201234567890",
+                stockQuantity = 24
+            )
+        ).toInt()
+
+        val allProducts = db.productDao().observeAll().first()
+        assertEquals(1, allProducts.size)
+        assertEquals(insertedId, allProducts.first().id)
+
+        val byId = db.productDao().getById(insertedId)
+        assertEquals("Kilimanjaro Drinking Water 1L", byId?.name)
+        assertEquals(byId, db.productDao().observeById(insertedId).first())
+
+        val byBarcode = db.productDao().findByBarcode("6201234567890")
+        assertEquals(1500.0, byBarcode?.price ?: 0.0, 0.001)
+        assertEquals(24, byBarcode?.stockQuantity)
+        assertEquals(byBarcode, db.productDao().observeByBarcode("6201234567890").first())
+
+        val updatedProduct = byId!!.copy(price = 1750.0, stockQuantity = 30)
+        db.productDao().update(updatedProduct)
+        assertEquals(1750.0, db.productDao().getById(insertedId)?.price ?: 0.0, 0.001)
+        assertEquals(30, db.productDao().getById(insertedId)?.stockQuantity)
+
+        db.productDao().decrementStock(insertedId, 4)
+        assertEquals(26, db.productDao().findByBarcode("6201234567890")?.stockQuantity)
+
+        db.productDao().delete(updatedProduct.copy(stockQuantity = 26))
+        assertEquals(null, db.productDao().getById(insertedId))
+
+        val secondId = db.productDao().insert(
+            Product(
+                name = "Azam Mango Juice 500ml",
+                price = 2000.0,
+                barcode = "6209988776655",
+                stockQuantity = 12
+            )
+        ).toInt()
+        db.productDao().deleteById(secondId)
+        assertTrue(db.productDao().observeAll().first().isEmpty())
     }
 }

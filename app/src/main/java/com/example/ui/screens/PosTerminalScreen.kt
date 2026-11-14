@@ -79,6 +79,7 @@ import com.example.domain.model.Sale
 import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
 import com.example.ui.hardware.BarcodeScannerDialog
+import com.example.ui.hardware.rememberCameraPermissionForScanner
 import com.example.ui.theme.LocalPosColors
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -101,6 +102,9 @@ fun PosTerminalScreen(
     var showSalesHistoryDialog by remember { mutableStateOf(false) }
     var showCameraScanner by remember { mutableStateOf(false) }
     var refundTargetSale by remember { mutableStateOf<Sale?>(null) }
+    val launchBarcodeScanner = rememberCameraPermissionForScanner(
+        onLaunchScanner = { showCameraScanner = true }
+    )
 
     val searchFocus = remember { FocusRequester() }
     val currency = state.activeBusiness?.currency ?: "TZS"
@@ -171,7 +175,7 @@ fun PosTerminalScreen(
                     pharmacyEnabled = pharmacyEnabled,
                     searchHint = state.strings.searchProductsHint,
                     searchFocus = searchFocus,
-                    onOpenCameraScanner = { showCameraScanner = true },
+                    onOpenCameraScanner = launchBarcodeScanner,
                     onProductTap = { viewModel.addProductToCart(it) }
                 )
                 CartPane(
@@ -206,7 +210,7 @@ fun PosTerminalScreen(
                     pharmacyEnabled = pharmacyEnabled,
                     searchHint = state.strings.searchProductsHint,
                     searchFocus = searchFocus,
-                    onOpenCameraScanner = { showCameraScanner = true },
+                    onOpenCameraScanner = launchBarcodeScanner,
                     onProductTap = { viewModel.addProductToCart(it) }
                 )
                 CartPane(
@@ -413,10 +417,22 @@ fun PosTerminalScreen(
 
     if (showCameraScanner) {
         BarcodeScannerDialog(
+            title = "Scan Product to Cart",
+            products = branchProducts,
+            currency = currency,
+            allowContinuousMode = true,
             onBarcodeDetected = { code ->
                 showCameraScanner = false
                 if (!viewModel.scanBarcodeOrSku(code)) {
                     searchQuery = code
+                }
+            },
+            onScanResult = { result ->
+                if (!result.isContinuousScan) {
+                    showCameraScanner = false
+                }
+                if (!viewModel.scanBarcodeOrSku(result.rawValue)) {
+                    searchQuery = result.rawValue
                 }
             },
             onDismiss = { showCameraScanner = false }
