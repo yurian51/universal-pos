@@ -1923,6 +1923,16 @@ class PosRepository(
                 val taxMinor = snap.getLong("taxMinor") ?: 0L
                 val cogsMinor = snap.getLong("costOfGoodsMinor") ?: 0L
                 val alreadyRefunded = snap.getLong("refundedMinor") ?: 0L
+                // The current refund contract has no item-level returned quantities.
+                // Restocking the original basket for a partial refund would overstate inventory.
+                // Until item-level return lines are implemented, only a first full-sale refund
+                // may restore the complete original basket.
+                if (restoreInventory && (alreadyRefunded > 0L || refundAmountMinor != totalMinor)) {
+                    throw IllegalArgumentException(
+                        "Inventory can only be restored for a first full-sale refund. " +
+                            "For a partial refund, disable stock restoration until returned item quantities are recorded."
+                    )
+                }
                 val authBranchId = snap.getString("branchId") ?: sale.branchId
                 val authReceiptNumber = snap.getString("receiptNumber") ?: sale.receiptNumber
                 val authPaymentSummary = snap.getString("paymentSummary") ?: sale.paymentSummary
