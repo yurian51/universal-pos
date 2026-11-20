@@ -132,7 +132,7 @@ fun ReportsScreen(state: PosUiState) {
     ) {
         item {
             PosPageHeader(
-                title = "Reports & Analytics",
+                title = state.strings.reports,
                 subtitle = "${filteredSales.size} sales • ${filteredExpenses.size} expenses • ${currency}"
             )
         }
