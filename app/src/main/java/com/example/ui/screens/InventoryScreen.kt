@@ -69,6 +69,7 @@ import com.example.domain.engines.ScannedCodeParser
 import com.example.domain.finance.MoneyFormatter
 import com.example.domain.model.PosPermission
 import com.example.domain.model.Product
+import com.example.ui.components.PosPageHeader
 import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
 import com.example.ui.export.ReceiptAndExportHelper
@@ -144,6 +145,10 @@ fun InventoryScreen(
         }
     ) { pad ->
         Column(modifier = Modifier.fillMaxSize().padding(pad).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            PosPageHeader(
+                title = "Inventory",
+                subtitle = "${state.products.size} products • ${state.stockMovements.size} stock movements"
+            )
             TabRow(selectedTabIndex = selectedTab) {
                 Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Products (${state.products.size})") })
                 Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Movements (${state.stockMovements.size})") })
