@@ -102,7 +102,7 @@ fun CrmSupplyScreen(
         ) {
             PosPageHeader(
                 title = state.strings.contacts,
-                subtitle = "${state.customers.size} customers • ${state.suppliers.size} suppliers"
+                subtitle = if (state.language == "sw") "${state.customers.size} wateja • ${state.suppliers.size} wasambazaji" else "${state.customers.size} customers • ${state.suppliers.size} suppliers"
             )
             TabRow(selectedTabIndex = selectedTab) {
                 Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("${state.strings.customers} (${state.customers.size})") })
