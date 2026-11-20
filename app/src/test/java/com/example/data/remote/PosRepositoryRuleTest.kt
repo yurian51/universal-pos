@@ -128,6 +128,31 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
         }
         val completedSale = sales.first { it.idempotencyKey == idempotencyKey }
 
+        // A partial monetary refund must not restore the entire original basket.
+        val partialRefundResult = withTimeout(TIMEOUT_MS) {
+            repo.processRefundAtomic(
+                business = business,
+                sale = completedSale,
+                refundAmountMinor = completedSale.totalMinor / 2L,
+                reason = "Partial return guard",
+                isExchange = false,
+                restoreInventory = true,
+                actorName = "Alice Mushi",
+                actorRole = "BUSINESS_OWNER"
+            )
+        }
+        assertTrue(partialRefundResult.isFailure)
+        assertTrue(
+            partialRefundResult.exceptionOrNull()?.message.orEmpty()
+                .contains("first full-sale refund", ignoreCase = true)
+        )
+        val stockAfterRejectedPartialRefund = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeProducts(business.id).first { list ->
+                list.any { it.id == prodId && it.stockQty == 17L }
+            }
+        }
+        assertEquals(17L, stockAfterRejectedPartialRefund.first { it.id == prodId }.stockQty)
+
         withTimeout(TIMEOUT_MS) {
             repo.processRefundAtomic(
                 business = business,
