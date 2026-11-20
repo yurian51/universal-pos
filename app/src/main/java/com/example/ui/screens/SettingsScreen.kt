@@ -92,6 +92,7 @@ import com.example.domain.model.IndustryProfile
 import com.example.domain.model.PosPermission
 import com.example.domain.model.PosRole
 import com.example.domain.model.RolePermissionMatrix
+import com.example.ui.components.PosPageHeader
 import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
 import com.example.ui.auth.reauthenticateWithGoogle
@@ -128,6 +129,10 @@ fun SettingsScreen(
     val tz = state.activeBusiness?.timezone ?: "Africa/Dar_es_Salaam"
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        PosPageHeader(
+            title = "Settings & Administration",
+            subtitle = "Business profile, branches, team access and system controls"
+        )
         ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
             Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Business") })
             Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text(state.strings.branches) })
