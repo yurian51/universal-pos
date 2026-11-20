@@ -37,6 +37,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.ui.components.PosPageHeader
 import com.example.domain.finance.MoneyFormatter
 import com.example.domain.finance.PosCalculator
 import com.example.domain.model.PosPermission
@@ -129,6 +130,12 @@ fun ReportsScreen(state: PosUiState) {
         modifier = Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item {
+            PosPageHeader(
+                title = "Reports & Analytics",
+                subtitle = "${filteredSales.size} sales • ${filteredExpenses.size} expenses • ${currency}"
+            )
+        }
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Analytics & Reports", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
