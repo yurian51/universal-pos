@@ -133,7 +133,7 @@ fun ReportsScreen(state: PosUiState) {
         item {
             PosPageHeader(
                 title = state.strings.reports,
-                subtitle = "${filteredSales.size} sales • ${filteredExpenses.size} expenses • ${currency}"
+                subtitle = if (state.language == "sw") "${filteredSales.size} mauzo • ${filteredExpenses.size} matumizi • ${currency}" else "${filteredSales.size} sales • ${filteredExpenses.size} expenses • ${currency}"
             )
         }
         item {
