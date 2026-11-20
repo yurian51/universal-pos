@@ -83,7 +83,7 @@ fun FinanceScreen(
     Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         PosPageHeader(
             title = state.strings.finance,
-            subtitle = "Cash management, expenses, payments and accounting"
+            subtitle = if (state.language == "sw") "Usimamizi wa fedha, matumizi, malipo na uhasibu" else "Cash management, expenses, payments and accounting"
         )
         ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
             Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text(state.strings.cashDrawer) })
