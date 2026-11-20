@@ -147,7 +147,7 @@ fun InventoryScreen(
     ) { pad ->
         Column(modifier = Modifier.fillMaxSize().padding(pad).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             PosPageHeader(
-                title = "Inventory",
+                title = state.strings.inventory,
                 subtitle = "${state.products.size} products • ${state.stockMovements.size} stock movements"
             )
             TabRow(selectedTabIndex = selectedTab) {
