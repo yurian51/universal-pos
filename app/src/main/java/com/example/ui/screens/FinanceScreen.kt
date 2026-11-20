@@ -50,6 +50,7 @@ import com.example.domain.finance.PosCalculator
 import com.example.domain.model.PaymentRecord
 import com.example.domain.model.PosPermission
 import com.example.ui.components.PosPageHeader
+import com.example.ui.components.PosStatusBadge
 import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
 import com.example.ui.theme.LocalPosColors
@@ -110,9 +111,11 @@ fun FinanceScreen(
                                     val expected = openSession.openingBalanceMinor + openSession.cashSalesMinor + openSession.cashInMinor - openSession.cashOutMinor
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                         Text("Active Drawer: ${openSession.terminalName}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                        Surface(color = posColors.successContainer, shape = RoundedCornerShape(8.dp)) {
-                                            Text("OPEN", color = posColors.success, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
-                                        }
+                                        PosStatusBadge(
+                                            label = "OPEN",
+                                            foreground = posColors.success,
+                                            container = posColors.successContainer
+                                        )
                                     }
                                     Text("Cashier: ${openSession.cashierName} • Opened ${MoneyFormatter.formatTimestamp(openSession.createdAt, tz)}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                                     HorizontalDivider()
