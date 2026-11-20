@@ -70,6 +70,7 @@ import com.example.domain.finance.MoneyFormatter
 import com.example.domain.model.PosPermission
 import com.example.domain.model.Product
 import com.example.ui.components.PosPageHeader
+import com.example.ui.components.PosStatusBadge
 import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
 import com.example.ui.export.ReceiptAndExportHelper
@@ -218,17 +219,11 @@ fun InventoryScreen(
                                         Text(prod.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                                         Text("SKU: ${prod.sku} • ${prod.category} • ${prod.brand.ifBlank { "Standard" }}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                                     }
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = if (prod.stockQty <= 0) posColors.dangerContainer else if (prod.stockQty <= prod.minStockLevel) posColors.warningContainer else posColors.successContainer
-                                    ) {
-                                        Text(
-                                            text = "${prod.stockQty} ${prod.unit}",
-                                            color = if (prod.stockQty <= 0) posColors.danger else if (prod.stockQty <= prod.minStockLevel) posColors.warning else posColors.success,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                        )
-                                    }
+                                    PosStatusBadge(
+                                        label = "${prod.stockQty} ${prod.unit}",
+                                        foreground = if (prod.stockQty <= 0) posColors.danger else if (prod.stockQty <= prod.minStockLevel) posColors.warning else posColors.success,
+                                        container = if (prod.stockQty <= 0) posColors.dangerContainer else if (prod.stockQty <= prod.minStockLevel) posColors.warningContainer else posColors.successContainer
+                                    )
                                 }
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text("Buy: ${MoneyFormatter.format(prod.purchasePriceMinor, currency)} | Sell: ${MoneyFormatter.format(prod.sellingPriceMinor, currency)}", style = MaterialTheme.typography.bodySmall)
