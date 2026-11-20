@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.PointOfSale
@@ -44,9 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,6 +61,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.domain.model.AppBrand
 import com.example.ui.theme.LocalPosColors
@@ -69,23 +70,22 @@ import com.example.ui.theme.LocalPosColors
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AuthScreen(
-    onAuthSuccess: () -> Unit
+    authViewModel: AuthViewModel = hiltViewModel(),
+    onAuthSuccess: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
-    var isLoading by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    val authState by authViewModel.uiState.collectAsStateWithLifecycle()
     var selectedAuthTab by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
-        attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = onAuthSuccess,
-            onUnauthenticated = {},
-            scope = scope
-        )
+        authViewModel.attemptAutoSignIn(context, credentialManager)
+    }
+
+    LaunchedEffect(authState.currentUser?.uid) {
+        if (authState.currentUser != null) {
+            onAuthSuccess()
+        }
     }
 
     val posColors = LocalPosColors.current
@@ -128,7 +128,7 @@ fun AuthScreen(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Filled.PointOfSale,
-                                contentDescription = "Universal POS",
+                                contentDescription = AppBrand.APP_NAME,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(28.dp)
                             )
@@ -136,7 +136,7 @@ fun AuthScreen(
                     }
                     Column {
                         Text(
-                            text = "Universal POS",
+                            text = AppBrand.APP_NAME,
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold
                         )
@@ -163,7 +163,7 @@ fun AuthScreen(
                 Spacer(modifier = Modifier.height(18.dp))
 
                 Text(
-                    text = "Run multi-branch retail, wholesale, pharmacy, and restaurant operations with atomic stock control, offline sync, and real-time financial reconciliation.",
+                    text = "Run multi-branch retail, wholesale, pharmacy, and restaurant operations with atomic stock control, offline sync, and role-based financial reconciliation.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -179,17 +179,20 @@ fun AuthScreen(
                     CapabilityChip(Icons.Filled.Inventory2, "Batch & SKU Ledger")
                     CapabilityChip(Icons.Filled.AccountBalance, "TZS / VAT & P&L")
                     CapabilityChip(Icons.Filled.Security, "14-Role RBAC")
+                    CapabilityChip(Icons.Filled.AdminPanelSettings, "Google Auth + Audit")
                 }
 
-                if (!errorMessage.isNullOrBlank()) {
+                if (!authState.errorMessage.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(14.dp))
                     Surface(
                         color = posColors.dangerContainer,
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("auth_error_banner")
                     ) {
                         Text(
-                            text = errorMessage!!,
+                            text = authState.errorMessage!!,
                             color = posColors.danger,
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.padding(12.dp)
@@ -209,7 +212,7 @@ fun AuthScreen(
                         selected = selectedAuthTab == 0,
                         onClick = {
                             selectedAuthTab = 0
-                            errorMessage = null
+                            authViewModel.clearError()
                         },
                         text = { Text("Sign In") },
                         modifier = Modifier.testTag("auth_tab_sign_in")
@@ -218,7 +221,7 @@ fun AuthScreen(
                         selected = selectedAuthTab == 1,
                         onClick = {
                             selectedAuthTab = 1
-                            errorMessage = null
+                            authViewModel.clearError()
                         },
                         text = { Text("Sign Up") },
                         modifier = Modifier.testTag("auth_tab_sign_up")
@@ -229,9 +232,9 @@ fun AuthScreen(
 
                 Text(
                     text = if (selectedAuthTab == 0) {
-                        "Sign in with your Google account to sync your branches, stock, and POS register."
+                        "Sign in with your Google account to unlock your assigned POS role, branch register, and ledger."
                     } else {
-                        "Create a new Universal POS store account instantly using your Google account."
+                        "Create a new Universal POS store owner workspace instantly using your Google account."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -241,26 +244,9 @@ fun AuthScreen(
 
                 Button(
                     onClick = {
-                        errorMessage = null
-                        isLoading = true
-                        onGoogleSignInClicked(
-                            context = context,
-                            credentialManager = credentialManager,
-                            onAuthSuccess = {
-                                isLoading = false
-                                onAuthSuccess()
-                            },
-                            onAuthError = { msg ->
-                                isLoading = false
-                                errorMessage = msg
-                            },
-                            scope = scope,
-                            onAuthCancelled = {
-                                isLoading = false
-                            }
-                        )
+                        authViewModel.signInWithGoogle(context, credentialManager)
                     },
-                    enabled = !isLoading,
+                    enabled = !authState.isLoading,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(54.dp)
@@ -270,7 +256,7 @@ fun AuthScreen(
                         containerColor = MaterialTheme.colorScheme.primary
                     )
                 ) {
-                    if (isLoading) {
+                    if (authState.isLoading) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(22.dp),
                             color = MaterialTheme.colorScheme.onPrimary,
@@ -289,7 +275,7 @@ fun AuthScreen(
 
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
-                    text = "Secured by Firebase Authentication (Google Sign-In) & Zero-Trust Business Isolation",
+                    text = "Secured by Firebase Authentication (Google Sign-In) & Zero-Trust Role-Based Access Control",
                     style = MaterialTheme.typography.bodySmall,
                     color = posColors.mutedText
                 )

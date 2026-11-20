@@ -789,6 +789,10 @@ class PosViewModel @AssistedInject constructor(
         val state = uiState.value
         val biz = state.activeBusiness ?: return
         val branch = state.activeBranch ?: return
+        if (!state.hasPermission(PosPermission.CREATE_SALES)) {
+            notify("Permission denied: CREATE_SALES required")
+            return
+        }
         if (state.cartItems.isEmpty()) return
         viewModelScope.launch {
             repository.parkCartLocally(
@@ -807,6 +811,10 @@ class PosViewModel @AssistedInject constructor(
 
     fun resumeParkedCart(parked: ParkedCartEntity) {
         val state = uiState.value
+        if (!state.hasPermission(PosPermission.CREATE_SALES) && !state.hasPermission(PosPermission.EDIT_TRANSACTIONS)) {
+            notify("Permission denied: CREATE_SALES or EDIT_TRANSACTIONS required")
+            return
+        }
         val items = repository.parseCartItemsJson(parked.itemsJson)
         val customer = state.customers.firstOrNull { it.id == parked.customerId }
         localState.update {
@@ -951,6 +959,10 @@ class PosViewModel @AssistedInject constructor(
         val state = uiState.value
         val biz = state.activeBusiness ?: return
         val branch = state.activeBranch ?: return
+        if (!state.hasPermission(PosPermission.CREATE_SALES)) {
+            notify("Permission denied: CREATE_SALES required")
+            return
+        }
         if (state.cartItems.isEmpty()) return
         viewModelScope.launch {
             repository.saveQuotation(
@@ -973,6 +985,10 @@ class PosViewModel @AssistedInject constructor(
 
     fun convertQuotationToCart(quote: Sale) {
         val state = uiState.value
+        if (!state.hasPermission(PosPermission.CREATE_SALES)) {
+            notify("Permission denied: CREATE_SALES required")
+            return
+        }
         val loadedItems = quote.items.mapNotNull { m ->
             val pid = m["productId"] as? String ?: return@mapNotNull null
             val prod = state.products.firstOrNull { it.id == pid }
@@ -1012,6 +1028,10 @@ class PosViewModel @AssistedInject constructor(
         val state = uiState.value
         val biz = state.activeBusiness ?: return
         val branch = state.activeBranch ?: return
+        if (!state.hasPermission(PosPermission.CREATE_SALES) && !state.hasPermission(PosPermission.EDIT_TRANSACTIONS)) {
+            notify("Permission denied: CREATE_SALES or EDIT_TRANSACTIONS required")
+            return
+        }
         viewModelScope.launch {
             repository.saveDiningTable(biz, branch.id, table)
                 .onSuccess { notify("Table ${table.name} updated") }
@@ -1111,6 +1131,25 @@ class PosViewModel @AssistedInject constructor(
                 cashierRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
             )
             notify("Sync complete: ${summary.syncedCount} synced, ${summary.reconciliationCount} need reconciliation, ${summary.failedCount} failed")
+        }
+    }
+
+    fun requeueOfflineSale(localId: String) {
+        viewModelScope.launch {
+            repository.requeueOfflineSale(localId)
+                .onSuccess {
+                    notify("Transaction re-queued for sync")
+                    if (!uiState.value.isOfflineMode) syncOfflineQueueNow()
+                }
+                .onFailure { notify(it.message ?: "Failed to re-queue transaction") }
+        }
+    }
+
+    fun dismissOfflineQueueItem(localId: String) {
+        viewModelScope.launch {
+            repository.dismissOfflineQueueItem(localId)
+                .onSuccess { notify("Offline queue entry cleared") }
+                .onFailure { notify(it.message ?: "Failed to clear offline entry") }
         }
     }
 
@@ -1233,7 +1272,12 @@ class PosViewModel @AssistedInject constructor(
     }
 
     fun saveCustomer(customer: Customer) {
-        val biz = uiState.value.activeBusiness ?: return
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.CREATE_SALES) && !state.hasPermission(PosPermission.MANAGE_SETTINGS)) {
+            notify("Permission denied: CREATE_SALES required to manage customers")
+            return
+        }
         viewModelScope.launch {
             repository.saveCustomer(biz, customer)
                 .onSuccess { notify("Customer saved") }
@@ -1244,6 +1288,10 @@ class PosViewModel @AssistedInject constructor(
     fun recordCustomerCreditPayment(customer: Customer, amountMinor: Long) {
         val state = uiState.value
         val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.ACCESS_FINANCIALS) && !state.hasPermission(PosPermission.CREATE_SALES)) {
+            notify("Permission denied: ACCESS_FINANCIALS or CREATE_SALES required")
+            return
+        }
         viewModelScope.launch {
             repository.recordCustomerCreditPayment(
                 biz,
@@ -1257,7 +1305,12 @@ class PosViewModel @AssistedInject constructor(
     }
 
     fun saveSupplier(supplier: Supplier) {
-        val biz = uiState.value.activeBusiness ?: return
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY) && !state.hasPermission(PosPermission.APPROVE_REPLENISHMENT)) {
+            notify("Permission denied: MANAGE_INVENTORY required")
+            return
+        }
         viewModelScope.launch {
             repository.saveSupplier(biz, supplier)
                 .onSuccess { notify("Supplier saved") }
@@ -1277,6 +1330,10 @@ class PosViewModel @AssistedInject constructor(
         val state = uiState.value
         val biz = state.activeBusiness ?: return
         val branch = state.activeBranch ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY) && !state.hasPermission(PosPermission.APPROVE_REPLENISHMENT)) {
+            notify("Permission denied: MANAGE_INVENTORY or APPROVE_REPLENISHMENT required")
+            return
+        }
         viewModelScope.launch {
             repository.createPurchaseOrder(
                 business = biz,
@@ -1298,6 +1355,10 @@ class PosViewModel @AssistedInject constructor(
     fun receivePendingPurchase(po: PurchaseOrder) {
         val state = uiState.value
         val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
+            notify("Permission denied: MANAGE_INVENTORY required")
+            return
+        }
         viewModelScope.launch {
             repository.receivePendingPurchaseAtomic(
                 biz,
@@ -1313,6 +1374,10 @@ class PosViewModel @AssistedInject constructor(
         val state = uiState.value
         val biz = state.activeBusiness ?: return
         val branch = state.activeBranch ?: return
+        if (!state.hasPermission(PosPermission.ACCESS_FINANCIALS) && !state.hasPermission(PosPermission.MANAGE_ACCOUNTING)) {
+            notify("Permission denied: ACCESS_FINANCIALS required")
+            return
+        }
         viewModelScope.launch {
             repository.recordExpense(biz, branch.id, title, category, amountMinor, method, notes)
                 .onSuccess { notify("Expense recorded") }
@@ -1324,6 +1389,10 @@ class PosViewModel @AssistedInject constructor(
         val state = uiState.value
         val biz = state.activeBusiness ?: return
         val branch = state.activeBranch ?: return
+        if (!state.hasPermission(PosPermission.ACCESS_FINANCIALS)) {
+            notify("Permission denied: ACCESS_FINANCIALS required")
+            return
+        }
         viewModelScope.launch {
             repository.openCashSession(
                 biz,
@@ -1337,7 +1406,12 @@ class PosViewModel @AssistedInject constructor(
     }
 
     fun cashInOut(session: CashSession, isCashIn: Boolean, amountMinor: Long) {
-        val biz = uiState.value.activeBusiness ?: return
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.ACCESS_FINANCIALS)) {
+            notify("Permission denied: ACCESS_FINANCIALS required")
+            return
+        }
         viewModelScope.launch {
             repository.cashInOutSession(biz, session, isCashIn, amountMinor)
                 .onSuccess { notify(if (isCashIn) "Cash In recorded" else "Cash Out recorded") }
@@ -1348,6 +1422,10 @@ class PosViewModel @AssistedInject constructor(
     fun closeCashDrawer(session: CashSession, actualClosingMinor: Long) {
         val state = uiState.value
         val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.ACCESS_FINANCIALS)) {
+            notify("Permission denied: ACCESS_FINANCIALS required")
+            return
+        }
         viewModelScope.launch {
             repository.closeCashSession(
                 biz,
@@ -1363,6 +1441,10 @@ class PosViewModel @AssistedInject constructor(
     fun reconcilePayment(payment: PaymentRecord, newStatus: String, providerTxId: String) {
         val state = uiState.value
         val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.ACCESS_FINANCIALS) && !state.hasPermission(PosPermission.MANAGE_ACCOUNTING)) {
+            notify("Permission denied: ACCESS_FINANCIALS or MANAGE_ACCOUNTING required")
+            return
+        }
         viewModelScope.launch {
             repository.verifyPaymentReconciliation(
                 biz,
@@ -1385,6 +1467,28 @@ class PosViewModel @AssistedInject constructor(
             repository.updateBusinessSettings(business)
                 .onSuccess { notify("Business settings updated") }
                 .onFailure { notify(it.message ?: "Update failed") }
+        }
+    }
+
+    fun deleteUserAccount(
+        onDeleted: () -> Unit,
+        onRequiresRecentAuth: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            repository.deleteUserAccountCascade()
+                .onSuccess {
+                    onDeleted()
+                }
+                .onFailure { err ->
+                    if (err is com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException) {
+                        onRequiresRecentAuth(
+                            err.localizedMessage ?: "Recent security verification required before account deletion."
+                        )
+                    } else {
+                        onError(err.localizedMessage ?: "Account deletion failed")
+                    }
+                }
         }
     }
 

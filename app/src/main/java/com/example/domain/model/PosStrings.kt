@@ -148,5 +148,24 @@ object PosLocalization {
         branches = "Matawi"
     )
 
-    fun forLanguage(code: String): PosStrings = if (code == "sw") swahili else english
+    private val dynamicPacks = mutableMapOf<String, Map<String, String>>()
+
+    fun registerApprovedPack(localeCode: String, entries: Map<String, String>) {
+        dynamicPacks[localeCode.lowercase()] = entries
+    }
+
+    fun forLanguage(code: String): PosStrings {
+        val normalized = code.lowercase()
+        val base = if (normalized == "sw") swahili else english
+        val override = dynamicPacks[normalized] ?: return base
+        return base.copy(
+            dashboard = override["nav.dashboard"] ?: base.dashboard,
+            pos = override["nav.pos"] ?: base.pos,
+            inventory = override["nav.inventory"] ?: base.inventory,
+            contacts = override["nav.contacts"] ?: base.contacts,
+            finance = override["nav.finance"] ?: base.finance,
+            reports = override["nav.reports"] ?: base.reports,
+            settings = override["nav.settings"] ?: base.settings
+        )
+    }
 }

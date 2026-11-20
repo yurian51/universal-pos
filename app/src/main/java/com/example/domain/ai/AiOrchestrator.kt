@@ -184,4 +184,37 @@ class AiOrchestrator(
             Result.failure(e)
         }
     }
+
+    suspend fun answerCommandCenterBot(
+        staffPrompt: String,
+        groundedDataContext: String,
+        language: String
+    ): Result<AiBiResponse> {
+        val cleanQuestion = staffPrompt
+            .replace("@PosBot", "", ignoreCase = true)
+            .replace("/bot", "", ignoreCase = true)
+            .trim()
+            .ifBlank { "Provide today's executive operations brief, open risks, and cash/stock highlights." }
+        return answerBiQuestion(
+            question = cleanQuestion,
+            groundedDataContext = groundedDataContext,
+            language = language
+        )
+    }
+
+    suspend fun generateExecutiveBrief(
+        groundedDataContext: String,
+        language: String
+    ): Result<AiBiResponse> {
+        val question = if (language == "sw") {
+            "Andaa muhtasari mfupi wa utendaji wa biashara leo: mapato, faida halisi, bidhaa zinazohitaji stoo, na tahadhari za hatari."
+        } else {
+            "Summarize today's business performance: revenue, net profit, margin health, top profit drivers, and urgent operational actions."
+        }
+        return answerBiQuestion(
+            question = question,
+            groundedDataContext = groundedDataContext,
+            language = language
+        )
+    }
 }

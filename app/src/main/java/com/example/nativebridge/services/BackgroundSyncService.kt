@@ -35,16 +35,47 @@ class PosSyncWorker(
         }
         return runCatching {
             val db = AppDatabase.getInstance(applicationContext)
+            val eventDao = db.eventDao()
             val pendingSales = db.offlineSaleQueueDao().getPendingItems(businessId)
-            val pendingOutbox = db.outboxEventDao().getPendingEvents(businessId)
-            Result.success(
-                workDataOf(
-                    KEY_BUSINESS_ID to businessId,
-                    KEY_PENDING_SALES_COUNT to pendingSales.size,
-                    KEY_PENDING_OUTBOX_COUNT to pendingOutbox.size,
-                    KEY_RESULT_MESSAGE to "Inspected ${pendingSales.size} queued sales & ${pendingOutbox.size} outbox events"
+            val pendingOutbox = eventDao.getRetryableAndQueued(businessId)
+
+            val clientManager = com.example.data.automation.N8nClientManager()
+            val n8nRepo = com.example.data.automation.N8nAutomationRepository(
+                context = applicationContext,
+                outboxEventDao = db.outboxEventDao(),
+                apiClient = com.example.data.automation.N8nApiClient(
+                    com.example.data.automation.OkHttpN8nTransport()
                 )
             )
+            val eventBus = com.example.data.automation.LocalEventBus(
+                eventDao = eventDao,
+                backgroundSyncService = BackgroundSyncService(applicationContext),
+                clientManager = clientManager
+            )
+            val config = n8nRepo.getConnectionConfig(businessId)
+            val webhookSecret = n8nRepo.loadSecret(businessId, "n8n_webhook_secret")
+            val flushRes = if (config.baseUrl.isNotBlank()) {
+                eventBus.drainPendingToN8n(
+                    orgId = businessId,
+                    config = config,
+                    webhookSecret = webhookSecret
+                )
+            } else {
+                com.example.data.automation.OutboxFlushResult(0, 0, 0, pendingOutbox.size)
+            }
+            val resultMsg = "Inspected ${pendingSales.size} queued sales, ${pendingOutbox.size} outbox events (delivered=${flushRes.deliveredCount}, retried=${flushRes.retriedCount})"
+            if (flushRes.retriedCount > 0 && runAttemptCount < 4) {
+                Result.retry()
+            } else {
+                Result.success(
+                    workDataOf(
+                        KEY_BUSINESS_ID to businessId,
+                        KEY_PENDING_SALES_COUNT to pendingSales.size,
+                        KEY_PENDING_OUTBOX_COUNT to pendingOutbox.size,
+                        KEY_RESULT_MESSAGE to resultMsg
+                    )
+                )
+            }
         }.getOrElse { ex ->
             if (runAttemptCount < 5) {
                 Result.retry()

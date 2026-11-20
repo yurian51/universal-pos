@@ -3,6 +3,7 @@ package com.example.di
 import android.content.Context
 import com.example.data.local.AppDatabase
 import com.example.data.local.CustomerCacheDao
+import com.example.data.local.EventDao
 import com.example.data.local.LocalProductRepository
 import com.example.data.local.OfflineSaleQueueDao
 import com.example.data.local.OutboxEventDao
@@ -47,6 +48,9 @@ object DatabaseModule {
 
     @Provides
     fun provideOutboxEventDao(database: AppDatabase): OutboxEventDao = database.outboxEventDao()
+
+    @Provides
+    fun provideEventDao(database: AppDatabase): EventDao = database.eventDao()
 
     @Provides
     fun provideSimulationScenarioDao(database: AppDatabase): SimulationScenarioDao = database.simulationScenarioDao()

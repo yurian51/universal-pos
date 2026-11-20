@@ -55,6 +55,8 @@ import com.example.domain.model.Branch
 import com.example.domain.model.Business
 import com.example.domain.model.Customer
 import com.example.domain.model.Sale
+import com.example.ui.components.BusinessLogoBadge
+import com.example.ui.components.BusinessLogoUtils
 import com.example.ui.export.ReceiptAndExportHelper
 import com.example.ui.hardware.ThermalPrinterManager
 import com.example.ui.screens.engines.QrMatrixCanvas
@@ -361,8 +363,40 @@ fun ReceiptPreviewDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                if (biz.showLogoOnReceipt || biz.receiptHeaderNote.isNotBlank()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (biz.showLogoOnReceipt && biz.logoBase64.isNotBlank()) {
+                            BusinessLogoBadge(
+                                logoBase64 = biz.logoBase64,
+                                businessName = biz.name,
+                                sizeDp = 38.dp,
+                                cornerRadius = 8.dp,
+                                modifier = Modifier.testTag("receipt_logo_badge")
+                            )
+                            Spacer(Modifier.width(10.dp))
+                        }
+                        Column(horizontalAlignment = if (biz.showLogoOnReceipt && biz.logoBase64.isNotBlank()) Alignment.Start else Alignment.CenterHorizontally) {
+                            Text(
+                                text = biz.name.ifBlank { "Universal POS" },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            if (biz.receiptHeaderNote.isNotBlank()) {
+                                Text(
+                                    text = biz.receiptHeaderNote,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = LocalPosColors.current.mutedText
+                                )
+                            }
+                        }
+                    }
+                }
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -373,25 +407,53 @@ fun ReceiptPreviewDialog(
                         modifier = Modifier.padding(12.dp)
                     )
                 }
-                QrMatrixCanvas(
-                    content = qrPayload,
-                    sizeDp = 140.dp,
-                    modifier = Modifier.testTag("receipt_qr_canvas")
-                )
-                Text(
-                    text = "Scan QR to Verify Receipt • $upiCode",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Center,
-                    color = LocalPosColors.current.accentBlue
-                )
-                Text(
-                    text = qrPayload,
-                    fontFamily = JetBrainsMonoFamily,
-                    style = MaterialTheme.typography.labelSmall,
-                    textAlign = TextAlign.Center,
-                    color = LocalPosColors.current.mutedText
-                )
+                if (biz.showQrOnReceipt) {
+                    val qrSizeDp = BusinessLogoUtils.resolveReceiptQrSizeDp(biz.receiptQrSize)
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            QrMatrixCanvas(
+                                content = qrPayload,
+                                sizeDp = qrSizeDp,
+                                modifier = Modifier.testTag("receipt_qr_canvas")
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = "Scan to Verify Receipt",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = LocalPosColors.current.accentBlue
+                                )
+                                Text(
+                                    text = "UPI: $upiCode",
+                                    fontFamily = JetBrainsMonoFamily,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                                Text(
+                                    text = "Ref: ${sale.idempotencyKey.take(14)}",
+                                    fontFamily = JetBrainsMonoFamily,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = LocalPosColors.current.mutedText,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
                 hardwareStatus?.let {
                     Text(
                         text = it,

@@ -35,11 +35,13 @@ object MoneyFormatter {
     fun parseInputToMinor(rawInput: String, currency: String = "TZS"): Long {
         val cleaned = rawInput.trim().replace(",", "")
         if (cleaned.isEmpty()) return 0L
+        val bd = cleaned.toBigDecimalOrNull() ?: return 0L
         return if (isTwoDecimalCurrency(currency)) {
-            val value = cleaned.toDoubleOrNull() ?: 0.0
-            kotlin.math.round(value * 100.0).toLong()
+            bd.multiply(java.math.BigDecimal(100L))
+                .setScale(0, java.math.RoundingMode.HALF_UP)
+                .toLong()
         } else {
-            cleaned.toDoubleOrNull()?.let { kotlin.math.round(it).toLong() } ?: 0L
+            bd.setScale(0, java.math.RoundingMode.HALF_UP).toLong()
         }
     }
 

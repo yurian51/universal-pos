@@ -9,6 +9,8 @@ import com.example.data.local.OfflineSyncStates
 import com.example.data.local.OutboxEventEntity
 import com.example.data.local.ParkedCartEntity
 import com.example.data.local.PosDatabase
+import com.example.domain.automation.AutomationEventTypes
+import com.example.domain.automation.PosDomainEvent
 import com.example.domain.finance.AccountingEngine
 import com.example.domain.finance.CartItem
 import com.example.domain.finance.PaymentGatewayRegistry
@@ -69,14 +71,18 @@ data class SyncRunSummary(
 class PosRepository(
     private val db: FirebaseFirestore,
     private val localDb: PosDatabase? = null,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val auth: FirebaseAuth = Firebase.auth,
+    private val appContext: Context? = null,
+    private val localEventBus: com.example.data.automation.LocalEventBus? = null
 ) {
     constructor(context: Context) : this(
         db = FirebaseFirestore.getInstance(
             context.applicationContext.getString(R.string.firestore_database_id)
         ),
         localDb = PosDatabase.getInstance(context.applicationContext),
-        auth = Firebase.auth
+        auth = Firebase.auth,
+        appContext = context.applicationContext,
+        localEventBus = null
     )
 
     val engineRepo: EngineRepository by lazy {
@@ -92,6 +98,45 @@ class PosRepository(
 
     private fun newDocId(prefix: String): String =
         "${prefix}_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+
+    private suspend fun enqueueAutomationOutbox(
+        event: PosDomainEvent,
+        webhookSlug: String
+    ) {
+        val bus = localEventBus
+        if (bus != null) {
+            runCatching {
+                bus.publish(event = event, webhookSlug = webhookSlug, triggerWorkManager = true)
+            }
+            return
+        }
+        val dao = localDb?.outboxEventDao() ?: return
+        runCatching {
+            val existing = dao.countActiveOrAckedByCorrelation(event.organizationId, event.correlationId)
+            if (existing > 0) return@runCatching
+            val storedPayload = JSONObject().apply {
+                put("webhookSlug", webhookSlug)
+                put("envelope", JSONObject(event.toEnvelopeJson()))
+            }.toString()
+            dao.upsert(
+                OutboxEventEntity(
+                    id = event.eventId,
+                    businessId = event.organizationId,
+                    branchId = event.branchId,
+                    eventType = event.eventType,
+                    correlationId = event.correlationId,
+                    payloadVersion = 1,
+                    payloadJson = storedPayload,
+                    status = OfflineSyncStates.QUEUED,
+                    createdEpochMs = event.epochMs
+                )
+            )
+            appContext?.let { ctx ->
+                com.example.nativebridge.services.BackgroundSyncService(ctx)
+                    .triggerImmediateSync(event.organizationId)
+            }
+        }
+    }
 
     private fun <T> safeCollectionFlow(
         path: String,
@@ -172,7 +217,12 @@ class PosRepository(
                         "vatNumber" to "",
                         "address" to "Dar es Salaam, Tanzania",
                         "phone" to "",
+                        "logoBase64" to "",
+                        "receiptHeaderNote" to "",
                         "receiptFooter" to "Thank you for shopping with us! Karibu tena.",
+                        "showLogoOnReceipt" to true,
+                        "showQrOnReceipt" to true,
+                        "receiptQrSize" to "COMPACT",
                         "printerWidthMm" to 80L,
                         "enableRestaurantModule" to false,
                         "enablePharmacyModule" to false,
@@ -628,7 +678,12 @@ class PosRepository(
                     "vatNumber" to business.vatNumber.take(60),
                     "address" to business.address.take(240),
                     "phone" to business.phone.take(40),
+                    "logoBase64" to business.logoBase64.take(65536),
+                    "receiptHeaderNote" to business.receiptHeaderNote.take(180),
                     "receiptFooter" to business.receiptFooter.take(240),
+                    "showLogoOnReceipt" to business.showLogoOnReceipt,
+                    "showQrOnReceipt" to business.showQrOnReceipt,
+                    "receiptQrSize" to business.receiptQrSize.ifBlank { "COMPACT" }.take(24),
                     "printerWidthMm" to (if (business.printerWidthMm == 58L) 58L else 80L),
                     "enableRestaurantModule" to business.enableRestaurantModule,
                     "enablePharmacyModule" to business.enablePharmacyModule,
@@ -850,6 +905,26 @@ class PosRepository(
                         product.branchId
                     )
                 ).await()
+            }
+            if (product.stockQty <= product.minStockLevel) {
+                enqueueAutomationOutbox(
+                    event = PosDomainEvent(
+                        eventType = AutomationEventTypes.INVENTORY_LOW_STOCK,
+                        organizationId = business.id,
+                        branchId = product.branchId,
+                        correlationId = "low_stock_${productId}_${product.stockQty}",
+                        idempotencyKey = "idem_low_stock_${productId}_${product.stockQty}",
+                        entityType = "PRODUCT",
+                        entityId = productId,
+                        minimalPayload = mapOf(
+                            "sku" to product.sku,
+                            "productName" to product.name,
+                            "stockQty" to product.stockQty.toString(),
+                            "minStockLevel" to product.minStockLevel.toString()
+                        )
+                    ),
+                    webhookSlug = "upos-inventory-low-stock"
+                )
             }
             Result.success(productId)
         } catch (e: CancellationException) {
@@ -1477,6 +1552,27 @@ class PosRepository(
                 receiptNumber
             }.await()
 
+            enqueueAutomationOutbox(
+                event = PosDomainEvent(
+                    eventType = AutomationEventTypes.SALE_COMPLETED,
+                    organizationId = business.id,
+                    branchId = branchId,
+                    correlationId = "sale_completed_$idempotencyKey",
+                    idempotencyKey = idempotencyKey,
+                    entityType = "SALE",
+                    entityId = saleId,
+                    minimalPayload = mapOf(
+                        "receiptNumber" to committedReceipt,
+                        "totalMinor" to totals.totalMinor.toString(),
+                        "taxMinor" to totals.taxMinor.toString(),
+                        "currencyCode" to business.currency,
+                        "paymentSummary" to paymentSummary,
+                        "offlineMode" to "false"
+                    )
+                ),
+                webhookSlug = "upos-sale-completed"
+            )
+
             Result.success(SaleSubmissionResult.Synchronized(saleId, committedReceipt))
         } catch (e: CancellationException) {
             throw e
@@ -1599,17 +1695,24 @@ class PosRepository(
                 lastError = if (hasMobileMoney) "Contains offline mobile money requiring reconciliation" else reason
             )
         )
-        localDb.outboxEventDao().upsert(
-            OutboxEventEntity(
-                id = newDocId("out"),
-                businessId = business.id,
+        enqueueAutomationOutbox(
+            event = PosDomainEvent(
+                eventType = AutomationEventTypes.SALE_COMPLETED,
+                organizationId = business.id,
                 branchId = branchId,
-                eventType = "SALE_QUEUED_OFFLINE",
-                correlationId = idempotencyKey,
-                payloadVersion = 2,
-                payloadJson = "{\"receiptNumber\":\"$receiptNumber\",\"totalMinor\":${totals.totalMinor}}",
-                status = OfflineSyncStates.QUEUED
-            )
+                correlationId = "sale_offline_$idempotencyKey",
+                idempotencyKey = idempotencyKey,
+                entityType = "SALE",
+                entityId = localId,
+                minimalPayload = mapOf(
+                    "receiptNumber" to receiptNumber,
+                    "totalMinor" to totals.totalMinor.toString(),
+                    "taxMinor" to totals.taxMinor.toString(),
+                    "currencyCode" to business.currency,
+                    "offlineMode" to "true"
+                )
+            ),
+            webhookSlug = "upos-sale-completed"
         )
 
         cartItems.forEach { productDao.decrementLocalStock(it.productId, it.qty) }
@@ -1697,6 +1800,23 @@ class PosRepository(
             }
         }
         return SyncRunSummary(synced, failed, reconciliation)
+    }
+
+    suspend fun requeueOfflineSale(localId: String): Result<Unit> = runCatching {
+        val queueDao = localDb?.offlineSaleQueueDao()
+            ?: throw IllegalStateException("Local offline database is not initialized.")
+        queueDao.updateSyncState(
+            localId = localId,
+            status = OfflineSyncStates.QUEUED,
+            retryCount = 0,
+            error = "Queued manually for retry"
+        )
+    }
+
+    suspend fun dismissOfflineQueueItem(localId: String): Result<Unit> = runCatching {
+        val queueDao = localDb?.offlineSaleQueueDao()
+            ?: throw IllegalStateException("Local offline database is not initialized.")
+        queueDao.deleteById(localId)
     }
 
     suspend fun parkCartLocally(
@@ -1955,6 +2075,24 @@ class PosRepository(
                     )
                 )
             }.await()
+            enqueueAutomationOutbox(
+                event = PosDomainEvent(
+                    eventType = AutomationEventTypes.REFUND_APPROVED,
+                    organizationId = business.id,
+                    branchId = sale.branchId,
+                    correlationId = "refund_${sale.id}_${refundAmountMinor}",
+                    idempotencyKey = "idem_refund_${sale.id}_${System.currentTimeMillis()}",
+                    entityType = "SALE",
+                    entityId = sale.id,
+                    minimalPayload = mapOf(
+                        "receiptNumber" to sale.receiptNumber,
+                        "refundAmountMinor" to refundAmountMinor.toString(),
+                        "isExchange" to isExchange.toString(),
+                        "restoreInventory" to restoreInventory.toString()
+                    )
+                ),
+                webhookSlug = "upos-refund-approval"
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2048,6 +2186,24 @@ class PosRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
+            }
+            if (isNew) {
+                enqueueAutomationOutbox(
+                    event = PosDomainEvent(
+                        eventType = AutomationEventTypes.CUSTOMER_REGISTERED,
+                        organizationId = business.id,
+                        branchId = "",
+                        correlationId = "cust_reg_$docId",
+                        idempotencyKey = "idem_cust_$docId",
+                        entityType = "CUSTOMER",
+                        entityId = docId,
+                        minimalPayload = mapOf(
+                            "category" to customer.category.ifBlank { "Retail" },
+                            "priceTier" to customer.priceTier.toString()
+                        )
+                    ),
+                    webhookSlug = "upos-customer-loyalty"
+                )
             }
             Result.success(docId)
         } catch (e: CancellationException) {
@@ -3010,6 +3166,120 @@ class PosRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/products/${product.id}")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * High-security cascading user account & workspace purge across Firestore,
+     * Room SQLite caches/outbox, WorkManager sync jobs, AndroidKeystore vaults,
+     * DataStore preferences, and Firebase Authentication.
+     */
+    suspend fun deleteUserAccountCascade(): Result<Unit> {
+        return try {
+            val currentUser = auth.currentUser
+                ?: return Result.failure(IllegalStateException("No authenticated user session found."))
+            val uid = currentUser.uid
+
+            // 1. Discover all businesses associated with this user
+            val bizDocs = runCatching {
+                db.collection("businesses")
+                    .whereArrayContains("memberUids", uid)
+                    .get()
+                    .await()
+                    .documents
+            }.getOrElse { emptyList() }
+
+            val ownedBizIds = mutableListOf<String>()
+            val sharedBizIds = mutableListOf<String>()
+            bizDocs.forEach { doc ->
+                val ownerId = doc.getString("ownerId").orEmpty()
+                if (ownerId == uid) ownedBizIds += doc.id else sharedBizIds += doc.id
+            }
+
+            // Mutable owner-deletable subcollections per firestore.rules
+            val ownerDeletableSubcollections = listOf(
+                "branches",
+                "warehouses",
+                "products",
+                "customers",
+                "suppliers",
+                "tables",
+                "risk_alerts",
+                "simulation_scenarios",
+                "boms",
+                "conversations",
+                "marketplace_connections",
+                "members",
+                "warranties",
+                "kpi_snapshots"
+            )
+
+            // 2. Cascade delete owned businesses & their deletable subcollections
+            for (bizId in ownedBizIds) {
+                val bizRef = db.collection("businesses").document(bizId)
+                for (sub in ownerDeletableSubcollections) {
+                    runCatching {
+                        val subDocs = bizRef.collection(sub).get().await().documents
+                        subDocs.chunked(400).forEach { chunk ->
+                            val batch = db.batch()
+                            chunk.forEach { batch.delete(it.reference) }
+                            batch.commit().await()
+                        }
+                    }
+                }
+                runCatching { bizRef.delete().await() }
+            }
+
+            // 3. Remove membership from shared businesses not owned by uid
+            for (bizId in sharedBizIds) {
+                val bizRef = db.collection("businesses").document(bizId)
+                runCatching {
+                    bizRef.update("memberUids", FieldValue.arrayRemove(uid)).await()
+                }
+                runCatching {
+                    val memberDocs = bizRef.collection("members")
+                        .whereEqualTo("userId", uid)
+                        .get()
+                        .await()
+                        .documents
+                    memberDocs.forEach { it.reference.delete().await() }
+                }
+            }
+
+            // 4. Delete user profile document
+            runCatching {
+                db.collection("users").document(uid).delete().await()
+            }
+
+            // 5. Cancel WorkManager background jobs & wipe local Room SQLite, DataStore & vaults
+            appContext?.let { ctx ->
+                val syncService = com.example.nativebridge.services.BackgroundSyncService(ctx)
+                (ownedBizIds + sharedBizIds).forEach { bizId ->
+                    runCatching { syncService.cancelSync(bizId) }
+                }
+                runCatching {
+                    ctx.filesDir?.listFiles()?.forEach { file ->
+                        if (file.name.startsWith("n8n_vault_") && file.name.endsWith(".enc")) {
+                            file.delete()
+                        }
+                    }
+                }
+                runCatching {
+                    com.example.data.security.PosPreferencesStore(ctx).clearAll()
+                }
+            }
+
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { localDb?.clearAllTables() }
+            }
+
+            // 6. Delete Firebase Authentication user record (enforces recent authentication)
+            currentUser.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
             Result.failure(e)
         }
     }

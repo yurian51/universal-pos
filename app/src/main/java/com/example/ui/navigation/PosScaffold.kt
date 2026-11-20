@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Factory
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LightMode
@@ -98,6 +99,7 @@ import com.example.domain.finance.MoneyFormatter
 import com.example.domain.model.NotificationSeverity
 import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
+import com.example.ui.components.BusinessLogoBadge
 import com.example.ui.hardware.BarcodeScannerDialog
 import com.example.ui.hardware.rememberCameraPermissionForScanner
 import com.example.ui.screens.AboutScreen
@@ -110,6 +112,7 @@ import com.example.ui.screens.PosTerminalScreen
 import com.example.ui.screens.ReceiptPreviewDialog
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.automation.AutomationCenterScreen
 import com.example.ui.screens.engines.CommandCenterScreen
 import com.example.ui.screens.engines.DigitalTwinScreen
 import com.example.ui.screens.engines.GlobalCommandSearchDialog
@@ -151,6 +154,7 @@ enum class PosNavDestination(
     COMMAND_CENTER(Icons.Filled.Forum, NavGroup.COMMUNICATION, "Chat"),
     HEALTH_MARKET(Icons.Filled.Favorite, NavGroup.PLATFORM, "Health & Apps"),
     IDENTITY_HUB(Icons.Filled.QrCode2, NavGroup.PLATFORM, "QR & Warranty"),
+    AUTOMATION(Icons.Filled.Hub, NavGroup.PLATFORM, "n8n Automation"),
     SETTINGS(Icons.Filled.Settings, NavGroup.PLATFORM, "Settings"),
     ABOUT(Icons.Filled.Info, NavGroup.PLATFORM, "About")
 }
@@ -223,6 +227,7 @@ fun PosAppScaffold(
             "COMMAND_CENTER" -> PosNavDestination.COMMAND_CENTER
             "HEALTH_SCORE", "MARKETPLACE", "HEALTH_MARKET" -> PosNavDestination.HEALTH_MARKET
             "IDENTITY_HUB" -> PosNavDestination.IDENTITY_HUB
+            "AUTOMATION", "N8N" -> PosNavDestination.AUTOMATION
             "SETTINGS" -> PosNavDestination.SETTINGS
             "ABOUT" -> PosNavDestination.ABOUT
             else -> PosNavDestination.DASHBOARD
@@ -295,9 +300,19 @@ fun PosAppScaffold(
                                     Row(
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
-                                        Icon(Icons.Filled.Business, contentDescription = "Business", modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onPrimary)
+                                        val bizLogo = state.activeBusiness?.logoBase64.orEmpty()
+                                        if (bizLogo.isNotBlank()) {
+                                            BusinessLogoBadge(
+                                                logoBase64 = bizLogo,
+                                                businessName = state.activeBusiness?.name ?: "Business",
+                                                sizeDp = 18.dp,
+                                                cornerRadius = 4.dp
+                                            )
+                                        } else {
+                                            Icon(Icons.Filled.Business, contentDescription = "Business", modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onPrimary)
+                                        }
                                         Text(
                                             text = (state.activeBusiness?.name ?: "Business").take(14),
                                             style = MaterialTheme.typography.labelMedium,
@@ -523,6 +538,10 @@ fun PosAppScaffold(
                                 engineDelegate = viewModel.engines,
                                 onOpenReceipt = { viewModel.showReceiptPreview(it) }
                             )
+                            PosNavDestination.AUTOMATION -> AutomationCenterScreen(
+                                posState = state,
+                                outboxEvents = engineState.outboxEvents
+                            )
                             PosNavDestination.SETTINGS -> SettingsScreen(
                                 state = state,
                                 viewModel = viewModel,
@@ -615,6 +634,8 @@ fun PosAppScaffold(
             outboxEvents = engineState.outboxEvents,
             onToggleOffline = { viewModel.toggleOfflineMode(it) },
             onSyncNow = { viewModel.syncOfflineQueueNow() },
+            onRetryQueueItem = { viewModel.requeueOfflineSale(it) },
+            onDismissQueueItem = { viewModel.dismissOfflineQueueItem(it) },
             onDismiss = { showSyncQueueDialog = false }
         )
     }
@@ -729,6 +750,8 @@ private fun SyncAndOutboxDialog(
     outboxEvents: List<com.example.data.local.OutboxEventEntity>,
     onToggleOffline: (Boolean) -> Unit,
     onSyncNow: () -> Unit,
+    onRetryQueueItem: (String) -> Unit,
+    onDismissQueueItem: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     var syncTab by remember { mutableIntStateOf(0) }
@@ -756,13 +779,31 @@ private fun SyncAndOutboxDialog(
                     if (state.offlineQueue.isEmpty()) {
                         Text("All offline sales are synchronized.", style = MaterialTheme.typography.bodySmall)
                     } else {
-                        state.offlineQueue.take(8).forEach { q ->
+                        state.offlineQueue.take(12).forEach { q ->
                             Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(8.dp)) {
+                                Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text("${q.receiptNumber} • ${MoneyFormatter.format(q.totalMinor, currency)}", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
                                     Text("State: ${q.syncStatus} (seq #${q.localSequence}, retries: ${q.retryCount})", style = MaterialTheme.typography.labelSmall)
                                     if (q.lastError.isNotBlank()) {
                                         Text(q.lastError, style = MaterialTheme.typography.labelSmall, color = posColors.warning)
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (q.syncStatus != "SYNCHRONIZED") {
+                                            TextButton(
+                                                onClick = { onRetryQueueItem(q.localId) },
+                                                modifier = Modifier.testTag("retry_offline_${q.localId}")
+                                            ) {
+                                                Text("Retry")
+                                            }
+                                        }
+                                        if (q.syncStatus == "SYNCHRONIZED" || q.syncStatus == "RECONCILIATION_REQUIRED" || q.syncStatus == "FAILED") {
+                                            TextButton(
+                                                onClick = { onDismissQueueItem(q.localId) },
+                                                modifier = Modifier.testTag("dismiss_offline_${q.localId}")
+                                            ) {
+                                                Text(if (q.syncStatus == "SYNCHRONIZED") "Clear" else "Acknowledge")
+                                            }
+                                        }
                                     }
                                 }
                             }

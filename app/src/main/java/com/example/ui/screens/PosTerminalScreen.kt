@@ -134,6 +134,27 @@ fun PosTerminalScreen(
         }
     }
 
+    val canViewSales = state.hasPermission(PosPermission.VIEW_SALES)
+    val canCreateSales = state.hasPermission(PosPermission.CREATE_SALES)
+    val canApplyDiscounts = state.hasPermission(PosPermission.APPLY_DISCOUNTS)
+    val canEditTransactions = state.hasPermission(PosPermission.EDIT_TRANSACTIONS)
+
+    if (!canViewSales && !canCreateSales) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+            Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("POS Register Restricted", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Your assigned role (${state.activeMember?.role ?: "Guest"}) does not include VIEW_SALES or CREATE_SALES permissions.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = LocalPosColors.current.mutedText
+                    )
+                }
+            }
+        }
+        return
+    }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -141,10 +162,10 @@ fun PosTerminalScreen(
                 if (event.type == KeyEventType.KeyDown) {
                     when (event.key) {
                         Key.F1 -> { searchFocus.requestFocus(); true }
-                        Key.F2 -> { showCustomerDialog = true; true }
-                        Key.F3 -> { showDiscountDialog = true; true }
-                        Key.F4 -> { if (state.cartItems.isNotEmpty()) showCheckoutDialog = true; true }
-                        Key.F8 -> { if (state.cartItems.isNotEmpty()) viewModel.holdCurrentSale("Parked at POS"); true }
+                        Key.F2 -> { if (canCreateSales) showCustomerDialog = true; true }
+                        Key.F3 -> { if (canApplyDiscounts) showDiscountDialog = true; true }
+                        Key.F4 -> { if (canCreateSales && state.cartItems.isNotEmpty()) showCheckoutDialog = true; true }
+                        Key.F8 -> { if (canCreateSales && state.cartItems.isNotEmpty()) viewModel.holdCurrentSale("Parked at POS"); true }
                         Key.Escape -> {
                             showCheckoutDialog = false
                             showCustomerDialog = false
@@ -329,12 +350,16 @@ fun PosTerminalScreen(
                                         Text(parked.customerName, fontWeight = FontWeight.SemiBold)
                                         Text(parked.note.ifBlank { "Held cart" }, style = MaterialTheme.typography.labelSmall)
                                     }
-                                    TextButton(onClick = {
-                                        viewModel.resumeParkedCart(parked)
-                                        showParkedDialog = false
-                                    }) { Text("Resume") }
-                                    IconButton(onClick = { viewModel.deleteParkedCart(parked.localId) }) {
-                                        Icon(Icons.Filled.Delete, contentDescription = "Cancel parked sale")
+                                    if (canCreateSales) {
+                                        TextButton(onClick = {
+                                            viewModel.resumeParkedCart(parked)
+                                            showParkedDialog = false
+                                        }) { Text("Resume") }
+                                    }
+                                    if (canEditTransactions) {
+                                        IconButton(onClick = { viewModel.deleteParkedCart(parked.localId) }) {
+                                            Icon(Icons.Filled.Delete, contentDescription = "Cancel parked sale")
+                                        }
                                     }
                                 }
                             }
@@ -678,14 +703,18 @@ private fun CartPane(
                     IconButton(onClick = onOpenCustomer) {
                         Icon(Icons.Filled.Person, contentDescription = "Select Customer (F2)")
                     }
-                    IconButton(onClick = onOpenDiscount) {
-                        Icon(Icons.Filled.Discount, contentDescription = "Discount (F3)")
+                    if (state.hasPermission(PosPermission.APPLY_DISCOUNTS)) {
+                        IconButton(onClick = onOpenDiscount) {
+                            Icon(Icons.Filled.Discount, contentDescription = "Discount (F3)")
+                        }
                     }
                     IconButton(onClick = onOpenParked) {
                         Icon(Icons.Filled.Restore, contentDescription = "Parked Sales")
                     }
-                    IconButton(onClick = onOpenHistory) {
-                        Icon(Icons.Filled.Receipt, contentDescription = "Sales & Refunds")
+                    if (state.hasPermission(PosPermission.VIEW_SALES)) {
+                        IconButton(onClick = onOpenHistory) {
+                            Icon(Icons.Filled.Receipt, contentDescription = "Sales & Refunds")
+                        }
                     }
                 }
             }
@@ -772,9 +801,10 @@ private fun CartPane(
             }
 
             Spacer(Modifier.height(10.dp))
+            val canCreateSales = state.hasPermission(PosPermission.CREATE_SALES)
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
-                    enabled = state.cartItems.isNotEmpty(),
+                    enabled = canCreateSales && state.cartItems.isNotEmpty(),
                     onClick = { viewModel.holdCurrentSale("Parked at register") },
                     modifier = Modifier.weight(0.38f)
                 ) {
@@ -783,7 +813,7 @@ private fun CartPane(
                     Text(state.strings.holdSale, maxLines = 1)
                 }
                 Button(
-                    enabled = state.cartItems.isNotEmpty(),
+                    enabled = canCreateSales && state.cartItems.isNotEmpty(),
                     onClick = onCheckout,
                     modifier = Modifier.weight(0.62f).testTag("pos_checkout_button")
                 ) {

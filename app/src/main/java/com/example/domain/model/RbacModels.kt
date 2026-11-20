@@ -126,18 +126,47 @@ object RolePermissionMatrix {
         )
     }
 
+    fun resolveRole(rawRole: String?): PosRole? {
+        val clean = rawRole?.trim().orEmpty()
+        if (clean.isEmpty()) return null
+        PosRole.entries.firstOrNull { it.name.equals(clean, ignoreCase = true) }?.let { return it }
+        PosRole.entries.firstOrNull { it.label.equals(clean, ignoreCase = true) }?.let { return it }
+        return when (clean.uppercase().replace(' ', '_').replace('-', '_')) {
+            "SUPER_ADMIN", "SUPER_ADMINISTRATOR", "ROOT_ADMIN" -> PosRole.PLATFORM_SUPER_ADMIN
+            "OWNER" -> PosRole.BUSINESS_OWNER
+            else -> null
+        }
+    }
+
+    fun effectivePermissions(member: BusinessMember?): Set<PosPermission> {
+        if (member == null || !member.isActive) return emptySet()
+        val parsedRole = resolveRole(member.role)
+        if (parsedRole == PosRole.PLATFORM_SUPER_ADMIN ||
+            parsedRole == PosRole.ORGANIZATION_OWNER ||
+            parsedRole == PosRole.BUSINESS_OWNER
+        ) {
+            return PosPermission.entries.toSet()
+        }
+        if (member.permissions.isNotEmpty()) {
+            return member.permissions.mapNotNull { name ->
+                PosPermission.entries.firstOrNull { it.name == name }
+            }.toSet()
+        }
+        return parsedRole?.let { defaultPermissionsFor(it) } ?: emptySet()
+    }
+
     fun hasPermission(member: BusinessMember?, permission: PosPermission): Boolean {
         if (member == null || !member.isActive) return false
-        if (member.role == PosRole.PLATFORM_SUPER_ADMIN.name ||
-            member.role == PosRole.ORGANIZATION_OWNER.name ||
-            member.role == PosRole.BUSINESS_OWNER.name ||
-            member.role == "SUPER_ADMIN"
+        val parsedRole = resolveRole(member.role)
+        if (parsedRole == PosRole.PLATFORM_SUPER_ADMIN ||
+            parsedRole == PosRole.ORGANIZATION_OWNER ||
+            parsedRole == PosRole.BUSINESS_OWNER
         ) {
             return true
         }
-        if (member.permissions.contains(permission.name)) return true
-        // Graceful backwards compatibility for existing member records created before new engine permissions
-        val parsedRole = PosRole.entries.firstOrNull { it.name == member.role }
+        if (member.permissions.isNotEmpty()) {
+            return member.permissions.contains(permission.name)
+        }
         return parsedRole != null && defaultPermissionsFor(parsedRole).contains(permission)
     }
 }

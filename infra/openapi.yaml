@@ -80,6 +80,11 @@ components:
         profitAlertMaxDiscountPct: { type: integer }
         profitAlertMinMarginPct: { type: integer }
         profitAlertCashVarianceMinor: { type: integer, format: int64 }
+        logoBase64: { type: string }
+        receiptHeaderNote: { type: string }
+        showLogoOnReceipt: { type: boolean }
+        showQrOnReceipt: { type: boolean }
+        receiptQrSize: { type: string, enum: [SMALL, COMPACT, STANDARD] }
         ownerId: { type: string }
     Branch:
       type: object
@@ -202,7 +207,7 @@ components:
       type: object
       required: [method, amountMinor]
       properties:
-        method: { type: string, enum: [CASH, MPESA, AIRTEL_MONEY, MIXX_BY_YAS, HALOPESA, BANK_TRANSFER, CARD, CUSTOMER_CREDIT] }
+        method: { type: string, enum: [CASH, MPESA, AIRTEL_MONEY, MIXX_BY_YAS, HALOPESA, AZAMPESA, BANK_TRANSFER, CARD, CUSTOMER_CREDIT] }
         amountMinor: { type: integer, format: int64, minimum: 1 }
         providerRef: { type: string }
     SaleCreateRequest:
@@ -268,7 +273,7 @@ components:
         saleId: { type: string, format: uuid }
         receiptNumber: { type: string }
         branchId: { type: string, format: uuid }
-        method: { type: string, enum: [CASH, MPESA, AIRTEL_MONEY, MIXX_BY_YAS, HALOPESA, BANK_TRANSFER, CARD, CUSTOMER_CREDIT] }
+        method: { type: string, enum: [CASH, MPESA, AIRTEL_MONEY, MIXX_BY_YAS, HALOPESA, AZAMPESA, BANK_TRANSFER, CARD, CUSTOMER_CREDIT] }
         amountMinor: { type: integer, format: int64 }
         status: { type: string, enum: [CONFIRMED, PENDING_VERIFICATION, FAILED, RECONCILIATION_REQUIRED] }
         providerRef: { type: string }

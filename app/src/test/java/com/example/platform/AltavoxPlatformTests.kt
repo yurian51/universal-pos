@@ -105,7 +105,7 @@ class AltavoxPlatformTests {
 
         val htmlReceipt = ReceiptAndExportHelper.buildReceiptHtml(biz, branch, sale, isA4Invoice = false)
         assertTrue(htmlReceipt.contains("<svg"))
-        assertTrue(htmlReceipt.contains("Scan QR to verify receipt"))
+        assertTrue(htmlReceipt.contains("Verify Receipt"))
         assertTrue(htmlReceipt.contains("UPI-REC-"))
 
         val escPos = ThermalPrinterManager.buildEscPosBytes(biz, branch, sale)

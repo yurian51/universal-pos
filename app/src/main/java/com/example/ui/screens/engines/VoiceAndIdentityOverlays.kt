@@ -506,7 +506,7 @@ fun IdentityHubScreen(
                         val qrPayload = CommerceIdentityEngine.buildReceiptVerificationPayload(latestSale, currency)
                         Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                             Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                QrMatrixCanvas(content = qrPayload, sizeDp = 128.dp)
+                                QrMatrixCanvas(content = qrPayload, sizeDp = 80.dp)
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text("Latest Receipt QR Badge", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
                                     Text(latestSale.receiptNumber, fontFamily = JetBrainsMonoFamily, style = MaterialTheme.typography.labelMedium)

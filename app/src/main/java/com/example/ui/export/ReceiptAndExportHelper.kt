@@ -85,14 +85,35 @@ object ReceiptAndExportHelper {
     ): String {
         val currency = business.currency.ifBlank { "TZS" }
         val maxWidth = if (isA4Invoice) "760px" else if (business.printerWidthMm == 58L) "210px" else "300px"
-        val qrModulePx = if (isA4Invoice) 4 else if (business.printerWidthMm == 58L) 3 else 4
+        val qrModulePx = when (business.receiptQrSize.uppercase()) {
+            "SMALL" -> 1
+            "STANDARD" -> if (isA4Invoice) 3 else 2
+            else -> 2
+        }
         val qrPayload = CommerceIdentityEngine.buildReceiptVerificationPayload(sale, currency)
         val upiCode = CommerceIdentityEngine.generateUpiCode(
             "REC",
             sale.businessId.ifBlank { business.id },
             sale.id.ifBlank { sale.receiptNumber }
         )
-        val qrSvg = CommerceIdentityEngine.encodeQrSvg(qrPayload, modulePx = qrModulePx, quietZoneModules = 2)
+        val qrSvg = if (business.showQrOnReceipt) {
+            CommerceIdentityEngine.encodeQrSvg(qrPayload, modulePx = qrModulePx, quietZoneModules = 1)
+        } else ""
+        val logoHtml = if (business.showLogoOnReceipt && business.logoBase64.isNotBlank()) {
+            val mime = if (business.logoBase64.trimStart().startsWith("iVBOR")) "image/png" else "image/jpeg"
+            """<img src="data:$mime;base64,${business.logoBase64}" style="width:42px;height:42px;object-fit:contain;border-radius:6px;display:block;margin:0 auto 6px;border:1px solid #E2E8F0;background:#FFFFFF;padding:2px;" alt="Logo" />"""
+        } else ""
+        val headerNoteHtml = if (business.receiptHeaderNote.isNotBlank()) {
+            """<p style="font-size:10px;color:#475569;font-style:italic;">${escapeHtml(business.receiptHeaderNote)}</p>"""
+        } else ""
+        val qrSectionHtml = if (business.showQrOnReceipt) {
+            """
+            <div class="qr-row">
+              <div class="qr-svg-wrap">$qrSvg</div>
+              <div class="qr-caption"><strong>Verify Receipt</strong><br/>UPI: ${escapeHtml(upiCode)}<br/>Ref: ${escapeHtml(sale.idempotencyKey.take(12))}</div>
+            </div>
+            """.trimIndent()
+        } else ""
         val rows = sale.items.joinToString("") { item ->
             val name = escapeHtml(item["name"] as? String ?: "Item")
             val qty = (item["qty"] as? Number)?.toLong() ?: 1L
@@ -109,11 +130,14 @@ object ReceiptAndExportHelper {
             th, td { padding: 4px 2px; border-bottom: 1px dashed #CBD5E1; text-align: left; }
             .totals { margin-top: 8px; font-size: 13px; }
             .bold { font-weight: bold; font-size: 15px; }
-            .qr-box { margin: 12px auto 6px; padding: 8px; border: 1px solid #CBD5E1; border-radius: 8px; text-align: center; background: #FFFFFF; }
-            .qr-caption { font-size: 10px; color: #334155; margin-top: 4px; word-break: break-all; }
-            .brand { margin-top: 10px; font-size: 11px; color: #475569; text-align: center; }
+            .qr-row { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 10px auto 6px; padding: 6px 8px; border: 1px solid #E2E8F0; border-radius: 6px; background: #FFFFFF; }
+            .qr-svg-wrap { flex-shrink: 0; line-height: 0; }
+            .qr-caption { font-size: 9px; color: #334155; text-align: left; line-height: 1.35; word-break: break-word; }
+            .brand { margin-top: 8px; font-size: 10px; color: #64748B; text-align: center; }
             </style></head><body>
+            $logoHtml
             <h2>${escapeHtml(business.name)}</h2>
+            $headerNoteHtml
             <p>${escapeHtml(branch?.name ?: "")} | ${escapeHtml(business.address)}</p>
             <p>Tel: ${escapeHtml(business.phone)} | TIN: ${escapeHtml(business.tinNumber)} | VAT: ${escapeHtml(business.vatNumber)}</p>
             <hr/>
@@ -133,10 +157,7 @@ object ReceiptAndExportHelper {
               <div>Change: ${MoneyFormatter.format(sale.balanceMinor, currency)}</div>
             </div>
             <hr/>
-            <div class="qr-box">
-              $qrSvg
-              <div class="qr-caption"><strong>Scan QR to verify receipt</strong><br/>UPI: ${escapeHtml(upiCode)} &bull; Ref: ${escapeHtml(sale.idempotencyKey.take(12))}</div>
-            </div>
+            $qrSectionHtml
             <p>${escapeHtml(business.receiptFooter)}</p>
             <div class="brand">${escapeHtml(AppBrand.DEVELOPER_ATTRIBUTION)} &bull; ${escapeHtml(AppBrand.OFFICIAL_WEBSITE)}</div>
             </body></html>
@@ -189,8 +210,8 @@ object ReceiptAndExportHelper {
             uri = uri,
             title = "${business.name} — TAX INVOICE ${sale.receiptNumber}",
             lines = receiptText.lines(),
-            qrContent = qrPayload,
-            qrCaption = "Scan QR to verify receipt • $upiCode"
+            qrContent = if (business.showQrOnReceipt) qrPayload else null,
+            qrCaption = if (business.showQrOnReceipt) "Scan QR to verify receipt • $upiCode" else null
         )
     }
 
@@ -366,7 +387,7 @@ object ReceiptAndExportHelper {
                     }
 
                     if (!qrContent.isNullOrBlank()) {
-                        val qrBoxSize = 132f
+                        val qrBoxSize = 72f
                         if (y + qrBoxSize + 36f > 800f) {
                             drawPageFooter(canvas, pageNum)
                             doc.finishPage(page)
@@ -459,7 +480,7 @@ object ReceiptAndExportHelper {
             y -= 14f
         }
         if (!qrContent.isNullOrBlank()) {
-            val qrSize = 120f
+            val qrSize = 72f
             val qrLeft = 40f
             val qrBottom = (y - qrSize - 12f).coerceAtLeast(52f)
             stream.append("q\n1 1 1 rg\n").append(qrLeft).append(' ').append(qrBottom).append(' ')

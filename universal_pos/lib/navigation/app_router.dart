@@ -9,6 +9,7 @@ enum PosModuleDestination {
   reports('Reports & Analytics', 'reports'),
   businessIntelligence('Business Intelligence', 'bi'),
   aiAssistant('AI Copilot', 'ai'),
+  automation('n8n Automation', 'automation'),
   settings('Settings & Hardware', 'settings');
 
   const PosModuleDestination(this.title, this.routeSegment);

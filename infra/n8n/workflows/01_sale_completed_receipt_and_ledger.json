@@ -1,0 +1,17 @@
+{
+  "name": "UPOS-01 Sale Completed Receipt & Ledger Sync",
+  "active": false,
+  "nodes": [
+    {"id": "t01", "name": "POS Webhook Trigger", "type": "n8n-nodes-base.webhook", "typeVersion": 2, "position": [240, 300], "parameters": {"httpMethod": "POST", "path": "upos-sale-completed", "responseMode": "responseNode", "authentication": "headerAuth"}},
+    {"id": "v01", "name": "Validate Sale Event Contract", "type": "n8n-nodes-base.if", "typeVersion": 2, "position": [480, 300], "parameters": {"conditions": {"combinator": "and", "conditions": [{"leftValue": "={{ $json.body?.organizationId ?? '' }}", "rightValue": "", "operator": {"type": "string", "operation": "notEmpty"}}, {"leftValue": "={{ $json.body?.idempotencyKey ?? '' }}", "rightValue": "", "operator": {"type": "string", "operation": "notEmpty"}}]}}},
+    {"id": "a01", "name": "Sync Sale & Receipt Ack", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.2, "position": [740, 220], "retryOnFail": true, "maxTries": 3, "waitBetweenTries": 2000, "parameters": {"method": "POST", "url": "={{$env.UPOS_BACKEND_URL}}/v1/webhooks/n8n/sale-ack", "sendBody": true, "specifyBody": "json", "jsonBody": "={{ JSON.stringify($json.body) }}"}},
+    {"id": "r01", "name": "Respond Verified Ack", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [980, 220], "parameters": {"respondWith": "json", "responseBody": "={\"accepted\":true,\"eventType\":\"sale.completed\"}", "options": {"responseCode": 200}}},
+    {"id": "e01", "name": "Reject Invalid Event", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [740, 420], "parameters": {"respondWith": "json", "responseBody": "{\"accepted\":false,\"error\":\"Invalid sale.completed envelope\"}", "options": {"responseCode": 400}}}
+  ],
+  "connections": {
+    "POS Webhook Trigger": {"main": [[{"node": "Validate Sale Event Contract", "type": "main", "index": 0}]]},
+    "Validate Sale Event Contract": {"main": [[{"node": "Sync Sale & Receipt Ack", "type": "main", "index": 0}], [{"node": "Reject Invalid Event", "type": "main", "index": 0}]]},
+    "Sync Sale & Receipt Ack": {"main": [[{"node": "Respond Verified Ack", "type": "main", "index": 0}]]}
+  },
+  "settings": {"executionOrder": "v1", "saveManualExecutions": true, "saveDataErrorExecution": "all", "errorWorkflow": "UPOS-22 Multi-Country Onboarding & System Health Monitor"}
+}

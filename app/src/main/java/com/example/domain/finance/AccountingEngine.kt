@@ -173,7 +173,10 @@ object AccountingEngine {
         creditAccountName: String = "Cash on Hand & Drawer"
     ): BuiltJournalPayload {
         val proportionalTax = if (saleTotalMinor > 0L) {
-            ((saleTaxMinor.toDouble() * refundAmountMinor.toDouble()) / saleTotalMinor.toDouble()).toLong()
+            java.math.BigDecimal.valueOf(saleTaxMinor)
+                .multiply(java.math.BigDecimal.valueOf(refundAmountMinor), java.math.MathContext.DECIMAL128)
+                .divide(java.math.BigDecimal.valueOf(saleTotalMinor), 0, java.math.RoundingMode.HALF_UP)
+                .toLong()
                 .coerceIn(0L, refundAmountMinor)
         } else 0L
         val revenueReversal = max(0L, refundAmountMinor - proportionalTax)

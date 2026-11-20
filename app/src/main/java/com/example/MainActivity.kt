@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -45,35 +46,23 @@ import com.example.data.security.PosPreferencesStore
 import com.example.domain.model.AppBrand
 import com.example.ui.PosViewModel
 import com.example.ui.auth.AuthScreen
+import com.example.ui.auth.AuthViewModel
 import com.example.ui.auth.configureAppCheck
-import com.example.ui.auth.signOutUser
 import com.example.ui.navigation.PosAppScaffold
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalPosColors
 import com.example.ui.theme.UniversalPosTheme
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.FirebaseUser
-import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
-import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
-    @Inject
-    lateinit var authLazy: Lazy<FirebaseAuth>
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         // STEP 1: Configure Firebase App Check with launch intent before any UI or Firebase calls
         configureAppCheck(this, intent)
-
-        val auth = authLazy.get()
 
         // STEP 2: Enable edge-to-edge and mount Compose UI
         enableEdgeToEdge()
@@ -101,7 +90,6 @@ class MainActivity : ComponentActivity() {
                         SplashScreenView(onDismiss = { showSplash = false })
                     } else {
                         AppNavigation(
-                            auth = auth,
                             isDarkTheme = isDarkTheme,
                             prefs = prefs,
                             prefsStore = prefsStore,
@@ -113,6 +101,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        configureAppCheck(this, intent)
     }
 }
 
@@ -176,30 +170,21 @@ private fun SplashScreenView(onDismiss: () -> Unit) {
     }
 }
 
-private fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
-    val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
-        trySend(firebaseAuth.currentUser)
-    }
-    addAuthStateListener(listener)
-    awaitClose { removeAuthStateListener(listener) }
-}
-
 @Composable
 fun AppNavigation(
-    auth: FirebaseAuth,
+    authViewModel: AuthViewModel = hiltViewModel(),
     isDarkTheme: Boolean = false,
     prefs: PosLocalPreferences = PosLocalPreferences(),
     prefsStore: PosPreferencesStore? = null,
     onToggleDarkTheme: () -> Unit = {}
 ) {
-    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    val authState by authViewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
-    val signedInUser = currentUser
+    val signedInUser = authState.currentUser
     if (signedInUser == null) {
-        AuthScreen(onAuthSuccess = {})
+        AuthScreen(authViewModel = authViewModel)
     } else {
         key(signedInUser.uid) {
             val viewModel = hiltViewModel<PosViewModel, PosViewModel.Factory>(
@@ -242,10 +227,7 @@ fun AppNavigation(
                     prefs = prefs,
                     prefsStore = prefsStore,
                     onSignOut = {
-                        signOutUser(
-                            credentialManager = credentialManager,
-                            scope = scope
-                        )
+                        authViewModel.signOut(credentialManager = credentialManager)
                     }
                 )
             }

@@ -74,7 +74,7 @@ object ThermalPrinterManager {
         return devices
     }
 
-    fun buildEscPosQrCommands(payload: String, moduleSize: Int = 5): ByteArray {
+    fun buildEscPosQrCommands(payload: String, moduleSize: Int = 3): ByteArray {
         val data = payload.toByteArray(Charsets.UTF_8)
         val out = ByteArrayOutputStream()
         val storeLen = data.size + 3
@@ -102,17 +102,29 @@ object ThermalPrinterManager {
         val currency = business.currency.ifBlank { "TZS" }
         val text = ReceiptAndExportHelper.buildThermalReceiptText(business, branch, sale)
         val qrPayload = com.example.domain.engines.CommerceIdentityEngine.buildReceiptVerificationPayload(sale, currency)
+        val qrModuleSize = when (business.receiptQrSize.uppercase()) {
+            "SMALL" -> 2
+            "STANDARD" -> 4
+            else -> 3
+        }
         val out = ByteArrayOutputStream()
         // ESC @ (Initialize printer)
         out.write(byteArrayOf(0x1B, 0x40))
+        if (business.receiptHeaderNote.isNotBlank()) {
+            out.write(byteArrayOf(0x1B, 0x61, 0x01))
+            out.write("${business.receiptHeaderNote}\n".toByteArray(Charsets.US_ASCII))
+            out.write(byteArrayOf(0x1B, 0x61, 0x00))
+        }
         // Body ASCII/UTF-8 safe lines
         val safeText = text.replace("\r\n", "\n")
         out.write(safeText.toByteArray(Charsets.US_ASCII))
         out.write("\n".toByteArray(Charsets.US_ASCII))
-        // Centered QR code + verification label + footer
+        // Centered compact QR code + verification label + footer
         out.write(byteArrayOf(0x1B, 0x61, 0x01))
-        out.write(buildEscPosQrCommands(qrPayload))
-        out.write("\nScan QR to verify receipt\n".toByteArray(Charsets.US_ASCII))
+        if (business.showQrOnReceipt) {
+            out.write(buildEscPosQrCommands(qrPayload, moduleSize = qrModuleSize))
+            out.write("\nScan QR to verify receipt\n".toByteArray(Charsets.US_ASCII))
+        }
         out.write("${AppBrand.DEVELOPER_ATTRIBUTION}\n${AppBrand.OFFICIAL_WEBSITE}\n\n\n".toByteArray(Charsets.US_ASCII))
         // GS V 66 0 (Partial paper cut)
         out.write(byteArrayOf(0x1D, 0x56, 0x42, 0x00))

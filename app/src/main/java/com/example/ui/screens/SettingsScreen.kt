@@ -1,8 +1,13 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import android.app.KeyguardManager
+import android.content.Context
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -23,17 +28,27 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Business
+import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -42,6 +57,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -60,8 +76,10 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
 import com.example.data.security.AndroidKeystoreVault
 import com.example.data.security.PosLocalPreferences
 import com.example.data.security.PosPreferencesStore
@@ -76,10 +94,19 @@ import com.example.domain.model.PosRole
 import com.example.domain.model.RolePermissionMatrix
 import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
+import com.example.ui.auth.reauthenticateWithGoogle
+import com.example.ui.auth.reauthenticateWithPassword
+import com.example.ui.auth.signOutUser
+import com.example.ui.components.BusinessLogoBadge
+import com.example.ui.components.BusinessLogoUtils
 import com.example.ui.hardware.ThermalPrinterDevice
 import com.example.ui.hardware.ThermalPrinterManager
+import com.example.ui.screens.engines.QrMatrixCanvas
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalPosColors
+import com.google.firebase.Firebase
+import com.google.firebase.auth.EmailAuthProvider
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -193,6 +220,7 @@ fun SettingsScreen(
             else -> {
                 SecurityPrinterBackupTab(
                     state = state,
+                    viewModel = viewModel,
                     prefs = prefs,
                     prefsStore = prefsStore,
                     onOpenAbout = onOpenAbout
@@ -295,6 +323,7 @@ private fun BusinessSettingsEditor(
     onOpenCreateBusiness: () -> Unit,
     onSave: (Business) -> Unit
 ) {
+    val context = LocalContext.current
     var name by remember(biz.id) { mutableStateOf(biz.name) }
     var bizType by remember(biz.id) { mutableStateOf(biz.businessType) }
     var activeProfiles by remember(biz.id) { mutableStateOf(BusinessDnaEngine.activeProfiles(biz)) }
@@ -308,7 +337,13 @@ private fun BusinessSettingsEditor(
     var vat by remember(biz.id) { mutableStateOf(biz.vatNumber) }
     var address by remember(biz.id) { mutableStateOf(biz.address) }
     var phone by remember(biz.id) { mutableStateOf(biz.phone) }
+    var logoBase64 by remember(biz.id) { mutableStateOf(biz.logoBase64) }
+    var logoError by remember(biz.id) { mutableStateOf<String?>(null) }
+    var headerNote by remember(biz.id) { mutableStateOf(biz.receiptHeaderNote) }
     var footer by remember(biz.id) { mutableStateOf(biz.receiptFooter) }
+    var showLogoOnReceipt by remember(biz.id) { mutableStateOf(biz.showLogoOnReceipt) }
+    var showQrOnReceipt by remember(biz.id) { mutableStateOf(biz.showQrOnReceipt) }
+    var receiptQrSize by remember(biz.id) { mutableStateOf(biz.receiptQrSize.ifBlank { "COMPACT" }) }
     var widthMm by remember(biz.id) { mutableStateOf(biz.printerWidthMm) }
     var enableRestaurant by remember(biz.id) { mutableStateOf(biz.enableRestaurantModule) }
     var enablePharmacy by remember(biz.id) { mutableStateOf(biz.enablePharmacyModule) }
@@ -317,20 +352,49 @@ private fun BusinessSettingsEditor(
     var minMarginPct by remember(biz.id) { mutableStateOf(biz.profitAlertMinMarginPct.toString()) }
     var cashVarLimit by remember(biz.id) { mutableStateOf(biz.profitAlertCashVarianceMinor.toString()) }
 
-    val posColors = LocalPosColors.current
+    val logoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            BusinessLogoUtils.processPickedLogoBase64(context, uri)
+                .onSuccess { encoded ->
+                    logoBase64 = encoded
+                    logoError = null
+                }
+                .onFailure { err ->
+                    logoError = err.localizedMessage ?: "Failed to process selected logo image"
+                }
+        }
+    }
 
-    Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val posColors = LocalPosColors.current
+    val cardBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+
+    Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // Multi-Business Workspaces Card
-        Card(shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Card(
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = cardBorder
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(Icons.Filled.Business, contentDescription = null, tint = posColors.accentBlue)
-                        Text("Business Workspaces (${allBusinesses.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        BusinessLogoBadge(
+                            logoBase64 = logoBase64,
+                            businessName = name.ifBlank { biz.name },
+                            sizeDp = 34.dp,
+                            cornerRadius = 8.dp
+                        )
+                        Column {
+                            Text("Business Workspaces (${allBusinesses.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("Active: ${biz.name}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                        }
                     }
                     OutlinedButton(onClick = onOpenCreateBusiness, modifier = Modifier.testTag("settings_create_business_button")) {
-                        Icon(Icons.Filled.Add, contentDescription = null)
-                        Text("New Business")
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("New")
                     }
                 }
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -345,12 +409,201 @@ private fun BusinessSettingsEditor(
             }
         }
 
-        OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Business Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        // Business Logo & Brand Identity Card (Zero-Permission Photo Picker + Auto-Scale)
+        Card(
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = cardBorder
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Filled.Business, contentDescription = null, tint = posColors.accentBlue)
+                    Text("Business Logo & Brand Identity", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    BusinessLogoBadge(
+                        logoBase64 = logoBase64,
+                        businessName = name.ifBlank { biz.name },
+                        sizeDp = 56.dp,
+                        cornerRadius = 12.dp,
+                        modifier = Modifier.testTag("settings_logo_preview")
+                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = if (logoBase64.isNotBlank()) "Custom logo ready (auto-fitted for crisp receipts & header)" else "Upload a sharp logo tailored neatly for receipts & header",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = posColors.mutedText
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                enabled = canManageSettings,
+                                onClick = {
+                                    logoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                modifier = Modifier.testTag("upload_business_logo_button")
+                            ) {
+                                Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (logoBase64.isBlank()) "Upload Logo" else "Change Logo")
+                            }
+                            if (logoBase64.isNotBlank() && canManageSettings) {
+                                TextButton(
+                                    onClick = {
+                                        logoBase64 = ""
+                                        logoError = null
+                                    },
+                                    modifier = Modifier.testTag("remove_business_logo_button")
+                                ) {
+                                    Icon(Icons.Filled.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp), tint = posColors.danger)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Remove", color = posColors.danger)
+                                }
+                            }
+                        }
+                    }
+                }
+                logoError?.let {
+                    Text(it, style = MaterialTheme.typography.labelSmall, color = posColors.danger)
+                }
+            }
+        }
+
+        // Core Business Profile Card
+        Card(
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = cardBorder
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Registered Business Profile", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Business Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = country, onValueChange = { country = it }, label = { Text("Country") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = currency, onValueChange = { currency = it.uppercase() }, label = { Text("Base Currency (TZS/USD)") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = fxSummary, onValueChange = { fxSummary = it }, label = { Text("FX Rates (e.g. USD=2650)") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = fiscalPeriod, onValueChange = { fiscalPeriod = it }, label = { Text("Fiscal Period") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = timezone, onValueChange = { timezone = it }, label = { Text("Timezone") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = taxPct, onValueChange = { taxPct = it }, label = { Text("VAT / Tax %") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = tin, onValueChange = { tin = it }, label = { Text("TIN Number") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = vat, onValueChange = { vat = it }, label = { Text("VAT / VRN") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Address") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+            }
+        }
+
+        // Receipt Template & Compact QR Optimization Card
+        Card(
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = cardBorder
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, tint = posColors.accentBlue)
+                    Text("Receipt Template & Compact QR Layout", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                }
+                OutlinedTextField(
+                    value = headerNote,
+                    onValueChange = { headerNote = it },
+                    label = { Text("Receipt Header / Tagline (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("receipt_header_note_input")
+                )
+                OutlinedTextField(
+                    value = footer,
+                    onValueChange = { footer = it },
+                    label = { Text("Receipt Footer Message") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("receipt_footer_input")
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Show small business logo on receipts", style = MaterialTheme.typography.bodySmall)
+                    Switch(checked = showLogoOnReceipt, onCheckedChange = { showLogoOnReceipt = it }, modifier = Modifier.testTag("toggle_logo_on_receipt"))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Include compact QR verification badge", style = MaterialTheme.typography.bodySmall)
+                    Switch(checked = showQrOnReceipt, onCheckedChange = { showQrOnReceipt = it }, modifier = Modifier.testTag("toggle_qr_on_receipt"))
+                }
+                if (showQrOnReceipt) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.QrCode2, contentDescription = null, tint = posColors.mutedText, modifier = Modifier.size(18.dp))
+                        Text("QR Scale:", style = MaterialTheme.typography.labelMedium)
+                        listOf("SMALL" to "Small", "COMPACT" to "Compact", "STANDARD" to "Standard").forEach { (code, label) ->
+                            FilterChip(
+                                selected = receiptQrSize.equals(code, ignoreCase = true),
+                                onClick = { receiptQrSize = code },
+                                label = { Text(label) },
+                                modifier = Modifier.testTag("qr_size_chip_$code")
+                            )
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Thermal Paper:", style = MaterialTheme.typography.labelMedium)
+                    FilterChip(selected = widthMm == 58L, onClick = { widthMm = 58L }, label = { Text("58mm") })
+                    FilterChip(selected = widthMm == 80L, onClick = { widthMm = 80L }, label = { Text("80mm") })
+                }
+
+                // Live compact receipt badge preview
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    border = cardBorder,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Live Receipt Proportion Preview", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (showLogoOnReceipt) {
+                                BusinessLogoBadge(
+                                    logoBase64 = logoBase64,
+                                    businessName = name.ifBlank { biz.name },
+                                    sizeDp = 34.dp,
+                                    cornerRadius = 7.dp
+                                )
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text(name.ifBlank { "Business Name" }, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                if (headerNote.isNotBlank()) {
+                                    Text(headerNote, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                }
+                                Text(footer.ifBlank { "Thank you for your business!" }, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText, maxLines = 1)
+                            }
+                            if (showQrOnReceipt) {
+                                QrMatrixCanvas(
+                                    content = "UPOS:PREVIEW:${biz.id.take(8)}",
+                                    sizeDp = BusinessLogoUtils.resolveReceiptQrSizeDp(receiptQrSize)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         // Engine 04: Universal Business DNA (15 Simultaneous Industry Profiles)
-        Card(shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Universal Business DNA (${activeProfiles.size}/15 Active)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        Card(
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = cardBorder
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Universal Business DNA (${activeProfiles.size}/15 Active)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Text("Activate any combination of industry profiles simultaneously without hard-coded silos.", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     IndustryProfile.entries.forEach { prof ->
@@ -371,32 +624,14 @@ private fun BusinessSettingsEditor(
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(value = country, onValueChange = { country = it }, label = { Text("Country") }, singleLine = true, modifier = Modifier.weight(1f))
-            OutlinedTextField(value = currency, onValueChange = { currency = it.uppercase() }, label = { Text("Base Currency (TZS/USD)") }, singleLine = true, modifier = Modifier.weight(1f))
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(value = fxSummary, onValueChange = { fxSummary = it }, label = { Text("FX Rates (e.g. USD=2650)") }, singleLine = true, modifier = Modifier.weight(1f))
-            OutlinedTextField(value = fiscalPeriod, onValueChange = { fiscalPeriod = it }, label = { Text("Fiscal Period") }, singleLine = true, modifier = Modifier.weight(1f))
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(value = timezone, onValueChange = { timezone = it }, label = { Text("Timezone") }, singleLine = true, modifier = Modifier.weight(1f))
-            OutlinedTextField(value = taxPct, onValueChange = { taxPct = it }, label = { Text("VAT / Tax %") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(value = tin, onValueChange = { tin = it }, label = { Text("TIN Number") }, singleLine = true, modifier = Modifier.weight(1f))
-            OutlinedTextField(value = vat, onValueChange = { vat = it }, label = { Text("VAT / VRN") }, singleLine = true, modifier = Modifier.weight(1f))
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Address") }, singleLine = true, modifier = Modifier.weight(1f))
-            OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone") }, singleLine = true, modifier = Modifier.weight(1f))
-        }
-        OutlinedTextField(value = footer, onValueChange = { footer = it }, label = { Text("Receipt Footer") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-
         // Engine 03: Profit Protection Thresholds
-        Card(shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Profit Protection Guardrail Thresholds", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        Card(
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = cardBorder
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Profit Protection Guardrail Thresholds", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = maxDiscPct, onValueChange = { maxDiscPct = it.filter { c -> c.isDigit() } }, label = { Text("Max Discount %") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = minMarginPct, onValueChange = { minMarginPct = it.filter { c -> c.isDigit() } }, label = { Text("Min Margin %") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
@@ -405,14 +640,13 @@ private fun BusinessSettingsEditor(
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Thermal Paper:", style = MaterialTheme.typography.bodyMedium)
-            FilterChip(selected = widthMm == 58L, onClick = { widthMm = 58L }, label = { Text("58mm") })
-            FilterChip(selected = widthMm == 80L, onClick = { widthMm = 80L }, label = { Text("80mm") })
-        }
-        Card(shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Configurable Industry Modules", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        Card(
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = cardBorder
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Configurable Industry Modules", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Restaurant & Hospitality (Tables & KDS)", style = MaterialTheme.typography.bodySmall)
                     Switch(checked = enableRestaurant, onCheckedChange = { enableRestaurant = it }, modifier = Modifier.testTag("toggle_restaurant_module"))
@@ -447,7 +681,12 @@ private fun BusinessSettingsEditor(
                         vatNumber = vat.trim(),
                         address = address.trim(),
                         phone = phone.trim(),
+                        logoBase64 = logoBase64,
+                        receiptHeaderNote = headerNote.trim(),
                         receiptFooter = footer.trim(),
+                        showLogoOnReceipt = showLogoOnReceipt,
+                        showQrOnReceipt = showQrOnReceipt,
+                        receiptQrSize = receiptQrSize,
                         printerWidthMm = widthMm,
                         enableRestaurantModule = enableRestaurant,
                         enablePharmacyModule = enablePharmacy,
@@ -499,6 +738,7 @@ private fun AltavoxAttributionFooter() {
 @Composable
 private fun SecurityPrinterBackupTab(
     state: PosUiState,
+    viewModel: PosViewModel,
     prefs: PosLocalPreferences,
     prefsStore: PosPreferencesStore?,
     onOpenAbout: () -> Unit
@@ -506,8 +746,10 @@ private fun SecurityPrinterBackupTab(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val posColors = LocalPosColors.current
+    val credentialManager = remember(context) { CredentialManager.create(context) }
     var discoveredPrinters by remember { mutableStateOf(ThermalPrinterManager.listAvailablePrinters(context)) }
     var statusText by remember { mutableStateOf<String?>(null) }
+    var showDeleteAccountDialog by remember { mutableStateOf(false) }
 
     val btLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -550,6 +792,8 @@ private fun SecurityPrinterBackupTab(
         }
     }
 
+    val cardBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+
     Column(
         modifier = Modifier.verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -558,7 +802,11 @@ private fun SecurityPrinterBackupTab(
             Text(it, style = MaterialTheme.typography.bodySmall, color = posColors.accentBlue)
         }
 
-        Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Card(
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = cardBorder
+        ) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(Icons.Filled.Print, contentDescription = null, tint = posColors.accentBlue)
@@ -599,7 +847,11 @@ private fun SecurityPrinterBackupTab(
             }
         }
 
-        Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Card(
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = cardBorder
+        ) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(Icons.Filled.Security, contentDescription = null, tint = posColors.success)
@@ -637,7 +889,45 @@ private fun SecurityPrinterBackupTab(
             queuedOfflineCount = state.offlineQueue.size
         )
 
-        Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        // High-Security Danger Zone: Cascading Account & Workspace Deletion
+        Card(
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.24f)),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f))
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                    Text(
+                        text = "Account Security & Permanent Deletion",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                Text(
+                    text = "Permanently deletes your Firebase Auth account, owned businesses & subcollections, local Room SQLite database, WorkManager sync jobs, and encrypted Keystore n8n vaults. Protected by mandatory secondary authentication.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedButton(
+                    onClick = { showDeleteAccountDialog = true },
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                    modifier = Modifier.fillMaxWidth().testTag("open_delete_account_dialog_button")
+                ) {
+                    Icon(Icons.Filled.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Delete Account Permanently...")
+                }
+            }
+        }
+
+        Card(
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = cardBorder
+        ) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(Icons.Filled.Info, contentDescription = null, tint = posColors.accentBlue)
@@ -651,6 +941,262 @@ private fun SecurityPrinterBackupTab(
             }
         }
     }
+
+    if (showDeleteAccountDialog) {
+        DeleteAccountSecurityDialog(
+            state = state,
+            credentialManager = credentialManager,
+            onDismiss = { showDeleteAccountDialog = false },
+            onDeleteConfirmed = { onResetReauth ->
+                viewModel.deleteUserAccount(
+                    onDeleted = {
+                        showDeleteAccountDialog = false
+                        signOutUser(credentialManager = credentialManager, scope = scope)
+                    },
+                    onRequiresRecentAuth = { msg ->
+                        onResetReauth(msg)
+                    },
+                    onError = { msg ->
+                        statusText = msg
+                    }
+                )
+            }
+        )
+    }
+}
+
+@Composable
+private fun DeleteAccountSecurityDialog(
+    state: PosUiState,
+    credentialManager: CredentialManager,
+    onDismiss: () -> Unit,
+    onDeleteConfirmed: (onResetReauth: (String) -> Unit) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val posColors = LocalPosColors.current
+    val user = Firebase.auth.currentUser
+    val userEmail = user?.email ?: state.userProfile?.email.orEmpty()
+    val hasPasswordProvider = remember(user) {
+        user?.providerData?.any { it.providerId == EmailAuthProvider.PROVIDER_ID } == true
+    }
+
+    var secondaryVerified by remember { mutableStateOf(false) }
+    var deviceLockVerified by remember { mutableStateOf(false) }
+    var passwordInput by remember { mutableStateOf("") }
+    var impactChecked by remember { mutableStateOf(false) }
+    var phraseInput by remember { mutableStateOf("") }
+    var authError by remember { mutableStateOf<String?>(null) }
+    var isProcessing by remember { mutableStateOf(false) }
+
+    val keyguardManager = remember(context) {
+        context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+    }
+    val deviceSecure = remember(keyguardManager) { keyguardManager?.isDeviceSecure == true }
+
+    @Suppress("DEPRECATION")
+    val deviceLockLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            deviceLockVerified = true
+            authError = null
+        } else {
+            authError = "Device screen-lock verification was cancelled."
+        }
+    }
+
+    val uid = user?.uid ?: state.userProfile?.userId.orEmpty()
+    val ownedCount = state.businesses.count { it.ownerId == uid }
+    val sharedCount = (state.businesses.size - ownedCount).coerceAtLeast(0)
+    val canDelete = secondaryVerified &&
+        (!deviceSecure || deviceLockVerified) &&
+        impactChecked &&
+        phraseInput.trim() == "DELETE MY ACCOUNT" &&
+        !isProcessing
+
+    AlertDialog(
+        onDismissRequest = { if (!isProcessing) onDismiss() },
+        icon = {
+            Icon(Icons.Filled.DeleteForever, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+        },
+        title = {
+            Text("High-Security Account Erasure", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)
+                ) {
+                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Account: ${userEmail.ifBlank { uid }}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        Text(
+                            "Cascading impact: $ownedCount owned workspace(s) + subcollections, $sharedCount shared membership(s), local Room SQLite DB, and AndroidKeystore vaults.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+
+                Text("Step 1: Secondary Authentication (Required)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                if (secondaryVerified) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = posColors.success, modifier = Modifier.size(18.dp))
+                        Text("Firebase account identity re-verified.", style = MaterialTheme.typography.bodySmall, color = posColors.success, fontWeight = FontWeight.SemiBold)
+                    }
+                } else {
+                    if (hasPasswordProvider) {
+                        OutlinedTextField(
+                            value = passwordInput,
+                            onValueChange = { passwordInput = it },
+                            label = { Text("Re-enter Account Password") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("delete_account_password_input")
+                        )
+                        Button(
+                            enabled = passwordInput.isNotBlank() && !isProcessing,
+                            onClick = {
+                                isProcessing = true
+                                authError = null
+                                scope.launch {
+                                    reauthenticateWithPassword(userEmail, passwordInput)
+                                        .onSuccess {
+                                            secondaryVerified = true
+                                            passwordInput = ""
+                                        }
+                                        .onFailure {
+                                            authError = it.localizedMessage ?: "Password verification failed"
+                                        }
+                                    isProcessing = false
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().testTag("verify_password_reauth_button")
+                        ) {
+                            Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Verify Password")
+                        }
+                    }
+                    OutlinedButton(
+                        enabled = !isProcessing,
+                        onClick = {
+                            isProcessing = true
+                            authError = null
+                            reauthenticateWithGoogle(
+                                context = context,
+                                credentialManager = credentialManager,
+                                scope = scope,
+                                onReauthSuccess = {
+                                    isProcessing = false
+                                    secondaryVerified = true
+                                },
+                                onReauthError = { msg ->
+                                    isProcessing = false
+                                    authError = msg
+                                }
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("verify_google_reauth_button")
+                    ) {
+                        Icon(Icons.Filled.Security, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Re-Verify with Google Sign-In")
+                    }
+                }
+
+                if (deviceSecure) {
+                    Text("Step 1B: Device Biometric / PIN Lock", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    if (deviceLockVerified) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = posColors.success, modifier = Modifier.size(18.dp))
+                            Text("Hardware device lock confirmed.", style = MaterialTheme.typography.bodySmall, color = posColors.success, fontWeight = FontWeight.SemiBold)
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = {
+                                @Suppress("DEPRECATION")
+                                val intent = keyguardManager?.createConfirmDeviceCredentialIntent(
+                                    "Confirm Account Deletion",
+                                    "Authenticate with fingerprint, face, or device PIN to authorize permanent data erasure."
+                                )
+                                if (intent != null) {
+                                    deviceLockLauncher.launch(intent)
+                                } else {
+                                    deviceLockVerified = true
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().testTag("verify_device_lock_button")
+                        ) {
+                            Text("Verify Biometric / Device Lock")
+                        }
+                    }
+                }
+
+                HorizontalDivider()
+                Text("Step 2: Irreversible Action Confirmation", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.clickable { impactChecked = !impactChecked }
+                ) {
+                    Checkbox(
+                        checked = impactChecked,
+                        onCheckedChange = { impactChecked = it },
+                        modifier = Modifier.testTag("delete_account_impact_checkbox")
+                    )
+                    Text(
+                        "I confirm that all Firestore workspaces, Room data, and encryption keys should be permanently erased.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+
+                OutlinedTextField(
+                    value = phraseInput,
+                    onValueChange = { phraseInput = it },
+                    label = { Text("Type DELETE MY ACCOUNT to unlock") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("delete_account_phrase_input")
+                )
+
+                authError?.let {
+                    Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                }
+                if (isProcessing) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Text("Processing security verification / erasure...", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = canDelete,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError
+                ),
+                modifier = Modifier.testTag("confirm_delete_account_button"),
+                onClick = {
+                    isProcessing = true
+                    authError = null
+                    onDeleteConfirmed { reason ->
+                        isProcessing = false
+                        secondaryVerified = false
+                        authError = reason
+                    }
+                }
+            ) {
+                Text("Permanently Delete Account")
+            }
+        },
+        dismissButton = {
+            TextButton(enabled = !isProcessing, onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }
 
 @Composable
@@ -737,11 +1283,15 @@ private fun StaffRoleDialog(
     var uid by remember { mutableStateOf(existing?.userId ?: "staff_${(100..999).random()}") }
     var name by remember { mutableStateOf(existing?.displayName ?: "") }
     var email by remember { mutableStateOf(existing?.email ?: "") }
-    var role by remember { mutableStateOf(PosRole.entries.firstOrNull { it.name == existing?.role } ?: PosRole.CASHIER) }
+    var role by remember { mutableStateOf(RolePermissionMatrix.resolveRole(existing?.role) ?: PosRole.CASHIER) }
     var branchId by remember { mutableStateOf(existing?.branchId ?: (branches.firstOrNull()?.id ?: "")) }
     var selectedPerms by remember {
         mutableStateOf(
-            existing?.permissions?.toSet() ?: RolePermissionMatrix.defaultPermissionsFor(role).map { it.name }.toSet()
+            if (existing != null) {
+                RolePermissionMatrix.effectivePermissions(existing).map { it.name }.toSet()
+            } else {
+                RolePermissionMatrix.defaultPermissionsFor(role).map { it.name }.toSet()
+            }
         )
     }
     var isActive by remember { mutableStateOf(existing?.isActive ?: true) }

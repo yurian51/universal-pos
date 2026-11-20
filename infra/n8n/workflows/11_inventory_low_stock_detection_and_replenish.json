@@ -1,0 +1,17 @@
+{
+  "name": "UPOS-11 Low Stock Detection & Auto-Replenishment",
+  "active": false,
+  "nodes": [
+    {"id": "t11", "name": "Low Stock Webhook", "type": "n8n-nodes-base.webhook", "typeVersion": 2, "position": [240, 300], "parameters": {"httpMethod": "POST", "path": "upos-inventory-low-stock", "responseMode": "responseNode", "authentication": "headerAuth"}},
+    {"id": "v11", "name": "Validate SKU & Product", "type": "n8n-nodes-base.if", "typeVersion": 2, "position": [480, 300], "parameters": {"conditions": {"combinator": "and", "conditions": [{"leftValue": "={{ $json.body?.entityId ?? '' }}", "rightValue": "", "operator": {"type": "string", "operation": "notEmpty"}}]}}},
+    {"id": "a11", "name": "Create Draft Replenishment PO", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.2, "position": [740, 220], "retryOnFail": true, "maxTries": 3, "waitBetweenTries": 2000, "parameters": {"method": "POST", "url": "={{$env.UPOS_BACKEND_URL}}/v1/inventory/replenish-draft", "sendBody": true, "specifyBody": "json", "jsonBody": "={{ JSON.stringify($json.body) }}"}},
+    {"id": "r11", "name": "Respond Replenishment Queued", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [980, 220], "parameters": {"respondWith": "json", "responseBody": "={\"accepted\":true,\"eventType\":\"inventory.low_stock\"}", "options": {"responseCode": 200}}},
+    {"id": "e11", "name": "Reject Missing Product ID", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [740, 420], "parameters": {"respondWith": "json", "responseBody": "{\"accepted\":false,\"error\":\"entityId required\"}", "options": {"responseCode": 400}}}
+  ],
+  "connections": {
+    "Low Stock Webhook": {"main": [[{"node": "Validate SKU & Product", "type": "main", "index": 0}]]},
+    "Validate SKU & Product": {"main": [[{"node": "Create Draft Replenishment PO", "type": "main", "index": 0}], [{"node": "Reject Missing Product ID", "type": "main", "index": 0}]]},
+    "Create Draft Replenishment PO": {"main": [[{"node": "Respond Replenishment Queued", "type": "main", "index": 0}]]}
+  },
+  "settings": {"executionOrder": "v1", "saveManualExecutions": true, "saveDataErrorExecution": "all", "errorWorkflow": "UPOS-22 Multi-Country Onboarding & System Health Monitor"}
+}

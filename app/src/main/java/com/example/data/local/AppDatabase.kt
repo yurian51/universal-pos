@@ -27,6 +27,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun offlineSaleQueueDao(): OfflineSaleQueueDao
     abstract fun parkedCartDao(): ParkedCartDao
     abstract fun outboxEventDao(): OutboxEventDao
+    abstract fun eventDao(): EventDao
     abstract fun simulationScenarioDao(): SimulationScenarioDao
 
     companion object {

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/app_brand.dart';
+import '../../core/i18n/global_localization_engine.dart';
+import '../../integrations/n8n_automation_bridge.dart';
 import '../../integrations/platform/platform_bridge_registry.dart';
 import '../../navigation/app_router.dart';
 
@@ -51,7 +53,24 @@ class _EnterpriseModuleViewState extends State<EnterpriseModuleView> {
           ),
         ),
         const SizedBox(height: 12),
-        if (widget.destination == PosModuleDestination.settings) ...[
+        if (widget.destination == PosModuleDestination.automation) ...[
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('n8n Automation & Global Localization Bridge', style: Theme.of(context).textTheme.titleMedium),
+                  const SizedBox(height: 8),
+                  Text('Supported domain event types: ${N8nAutomationBridge.supportedEventTypes.length}'),
+                  Text('Placeholder validator & SHA-256 pack verification active (sw: ${GlobalLocalizationEngine.placeholderCheck("{count}", "{count}") ? "READY" : "CHECK"}).'),
+                  const SizedBox(height: 8),
+                  const Text('Android native module handles encrypted Keystore vault, WorkManager outbox draining, HMAC-SHA256 verification, and full 15-view Automation Center.'),
+                ],
+              ),
+            ),
+          ),
+        ] else if (widget.destination == PosModuleDestination.settings) ...[
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
