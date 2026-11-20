@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.ui.components.PosPageHeader
 import com.example.domain.finance.MoneyFormatter
 import com.example.domain.model.PosPermission
 import com.example.domain.model.RiskAlert
@@ -69,13 +70,17 @@ fun ProfitProtectionScreen(
     val canManage = posState.hasPermission(PosPermission.MANAGE_RISK_ALERTS)
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        PosPageHeader(
+            title = if (posState.language == "sw") "Ulinzi wa Faida" else "Profit Protection System",
+            subtitle = if (posState.language == "sw") "Ukaguzi wa tofauti, punguzo, margin na upotevu" else "Variance, discount, margin and shrinkage audit queue"
+        )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Filled.Shield, contentDescription = null, tint = posColors.warning)
                 Column {
-                    Text("Profit Protection System", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text("Risk alerts", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "Explainable variance, discount, margin & shrinkage audit queue",
+                        "Review flagged activity and record decisions",
                         style = MaterialTheme.typography.bodySmall,
                         color = posColors.mutedText
                     )
