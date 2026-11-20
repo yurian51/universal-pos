@@ -101,7 +101,7 @@ fun CrmSupplyScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             PosPageHeader(
-                title = "Customers & Suppliers",
+                title = state.strings.contacts,
                 subtitle = "${state.customers.size} customers • ${state.suppliers.size} suppliers"
             )
             TabRow(selectedTabIndex = selectedTab) {
