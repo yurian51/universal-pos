@@ -96,21 +96,39 @@ fun PosSectionHeading(
     supportingText: String? = null,
     trailing: @Composable RowScope.() -> Unit = {}
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            if (!supportingText.isNullOrBlank()) {
-                Text(supportingText, style = MaterialTheme.typography.bodySmall, color = LocalPosColors.current.mutedText)
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        if (maxWidth < 560.dp) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    if (!supportingText.isNullOrBlank()) {
+                        Text(supportingText, style = MaterialTheme.typography.bodySmall, color = LocalPosColors.current.mutedText)
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                    content = trailing
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    if (!supportingText.isNullOrBlank()) {
+                        Text(supportingText, style = MaterialTheme.typography.bodySmall, color = LocalPosColors.current.mutedText)
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, content = trailing)
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, content = trailing)
     }
 }
-
 /** Neutral, accessible container for dashboard and operational content. */
 @Composable
 fun PosSectionCard(
