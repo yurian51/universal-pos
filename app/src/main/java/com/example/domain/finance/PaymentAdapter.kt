@@ -162,16 +162,36 @@ class DirectSettlementAdapter(
 object PaymentGatewayRegistry {
     private val processedCallbacks = mutableSetOf<String>()
 
-    fun adapterFor(method: PaymentMethod): PaymentProviderAdapter = when (method) {
-        PaymentMethod.CASH -> CashPaymentAdapter()
-        PaymentMethod.MPESA,
-        PaymentMethod.AIRTEL_MONEY,
-        PaymentMethod.MIXX_BY_YAS,
-        PaymentMethod.HALOPESA,
-        PaymentMethod.AZAMPESA -> MobileMoneyProviderAdapter(method, apiKeyConfigured = false)
-        PaymentMethod.BANK_TRANSFER,
-        PaymentMethod.CARD,
-        PaymentMethod.CUSTOMER_CREDIT -> DirectSettlementAdapter(method)
+    fun adapterFor(
+        method: PaymentMethod,
+        configuredProviders: List<PaymentProviderConfig> = emptyList()
+    ): PaymentProviderAdapter {
+        val providerType = when (method) {
+            PaymentMethod.MPESA -> PaymentProviderType.MPESA_DARAJA
+            PaymentMethod.AIRTEL_MONEY -> PaymentProviderType.AIRTEL_MONEY
+            PaymentMethod.MIXX_BY_YAS -> PaymentProviderType.MIXX_BY_YAS
+            PaymentMethod.HALOPESA -> PaymentProviderType.HALOPESA
+            PaymentMethod.AZAMPESA -> PaymentProviderType.AZAMPESA
+            PaymentMethod.BANK_TRANSFER -> PaymentProviderType.BANK_INTEGRATION
+            else -> null
+        }
+        val matchingConfig = providerType?.let { pt ->
+            configuredProviders.firstOrNull { it.provider == pt && it.isEnabled && it.hasEncryptedCredentials }
+        }
+        return when (method) {
+            PaymentMethod.CASH -> CashPaymentAdapter()
+            PaymentMethod.MPESA,
+            PaymentMethod.AIRTEL_MONEY,
+            PaymentMethod.MIXX_BY_YAS,
+            PaymentMethod.HALOPESA,
+            PaymentMethod.AZAMPESA -> MobileMoneyProviderAdapter(
+                method = method,
+                apiKeyConfigured = matchingConfig != null
+            )
+            PaymentMethod.BANK_TRANSFER,
+            PaymentMethod.CARD,
+            PaymentMethod.CUSTOMER_CREDIT -> DirectSettlementAdapter(method)
+        }
     }
 
     /**

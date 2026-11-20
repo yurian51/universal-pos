@@ -503,14 +503,14 @@ private fun ChatThreadPane(
                                     Text("Pinned", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue)
                                 }
                                 Spacer(Modifier.weight(1f))
-                                IconButton(onClick = { onToggleLike(msg) }, modifier = Modifier.size(32.dp)) {
-                                    Icon(Icons.Filled.ThumbUp, contentDescription = "React thumbs up", modifier = Modifier.size(15.dp))
+                                IconButton(onClick = { onToggleLike(msg) }, modifier = Modifier.size(48.dp)) {
+                                    Icon(Icons.Filled.ThumbUp, contentDescription = "React thumbs up", modifier = Modifier.size(16.dp))
                                 }
-                                IconButton(onClick = { onReply(msg) }, modifier = Modifier.size(32.dp)) {
-                                    Icon(Icons.AutoMirrored.Filled.Reply, contentDescription = "Reply to message", modifier = Modifier.size(15.dp))
+                                IconButton(onClick = { onReply(msg) }, modifier = Modifier.size(48.dp)) {
+                                    Icon(Icons.AutoMirrored.Filled.Reply, contentDescription = "Reply to message", modifier = Modifier.size(16.dp))
                                 }
-                                IconButton(onClick = { onTogglePin(msg) }, modifier = Modifier.size(32.dp)) {
-                                    Icon(Icons.Filled.PushPin, contentDescription = "Pin message", modifier = Modifier.size(15.dp))
+                                IconButton(onClick = { onTogglePin(msg) }, modifier = Modifier.size(48.dp)) {
+                                    Icon(Icons.Filled.PushPin, contentDescription = "Pin message", modifier = Modifier.size(16.dp))
                                 }
                             }
                         }

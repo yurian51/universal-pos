@@ -24,11 +24,13 @@ import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.PointOfSale
-import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Store
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -61,7 +63,8 @@ fun DashboardScreen(
     hasInternet: Boolean = false,
     onNavigateToPos: () -> Unit,
     onNavigateToInventory: () -> Unit,
-    onViewReceipt: (Sale) -> Unit
+    onViewReceipt: (Sale) -> Unit,
+    onOpenQrScanner: () -> Unit = {}
 ) {
     val currency = state.activeBusiness?.currency ?: "TZS"
     val metrics = state.dashboard
@@ -101,47 +104,22 @@ fun DashboardScreen(
                         Text(strings.pos)
                     }
                 }
-                Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    shape = RoundedCornerShape(13.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, posColors.border)
-                ) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    FilledTonalButton(
+                        onClick = onOpenQrScanner,
+                        modifier = Modifier.testTag("dashboard_scan_qr_button")
                     ) {
-                        val offline = state.isOfflineMode || !hasInternet
-                        Surface(shape = RoundedCornerShape(50), color = if (offline) posColors.warningContainer else posColors.successContainer, modifier = Modifier.size(9.dp)) {}
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                            Text(
-                                when {
-                                    state.isOfflineMode -> "Offline terminal mode enabled"
-                                    !hasInternet -> "No validated internet connection"
-                                    else -> "Internet connection available"
-                                },
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                            Text(
-                                when {
-                                    state.isOfflineMode -> "Local sales are queued for synchronization"
-                                    !hasInternet -> "Use available offline workflows; sync will resume when online"
-                                    else -> "Cloud access may still depend on service availability"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = posColors.mutedText
-                            )
-                        }
-                        Text(
-                            when {
-                                state.isOfflineMode -> "OFFLINE MODE"
-                                !hasInternet -> "NO INTERNET"
-                                else -> "INTERNET AVAILABLE"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (offline) posColors.warning else posColors.success,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Icon(Icons.Filled.QrCodeScanner, contentDescription = "Scan QR or barcode", modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Scan QR")
+                    }
+                    Button(
+                        onClick = onNavigateToPos,
+                        modifier = Modifier.testTag("dashboard_open_pos_button")
+                    ) {
+                        Icon(Icons.Filled.PointOfSale, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(strings.pos)
                     }
                 }
             }

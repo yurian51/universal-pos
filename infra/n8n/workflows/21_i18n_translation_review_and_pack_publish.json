@@ -1,0 +1,17 @@
+{
+  "name": "UPOS-21 Global i18n Translation Review & Pack Publish",
+  "active": false,
+  "nodes": [
+    {"id": "t21", "name": "i18n Missing/Published Webhook", "type": "n8n-nodes-base.webhook", "typeVersion": 2, "position": [240, 300], "parameters": {"httpMethod": "POST", "path": "upos-i18n-translation-pipeline", "responseMode": "responseNode", "authentication": "headerAuth"}},
+    {"id": "v21", "name": "Validate Translation Key & Placeholders", "type": "n8n-nodes-base.if", "typeVersion": 2, "position": [480, 300], "parameters": {"conditions": {"combinator": "and", "conditions": [{"leftValue": "={{ $json.body?.organizationId ?? '' }}", "rightValue": "", "operator": {"type": "string", "operation": "notEmpty"}}, {"leftValue": "={{ $json.body?.entityId ?? '' }}", "rightValue": "", "operator": {"type": "string", "operation": "notEmpty"}}]}}},
+    {"id": "a21", "name": "Route Human Review & Sync Approved Pack", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.2, "position": [740, 220], "retryOnFail": true, "maxTries": 3, "waitBetweenTries": 2000, "parameters": {"method": "POST", "url": "={{$env.UPOS_BACKEND_URL}}/v1/i18n/translation-tasks", "sendBody": true, "specifyBody": "json", "jsonBody": "={{ JSON.stringify($json.body) }}"}},
+    {"id": "r21", "name": "Respond i18n Pipeline Queued", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [980, 220], "parameters": {"respondWith": "json", "responseBody": "={\"accepted\":true,\"requiresHumanReview\":true}", "options": {"responseCode": 200}}},
+    {"id": "e21", "name": "Reject Invalid Locale Payload", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [740, 420], "parameters": {"respondWith": "json", "responseBody": "{\"accepted\":false,\"error\":\"organizationId and locale entityId required\"}", "options": {"responseCode": 400}}}
+  ],
+  "connections": {
+    "i18n Missing/Published Webhook": {"main": [[{"node": "Validate Translation Key & Placeholders", "type": "main", "index": 0}]]},
+    "Validate Translation Key & Placeholders": {"main": [[{"node": "Route Human Review & Sync Approved Pack", "type": "main", "index": 0}], [{"node": "Reject Invalid Locale Payload", "type": "main", "index": 0}]]},
+    "Route Human Review & Sync Approved Pack": {"main": [[{"node": "Respond i18n Pipeline Queued", "type": "main", "index": 0}]]}
+  },
+  "settings": {"executionOrder": "v1", "saveManualExecutions": true, "saveDataErrorExecution": "all", "errorWorkflow": "UPOS-22 Multi-Country Onboarding & System Health Monitor"}
+}

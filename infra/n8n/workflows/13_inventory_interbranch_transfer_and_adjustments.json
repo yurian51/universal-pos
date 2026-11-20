@@ -1,0 +1,17 @@
+{
+  "name": "UPOS-13 Inter-Branch Transfer & Stock Adjustments",
+  "active": false,
+  "nodes": [
+    {"id": "t13", "name": "Transfer Webhook", "type": "n8n-nodes-base.webhook", "typeVersion": 2, "position": [240, 300], "parameters": {"httpMethod": "POST", "path": "upos-inventory-transfer", "responseMode": "responseNode", "authentication": "headerAuth"}},
+    {"id": "v13", "name": "Validate Source & Target Branch", "type": "n8n-nodes-base.if", "typeVersion": 2, "position": [480, 300], "parameters": {"conditions": {"combinator": "and", "conditions": [{"leftValue": "={{ $json.body?.branchId ?? '' }}", "rightValue": "", "operator": {"type": "string", "operation": "notEmpty"}}, {"leftValue": "={{ $json.body?.entityId ?? '' }}", "rightValue": "", "operator": {"type": "string", "operation": "notEmpty"}}]}}},
+    {"id": "a13", "name": "Notify Receiving Warehouse", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.2, "position": [740, 220], "retryOnFail": true, "maxTries": 3, "waitBetweenTries": 2000, "parameters": {"method": "POST", "url": "={{$env.UPOS_BACKEND_URL}}/v1/inventory/transfers/notify", "sendBody": true, "specifyBody": "json", "jsonBody": "={{ JSON.stringify($json.body) }}"}},
+    {"id": "r13", "name": "Respond Transfer Acknowledged", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [980, 220], "parameters": {"respondWith": "json", "responseBody": "={\"accepted\":true,\"eventType\":\"inventory.transferred\"}", "options": {"responseCode": 200}}},
+    {"id": "e13", "name": "Reject Missing Branch", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [740, 420], "parameters": {"respondWith": "json", "responseBody": "{\"accepted\":false,\"error\":\"branchId required\"}", "options": {"responseCode": 400}}}
+  ],
+  "connections": {
+    "Transfer Webhook": {"main": [[{"node": "Validate Source & Target Branch", "type": "main", "index": 0}]]},
+    "Validate Source & Target Branch": {"main": [[{"node": "Notify Receiving Warehouse", "type": "main", "index": 0}], [{"node": "Reject Missing Branch", "type": "main", "index": 0}]]},
+    "Notify Receiving Warehouse": {"main": [[{"node": "Respond Transfer Acknowledged", "type": "main", "index": 0}]]}
+  },
+  "settings": {"executionOrder": "v1", "saveManualExecutions": true, "saveDataErrorExecution": "all", "errorWorkflow": "UPOS-22 Multi-Country Onboarding & System Health Monitor"}
+}

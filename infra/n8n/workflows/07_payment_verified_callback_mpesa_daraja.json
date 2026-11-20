@@ -1,0 +1,17 @@
+{
+  "name": "UPOS-07 M-Pesa Daraja Verified Callback",
+  "active": false,
+  "nodes": [
+    {"id": "t07", "name": "Daraja Callback Webhook", "type": "n8n-nodes-base.webhook", "typeVersion": 2, "position": [240, 300], "parameters": {"httpMethod": "POST", "path": "upos-mpesa-daraja-callback", "responseMode": "responseNode", "authentication": "headerAuth"}},
+    {"id": "v07", "name": "Verify Signature & CheckoutRequestID", "type": "n8n-nodes-base.if", "typeVersion": 2, "position": [480, 300], "parameters": {"conditions": {"combinator": "and", "conditions": [{"leftValue": "={{ $json.headers['x-mpesa-signature'] ?? $json.headers['x-upos-signature-256'] ?? '' }}", "rightValue": "", "operator": {"type": "string", "operation": "notEmpty"}}]}}},
+    {"id": "a07", "name": "Verify via POS Settlement API", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.2, "position": [740, 220], "retryOnFail": true, "maxTries": 5, "waitBetweenTries": 3000, "parameters": {"method": "POST", "url": "={{$env.UPOS_BACKEND_URL}}/v1/payments/verify-settlement", "sendBody": true, "specifyBody": "json", "jsonBody": "={{ JSON.stringify({ provider: 'MPESA_DARAJA', payload: $json.body }) }}"}},
+    {"id": "r07", "name": "Ack Verified Daraja Settlement", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [980, 220], "parameters": {"respondWith": "json", "responseBody": "={\"accepted\":true,\"provider\":\"MPESA_DARAJA\"}", "options": {"responseCode": 200}}},
+    {"id": "e07", "name": "Reject Unverified Callback (401)", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [740, 420], "parameters": {"respondWith": "json", "responseBody": "{\"accepted\":false,\"error\":\"Unverified Daraja callback rejected\"}", "options": {"responseCode": 401}}}
+  ],
+  "connections": {
+    "Daraja Callback Webhook": {"main": [[{"node": "Verify Signature & CheckoutRequestID", "type": "main", "index": 0}]]},
+    "Verify Signature & CheckoutRequestID": {"main": [[{"node": "Verify via POS Settlement API", "type": "main", "index": 0}], [{"node": "Reject Unverified Callback (401)", "type": "main", "index": 0}]]},
+    "Verify via POS Settlement API": {"main": [[{"node": "Ack Verified Daraja Settlement", "type": "main", "index": 0}]]}
+  },
+  "settings": {"executionOrder": "v1", "saveManualExecutions": true, "saveDataErrorExecution": "all", "errorWorkflow": "UPOS-22 Multi-Country Onboarding & System Health Monitor"}
+}

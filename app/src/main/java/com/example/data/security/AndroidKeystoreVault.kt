@@ -192,4 +192,10 @@ class PosPreferencesStore(private val context: Context) {
         }
         return next
     }
+
+    suspend fun clearAll() {
+        context.posSettingsDataStore.edit { prefs ->
+            prefs.clear()
+        }
+    }
 }

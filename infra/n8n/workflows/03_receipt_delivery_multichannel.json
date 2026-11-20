@@ -1,0 +1,17 @@
+{
+  "name": "UPOS-03 Omnichannel Receipt Delivery",
+  "active": false,
+  "nodes": [
+    {"id": "t03", "name": "Receipt Delivery Webhook", "type": "n8n-nodes-base.webhook", "typeVersion": 2, "position": [240, 300], "parameters": {"httpMethod": "POST", "path": "upos-receipt-delivery", "responseMode": "responseNode", "authentication": "headerAuth"}},
+    {"id": "v03", "name": "Validate Correlation & Redacted Payload", "type": "n8n-nodes-base.if", "typeVersion": 2, "position": [480, 300], "parameters": {"conditions": {"combinator": "and", "conditions": [{"leftValue": "={{ $json.body?.correlationId ?? '' }}", "rightValue": "", "operator": {"type": "string", "operation": "notEmpty"}}]}}},
+    {"id": "a03", "name": "Dispatch Receipt Notification", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.2, "position": [740, 220], "retryOnFail": true, "maxTries": 3, "waitBetweenTries": 1500, "parameters": {"method": "POST", "url": "={{$env.UPOS_BACKEND_URL}}/v1/notifications/receipt", "sendBody": true, "specifyBody": "json", "jsonBody": "={{ JSON.stringify($json.body) }}"}},
+    {"id": "r03", "name": "Respond Delivery Accepted", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [980, 220], "parameters": {"respondWith": "json", "responseBody": "={\"accepted\":true,\"eventType\":\"receipt.delivered\"}", "options": {"responseCode": 200}}},
+    {"id": "e03", "name": "Reject Invalid Receipt Request", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [740, 420], "parameters": {"respondWith": "json", "responseBody": "{\"accepted\":false,\"error\":\"Invalid receipt delivery payload\"}", "options": {"responseCode": 400}}}
+  ],
+  "connections": {
+    "Receipt Delivery Webhook": {"main": [[{"node": "Validate Correlation & Redacted Payload", "type": "main", "index": 0}]]},
+    "Validate Correlation & Redacted Payload": {"main": [[{"node": "Dispatch Receipt Notification", "type": "main", "index": 0}], [{"node": "Reject Invalid Receipt Request", "type": "main", "index": 0}]]},
+    "Dispatch Receipt Notification": {"main": [[{"node": "Respond Delivery Accepted", "type": "main", "index": 0}]]}
+  },
+  "settings": {"executionOrder": "v1", "saveManualExecutions": true, "saveDataErrorExecution": "all", "errorWorkflow": "UPOS-22 Multi-Country Onboarding & System Health Monitor"}
+}

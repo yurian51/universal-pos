@@ -1,0 +1,17 @@
+{
+  "name": "UPOS-15 Customer Registration & Loyalty Points",
+  "active": false,
+  "nodes": [
+    {"id": "t15", "name": "Customer CRM Webhook", "type": "n8n-nodes-base.webhook", "typeVersion": 2, "position": [240, 300], "parameters": {"httpMethod": "POST", "path": "upos-customer-loyalty", "responseMode": "responseNode", "authentication": "headerAuth"}},
+    {"id": "v15", "name": "Validate Customer Envelope", "type": "n8n-nodes-base.if", "typeVersion": 2, "position": [480, 300], "parameters": {"conditions": {"combinator": "and", "conditions": [{"leftValue": "={{ $json.body?.organizationId ?? '' }}", "rightValue": "", "operator": {"type": "string", "operation": "notEmpty"}}]}}},
+    {"id": "a15", "name": "Sync Loyalty & Membership Tier", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.2, "position": [740, 220], "retryOnFail": true, "maxTries": 3, "waitBetweenTries": 1500, "parameters": {"method": "POST", "url": "={{$env.UPOS_BACKEND_URL}}/v1/crm/loyalty-sync", "sendBody": true, "specifyBody": "json", "jsonBody": "={{ JSON.stringify($json.body) }}"}},
+    {"id": "r15", "name": "Respond Loyalty Synced", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [980, 220], "parameters": {"respondWith": "json", "responseBody": "={\"accepted\":true,\"eventType\":\"customer.registered\"}", "options": {"responseCode": 200}}},
+    {"id": "e15", "name": "Reject Missing Org", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [740, 420], "parameters": {"respondWith": "json", "responseBody": "{\"accepted\":false,\"error\":\"organizationId required\"}", "options": {"responseCode": 400}}}
+  ],
+  "connections": {
+    "Customer CRM Webhook": {"main": [[{"node": "Validate Customer Envelope", "type": "main", "index": 0}]]},
+    "Validate Customer Envelope": {"main": [[{"node": "Sync Loyalty & Membership Tier", "type": "main", "index": 0}], [{"node": "Reject Missing Org", "type": "main", "index": 0}]]},
+    "Sync Loyalty & Membership Tier": {"main": [[{"node": "Respond Loyalty Synced", "type": "main", "index": 0}]]}
+  },
+  "settings": {"executionOrder": "v1", "saveManualExecutions": true, "saveDataErrorExecution": "all", "errorWorkflow": "UPOS-22 Multi-Country Onboarding & System Health Monitor"}
+}

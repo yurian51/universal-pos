@@ -1,0 +1,12 @@
+{
+  "name": "UPOS-16 Customer Birthday & Segmentation Campaign",
+  "active": false,
+  "nodes": [
+    {"id": "t16", "name": "Daily 08:00 Campaign Cron", "type": "n8n-nodes-base.scheduleTrigger", "typeVersion": 1.2, "position": [240, 300], "parameters": {"rule": {"interval": [{"field": "cronExpression", "expression": "0 8 * * *"}]}}},
+    {"id": "a16", "name": "Run Customer Segments & Birthdays", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.2, "position": [520, 300], "retryOnFail": true, "maxTries": 3, "waitBetweenTries": 2000, "parameters": {"method": "POST", "url": "={{$env.UPOS_BACKEND_URL}}/v1/crm/campaigns/daily", "sendBody": true, "specifyBody": "json", "jsonBody": "{\"campaigns\":[\"BIRTHDAY\",\"VIP_TIER\"]}"}}
+  ],
+  "connections": {
+    "Daily 08:00 Campaign Cron": {"main": [[{"node": "Run Customer Segments & Birthdays", "type": "main", "index": 0}]]}
+  },
+  "settings": {"executionOrder": "v1", "saveManualExecutions": true, "saveDataErrorExecution": "all", "errorWorkflow": "UPOS-22 Multi-Country Onboarding & System Health Monitor"}
+}

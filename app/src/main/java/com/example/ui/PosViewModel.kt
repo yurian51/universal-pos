@@ -6,8 +6,17 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.local.CachedProductEntity
 import com.example.data.local.OfflineSaleQueueEntity
 import com.example.data.local.ParkedCartEntity
+import com.example.data.local.Product as LocalProduct
+import com.example.data.local.ProductDao
 import com.example.data.remote.PosRepository
 import com.example.data.remote.SaleSubmissionResult
+import dagger.assisted.Assisted
+import dagger.assisted.AssistedFactory
+import dagger.assisted.AssistedInject
+import dagger.hilt.android.lifecycle.HiltViewModel
+import com.example.domain.engines.CommerceIdentityEngine
+import com.example.domain.engines.ScannedCodeKind
+import com.example.domain.engines.ScannedCodeParser
 import com.example.domain.finance.AccountingEngine
 import com.example.domain.finance.BalanceSheetSummary
 import com.example.domain.finance.CartItem
@@ -185,12 +194,30 @@ private data class LedgerBusinessData(
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class PosViewModel(
+@HiltViewModel(assistedFactory = PosViewModel.Factory::class)
+class PosViewModel @AssistedInject constructor(
     private val repository: PosRepository,
-    private val currentUserId: String,
-    private val userDisplayName: String,
-    private val userEmail: String
+    private val productDao: ProductDao,
+    @Assisted("currentUserId") private val currentUserId: String,
+    @Assisted("userDisplayName") private val userDisplayName: String,
+    @Assisted("userEmail") private val userEmail: String
 ) : ViewModel() {
+
+    @AssistedFactory
+    interface Factory {
+        fun create(
+            @Assisted("currentUserId") currentUserId: String,
+            @Assisted("userDisplayName") userDisplayName: String,
+            @Assisted("userEmail") userEmail: String
+        ): PosViewModel
+    }
+
+    val localProducts: StateFlow<List<LocalProduct>> = productDao.observeAll()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = emptyList()
+        )
 
     private val localState = MutableStateFlow(PosLocalState())
     private val activeBizIdFlow = MutableStateFlow("")
@@ -434,6 +461,33 @@ class PosViewModel(
     )
 
     // -------------------------------------------------------------------------
+    // Local Room Product Catalog Actions (via Hilt-injected ProductDao)
+    // -------------------------------------------------------------------------
+    fun saveLocalProduct(product: LocalProduct) {
+        viewModelScope.launch {
+            if (product.id == 0) {
+                productDao.insert(product)
+            } else {
+                productDao.update(product)
+            }
+        }
+    }
+
+    fun deleteLocalProduct(product: LocalProduct) {
+        viewModelScope.launch {
+            productDao.delete(product)
+        }
+    }
+
+    suspend fun findLocalProductByBarcode(barcode: String): LocalProduct? {
+        return productDao.findByBarcode(barcode)
+    }
+
+    suspend fun getLocalProductById(id: Int): LocalProduct? {
+        return productDao.getById(id)
+    }
+
+    // -------------------------------------------------------------------------
     // Cart & POS Actions
     // -------------------------------------------------------------------------
     fun addProductToCart(product: Product) {
@@ -522,24 +576,154 @@ class PosViewModel(
         selectCustomer(customer)
     }
 
+    fun findSaleByScannedCode(rawCode: String): Sale? {
+        val clean = rawCode.trim()
+        if (clean.isEmpty()) return null
+        val parsed = ScannedCodeParser.parse(clean)
+        val recNo = parsed.receiptNumber.ifBlank { clean }
+        val upi = parsed.upiCode.ifBlank { clean }
+        return uiState.value.sales.firstOrNull { sale ->
+            sale.receiptNumber.equals(recNo, ignoreCase = true) ||
+                sale.id == recNo ||
+                CommerceIdentityEngine.generateUpiCode("REC", sale.businessId, sale.id.ifBlank { sale.receiptNumber })
+                    .equals(upi, ignoreCase = true)
+        }
+    }
+
+    fun findProductByScannedCode(rawCode: String): Product? {
+        val clean = rawCode.trim()
+        if (clean.isEmpty()) return null
+        val parsed = ScannedCodeParser.parse(clean)
+        val candidateBarcode = parsed.barcode.ifBlank { clean }
+        val candidateSku = parsed.sku.ifBlank { candidateBarcode }
+        val state = uiState.value
+        val branchId = state.activeBranch?.id
+        val candidates = state.products.filter { branchId == null || it.branchId == branchId || it.branchId.isBlank() }
+        fun List<Product>.findMatch(): Product? = firstOrNull { p ->
+            p.barcode.equals(clean, ignoreCase = true) ||
+                p.sku.equals(clean, ignoreCase = true) ||
+                p.barcode.equals(candidateBarcode, ignoreCase = true) ||
+                p.sku.equals(candidateSku, ignoreCase = true) ||
+                (parsed.serialNumber.isNotBlank() && p.serialNumber.equals(parsed.serialNumber, ignoreCase = true))
+        }
+        return candidates.findMatch() ?: state.products.findMatch()
+    }
+
+    fun findLocalProductByScannedCode(rawCode: String): LocalProduct? {
+        val clean = rawCode.trim()
+        if (clean.isEmpty()) return null
+        val parsed = ScannedCodeParser.parse(clean)
+        val candidateBarcode = parsed.barcode.ifBlank { clean }
+        val candidateSku = parsed.sku.ifBlank { candidateBarcode }
+        return localProducts.value.firstOrNull { lp ->
+            lp.barcode.equals(clean, ignoreCase = true) ||
+                (lp.sku.isNotBlank() && lp.sku.equals(clean, ignoreCase = true)) ||
+                lp.barcode.equals(candidateBarcode, ignoreCase = true) ||
+                (lp.sku.isNotBlank() && lp.sku.equals(candidateSku, ignoreCase = true))
+        }
+    }
+
+    fun addLocalRoomProductToCart(localProduct: LocalProduct) {
+        val currency = uiState.value.activeBusiness?.currency ?: "TZS"
+        val unitPriceMinor = com.example.domain.finance.MoneyFormatter.parseInputToMinor(
+            localProduct.price.toString(),
+            currency
+        )
+        val taxBps = uiState.value.activeBusiness?.taxRateBps ?: 1800L
+        val cartProductId = "local_room_${localProduct.id}"
+        localState.update { cur ->
+            val existing = cur.cartItems.firstOrNull { it.productId == cartProductId }
+            val available = localProduct.stockQuantity.toLong()
+            val nextCart = if (existing != null) {
+                if (existing.qty + 1L > available) {
+                    return@update cur.copy(snackbarMessage = "Only $available in stock for ${localProduct.name}")
+                }
+                cur.cartItems.map {
+                    if (it.productId == cartProductId) it.copy(qty = it.qty + 1L) else it
+                }
+            } else {
+                if (available <= 0L) {
+                    return@update cur.copy(snackbarMessage = "${localProduct.name} is out of stock")
+                }
+                cur.cartItems + CartItem(
+                    productId = cartProductId,
+                    name = localProduct.name,
+                    sku = localProduct.sku.ifBlank { localProduct.barcode.takeLast(8).uppercase() },
+                    unit = "Pcs",
+                    qty = 1L,
+                    availableStock = available,
+                    unitCostMinor = 0L,
+                    unitPriceMinor = unitPriceMinor,
+                    taxRateBps = taxBps
+                )
+            }
+            cur.copy(cartItems = nextCart, snackbarMessage = "Added ${localProduct.name} to transaction")
+        }
+    }
+
+    fun quickSaveRoomProductAndAddToCart(
+        name: String,
+        sku: String,
+        barcode: String,
+        priceText: String,
+        stockQty: Int,
+        minStockLevel: Int = 5
+    ) {
+        val cleanName = name.trim()
+        val cleanBarcode = barcode.trim()
+        val cleanSku = sku.trim().ifBlank { cleanBarcode.takeLast(8).uppercase() }
+        val price = priceText.trim().toDoubleOrNull()
+        if (cleanName.isBlank() || cleanBarcode.isBlank() || price == null || price < 0.0 || stockQty <= 0) {
+            notify("Enter valid product name, barcode, price, and positive stock.")
+            return
+        }
+        viewModelScope.launch {
+            val newProduct = LocalProduct(
+                name = cleanName,
+                sku = cleanSku,
+                price = price,
+                barcode = cleanBarcode,
+                stockQuantity = stockQty,
+                minStockLevel = minStockLevel.coerceAtLeast(0)
+            )
+            val rowId = productDao.insert(newProduct).toInt()
+            val saved = productDao.getById(rowId) ?: newProduct.copy(id = rowId)
+            addLocalRoomProductToCart(saved)
+        }
+    }
+
     fun scanBarcodeOrSku(code: String): Boolean {
         val clean = code.trim()
         if (clean.isEmpty()) return false
-        val state = uiState.value
-        val branchId = state.activeBranch?.id
-        val candidates = state.products.filter { branchId == null || it.branchId == branchId }
-        val match = candidates.firstOrNull {
-            it.barcode.equals(clean, ignoreCase = true) || it.sku.equals(clean, ignoreCase = true)
-        } ?: state.products.firstOrNull {
-            it.barcode.equals(clean, ignoreCase = true) || it.sku.equals(clean, ignoreCase = true)
+        val parsed = ScannedCodeParser.parse(clean)
+
+        if (parsed.kind == ScannedCodeKind.RECEIPT_QR) {
+            val matchedSale = findSaleByScannedCode(clean)
+            return if (matchedSale != null) {
+                showReceiptPreview(matchedSale)
+                notify("Loaded receipt ${matchedSale.receiptNumber}")
+                true
+            } else {
+                notify("No receipt matching '${parsed.receiptNumber.ifBlank { parsed.upiCode }}'")
+                false
+            }
         }
-        return if (match != null) {
+
+        val match = findProductByScannedCode(clean)
+        if (match != null) {
             addProductToCart(match)
-            true
-        } else {
-            notify("No product matching '$clean'")
-            false
+            notify("Added ${match.name} to cart")
+            return true
         }
+
+        val localMatch = findLocalProductByScannedCode(clean)
+        if (localMatch != null) {
+            addLocalRoomProductToCart(localMatch)
+            return true
+        }
+
+        notify("No product matching '${parsed.primaryLookupCode}'")
+        return false
     }
 
     fun updateCartQuantity(productId: String, delta: Long) {
@@ -606,6 +790,10 @@ class PosViewModel(
         val state = uiState.value
         val biz = state.activeBusiness ?: return
         val branch = state.activeBranch ?: return
+        if (!state.hasPermission(PosPermission.CREATE_SALES)) {
+            notify("Permission denied: CREATE_SALES required")
+            return
+        }
         if (state.cartItems.isEmpty()) return
         viewModelScope.launch {
             repository.parkCartLocally(
@@ -624,6 +812,10 @@ class PosViewModel(
 
     fun resumeParkedCart(parked: ParkedCartEntity) {
         val state = uiState.value
+        if (!state.hasPermission(PosPermission.CREATE_SALES) && !state.hasPermission(PosPermission.EDIT_TRANSACTIONS)) {
+            notify("Permission denied: CREATE_SALES or EDIT_TRANSACTIONS required")
+            return
+        }
         val items = repository.parseCartItemsJson(parked.itemsJson)
         val customer = state.customers.firstOrNull { it.id == parked.customerId }
         localState.update {
@@ -701,6 +893,12 @@ class PosViewModel(
                 sourceQuotationId = sourceQuoteId
             )
             res.onSuccess { sub ->
+                state.cartItems.filter { it.productId.startsWith("local_room_") }.forEach { ci ->
+                    val roomId = ci.productId.removePrefix("local_room_").toIntOrNull()
+                    if (roomId != null) {
+                        productDao.decrementStock(roomId, ci.qty.toInt())
+                    }
+                }
                 val totals = state.cartTotals
                 val receiptSale = Sale(
                     id = when (sub) {
@@ -762,6 +960,10 @@ class PosViewModel(
         val state = uiState.value
         val biz = state.activeBusiness ?: return
         val branch = state.activeBranch ?: return
+        if (!state.hasPermission(PosPermission.CREATE_SALES)) {
+            notify("Permission denied: CREATE_SALES required")
+            return
+        }
         if (state.cartItems.isEmpty()) return
         viewModelScope.launch {
             repository.saveQuotation(
@@ -784,6 +986,10 @@ class PosViewModel(
 
     fun convertQuotationToCart(quote: Sale) {
         val state = uiState.value
+        if (!state.hasPermission(PosPermission.CREATE_SALES)) {
+            notify("Permission denied: CREATE_SALES required")
+            return
+        }
         val loadedItems = quote.items.mapNotNull { m ->
             val pid = m["productId"] as? String ?: return@mapNotNull null
             val prod = state.products.firstOrNull { it.id == pid }
@@ -823,6 +1029,10 @@ class PosViewModel(
         val state = uiState.value
         val biz = state.activeBusiness ?: return
         val branch = state.activeBranch ?: return
+        if (!state.hasPermission(PosPermission.CREATE_SALES) && !state.hasPermission(PosPermission.EDIT_TRANSACTIONS)) {
+            notify("Permission denied: CREATE_SALES or EDIT_TRANSACTIONS required")
+            return
+        }
         viewModelScope.launch {
             repository.saveDiningTable(biz, branch.id, table)
                 .onSuccess { notify("Table ${table.name} updated") }
@@ -922,6 +1132,25 @@ class PosViewModel(
                 cashierRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
             )
             notify("Sync complete: ${summary.syncedCount} synced, ${summary.reconciliationCount} need reconciliation, ${summary.failedCount} failed")
+        }
+    }
+
+    fun requeueOfflineSale(localId: String) {
+        viewModelScope.launch {
+            repository.requeueOfflineSale(localId)
+                .onSuccess {
+                    notify("Transaction re-queued for sync")
+                    if (!uiState.value.isOfflineMode) syncOfflineQueueNow()
+                }
+                .onFailure { notify(it.message ?: "Failed to re-queue transaction") }
+        }
+    }
+
+    fun dismissOfflineQueueItem(localId: String) {
+        viewModelScope.launch {
+            repository.dismissOfflineQueueItem(localId)
+                .onSuccess { notify("Offline queue entry cleared") }
+                .onFailure { notify(it.message ?: "Failed to clear offline entry") }
         }
     }
 
@@ -1044,7 +1273,12 @@ class PosViewModel(
     }
 
     fun saveCustomer(customer: Customer) {
-        val biz = uiState.value.activeBusiness ?: return
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.CREATE_SALES) && !state.hasPermission(PosPermission.MANAGE_SETTINGS)) {
+            notify("Permission denied: CREATE_SALES required to manage customers")
+            return
+        }
         viewModelScope.launch {
             repository.saveCustomer(biz, customer)
                 .onSuccess { notify("Customer saved") }
@@ -1055,6 +1289,10 @@ class PosViewModel(
     fun recordCustomerCreditPayment(customer: Customer, amountMinor: Long) {
         val state = uiState.value
         val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.ACCESS_FINANCIALS) && !state.hasPermission(PosPermission.CREATE_SALES)) {
+            notify("Permission denied: ACCESS_FINANCIALS or CREATE_SALES required")
+            return
+        }
         viewModelScope.launch {
             repository.recordCustomerCreditPayment(
                 biz,
@@ -1068,7 +1306,12 @@ class PosViewModel(
     }
 
     fun saveSupplier(supplier: Supplier) {
-        val biz = uiState.value.activeBusiness ?: return
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY) && !state.hasPermission(PosPermission.APPROVE_REPLENISHMENT)) {
+            notify("Permission denied: MANAGE_INVENTORY required")
+            return
+        }
         viewModelScope.launch {
             repository.saveSupplier(biz, supplier)
                 .onSuccess { notify("Supplier saved") }
@@ -1088,6 +1331,10 @@ class PosViewModel(
         val state = uiState.value
         val biz = state.activeBusiness ?: return
         val branch = state.activeBranch ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY) && !state.hasPermission(PosPermission.APPROVE_REPLENISHMENT)) {
+            notify("Permission denied: MANAGE_INVENTORY or APPROVE_REPLENISHMENT required")
+            return
+        }
         viewModelScope.launch {
             repository.createPurchaseOrder(
                 business = biz,
@@ -1109,6 +1356,10 @@ class PosViewModel(
     fun receivePendingPurchase(po: PurchaseOrder) {
         val state = uiState.value
         val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
+            notify("Permission denied: MANAGE_INVENTORY required")
+            return
+        }
         viewModelScope.launch {
             repository.receivePendingPurchaseAtomic(
                 biz,
@@ -1124,6 +1375,10 @@ class PosViewModel(
         val state = uiState.value
         val biz = state.activeBusiness ?: return
         val branch = state.activeBranch ?: return
+        if (!state.hasPermission(PosPermission.ACCESS_FINANCIALS) && !state.hasPermission(PosPermission.MANAGE_ACCOUNTING)) {
+            notify("Permission denied: ACCESS_FINANCIALS required")
+            return
+        }
         viewModelScope.launch {
             repository.recordExpense(biz, branch.id, title, category, amountMinor, method, notes)
                 .onSuccess { notify("Expense recorded") }
@@ -1135,6 +1390,10 @@ class PosViewModel(
         val state = uiState.value
         val biz = state.activeBusiness ?: return
         val branch = state.activeBranch ?: return
+        if (!state.hasPermission(PosPermission.ACCESS_FINANCIALS)) {
+            notify("Permission denied: ACCESS_FINANCIALS required")
+            return
+        }
         viewModelScope.launch {
             repository.openCashSession(
                 biz,
@@ -1148,7 +1407,12 @@ class PosViewModel(
     }
 
     fun cashInOut(session: CashSession, isCashIn: Boolean, amountMinor: Long) {
-        val biz = uiState.value.activeBusiness ?: return
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.ACCESS_FINANCIALS)) {
+            notify("Permission denied: ACCESS_FINANCIALS required")
+            return
+        }
         viewModelScope.launch {
             repository.cashInOutSession(biz, session, isCashIn, amountMinor)
                 .onSuccess { notify(if (isCashIn) "Cash In recorded" else "Cash Out recorded") }
@@ -1159,6 +1423,10 @@ class PosViewModel(
     fun closeCashDrawer(session: CashSession, actualClosingMinor: Long) {
         val state = uiState.value
         val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.ACCESS_FINANCIALS)) {
+            notify("Permission denied: ACCESS_FINANCIALS required")
+            return
+        }
         viewModelScope.launch {
             repository.closeCashSession(
                 biz,
@@ -1174,6 +1442,10 @@ class PosViewModel(
     fun reconcilePayment(payment: PaymentRecord, newStatus: String, providerTxId: String) {
         val state = uiState.value
         val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.ACCESS_FINANCIALS) && !state.hasPermission(PosPermission.MANAGE_ACCOUNTING)) {
+            notify("Permission denied: ACCESS_FINANCIALS or MANAGE_ACCOUNTING required")
+            return
+        }
         viewModelScope.launch {
             repository.verifyPaymentReconciliation(
                 biz,
@@ -1196,6 +1468,28 @@ class PosViewModel(
             repository.updateBusinessSettings(business)
                 .onSuccess { notify("Business settings updated") }
                 .onFailure { notify(it.message ?: "Update failed") }
+        }
+    }
+
+    fun deleteUserAccount(
+        onDeleted: () -> Unit,
+        onRequiresRecentAuth: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            repository.deleteUserAccountCascade()
+                .onSuccess {
+                    onDeleted()
+                }
+                .onFailure { err ->
+                    if (err is com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException) {
+                        onRequiresRecentAuth(
+                            err.localizedMessage ?: "Recent security verification required before account deletion."
+                        )
+                    } else {
+                        onError(err.localizedMessage ?: "Account deletion failed")
+                    }
+                }
         }
     }
 

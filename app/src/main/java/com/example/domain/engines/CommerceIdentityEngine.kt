@@ -103,16 +103,26 @@ object CommerceIdentityEngine {
             }
         }
 
+        val parsedScan = ScannedCodeParser.parse(trimmed)
+        val lookupBarcodeOrSku = parsedScan.barcode.ifBlank { parsedScan.sku }.ifBlank { trimmed }
+        val lookupReceipt = parsedScan.receiptNumber.ifBlank { trimmed }
+        val lookupUpi = parsedScan.upiCode.ifBlank { trimmed }
+
         // Fallback lookup by Receipt #, SKU, Serial #, or Warranty UPI
         val matchedSale = sales.firstOrNull {
-            it.receiptNumber.equals(trimmed, ignoreCase = true) || it.id == trimmed
+            it.receiptNumber.equals(lookupReceipt, ignoreCase = true) ||
+                it.id == lookupReceipt ||
+                generateUpiCode("REC", it.businessId, it.id.ifBlank { it.receiptNumber })
+                    .equals(lookupUpi, ignoreCase = true)
         }
         if (matchedSale != null) {
             val payload = buildReceiptVerificationPayload(matchedSale, currency)
             return verifyPayload(payload, sales, products, warranties, currency)
         }
         val matchedWarranty = warranties.firstOrNull {
-            it.upiCode.equals(trimmed, ignoreCase = true) || it.serialNumber.equals(trimmed, ignoreCase = true)
+            it.upiCode.equals(lookupUpi, ignoreCase = true) ||
+                it.serialNumber.equals(trimmed, ignoreCase = true) ||
+                (parsedScan.serialNumber.isNotBlank() && it.serialNumber.equals(parsedScan.serialNumber, ignoreCase = true))
         }
         if (matchedWarranty != null) {
             return QrVerificationResult(
@@ -132,13 +142,36 @@ object CommerceIdentityEngine {
             )
         }
         val matchedProduct = products.firstOrNull {
-            it.sku.equals(trimmed, ignoreCase = true) ||
-                it.barcode.equals(trimmed, ignoreCase = true) ||
-                it.serialNumber.equals(trimmed, ignoreCase = true)
+            it.sku.equals(lookupBarcodeOrSku, ignoreCase = true) ||
+                it.barcode.equals(lookupBarcodeOrSku, ignoreCase = true) ||
+                it.serialNumber.equals(trimmed, ignoreCase = true) ||
+                generateUpiCode("PRD", it.businessId, it.id.ifBlank { it.sku })
+                    .equals(lookupUpi, ignoreCase = true)
         }
         if (matchedProduct != null) {
             val payload = buildProductProvenancePayload(matchedProduct, currency)
             return verifyPayload(payload, sales, products, warranties, currency)
+        }
+
+        if (parsedScan.kind == ScannedCodeKind.STRUCTURED_PRODUCT &&
+            (parsedScan.name.isNotBlank() || parsedScan.barcode.isNotBlank() || parsedScan.sku.isNotBlank())
+        ) {
+            val fields = linkedMapOf<String, String>()
+            if (parsedScan.name.isNotBlank()) fields["Product"] = parsedScan.name
+            if (parsedScan.sku.isNotBlank()) fields["SKU"] = parsedScan.sku
+            if (parsedScan.barcode.isNotBlank()) fields["Barcode"] = parsedScan.barcode
+            if (parsedScan.priceText.isNotBlank()) fields["Price"] = parsedScan.priceText
+            if (parsedScan.batchNumber.isNotBlank()) fields["Batch"] = parsedScan.batchNumber
+            if (parsedScan.expiryDateIso.isNotBlank()) fields["Expiry"] = parsedScan.expiryDateIso
+            return QrVerificationResult(
+                valid = true,
+                entityType = "SCANNED_QR_DATA",
+                entityId = parsedScan.primaryLookupCode,
+                upiCode = parsedScan.upiCode.ifBlank { "EXTERNAL-QR" },
+                summary = "Decoded structured QR data (${parsedScan.name.ifBlank { parsedScan.primaryLookupCode }}). Ready to load into catalog.",
+                hashPreview = sha256Hex(trimmed).take(12).uppercase(),
+                publicFields = fields
+            )
         }
 
         return QrVerificationResult(
@@ -293,6 +326,35 @@ object CommerceIdentityEngine {
         }
 
         return matrix
+    }
+
+    /**
+     * Renders an inline black-on-white SVG string for any QR payload so WebView / HTML print
+     * receipts and A4 invoices embed a sharp, scannable QR code offline without external assets.
+     */
+    fun encodeQrSvg(
+        content: String,
+        modulePx: Int = 4,
+        quietZoneModules: Int = 2
+    ): String {
+        val matrix = encodeQrMatrix(content)
+        val n = matrix.size
+        val totalModules = n + quietZoneModules * 2
+        val dim = totalModules * modulePx
+        val sb = StringBuilder()
+        sb.append("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"$dim\" height=\"$dim\" viewBox=\"0 0 $totalModules $totalModules\" shape-rendering=\"crispEdges\">")
+        sb.append("<rect width=\"100%\" height=\"100%\" fill=\"#FFFFFF\"/>")
+        for (r in 0 until n) {
+            for (c in 0 until n) {
+                if (matrix[r][c]) {
+                    val x = c + quietZoneModules
+                    val y = r + quietZoneModules
+                    sb.append("<rect x=\"$x\" y=\"$y\" width=\"1\" height=\"1\" fill=\"#000000\"/>")
+                }
+            }
+        }
+        sb.append("</svg>")
+        return sb.toString()
     }
 
     private fun computeReedSolomonEcc(data: IntArray, eccCount: Int): IntArray {

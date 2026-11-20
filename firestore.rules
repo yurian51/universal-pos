@@ -146,7 +146,12 @@ service cloud.firestore {
              optStr(data, 'vatNumber', 60) &&
              optStr(data, 'address', 240) &&
              optStr(data, 'phone', 40) &&
+             optStr(data, 'logoBase64', 65536) &&
+             optStr(data, 'receiptHeaderNote', 160) &&
              optStr(data, 'receiptFooter', 240) &&
+             (!('showLogoOnReceipt' in data) || data.showLogoOnReceipt is bool) &&
+             (!('showQrOnReceipt' in data) || data.showQrOnReceipt is bool) &&
+             (!('receiptQrSize' in data) || data.receiptQrSize in ['SMALL', 'COMPACT', 'STANDARD']) &&
              (!('printerWidthMm' in data) || data.printerWidthMm in [58, 80]) &&
              (!('enableRestaurantModule' in data) || data.enableRestaurantModule is bool) &&
              (!('enablePharmacyModule' in data) || data.enablePharmacyModule is bool) &&
@@ -467,7 +472,7 @@ service cloud.firestore {
                        isValidId(businessId) &&
                        incoming().ownerId == request.auth.uid &&
                        incoming().keys().hasAll(['name', 'businessType', 'country', 'currency', 'timezone', 'taxRateBps', 'ownerId', 'memberUids', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['name', 'businessType', 'industryProfiles', 'country', 'currency', 'baseCurrency', 'fxRatesSummary', 'fiscalPeriodLabel', 'timezone', 'taxRateBps', 'tinNumber', 'vatNumber', 'address', 'phone', 'receiptFooter', 'printerWidthMm', 'enableRestaurantModule', 'enablePharmacyModule', 'taxInclusivePricing', 'allowNegativeStock', 'profitAlertMaxDiscountPct', 'profitAlertMinMarginPct', 'profitAlertCashVarianceMinor', 'ownerId', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'businessType', 'industryProfiles', 'country', 'currency', 'baseCurrency', 'fxRatesSummary', 'fiscalPeriodLabel', 'timezone', 'taxRateBps', 'tinNumber', 'vatNumber', 'address', 'phone', 'logoBase64', 'receiptHeaderNote', 'receiptFooter', 'showLogoOnReceipt', 'showQrOnReceipt', 'receiptQrSize', 'printerWidthMm', 'enableRestaurantModule', 'enablePharmacyModule', 'taxInclusivePricing', 'allowNegativeStock', 'profitAlertMaxDiscountPct', 'profitAlertMinMarginPct', 'profitAlertCashVarianceMinor', 'ownerId', 'memberUids', 'createdAt', 'updatedAt']) &&
                        isValidBusiness(incoming());
       allow update: if isSignedIn() &&
                        isValidId(businessId) &&
@@ -475,7 +480,7 @@ service cloud.firestore {
                        isValidBusiness(incoming()) &&
                        incoming().ownerId == existing().ownerId &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'businessType', 'industryProfiles', 'country', 'currency', 'baseCurrency', 'fxRatesSummary', 'fiscalPeriodLabel', 'timezone', 'taxRateBps', 'tinNumber', 'vatNumber', 'address', 'phone', 'receiptFooter', 'printerWidthMm', 'enableRestaurantModule', 'enablePharmacyModule', 'taxInclusivePricing', 'allowNegativeStock', 'profitAlertMaxDiscountPct', 'profitAlertMinMarginPct', 'profitAlertCashVarianceMinor', 'memberUids', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'businessType', 'industryProfiles', 'country', 'currency', 'baseCurrency', 'fxRatesSummary', 'fiscalPeriodLabel', 'timezone', 'taxRateBps', 'tinNumber', 'vatNumber', 'address', 'phone', 'logoBase64', 'receiptHeaderNote', 'receiptFooter', 'showLogoOnReceipt', 'showQrOnReceipt', 'receiptQrSize', 'printerWidthMm', 'enableRestaurantModule', 'enablePharmacyModule', 'taxInclusivePricing', 'allowNegativeStock', 'profitAlertMaxDiscountPct', 'profitAlertMinMarginPct', 'profitAlertCashVarianceMinor', 'memberUids', 'updatedAt']);
       allow delete: if isSignedIn() && isValidId(businessId) && existing().ownerId == request.auth.uid;
 
       // Branches

@@ -1,0 +1,17 @@
+{
+  "name": "UPOS-17 Customer Support & Dispute Escalation",
+  "active": false,
+  "nodes": [
+    {"id": "t17", "name": "Support Escalation Webhook", "type": "n8n-nodes-base.webhook", "typeVersion": 2, "position": [240, 300], "parameters": {"httpMethod": "POST", "path": "upos-customer-support", "responseMode": "responseNode", "authentication": "headerAuth"}},
+    {"id": "v17", "name": "Validate Ticket Reference", "type": "n8n-nodes-base.if", "typeVersion": 2, "position": [480, 300], "parameters": {"conditions": {"combinator": "and", "conditions": [{"leftValue": "={{ $json.body?.entityId ?? '' }}", "rightValue": "", "operator": {"type": "string", "operation": "notEmpty"}}]}}},
+    {"id": "a17", "name": "Create Support Ticket", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.2, "position": [740, 220], "retryOnFail": true, "maxTries": 3, "waitBetweenTries": 2000, "parameters": {"method": "POST", "url": "={{$env.UPOS_BACKEND_URL}}/v1/crm/support-tickets", "sendBody": true, "specifyBody": "json", "jsonBody": "={{ JSON.stringify($json.body) }}"}},
+    {"id": "r17", "name": "Respond Ticket Created", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [980, 220], "parameters": {"respondWith": "json", "responseBody": "={\"accepted\":true,\"ticketQueued\":true}", "options": {"responseCode": 200}}},
+    {"id": "e17", "name": "Reject Missing Reference", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [740, 420], "parameters": {"respondWith": "json", "responseBody": "{\"accepted\":false,\"error\":\"entityId required\"}", "options": {"responseCode": 400}}}
+  ],
+  "connections": {
+    "Support Escalation Webhook": {"main": [[{"node": "Validate Ticket Reference", "type": "main", "index": 0}]]},
+    "Validate Ticket Reference": {"main": [[{"node": "Create Support Ticket", "type": "main", "index": 0}], [{"node": "Reject Missing Reference", "type": "main", "index": 0}]]},
+    "Create Support Ticket": {"main": [[{"node": "Respond Ticket Created", "type": "main", "index": 0}]]}
+  },
+  "settings": {"executionOrder": "v1", "saveManualExecutions": true, "saveDataErrorExecution": "all", "errorWorkflow": "UPOS-22 Multi-Country Onboarding & System Health Monitor"}
+}

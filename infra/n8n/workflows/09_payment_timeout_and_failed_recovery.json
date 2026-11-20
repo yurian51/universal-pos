@@ -1,0 +1,12 @@
+{
+  "name": "UPOS-09 Payment Timeout & Failed Recovery",
+  "active": false,
+  "nodes": [
+    {"id": "t09", "name": "Every 5 Minutes Cron", "type": "n8n-nodes-base.scheduleTrigger", "typeVersion": 1.2, "position": [240, 300], "parameters": {"rule": {"interval": [{"field": "cronExpression", "expression": "*/5 * * * *"}]}}},
+    {"id": "a09", "name": "Poll Pending Payment Status", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.2, "position": [520, 300], "retryOnFail": true, "maxTries": 3, "waitBetweenTries": 3000, "parameters": {"method": "POST", "url": "={{$env.UPOS_BACKEND_URL}}/v1/payments/reconcile-pending", "sendBody": true, "specifyBody": "json", "jsonBody": "{\"timeoutSeconds\":120}"}}
+  ],
+  "connections": {
+    "Every 5 Minutes Cron": {"main": [[{"node": "Poll Pending Payment Status", "type": "main", "index": 0}]]}
+  },
+  "settings": {"executionOrder": "v1", "saveManualExecutions": true, "saveDataErrorExecution": "all", "errorWorkflow": "UPOS-22 Multi-Country Onboarding & System Health Monitor"}
+}

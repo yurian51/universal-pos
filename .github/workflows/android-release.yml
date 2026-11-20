@@ -99,52 +99,76 @@ jobs:
       - name: Run all debug unit and Robolectric tests
         run: gradle :app:testDebugUnitTest --stacktrace
 
-      - name: Build Debug APK
-        run: gradle :app:assembleDebug --stacktrace
+      - name: Build Debug APK and AAB
+        run: gradle :app:assembleDebug :app:bundleDebug --stacktrace
 
-      - name: Verify Debug APK and calculate SHA-256
+      - name: Verify Debug artifacts and calculate SHA-256
         shell: bash
         run: |
           set -euo pipefail
           APK="app/build/outputs/apk/debug/app-debug.apk"
+          AAB="app/build/outputs/bundle/debug/app-debug.aab"
           test -s "$APK"
+          test -s "$AAB"
+          mkdir -p src/releases
+          cp "$APK" src/releases/app-debug.apk
+          cp "$AAB" src/releases/app-debug.aab
           sha256sum "$APK" | tee "${APK}.sha256"
+          sha256sum "$AAB" | tee "${AAB}.sha256"
+          (cd src/releases && sha256sum app-debug.apk app-debug.aab > SHA256SUMS.debug.txt)
 
-      - name: Build signed Release APK
+      - name: Build signed Release APK and AAB
         if: ${{ env.RELEASE_SIGNING_CONFIGURED == 'true' }}
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: gradle :app:assembleRelease --stacktrace
+        run: gradle :app:assembleRelease :app:bundleRelease --stacktrace
 
-      - name: Verify Release APK and calculate SHA-256
+      - name: Verify Release APK/AAB, stage src/releases/, and calculate SHA-256
         if: ${{ env.RELEASE_SIGNING_CONFIGURED == 'true' }}
         shell: bash
         run: |
           set -euo pipefail
           APK="app/build/outputs/apk/release/app-release.apk"
+          AAB="app/build/outputs/bundle/release/app-release.aab"
           test -s "$APK"
+          test -s "$AAB"
+          mkdir -p src/releases
+          cp "$APK" src/releases/app-release.apk
+          cp "$AAB" src/releases/app-release.aab
           sha256sum "$APK" | tee "${APK}.sha256"
+          sha256sum "$AAB" | tee "${AAB}.sha256"
+          (
+            cd src/releases
+            sha256sum app-release.apk > app-release.apk.sha256
+            sha256sum app-release.aab > app-release.aab.sha256
+            sha256sum app-release.apk app-release.aab > SHA256SUMS.txt
+          )
           apksigner verify --verbose "$APK"
 
-      - name: Upload Debug APK artifact
+      - name: Upload Debug artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: universal-pos-debug-apk
+          name: universal-pos-debug-artifacts
           path: |
             app/build/outputs/apk/debug/app-debug.apk
             app/build/outputs/apk/debug/app-debug.apk.sha256
+            app/build/outputs/bundle/debug/app-debug.aab
+            app/build/outputs/bundle/debug/app-debug.aab.sha256
           if-no-files-found: error
           retention-days: 30
 
-      - name: Upload signed Release APK artifact
+      - name: Upload signed Release artifacts
         if: ${{ env.RELEASE_SIGNING_CONFIGURED == 'true' }}
         uses: actions/upload-artifact@v4
         with:
-          name: universal-pos-release-apk
+          name: universal-pos-release-artifacts
           path: |
-            app/build/outputs/apk/release/app-release.apk
-            app/build/outputs/apk/release/app-release.apk.sha256
+            src/releases/app-release.apk
+            src/releases/app-release.apk.sha256
+            src/releases/app-release.aab
+            src/releases/app-release.aab.sha256
+            src/releases/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 90
 
@@ -156,8 +180,11 @@ jobs:
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
-            app/build/outputs/apk/release/app-release.apk
-            app/build/outputs/apk/release/app-release.apk.sha256
+            src/releases/app-release.apk
+            src/releases/app-release.apk.sha256
+            src/releases/app-release.aab
+            src/releases/app-release.aab.sha256
+            src/releases/SHA256SUMS.txt
 
       - name: Write build summary
         if: always()

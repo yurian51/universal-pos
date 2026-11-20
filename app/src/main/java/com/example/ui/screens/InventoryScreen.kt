@@ -17,11 +17,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
@@ -30,6 +33,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -52,11 +56,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.domain.engines.CommerceIdentityEngine
+import com.example.domain.engines.ScannedCodeParser
 import com.example.domain.finance.MoneyFormatter
 import com.example.domain.model.PosPermission
 import com.example.domain.model.Product
@@ -64,8 +73,12 @@ import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
 import com.example.ui.export.ReceiptAndExportHelper
 import com.example.ui.hardware.BarcodeScannerDialog
+import com.example.ui.hardware.rememberCameraPermissionForScanner
+import com.example.ui.screens.engines.QrMatrixCanvas
+import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalPosColors
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun InventoryScreen(
     state: PosUiState,
@@ -75,9 +88,19 @@ fun InventoryScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     var search by remember { mutableStateOf("") }
     var editingProduct by remember { mutableStateOf<Product?>(null) }
+    var prefillDraft by remember { mutableStateOf<Product?>(null) }
     var showAddProduct by remember { mutableStateOf(false) }
     var adjustTarget by remember { mutableStateOf<Product?>(null) }
     var transferTarget by remember { mutableStateOf<Product?>(null) }
+    var qrPreviewProduct by remember { mutableStateOf<Product?>(null) }
+    var showSearchScanner by remember { mutableStateOf(false) }
+    var showScanAndLoadScanner by remember { mutableStateOf(false) }
+    val launchSearchScanner = rememberCameraPermissionForScanner(
+        onLaunchScanner = { showSearchScanner = true }
+    )
+    val launchScanAndLoadScanner = rememberCameraPermissionForScanner(
+        onLaunchScanner = { showScanAndLoadScanner = true }
+    )
 
     val canManage = state.hasPermission(PosPermission.MANAGE_INVENTORY)
     val currency = state.activeBusiness?.currency ?: "TZS"
@@ -129,21 +152,40 @@ fun InventoryScreen(
             TabRow(selectedTabIndex = selectedTab) {
                 Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Products (${state.products.size})") })
                 Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Movements (${state.stockMovements.size})") })
+                Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Local Room") })
             }
 
             if (selectedTab == 0) {
-                Row(
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    label = { Text("Filter SKU, barcode, name") },
+                    trailingIcon = {
+                        IconButton(
+                            onClick = launchSearchScanner,
+                            modifier = Modifier.testTag("inventory_camera_scan_button")
+                        ) {
+                            Icon(Icons.Filled.QrCodeScanner, contentDescription = "Scan barcode or QR to filter inventory")
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    OutlinedTextField(
-                        value = search,
-                        onValueChange = { search = it },
-                        label = { Text("Filter SKU, barcode, name") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
+                    if (canManage) {
+                        FilledTonalButton(
+                            onClick = launchScanAndLoadScanner,
+                            modifier = Modifier.testTag("inventory_scan_load_button")
+                        ) {
+                            Icon(Icons.Filled.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Scan & Load QR/Barcode")
+                        }
+                    }
                     OutlinedButton(onClick = { exportCsvLauncher.launch("universal_pos_products.csv") }) {
                         Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
@@ -215,8 +257,14 @@ fun InventoryScreen(
                                         color = if (prod.isQuarantined) posColors.danger else MaterialTheme.colorScheme.primary
                                     )
                                 }
-                                if (canManage) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = { qrPreviewProduct = prod },
+                                        modifier = Modifier.testTag("product_qr_button_${prod.sku}")
+                                    ) {
+                                        Icon(Icons.Filled.QrCode2, contentDescription = "Show product QR code")
+                                    }
+                                    if (canManage) {
                                         IconButton(onClick = { editingProduct = prod }) {
                                             Icon(Icons.Filled.Edit, contentDescription = "Edit product")
                                         }
@@ -250,7 +298,7 @@ fun InventoryScreen(
                         }
                     }
                 }
-            } else {
+            } else if (selectedTab == 1) {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(state.stockMovements, key = { it.id }) { mov ->
                         Card(
@@ -275,13 +323,16 @@ fun InventoryScreen(
                         }
                     }
                 }
+            } else {
+                ProductListScreen(modifier = Modifier.fillMaxSize())
             }
         }
     }
 
-    if (showAddProduct || editingProduct != null) {
+    if (showAddProduct || editingProduct != null || prefillDraft != null) {
         ProductEditorDialog(
             existing = editingProduct,
+            prefillDraft = prefillDraft,
             branchId = state.activeBranch?.id ?: "",
             currency = currency,
             defaultTaxBps = state.activeBusiness?.taxRateBps ?: 1800L,
@@ -289,11 +340,13 @@ fun InventoryScreen(
             onDismiss = {
                 showAddProduct = false
                 editingProduct = null
+                prefillDraft = null
             },
             onSave = { prod ->
                 viewModel.saveProduct(prod)
                 showAddProduct = false
                 editingProduct = null
+                prefillDraft = null
             }
         )
     }
@@ -391,11 +444,173 @@ fun InventoryScreen(
             dismissButton = { TextButton(onClick = { transferTarget = null }) { Text("Cancel") } }
         )
     }
+
+    if (showSearchScanner) {
+        BarcodeScannerDialog(
+            title = "Find Product by Barcode / QR",
+            products = state.products,
+            currency = currency,
+            onBarcodeDetected = { code ->
+                search = ScannedCodeParser.parse(code).primaryLookupCode
+                showSearchScanner = false
+            },
+            onScanResult = { result ->
+                search = result.parsedCode.primaryLookupCode
+                showSearchScanner = false
+            },
+            onDismiss = { showSearchScanner = false }
+        )
+    }
+
+    if (showScanAndLoadScanner) {
+        BarcodeScannerDialog(
+            title = "Scan Barcode / QR to Load Product",
+            products = state.products,
+            currency = currency,
+            onBarcodeDetected = { code ->
+                showScanAndLoadScanner = false
+                val matched = viewModel.findProductByScannedCode(code)
+                if (matched != null) {
+                    editingProduct = matched
+                    viewModel.notify("Loaded ${matched.name} for editing")
+                } else {
+                    val parsed = ScannedCodeParser.parse(code)
+                    prefillDraft = Product(
+                        branchId = state.activeBranch?.id ?: "",
+                        name = parsed.name,
+                        sku = parsed.sku.ifBlank { "SKU-${(1000..9999).random()}" },
+                        barcode = parsed.barcode.ifBlank { parsed.sku }.ifBlank { code.trim() },
+                        category = parsed.category.ifBlank { "General" },
+                        brand = parsed.brand,
+                        unit = parsed.unit.ifBlank { "Pcs" },
+                        purchasePriceMinor = parsed.purchasePriceMinor ?: 0L,
+                        sellingPriceMinor = parsed.sellingPriceMinor ?: 0L,
+                        wholesalePriceMinor = parsed.sellingPriceMinor ?: 0L,
+                        stockQty = parsed.stockQty ?: 0L,
+                        batchNumber = parsed.batchNumber,
+                        expiryDateIso = parsed.expiryDateIso,
+                        serialNumber = parsed.serialNumber
+                    )
+                    viewModel.notify(
+                        if (parsed.name.isNotBlank()) "Loaded QR data for ${parsed.name}"
+                        else "Pre-filled barcode ${parsed.primaryLookupCode}"
+                    )
+                }
+            },
+            onScanResult = { result ->
+                showScanAndLoadScanner = false
+                val matched = result.matchedProduct ?: viewModel.findProductByScannedCode(result.rawValue)
+                if (matched != null) {
+                    editingProduct = matched
+                    viewModel.notify("Loaded ${matched.name} for editing")
+                } else {
+                    val parsed = result.parsedCode
+                    prefillDraft = Product(
+                        branchId = state.activeBranch?.id ?: "",
+                        name = parsed.name,
+                        sku = parsed.sku.ifBlank { "SKU-${(1000..9999).random()}" },
+                        barcode = parsed.barcode.ifBlank { parsed.sku }.ifBlank { result.rawValue.trim() },
+                        category = parsed.category.ifBlank { "General" },
+                        brand = parsed.brand,
+                        unit = parsed.unit.ifBlank { "Pcs" },
+                        purchasePriceMinor = parsed.purchasePriceMinor ?: 0L,
+                        sellingPriceMinor = parsed.sellingPriceMinor ?: 0L,
+                        wholesalePriceMinor = parsed.sellingPriceMinor ?: 0L,
+                        stockQty = parsed.stockQty ?: 0L,
+                        batchNumber = parsed.batchNumber,
+                        expiryDateIso = parsed.expiryDateIso,
+                        serialNumber = parsed.serialNumber
+                    )
+                    viewModel.notify(
+                        if (parsed.name.isNotBlank()) "Loaded QR data for ${parsed.name}"
+                        else "Pre-filled barcode ${parsed.primaryLookupCode}"
+                    )
+                }
+            },
+            onDismiss = { showScanAndLoadScanner = false }
+        )
+    }
+
+    qrPreviewProduct?.let { prod ->
+        ProductQrPreviewDialog(
+            product = prod,
+            currency = currency,
+            onDismiss = { qrPreviewProduct = null }
+        )
+    }
+}
+
+@Composable
+private fun ProductQrPreviewDialog(
+    product: Product,
+    currency: String,
+    onDismiss: () -> Unit
+) {
+    val clipboard = LocalClipboardManager.current
+    val posColors = LocalPosColors.current
+    val payload = remember(product, currency) {
+        CommerceIdentityEngine.buildProductProvenancePayload(product, currency)
+    }
+    val upi = remember(product) {
+        CommerceIdentityEngine.generateUpiCode("PRD", product.businessId, product.id.ifBlank { product.sku })
+    }
+    var copied by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("${product.name} QR Label") },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                QrMatrixCanvas(
+                    content = payload,
+                    sizeDp = 156.dp,
+                    modifier = Modifier.testTag("product_qr_preview_canvas")
+                )
+                Text(
+                    text = "SKU: ${product.sku} • ${MoneyFormatter.format(product.sellingPriceMinor, currency)}",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "UPI: $upi",
+                    fontFamily = JetBrainsMonoFamily,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = posColors.accentBlue
+                )
+                Text(
+                    text = payload,
+                    fontFamily = JetBrainsMonoFamily,
+                    style = MaterialTheme.typography.labelSmall,
+                    textAlign = TextAlign.Center,
+                    color = posColors.mutedText
+                )
+                if (copied) {
+                    Text("QR payload copied to clipboard", style = MaterialTheme.typography.labelSmall, color = posColors.success)
+                }
+            }
+        },
+        confirmButton = {
+            OutlinedButton(
+                onClick = {
+                    clipboard.setText(AnnotatedString(payload))
+                    copied = true
+                }
+            ) { Text("Copy QR Data") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        }
+    )
 }
 
 @Composable
 private fun ProductEditorDialog(
     existing: Product?,
+    prefillDraft: Product? = null,
     branchId: String,
     currency: String,
     defaultTaxBps: Long,
@@ -403,32 +618,49 @@ private fun ProductEditorDialog(
     onDismiss: () -> Unit,
     onSave: (Product) -> Unit
 ) {
-    var name by remember { mutableStateOf(existing?.name ?: "") }
-    var sku by remember { mutableStateOf(existing?.sku ?: "SKU-${(1000..9999).random()}") }
-    var barcode by remember { mutableStateOf(existing?.barcode ?: "") }
-    var category by remember { mutableStateOf(existing?.category ?: "General") }
-    var brand by remember { mutableStateOf(existing?.brand ?: "") }
-    var unit by remember { mutableStateOf(existing?.unit ?: "Pcs") }
-    var buyPrice by remember { mutableStateOf(existing?.purchasePriceMinor?.toString() ?: "") }
-    var sellPrice by remember { mutableStateOf(existing?.sellingPriceMinor?.toString() ?: "") }
-    var wholesalePrice by remember { mutableStateOf(existing?.wholesalePriceMinor?.toString() ?: "") }
-    var stockQty by remember { mutableStateOf(existing?.stockQty?.toString() ?: "0") }
-    var minStock by remember { mutableStateOf(existing?.minStockLevel?.toString() ?: "5") }
-    var batch by remember { mutableStateOf(existing?.batchNumber ?: "") }
-    var expiry by remember { mutableStateOf(existing?.expiryDateIso ?: "") }
-    var requiresRx by remember { mutableStateOf(existing?.requiresPrescription ?: false) }
-    var manufacturer by remember { mutableStateOf(existing?.manufacturer ?: "") }
-    var regRef by remember { mutableStateOf(existing?.registrationRef ?: "") }
-    var sizeAttr by remember { mutableStateOf(existing?.size ?: "") }
-    var colorAttr by remember { mutableStateOf(existing?.color ?: "") }
-    var weightAttr by remember { mutableStateOf(existing?.weightOrMeasure ?: "") }
-    var warrantyMonths by remember { mutableStateOf(existing?.warrantyMonths?.takeIf { it > 0L }?.toString() ?: "") }
+    val seed = existing ?: prefillDraft
+    var name by remember { mutableStateOf(seed?.name ?: "") }
+    var sku by remember { mutableStateOf(seed?.sku?.takeIf { it.isNotBlank() } ?: "SKU-${(1000..9999).random()}") }
+    var barcode by remember { mutableStateOf(seed?.barcode ?: "") }
+    var category by remember { mutableStateOf(seed?.category?.takeIf { it.isNotBlank() } ?: "General") }
+    var brand by remember { mutableStateOf(seed?.brand ?: "") }
+    var unit by remember { mutableStateOf(seed?.unit?.takeIf { it.isNotBlank() } ?: "Pcs") }
+    var buyPrice by remember { mutableStateOf(seed?.purchasePriceMinor?.takeIf { it > 0L }?.toString() ?: "") }
+    var sellPrice by remember { mutableStateOf(seed?.sellingPriceMinor?.takeIf { it > 0L }?.toString() ?: "") }
+    var wholesalePrice by remember { mutableStateOf(seed?.wholesalePriceMinor?.takeIf { it > 0L }?.toString() ?: "") }
+    var stockQty by remember { mutableStateOf(seed?.stockQty?.toString() ?: "0") }
+    var minStock by remember { mutableStateOf(seed?.minStockLevel?.takeIf { it > 0L }?.toString() ?: "5") }
+    var batch by remember { mutableStateOf(seed?.batchNumber ?: "") }
+    var expiry by remember { mutableStateOf(seed?.expiryDateIso ?: "") }
+    var requiresRx by remember { mutableStateOf(seed?.requiresPrescription ?: false) }
+    var manufacturer by remember { mutableStateOf(seed?.manufacturer ?: "") }
+    var regRef by remember { mutableStateOf(seed?.registrationRef ?: "") }
+    var sizeAttr by remember { mutableStateOf(seed?.size ?: "") }
+    var colorAttr by remember { mutableStateOf(seed?.color ?: "") }
+    var weightAttr by remember { mutableStateOf(seed?.weightOrMeasure ?: "") }
+    var warrantyMonths by remember { mutableStateOf(seed?.warrantyMonths?.takeIf { it > 0L }?.toString() ?: "") }
     var showBarcodeScanner by remember { mutableStateOf(false) }
+    val launchProductBarcodeScanner = rememberCameraPermissionForScanner(
+        onLaunchScanner = { showBarcodeScanner = true }
+    )
 
     if (showBarcodeScanner) {
         BarcodeScannerDialog(
+            title = "Scan Barcode / QR to Auto-Fill",
+            currency = currency,
             onBarcodeDetected = { code ->
-                barcode = code
+                val parsed = ScannedCodeParser.parse(code)
+                barcode = parsed.barcode.ifBlank { parsed.sku }.ifBlank { code.trim() }
+                if (parsed.name.isNotBlank() && name.isBlank()) name = parsed.name
+                if (parsed.sku.isNotBlank() && (sku.startsWith("SKU-") || sku.isBlank())) sku = parsed.sku
+                if (parsed.sellingPriceMinor != null && sellPrice.isBlank()) sellPrice = parsed.sellingPriceMinor.toString()
+                if (parsed.purchasePriceMinor != null && buyPrice.isBlank()) buyPrice = parsed.purchasePriceMinor.toString()
+                if (parsed.category.isNotBlank()) category = parsed.category
+                if (parsed.brand.isNotBlank()) brand = parsed.brand
+                if (parsed.unit.isNotBlank()) unit = parsed.unit
+                if (parsed.batchNumber.isNotBlank() && batch.isBlank()) batch = parsed.batchNumber
+                if (parsed.expiryDateIso.isNotBlank() && expiry.isBlank()) expiry = parsed.expiryDateIso
+                if (parsed.stockQty != null && existing == null) stockQty = parsed.stockQty.toString()
                 showBarcodeScanner = false
             },
             onDismiss = { showBarcodeScanner = false }
@@ -448,7 +680,7 @@ private fun ProductEditorDialog(
                         onValueChange = { barcode = it },
                         label = { Text("Barcode") },
                         trailingIcon = {
-                            IconButton(onClick = { showBarcodeScanner = true }) {
+                            IconButton(onClick = launchProductBarcodeScanner) {
                                 Icon(Icons.Filled.QrCodeScanner, contentDescription = "Scan barcode")
                             }
                         },

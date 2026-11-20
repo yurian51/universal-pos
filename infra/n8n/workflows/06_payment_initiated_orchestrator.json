@@ -1,0 +1,17 @@
+{
+  "name": "UPOS-06 Payment Initiation Router",
+  "active": false,
+  "nodes": [
+    {"id": "t06", "name": "Payment Initiated Webhook", "type": "n8n-nodes-base.webhook", "typeVersion": 2, "position": [240, 300], "parameters": {"httpMethod": "POST", "path": "upos-payment-initiate", "responseMode": "responseNode", "authentication": "headerAuth"}},
+    {"id": "v06", "name": "Validate Idempotency Key", "type": "n8n-nodes-base.if", "typeVersion": 2, "position": [480, 300], "parameters": {"conditions": {"combinator": "and", "conditions": [{"leftValue": "={{ $json.body?.idempotencyKey ?? '' }}", "rightValue": "", "operator": {"type": "string", "operation": "notEmpty"}}]}}},
+    {"id": "a06", "name": "Dispatch Pending Payment Status", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.2, "position": [740, 220], "retryOnFail": true, "maxTries": 3, "waitBetweenTries": 2000, "parameters": {"method": "POST", "url": "={{$env.UPOS_BACKEND_URL}}/v1/payments/initiate-status", "sendBody": true, "specifyBody": "json", "jsonBody": "={{ JSON.stringify($json.body) }}"}},
+    {"id": "r06", "name": "Respond Pending Verification", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [980, 220], "parameters": {"respondWith": "json", "responseBody": "={\"accepted\":true,\"txStatus\":\"PENDING_VERIFICATION\"}", "options": {"responseCode": 200}}},
+    {"id": "e06", "name": "Reject Missing Idempotency Key", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [740, 420], "parameters": {"respondWith": "json", "responseBody": "{\"accepted\":false,\"error\":\"idempotencyKey required\"}", "options": {"responseCode": 400}}}
+  ],
+  "connections": {
+    "Payment Initiated Webhook": {"main": [[{"node": "Validate Idempotency Key", "type": "main", "index": 0}]]},
+    "Validate Idempotency Key": {"main": [[{"node": "Dispatch Pending Payment Status", "type": "main", "index": 0}], [{"node": "Reject Missing Idempotency Key", "type": "main", "index": 0}]]},
+    "Dispatch Pending Payment Status": {"main": [[{"node": "Respond Pending Verification", "type": "main", "index": 0}]]}
+  },
+  "settings": {"executionOrder": "v1", "saveManualExecutions": true, "saveDataErrorExecution": "all", "errorWorkflow": "UPOS-22 Multi-Country Onboarding & System Health Monitor"}
+}

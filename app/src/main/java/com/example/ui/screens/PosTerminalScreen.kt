@@ -79,6 +79,7 @@ import com.example.domain.model.Sale
 import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
 import com.example.ui.hardware.BarcodeScannerDialog
+import com.example.ui.hardware.rememberCameraPermissionForScanner
 import com.example.ui.theme.LocalPosColors
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -88,7 +89,8 @@ import androidx.compose.foundation.verticalScroll
 @Composable
 fun PosTerminalScreen(
     state: PosUiState,
-    viewModel: PosViewModel
+    viewModel: PosViewModel,
+    onOpenScanCheckout: () -> Unit = {}
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("All") }
@@ -100,7 +102,14 @@ fun PosTerminalScreen(
     var showTablesDialog by remember { mutableStateOf(false) }
     var showSalesHistoryDialog by remember { mutableStateOf(false) }
     var showCameraScanner by remember { mutableStateOf(false) }
+    var showReceiptScanner by remember { mutableStateOf(false) }
     var refundTargetSale by remember { mutableStateOf<Sale?>(null) }
+    val launchBarcodeScanner = rememberCameraPermissionForScanner(
+        onLaunchScanner = { showCameraScanner = true }
+    )
+    val launchReceiptScanner = rememberCameraPermissionForScanner(
+        onLaunchScanner = { showReceiptScanner = true }
+    )
 
     val searchFocus = remember { FocusRequester() }
     val currency = state.activeBusiness?.currency ?: "TZS"
@@ -125,6 +134,27 @@ fun PosTerminalScreen(
         }
     }
 
+    val canViewSales = state.hasPermission(PosPermission.VIEW_SALES)
+    val canCreateSales = state.hasPermission(PosPermission.CREATE_SALES)
+    val canApplyDiscounts = state.hasPermission(PosPermission.APPLY_DISCOUNTS)
+    val canEditTransactions = state.hasPermission(PosPermission.EDIT_TRANSACTIONS)
+
+    if (!canViewSales && !canCreateSales) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+            Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("POS Register Restricted", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Your assigned role (${state.activeMember?.role ?: "Guest"}) does not include VIEW_SALES or CREATE_SALES permissions.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = LocalPosColors.current.mutedText
+                    )
+                }
+            }
+        }
+        return
+    }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -132,10 +162,10 @@ fun PosTerminalScreen(
                 if (event.type == KeyEventType.KeyDown) {
                     when (event.key) {
                         Key.F1 -> { searchFocus.requestFocus(); true }
-                        Key.F2 -> { showCustomerDialog = true; true }
-                        Key.F3 -> { showDiscountDialog = true; true }
-                        Key.F4 -> { if (state.cartItems.isNotEmpty()) showCheckoutDialog = true; true }
-                        Key.F8 -> { if (state.cartItems.isNotEmpty()) viewModel.holdCurrentSale("Parked at POS"); true }
+                        Key.F2 -> { if (canCreateSales) showCustomerDialog = true; true }
+                        Key.F3 -> { if (canApplyDiscounts) showDiscountDialog = true; true }
+                        Key.F4 -> { if (canCreateSales && state.cartItems.isNotEmpty()) showCheckoutDialog = true; true }
+                        Key.F8 -> { if (canCreateSales && state.cartItems.isNotEmpty()) viewModel.holdCurrentSale("Parked at POS"); true }
                         Key.Escape -> {
                             showCheckoutDialog = false
                             showCustomerDialog = false
@@ -171,7 +201,8 @@ fun PosTerminalScreen(
                     pharmacyEnabled = pharmacyEnabled,
                     searchHint = state.strings.searchProductsHint,
                     searchFocus = searchFocus,
-                    onOpenCameraScanner = { showCameraScanner = true },
+                    onOpenCameraScanner = launchBarcodeScanner,
+                    onOpenScanCheckout = onOpenScanCheckout,
                     onProductTap = { viewModel.addProductToCart(it) }
                 )
                 CartPane(
@@ -206,7 +237,8 @@ fun PosTerminalScreen(
                     pharmacyEnabled = pharmacyEnabled,
                     searchHint = state.strings.searchProductsHint,
                     searchFocus = searchFocus,
-                    onOpenCameraScanner = { showCameraScanner = true },
+                    onOpenCameraScanner = launchBarcodeScanner,
+                    onOpenScanCheckout = onOpenScanCheckout,
                     onProductTap = { viewModel.addProductToCart(it) }
                 )
                 CartPane(
@@ -318,12 +350,16 @@ fun PosTerminalScreen(
                                         Text(parked.customerName, fontWeight = FontWeight.SemiBold)
                                         Text(parked.note.ifBlank { "Held cart" }, style = MaterialTheme.typography.labelSmall)
                                     }
-                                    TextButton(onClick = {
-                                        viewModel.resumeParkedCart(parked)
-                                        showParkedDialog = false
-                                    }) { Text("Resume") }
-                                    IconButton(onClick = { viewModel.deleteParkedCart(parked.localId) }) {
-                                        Icon(Icons.Filled.Delete, contentDescription = "Cancel parked sale")
+                                    if (canCreateSales) {
+                                        TextButton(onClick = {
+                                            viewModel.resumeParkedCart(parked)
+                                            showParkedDialog = false
+                                        }) { Text("Resume") }
+                                    }
+                                    if (canEditTransactions) {
+                                        IconButton(onClick = { viewModel.deleteParkedCart(parked.localId) }) {
+                                            Icon(Icons.Filled.Delete, contentDescription = "Cancel parked sale")
+                                        }
                                     }
                                 }
                             }
@@ -363,7 +399,23 @@ fun PosTerminalScreen(
     if (showSalesHistoryDialog) {
         AlertDialog(
             onDismissRequest = { showSalesHistoryDialog = false },
-            title = { Text("Sales History & Refunds") },
+            title = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Sales History & Refunds", modifier = Modifier.weight(1f))
+                    OutlinedButton(
+                        onClick = launchReceiptScanner,
+                        modifier = Modifier.testTag("history_scan_receipt_qr_button")
+                    ) {
+                        Icon(Icons.Filled.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Scan QR")
+                    }
+                }
+            },
             text = {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(state.sales.take(25), key = { it.id }) { sale ->
@@ -381,7 +433,7 @@ fun PosTerminalScreen(
                                     Text("${sale.receiptNumber} • ${MoneyFormatter.format(sale.totalMinor, currency)}", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
                                     Text("${sale.customerName} • ${sale.status}", style = MaterialTheme.typography.labelSmall)
                                 }
-                                TextButton(onClick = { viewModel.showReceiptPreview(sale) }) { Text("Receipt") }
+                                TextButton(onClick = { viewModel.showReceiptPreview(sale) }) { Text("Receipt (QR)") }
                                 if (PosCalculator.maxRefundableAmount(sale.totalMinor, sale.refundedMinor) > 0L &&
                                     state.hasPermission(PosPermission.PROCESS_REFUNDS)
                                 ) {
@@ -413,13 +465,48 @@ fun PosTerminalScreen(
 
     if (showCameraScanner) {
         BarcodeScannerDialog(
+            title = "Scan Product / Receipt QR",
+            products = branchProducts,
+            sales = state.sales,
+            currency = currency,
+            allowContinuousMode = true,
             onBarcodeDetected = { code ->
                 showCameraScanner = false
                 if (!viewModel.scanBarcodeOrSku(code)) {
-                    searchQuery = code
+                    searchQuery = com.example.domain.engines.ScannedCodeParser.parse(code).primaryLookupCode
+                }
+            },
+            onScanResult = { result ->
+                if (!result.isContinuousScan) {
+                    showCameraScanner = false
+                }
+                if (!viewModel.scanBarcodeOrSku(result.rawValue)) {
+                    searchQuery = result.parsedCode.primaryLookupCode
                 }
             },
             onDismiss = { showCameraScanner = false }
+        )
+    }
+
+    if (showReceiptScanner) {
+        BarcodeScannerDialog(
+            title = "Scan Receipt QR Code",
+            sales = state.sales,
+            currency = currency,
+            allowContinuousMode = false,
+            onBarcodeDetected = { code ->
+                showReceiptScanner = false
+                if (viewModel.scanBarcodeOrSku(code)) {
+                    showSalesHistoryDialog = false
+                }
+            },
+            onScanResult = { result ->
+                showReceiptScanner = false
+                if (viewModel.scanBarcodeOrSku(result.rawValue)) {
+                    showSalesHistoryDialog = false
+                }
+            },
+            onDismiss = { showReceiptScanner = false }
         )
     }
 }
@@ -440,6 +527,7 @@ private fun CatalogPane(
     searchHint: String,
     searchFocus: FocusRequester,
     onOpenCameraScanner: () -> Unit,
+    onOpenScanCheckout: () -> Unit,
     onProductTap: (Product) -> Unit
 ) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(11.dp)) {
@@ -475,6 +563,16 @@ private fun CatalogPane(
                     .focusRequester(searchFocus)
                     .testTag("pos_search_input")
             )
+            androidx.compose.material3.FilledTonalButton(
+                onClick = onOpenScanCheckout,
+                modifier = Modifier
+                    .height(52.dp)
+                    .testTag("pos_open_scan_checkout_button")
+            ) {
+                Icon(Icons.Filled.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Scan & Sell", maxLines = 1)
+            }
         }
 
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -619,14 +717,18 @@ private fun CartPane(
                     IconButton(onClick = onOpenCustomer) {
                         Icon(Icons.Filled.Person, contentDescription = "Select Customer (F2)")
                     }
-                    IconButton(onClick = onOpenDiscount) {
-                        Icon(Icons.Filled.Discount, contentDescription = "Discount (F3)")
+                    if (state.hasPermission(PosPermission.APPLY_DISCOUNTS)) {
+                        IconButton(onClick = onOpenDiscount) {
+                            Icon(Icons.Filled.Discount, contentDescription = "Discount (F3)")
+                        }
                     }
                     IconButton(onClick = onOpenParked) {
                         Icon(Icons.Filled.Restore, contentDescription = "Parked Sales")
                     }
-                    IconButton(onClick = onOpenHistory) {
-                        Icon(Icons.Filled.Receipt, contentDescription = "Sales & Refunds")
+                    if (state.hasPermission(PosPermission.VIEW_SALES)) {
+                        IconButton(onClick = onOpenHistory) {
+                            Icon(Icons.Filled.Receipt, contentDescription = "Sales & Refunds")
+                        }
                     }
                 }
             }
@@ -723,9 +825,10 @@ private fun CartPane(
             }
 
             Spacer(Modifier.height(10.dp))
+            val canCreateSales = state.hasPermission(PosPermission.CREATE_SALES)
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
-                    enabled = state.cartItems.isNotEmpty(),
+                    enabled = canCreateSales && state.cartItems.isNotEmpty(),
                     onClick = { viewModel.holdCurrentSale("Parked at register") },
                     modifier = Modifier.weight(0.38f)
                 ) {
@@ -734,7 +837,7 @@ private fun CartPane(
                     Text(state.strings.holdSale, maxLines = 1)
                 }
                 Button(
-                    enabled = state.cartItems.isNotEmpty(),
+                    enabled = canCreateSales && state.cartItems.isNotEmpty(),
                     onClick = onCheckout,
                     modifier = Modifier.weight(0.62f).testTag("pos_checkout_button")
                 ) {

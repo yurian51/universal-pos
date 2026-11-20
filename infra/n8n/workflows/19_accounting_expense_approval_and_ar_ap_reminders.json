@@ -1,0 +1,12 @@
+{
+  "name": "UPOS-19 Expense Approval, AR & AP Reminders",
+  "active": false,
+  "nodes": [
+    {"id": "t19", "name": "Weekday AR/AP Reminder Cron", "type": "n8n-nodes-base.scheduleTrigger", "typeVersion": 1.2, "position": [240, 300], "parameters": {"rule": {"interval": [{"field": "cronExpression", "expression": "0 9 * * 1-5"}]}}},
+    {"id": "a19", "name": "Fetch Overdue AR/AP & Pending Expenses", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.2, "position": [520, 300], "retryOnFail": true, "maxTries": 3, "waitBetweenTries": 2500, "parameters": {"method": "POST", "url": "={{$env.UPOS_BACKEND_URL}}/v1/accounting/reminders", "sendBody": true, "specifyBody": "json", "jsonBody": "{\"includeExpenses\":true,\"includeAr\":true,\"includeAp\":true}"}}
+  ],
+  "connections": {
+    "Weekday AR/AP Reminder Cron": {"main": [[{"node": "Fetch Overdue AR/AP & Pending Expenses", "type": "main", "index": 0}]]}
+  },
+  "settings": {"executionOrder": "v1", "saveManualExecutions": true, "saveDataErrorExecution": "all", "errorWorkflow": "UPOS-22 Multi-Country Onboarding & System Health Monitor"}
+}

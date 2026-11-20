@@ -1,0 +1,17 @@
+{
+  "name": "UPOS-14 Purchase Order Approval & Supplier Dispatch",
+  "active": false,
+  "nodes": [
+    {"id": "t14", "name": "PO Approval Webhook", "type": "n8n-nodes-base.webhook", "typeVersion": 2, "position": [240, 300], "parameters": {"httpMethod": "POST", "path": "upos-po-approval", "responseMode": "responseNode", "authentication": "headerAuth"}},
+    {"id": "v14", "name": "Validate Approved PO Payload", "type": "n8n-nodes-base.if", "typeVersion": 2, "position": [480, 300], "parameters": {"conditions": {"combinator": "and", "conditions": [{"leftValue": "={{ $json.body?.entityId ?? '' }}", "rightValue": "", "operator": {"type": "string", "operation": "notEmpty"}}]}}},
+    {"id": "a14", "name": "Dispatch Supplier PO", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.2, "position": [740, 220], "retryOnFail": true, "maxTries": 3, "waitBetweenTries": 2000, "parameters": {"method": "POST", "url": "={{$env.UPOS_BACKEND_URL}}/v1/purchasing/po-dispatch", "sendBody": true, "specifyBody": "json", "jsonBody": "={{ JSON.stringify($json.body) }}"}},
+    {"id": "r14", "name": "Respond PO Dispatched", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [980, 220], "parameters": {"respondWith": "json", "responseBody": "={\"accepted\":true,\"eventType\":\"purchase.approval_requested\"}", "options": {"responseCode": 200}}},
+    {"id": "e14", "name": "Reject Missing PO ID", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [740, 420], "parameters": {"respondWith": "json", "responseBody": "{\"accepted\":false,\"error\":\"PO entityId required\"}", "options": {"responseCode": 400}}}
+  ],
+  "connections": {
+    "PO Approval Webhook": {"main": [[{"node": "Validate Approved PO Payload", "type": "main", "index": 0}]]},
+    "Validate Approved PO Payload": {"main": [[{"node": "Dispatch Supplier PO", "type": "main", "index": 0}], [{"node": "Reject Missing PO ID", "type": "main", "index": 0}]]},
+    "Dispatch Supplier PO": {"main": [[{"node": "Respond PO Dispatched", "type": "main", "index": 0}]]}
+  },
+  "settings": {"executionOrder": "v1", "saveManualExecutions": true, "saveDataErrorExecution": "all", "errorWorkflow": "UPOS-22 Multi-Country Onboarding & System Health Monitor"}
+}

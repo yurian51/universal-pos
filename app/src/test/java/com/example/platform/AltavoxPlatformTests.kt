@@ -101,6 +101,12 @@ class AltavoxPlatformTests {
         val thermal = ReceiptAndExportHelper.buildThermalReceiptText(biz, branch, sale)
         assertTrue(thermal.contains("Developed by Altavox Tech"))
         assertTrue(thermal.contains("https://altavox.space"))
+        assertTrue(thermal.contains("QR UPI: UPI-REC-"))
+
+        val htmlReceipt = ReceiptAndExportHelper.buildReceiptHtml(biz, branch, sale, isA4Invoice = false)
+        assertTrue(htmlReceipt.contains("<svg"))
+        assertTrue(htmlReceipt.contains("Verify Receipt"))
+        assertTrue(htmlReceipt.contains("UPI-REC-"))
 
         val escPos = ThermalPrinterManager.buildEscPosBytes(biz, branch, sale)
         val escStr = String(escPos, Charsets.US_ASCII)
@@ -108,6 +114,20 @@ class AltavoxPlatformTests {
         assertEquals(0x40.toByte(), escPos[1])
         assertTrue(escStr.contains("Developed by Altavox Tech"))
         assertTrue(escStr.contains("https://altavox.space"))
+        assertTrue(escStr.contains("Scan QR to verify receipt"))
+        // Verify ESC/POS GS ( k QR command header (0x1D 0x28 0x6B) is present
+        val hasGsParenK = (0..escPos.size - 3).any { idx ->
+            escPos[idx] == 0x1D.toByte() && escPos[idx + 1] == 0x28.toByte() && escPos[idx + 2] == 0x6B.toByte()
+        }
+        assertTrue(hasGsParenK)
+
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val pdfFile = java.io.File(ctx.cacheDir, "test_qr_invoice.pdf")
+        val pdfUri = android.net.Uri.fromFile(pdfFile)
+        val pdfResult = ReceiptAndExportHelper.writeInvoicePdfToUri(ctx, pdfUri, biz, branch, sale)
+        assertTrue("PDF export failed: ${pdfResult.exceptionOrNull()?.stackTraceToString()}", pdfResult.isSuccess)
+        assertTrue(pdfFile.exists() && pdfFile.length() > 500L)
+        pdfFile.delete()
 
         val prod = Product(id = "p_1", branchId = "br_1", name = "Sugar 1Kg", sku = "SUG-1", purchasePriceMinor = 2000L, sellingPriceMinor = 3000L, stockQty = 10L)
         val csv = ReceiptAndExportHelper.exportProductsCsv(listOf(prod))

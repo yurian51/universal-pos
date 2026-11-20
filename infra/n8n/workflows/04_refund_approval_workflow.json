@@ -1,0 +1,17 @@
+{
+  "name": "UPOS-04 Refund Approval Orchestrator",
+  "active": false,
+  "nodes": [
+    {"id": "t04", "name": "Refund Requested Webhook", "type": "n8n-nodes-base.webhook", "typeVersion": 2, "position": [240, 300], "parameters": {"httpMethod": "POST", "path": "upos-refund-approval", "responseMode": "responseNode", "authentication": "headerAuth"}},
+    {"id": "v04", "name": "Validate Refund Payload", "type": "n8n-nodes-base.if", "typeVersion": 2, "position": [480, 300], "parameters": {"conditions": {"combinator": "and", "conditions": [{"leftValue": "={{ $json.body?.organizationId ?? '' }}", "rightValue": "", "operator": {"type": "string", "operation": "notEmpty"}}, {"leftValue": "={{ $json.body?.entityId ?? '' }}", "rightValue": "", "operator": {"type": "string", "operation": "notEmpty"}}]}}},
+    {"id": "a04", "name": "Queue Manager Approval", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.2, "position": [740, 220], "retryOnFail": true, "maxTries": 3, "waitBetweenTries": 2000, "parameters": {"method": "POST", "url": "={{$env.UPOS_BACKEND_URL}}/v1/approvals/refund", "sendBody": true, "specifyBody": "json", "jsonBody": "={{ JSON.stringify($json.body) }}"}},
+    {"id": "r04", "name": "Respond Queued", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [980, 220], "parameters": {"respondWith": "json", "responseBody": "={\"accepted\":true,\"status\":\"PENDING_MANAGER_APPROVAL\"}", "options": {"responseCode": 200}}},
+    {"id": "e04", "name": "Reject Invalid Refund Request", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [740, 420], "parameters": {"respondWith": "json", "responseBody": "{\"accepted\":false,\"error\":\"Invalid refund request\"}", "options": {"responseCode": 400}}}
+  ],
+  "connections": {
+    "Refund Requested Webhook": {"main": [[{"node": "Validate Refund Payload", "type": "main", "index": 0}]]},
+    "Validate Refund Payload": {"main": [[{"node": "Queue Manager Approval", "type": "main", "index": 0}], [{"node": "Reject Invalid Refund Request", "type": "main", "index": 0}]]},
+    "Queue Manager Approval": {"main": [[{"node": "Respond Queued", "type": "main", "index": 0}]]}
+  },
+  "settings": {"executionOrder": "v1", "saveManualExecutions": true, "saveDataErrorExecution": "all", "errorWorkflow": "UPOS-22 Multi-Country Onboarding & System Health Monitor"}
+}

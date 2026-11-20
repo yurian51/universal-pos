@@ -16,8 +16,7 @@
    - **Android Keystore AES-256-GCM** encrypted backup sealing with SHA-256 integrity checks and **DataStore** persistent preferences.
 3. **Tanzania Multi-Rail Payments (Including AzamPesa)**
    - Supports Cash, Bank Transfer, Card, M-Pesa, Airtel Money, Mixx by Yas, HaloPesa, and **AzamPesa** with explicit `PaymentTransactionStatus` states (`PENDING`, `PROCESSING`, `SUCCESS`, `FAILED`, `CANCELLED`, `REVERSED`) enforced in Kotlin and Cloud Firestore rules.
-4. **Multi-Tenant POS, Double-Entry Accounting, Offline Room v3 & 10 Engines**
-   - 14-role RBAC (19 permissions), 15 configurable business profiles, atomic Firestore transactions, Room v3 offline queue & outbox, and 10 intelligence/operations engines powered by Firebase AI Logic (`AppCheck`-protected).
-5. **Reproducible Android APK & CI/CD Release Pipeline**
-   - Compiled Debug APK (`app/build/outputs/apk/debug/app-debug.apk`, **52,686,466 bytes**, SHA-256 `9d3c946136fc1743ff206465800227c8a722113645032ab114a3ef543fe927fb`).
-   - Automated release signing, SHA-256 checksum generation, artifact upload, and tag publishing configured in `.github/workflows/android-release.yml`.
+4. **Multi-Tenant POS, Double-Entry Accounting, Offline Room v5 & 10 Engines**
+   - 14-role RBAC (19 permissions), 15 configurable business profiles, atomic Firestore transactions, deterministic `BigDecimal` tax/discount/FX/fiscal engines (`PosCalculator`, `CurrencyExchangeEngine`, `TraFiscalEngine`), Room v5 (`AppDatabase`) offline queue + `LocalEventBus` outbox with interactive retry/dismiss controls, OkHttp `N8nClientManager` automation center, and 10 intelligence/operations engines powered by grounded Firebase AI Logic (`AppCheck`-protected).
+5. **Reproducible Android Release & CI/CD Pipeline**
+   - ProGuard/R8 release shrink rules (`app/proguard-rules.pro`), `build_release.sh`, and automated GitHub Actions release signing, SHA-256 checksum generation, artifact upload, and tag publishing configured in `.github/workflows/android-release.yml`.

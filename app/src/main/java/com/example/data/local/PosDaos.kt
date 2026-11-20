@@ -1,9 +1,11 @@
 package com.example.data.local
 
 import androidx.room.Dao
+import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -75,11 +77,26 @@ interface OutboxEventDao {
     )
     suspend fun getPendingEvents(businessId: String): List<OutboxEventEntity>
 
+    @Query(
+        "SELECT * FROM outbox_events WHERE businessId = :businessId " +
+            "AND status IN ('FAILED_PERMANENT', 'DEAD_LETTER') ORDER BY createdEpochMs DESC"
+    )
+    suspend fun getDeadLetterEvents(businessId: String): List<OutboxEventEntity>
+
+    @Query("SELECT COUNT(*) FROM outbox_events WHERE businessId = :businessId AND correlationId = :correlationId AND status IN ('ACKED', 'QUEUED', 'UPLOADING')")
+    suspend fun countActiveOrAckedByCorrelation(businessId: String, correlationId: String): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(event: OutboxEventEntity)
 
     @Query("UPDATE outbox_events SET status = :status, retryCount = :retryCount, lastError = :error WHERE id = :id")
     suspend fun updateStatus(id: String, status: String, retryCount: Int, error: String)
+
+    @Query("UPDATE outbox_events SET status = 'QUEUED', retryCount = 0, lastError = '' WHERE id = :id AND businessId = :businessId")
+    suspend fun replayForTenant(id: String, businessId: String): Int
+
+    @Query("DELETE FROM outbox_events WHERE businessId = :businessId AND status = 'ACKED' AND createdEpochMs < :cutoffEpochMs")
+    suspend fun pruneAckedBefore(businessId: String, cutoffEpochMs: Long): Int
 }
 
 @Dao

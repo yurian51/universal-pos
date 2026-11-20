@@ -12,7 +12,14 @@ ALTER TABLE businesses
     ADD COLUMN IF NOT EXISTS fiscal_period_label        VARCHAR(32)  NOT NULL DEFAULT 'FY2026',
     ADD COLUMN IF NOT EXISTS profit_alert_max_disc_pct  SMALLINT     NOT NULL DEFAULT 15 CHECK (profit_alert_max_disc_pct BETWEEN 1 AND 90),
     ADD COLUMN IF NOT EXISTS profit_alert_min_margin    SMALLINT     NOT NULL DEFAULT 5  CHECK (profit_alert_min_margin BETWEEN 0 AND 80),
-    ADD COLUMN IF NOT EXISTS profit_alert_cash_var      BIGINT       NOT NULL DEFAULT 5000 CHECK (profit_alert_cash_var >= 0);
+    ADD COLUMN IF NOT EXISTS profit_alert_cash_var      BIGINT       NOT NULL DEFAULT 5000 CHECK (profit_alert_cash_var >= 0),
+    ADD COLUMN IF NOT EXISTS logo_base64                TEXT         NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS receipt_header_note        VARCHAR(240) NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS show_logo_on_receipt       BOOLEAN      NOT NULL DEFAULT TRUE,
+    ADD COLUMN IF NOT EXISTS show_qr_on_receipt         BOOLEAN      NOT NULL DEFAULT TRUE,
+    ADD COLUMN IF NOT EXISTS receipt_qr_size            VARCHAR(16)  NOT NULL DEFAULT 'COMPACT' CHECK (receipt_qr_size IN ('SMALL', 'COMPACT', 'STANDARD')),
+    ADD COLUMN IF NOT EXISTS tra_vfd_enabled            BOOLEAN      NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS tra_vfd_reg_id             VARCHAR(80)  NOT NULL DEFAULT '';
 
 ALTER TABLE products
     ADD COLUMN IF NOT EXISTS size                       VARCHAR(40)  NOT NULL DEFAULT '',
@@ -252,6 +259,23 @@ CREATE TABLE IF NOT EXISTS webhook_events (
     created_at          TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS tra_fiscal_receipts (
+    id                      UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    business_id             UUID         NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+    sale_id                 UUID         NOT NULL REFERENCES sales(id) ON DELETE RESTRICT,
+    receipt_number          VARCHAR(64)  NOT NULL,
+    fiscal_standard         VARCHAR(32)  NOT NULL,
+    submission_status       VARCHAR(24)  NOT NULL DEFAULT 'NOT_CONFIGURED' CHECK (submission_status IN ('NOT_CONFIGURED', 'PENDING_SUBMISSION', 'FISCALIZED', 'REJECTED')),
+    tax_exclusive_minor     BIGINT       NOT NULL CHECK (tax_exclusive_minor >= 0),
+    tax_amount_minor        BIGINT       NOT NULL CHECK (tax_amount_minor >= 0),
+    total_gross_minor       BIGINT       NOT NULL CHECK (total_gross_minor >= 0),
+    verification_digest     CHAR(64)     NOT NULL,
+    authority_receipt_code  VARCHAR(128) NOT NULL DEFAULT '',
+    created_at              TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at              TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    UNIQUE (business_id, sale_id)
+);
+
 -- ---------------------------------------------------------------------------
 -- 7. Indexes & Row-Level Security on All New Tenant Tables
 -- ---------------------------------------------------------------------------
@@ -259,6 +283,7 @@ CREATE INDEX IF NOT EXISTS idx_risk_alerts_biz_status ON risk_alerts (business_i
 CREATE INDEX IF NOT EXISTS idx_team_messages_conv     ON team_messages (business_id, conversation_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_warranty_upi           ON warranty_records (business_id, upi_code);
 CREATE INDEX IF NOT EXISTS idx_prod_orders_biz        ON production_orders (business_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_tra_fiscal_biz_sale    ON tra_fiscal_receipts (business_id, sale_id);
 
 DO $$
 DECLARE
@@ -268,7 +293,7 @@ BEGIN
         'idempotency_records', 'fx_rates', 'intelligence_insights', 'simulation_scenarios',
         'risk_alerts', 'business_health_snapshots', 'production_boms', 'production_orders',
         'digital_identifiers', 'warranty_records', 'conversations', 'team_messages',
-        'integration_connections', 'webhook_events'
+        'integration_connections', 'webhook_events', 'tra_fiscal_receipts'
     ]
     LOOP
         EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY;', tbl);
