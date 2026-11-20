@@ -130,7 +130,7 @@ fun SettingsScreen(
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         PosPageHeader(
-            title = "Settings & Administration",
+            title = state.strings.settings,
             subtitle = "Business profile, branches, team access and system controls"
         )
         ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
