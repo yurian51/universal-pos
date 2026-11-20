@@ -34,6 +34,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -64,9 +65,11 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.local.Product
+import com.example.domain.engines.ScannedCodeParser
 import com.example.ui.ProductFormDraft
 import com.example.ui.ProductUiState
 import com.example.ui.ProductViewModel
+import com.example.ui.StockLevelFilter
 import com.example.ui.hardware.BarcodeScannerDialog
 import com.example.ui.hardware.rememberCameraPermissionForScanner
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -85,6 +88,7 @@ fun ProductListScreen(
     ProductListContent(
         uiState = uiState,
         onSearchQueryChange = viewModel::onSearchQueryChange,
+        onStockFilterChange = viewModel::onStockFilterChange,
         onOpenNewDraft = { viewModel.openNewProductDraft() },
         onOpenEditDraft = viewModel::openEditProductDraft,
         onUpdateFormDraft = viewModel::updateFormDraft,
@@ -92,7 +96,7 @@ fun ProductListScreen(
         onDismissFormDraft = viewModel::dismissFormDraft,
         onBarcodeScannedForAutoFill = viewModel::onBarcodeScannedForAutoFill,
         onDeleteProduct = viewModel::deleteProduct,
-        onDecrementStock = viewModel::decrementStock,
+        onAdjustStock = viewModel::adjustStock,
         onClearFeedback = viewModel::clearFeedback,
         modifier = modifier
     )
@@ -102,6 +106,7 @@ fun ProductListScreen(
 fun ProductListContent(
     uiState: ProductUiState,
     onSearchQueryChange: (String) -> Unit,
+    onStockFilterChange: (StockLevelFilter) -> Unit = {},
     onOpenNewDraft: () -> Unit,
     onOpenEditDraft: (Product) -> Unit,
     onUpdateFormDraft: ((ProductFormDraft) -> ProductFormDraft) -> Unit,
@@ -109,7 +114,7 @@ fun ProductListContent(
     onDismissFormDraft: () -> Unit,
     onBarcodeScannedForAutoFill: (String) -> Unit,
     onDeleteProduct: (Product) -> Unit,
-    onDecrementStock: (productId: Int, quantity: Int) -> Unit,
+    onAdjustStock: (productId: Int, delta: Int) -> Unit = { _, _ -> },
     onClearFeedback: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -230,7 +235,7 @@ fun ProductListContent(
                 OutlinedTextField(
                     value = uiState.searchQuery,
                     onValueChange = onSearchQueryChange,
-                    label = { Text(stringResource(R.string.local_products_search_label)) },
+                    label = { Text(stringResource(R.string.local_products_search_sku_label)) },
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Filled.Search,
@@ -270,6 +275,44 @@ fun ProductListContent(
                         .fillMaxWidth()
                         .testTag("local_product_search_field")
                 )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = uiState.stockFilter == StockLevelFilter.ALL,
+                        onClick = { onStockFilterChange(StockLevelFilter.ALL) },
+                        label = { Text(stringResource(R.string.local_products_filter_all)) },
+                        modifier = Modifier.testTag("local_product_filter_all")
+                    )
+                    FilterChip(
+                        selected = uiState.stockFilter == StockLevelFilter.LOW_STOCK,
+                        onClick = { onStockFilterChange(StockLevelFilter.LOW_STOCK) },
+                        label = {
+                            Text(
+                                stringResource(
+                                    R.string.local_products_filter_low_stock,
+                                    uiState.lowStockCount + uiState.outOfStockCount
+                                )
+                            )
+                        },
+                        modifier = Modifier.testTag("local_product_filter_low_stock")
+                    )
+                    FilterChip(
+                        selected = uiState.stockFilter == StockLevelFilter.OUT_OF_STOCK,
+                        onClick = { onStockFilterChange(StockLevelFilter.OUT_OF_STOCK) },
+                        label = {
+                            Text(
+                                stringResource(
+                                    R.string.local_products_filter_out_of_stock,
+                                    uiState.outOfStockCount
+                                )
+                            )
+                        },
+                        modifier = Modifier.testTag("local_product_filter_out_of_stock")
+                    )
+                }
 
                 if (uiState.isProcessing) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
@@ -367,7 +410,8 @@ fun ProductListContent(
                             LocalProductCard(
                                 product = product,
                                 onEdit = { onOpenEditDraft(product) },
-                                onDecrementStock = { onDecrementStock(product.id, 1) },
+                                onIncrementStock = { onAdjustStock(product.id, 1) },
+                                onDecrementStock = { onAdjustStock(product.id, -1) },
                                 onDelete = { onDeleteProduct(product) }
                             )
                         }
@@ -391,7 +435,11 @@ fun ProductListContent(
         BarcodeScannerDialog(
             localProducts = uiState.products,
             onBarcodeDetected = { scanned ->
-                onSearchQueryChange(scanned)
+                onSearchQueryChange(ScannedCodeParser.parse(scanned).primaryLookupCode)
+                showSearchScanner = false
+            },
+            onScanResult = { result ->
+                onSearchQueryChange(result.parsedCode.primaryLookupCode)
                 showSearchScanner = false
             },
             onDismiss = { showSearchScanner = false }
@@ -406,6 +454,10 @@ fun ProductListContent(
                 onBarcodeScannedForAutoFill(scanned)
                 showAutoFillScanner = false
             },
+            onScanResult = { result ->
+                onBarcodeScannedForAutoFill(result.rawValue)
+                showAutoFillScanner = false
+            },
             onDismiss = { showAutoFillScanner = false }
         )
     }
@@ -415,6 +467,7 @@ fun ProductListContent(
 private fun LocalProductCard(
     product: Product,
     onEdit: () -> Unit,
+    onIncrementStock: () -> Unit,
     onDecrementStock: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -427,12 +480,12 @@ private fun LocalProductCard(
     }
     val stockColor = when {
         product.stockQuantity <= 0 -> posColors.danger
-        product.stockQuantity <= 5 -> posColors.warning
+        product.stockQuantity <= product.minStockLevel -> posColors.warning
         else -> posColors.success
     }
     val stockBg = when {
         product.stockQuantity <= 0 -> posColors.dangerContainer
-        product.stockQuantity <= 5 -> posColors.warningContainer
+        product.stockQuantity <= product.minStockLevel -> posColors.warningContainer
         else -> posColors.successContainer
     }
 
@@ -469,6 +522,20 @@ private fun LocalProductCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (product.sku.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(4.dp),
+                            color = posColors.accentBlueContainer
+                        ) {
+                            Text(
+                                text = "SKU ${product.sku}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = JetBrainsMonoFamily,
+                                color = posColors.accentBlue,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                     Icon(
                         imageVector = Icons.Filled.QrCode2,
                         contentDescription = null,
@@ -479,7 +546,9 @@ private fun LocalProductCard(
                         text = product.barcode,
                         style = MaterialTheme.typography.labelMedium,
                         fontFamily = JetBrainsMonoFamily,
-                        color = posColors.mutedText
+                        color = posColors.mutedText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -501,7 +570,11 @@ private fun LocalProductCard(
                         color = stockBg
                     ) {
                         Text(
-                            text = stringResource(R.string.local_products_stock_qty, product.stockQuantity),
+                            text = stringResource(
+                                R.string.local_products_stock_level_detail,
+                                product.stockQuantity,
+                                product.minStockLevel
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Medium,
                             color = stockColor,
@@ -522,6 +595,18 @@ private fun LocalProductCard(
                     Icon(
                         imageVector = Icons.Filled.Remove,
                         contentDescription = stringResource(R.string.local_products_decrement_stock, product.name)
+                    )
+                }
+
+                IconButton(
+                    onClick = onIncrementStock,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("local_product_increment_${product.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = stringResource(R.string.local_products_increment_stock, product.name)
                     )
                 }
 
@@ -565,12 +650,14 @@ private fun LocalProductEditorDialog(
     val posColors = LocalPosColors.current
     val parsedPrice = draft.priceText.trim().toDoubleOrNull()
     val parsedStock = draft.stockQuantityText.trim().toIntOrNull()
+    val parsedMinStock = draft.minStockLevelText.trim().toIntOrNull() ?: 5
     val isValid = draft.name.isNotBlank() &&
         draft.barcode.isNotBlank() &&
         parsedPrice != null &&
         parsedPrice >= 0.0 &&
         parsedStock != null &&
-        parsedStock >= 0
+        parsedStock >= 0 &&
+        parsedMinStock >= 0
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -621,28 +708,39 @@ private fun LocalProductEditorDialog(
                         .fillMaxWidth()
                         .testTag("local_product_name_input")
                 )
-                OutlinedTextField(
-                    value = draft.barcode,
-                    onValueChange = { value -> onUpdateDraft { it.copy(barcode = value) } },
-                    label = { Text(stringResource(R.string.local_products_field_barcode)) },
-                    trailingIcon = {
-                        IconButton(
-                            onClick = onScanBarcode,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("local_product_editor_scan_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.QrCodeScanner,
-                                contentDescription = stringResource(R.string.local_products_scan_barcode)
-                            )
-                        }
-                    },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("local_product_barcode_input")
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = draft.sku,
+                        onValueChange = { value -> onUpdateDraft { it.copy(sku = value) } },
+                        label = { Text(stringResource(R.string.local_products_field_sku)) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(0.9f)
+                            .testTag("local_product_sku_input")
+                    )
+                    OutlinedTextField(
+                        value = draft.barcode,
+                        onValueChange = { value -> onUpdateDraft { it.copy(barcode = value) } },
+                        label = { Text(stringResource(R.string.local_products_field_barcode)) },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = onScanBarcode,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("local_product_editor_scan_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.QrCodeScanner,
+                                    contentDescription = stringResource(R.string.local_products_scan_barcode)
+                                )
+                            }
+                        },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1.3f)
+                            .testTag("local_product_barcode_input")
+                    )
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = draft.priceText,
@@ -654,7 +752,6 @@ private fun LocalProductEditorDialog(
                             .weight(1f)
                             .testTag("local_product_price_input")
                     )
-                    Spacer(Modifier.width(4.dp))
                     OutlinedTextField(
                         value = draft.stockQuantityText,
                         onValueChange = { value ->
@@ -665,8 +762,21 @@ private fun LocalProductEditorDialog(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier
-                            .weight(1f)
+                            .weight(0.85f)
                             .testTag("local_product_stock_input")
+                    )
+                    OutlinedTextField(
+                        value = draft.minStockLevelText,
+                        onValueChange = { value ->
+                            val digitsOnly = value.filter { ch -> ch.isDigit() }
+                            onUpdateDraft { it.copy(minStockLevelText = digitsOnly) }
+                        },
+                        label = { Text(stringResource(R.string.local_products_field_min_stock)) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(0.85f)
+                            .testTag("local_product_min_stock_input")
                     )
                 }
             }
@@ -698,20 +808,26 @@ private fun ProductListContentPreview() {
                     Product(
                         id = 1,
                         name = "Kilimanjaro Water 1L",
+                        sku = "KIL-1L",
                         price = 1500.0,
                         barcode = "6201234567890",
-                        stockQuantity = 24
+                        stockQuantity = 24,
+                        minStockLevel = 5
                     ),
                     Product(
                         id = 2,
                         name = "Azam Mango Juice 500ml",
+                        sku = "AZM-500",
                         price = 2000.0,
                         barcode = "6209988776655",
-                        stockQuantity = 4
+                        stockQuantity = 4,
+                        minStockLevel = 5
                     )
-                )
+                ),
+                lowStockCount = 1
             ),
             onSearchQueryChange = {},
+            onStockFilterChange = {},
             onOpenNewDraft = {},
             onOpenEditDraft = {},
             onUpdateFormDraft = {},
@@ -719,7 +835,7 @@ private fun ProductListContentPreview() {
             onDismissFormDraft = {},
             onBarcodeScannedForAutoFill = {},
             onDeleteProduct = {},
-            onDecrementStock = { _, _ -> },
+            onAdjustStock = { _, _ -> },
             onClearFeedback = {}
         )
     }

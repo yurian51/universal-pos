@@ -1,14 +1,15 @@
 package com.example.di
 
 import android.content.Context
+import com.example.data.local.AppDatabase
 import com.example.data.local.CustomerCacheDao
 import com.example.data.local.LocalProductRepository
 import com.example.data.local.OfflineSaleQueueDao
 import com.example.data.local.OutboxEventDao
 import com.example.data.local.ParkedCartDao
-import com.example.data.local.PosDatabase
 import com.example.data.local.ProductCacheDao
 import com.example.data.local.ProductDao
+import com.example.data.local.ProductRepository
 import com.example.data.local.SimulationScenarioDao
 import dagger.Module
 import dagger.Provides
@@ -23,36 +24,42 @@ object DatabaseModule {
 
     @Provides
     @Singleton
-    fun providePosDatabase(
+    fun provideAppDatabase(
         @ApplicationContext context: Context
-    ): PosDatabase {
-        return PosDatabase.getInstance(context)
+    ): AppDatabase {
+        return AppDatabase.getInstance(context)
     }
 
     @Provides
-    fun provideProductDao(database: PosDatabase): ProductDao = database.productDao()
+    fun provideProductDao(database: AppDatabase): ProductDao = database.productDao()
 
     @Provides
-    fun provideProductCacheDao(database: PosDatabase): ProductCacheDao = database.productCacheDao()
+    fun provideProductCacheDao(database: AppDatabase): ProductCacheDao = database.productCacheDao()
 
     @Provides
-    fun provideCustomerCacheDao(database: PosDatabase): CustomerCacheDao = database.customerCacheDao()
+    fun provideCustomerCacheDao(database: AppDatabase): CustomerCacheDao = database.customerCacheDao()
 
     @Provides
-    fun provideOfflineSaleQueueDao(database: PosDatabase): OfflineSaleQueueDao = database.offlineSaleQueueDao()
+    fun provideOfflineSaleQueueDao(database: AppDatabase): OfflineSaleQueueDao = database.offlineSaleQueueDao()
 
     @Provides
-    fun provideParkedCartDao(database: PosDatabase): ParkedCartDao = database.parkedCartDao()
+    fun provideParkedCartDao(database: AppDatabase): ParkedCartDao = database.parkedCartDao()
 
     @Provides
-    fun provideOutboxEventDao(database: PosDatabase): OutboxEventDao = database.outboxEventDao()
+    fun provideOutboxEventDao(database: AppDatabase): OutboxEventDao = database.outboxEventDao()
 
     @Provides
-    fun provideSimulationScenarioDao(database: PosDatabase): SimulationScenarioDao = database.simulationScenarioDao()
+    fun provideSimulationScenarioDao(database: AppDatabase): SimulationScenarioDao = database.simulationScenarioDao()
 
     @Provides
     @Singleton
     fun provideLocalProductRepository(productDao: ProductDao): LocalProductRepository {
         return LocalProductRepository(productDao)
+    }
+
+    @Provides
+    @Singleton
+    fun provideProductRepository(productDao: ProductDao): ProductRepository {
+        return ProductRepository(productDao)
     }
 }

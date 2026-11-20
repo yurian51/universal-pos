@@ -633,6 +633,10 @@ private fun SecurityPrinterBackupTab(
             }
         }
 
+        HybridBridgeDiagnosticsCard(
+            queuedOfflineCount = state.offlineQueue.size
+        )
+
         Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -644,6 +648,80 @@ private fun SecurityPrinterBackupTab(
                     Text("Open Full About & Licensing Page")
                 }
                 AltavoxAttributionFooter()
+            }
+        }
+    }
+}
+
+@Composable
+private fun HybridBridgeDiagnosticsCard(queuedOfflineCount: Int) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val posColors = LocalPosColors.current
+    val coordinator = remember { com.example.nativebridge.pigeon.BridgeOperationCoordinator() }
+    val deviceBridge = remember(context) {
+        com.example.nativebridge.services.AndroidDeviceManagementBridge(context.applicationContext, coordinator)
+    }
+    val scannerBridge = remember(context) {
+        com.example.nativebridge.hardware.AndroidScannerBridge(context.applicationContext, coordinator)
+    }
+    val nfcBridge = remember(context) {
+        com.example.nativebridge.hardware.AndroidNfcBridge(context.applicationContext, coordinator)
+    }
+    val bioBridge = remember(context) {
+        com.example.nativebridge.hardware.AndroidBiometricBridge(context.applicationContext, coordinator)
+    }
+    var diagSummary by remember {
+        mutableStateOf<String?>(null)
+    }
+
+    Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = "Hybrid Kotlin Engine & Pigeon Bridges (${com.example.nativebridge.pigeon.PigeonChannelNames.allChannels.size} Channels)",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "Printers • Scanner • Cash Drawer • NFC • Payment Terminal • Device • Biometrics • Background Sync ($queuedOfflineCount queued) • Encrypted Vault",
+                style = MaterialTheme.typography.labelSmall,
+                color = posColors.mutedText
+            )
+            OutlinedButton(
+                onClick = {
+                    scope.launch {
+                        val dev = deviceBridge.getDiagnostics(
+                            com.example.nativebridge.pigeon.DeviceDiagnosticsRequest(operationId = "ui-diag-dev")
+                        )
+                        val scan = scannerBridge.getCapabilities(
+                            com.example.nativebridge.pigeon.ScannerCapabilityRequest(operationId = "ui-diag-scan")
+                        )
+                        val nfc = nfcBridge.getCapabilities(
+                            com.example.nativebridge.pigeon.NfcCapabilityRequest(operationId = "ui-diag-nfc")
+                        )
+                        val bio = bioBridge.checkCapabilities(
+                            com.example.nativebridge.pigeon.BiometricCapabilityRequest(operationId = "ui-diag-bio")
+                        )
+                        diagSummary = buildString {
+                            appendLine("${dev.deviceModel} • ${dev.osVersion}")
+                            appendLine("Network: ${if (dev.connectivity.online) "ONLINE" else "OFFLINE"} (${dev.connectivity.transport})")
+                            appendLine("Camera: ${scan.cameraAvailable} (Perm=${scan.cameraPermissionGranted}) • USB HID: ${scan.usbHidScannerAttached}")
+                            appendLine("NFC: HW=${nfc.hardwarePresent}, Enabled=${nfc.nfcEnabled} • Bio/Lock: ${bio.biometricHardwareAvailable}/${bio.deviceSecureLockEnabled}")
+                            append("Keystore: ${dev.capabilities.keystoreSupported} • Battery: ${dev.batteryPercent}%")
+                        }
+                    }
+                },
+                modifier = Modifier.testTag("run_bridge_diagnostics_button")
+            ) {
+                Text("Run Hardware & Bridge Diagnostics")
+            }
+            diagSummary?.let { summary ->
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = JetBrainsMonoFamily,
+                    modifier = Modifier.testTag("bridge_diagnostics_output")
+                )
             }
         }
     }

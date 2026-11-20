@@ -281,6 +281,67 @@ class EnginesUnitTest {
         assertTrue(matrix[0][6])
         assertTrue(matrix[6][0])
         assertTrue(matrix[6][6])
+
+        val svg = CommerceIdentityEngine.encodeQrSvg(payload)
+        assertTrue(svg.startsWith("<svg"))
+        assertTrue(svg.contains("fill=\"#000000\""))
+        assertTrue(svg.contains("</svg>"))
+    }
+
+    @Test
+    fun engine06_scannedCodeParser_loadsReceiptProductJsonQueryAndBarcodeData() {
+        val sale = Sale(
+            id = "sale_qr_99",
+            businessId = "biz_test_01",
+            receiptNumber = "RCP-2026-0099",
+            totalMinor = 45000L,
+            taxMinor = 6864L,
+            status = "COMPLETED",
+            items = listOf(mapOf("productId" to "p_soda", "qty" to 10L))
+        )
+        val recPayload = CommerceIdentityEngine.buildReceiptVerificationPayload(sale, "TZS")
+        val parsedRec = ScannedCodeParser.parse(recPayload)
+        assertEquals(ScannedCodeKind.RECEIPT_QR, parsedRec.kind)
+        assertEquals("RCP-2026-0099", parsedRec.receiptNumber)
+        assertEquals(45000L, parsedRec.sellingPriceMinor)
+        assertEquals("TZS", parsedRec.currency)
+
+        val prodPayload = CommerceIdentityEngine.buildProductProvenancePayload(sampleProducts().first(), "TZS")
+        val parsedProd = ScannedCodeParser.parse(prodPayload)
+        assertEquals(ScannedCodeKind.PRODUCT_QR, parsedProd.kind)
+        assertEquals("SODA-01", parsedProd.sku)
+        assertEquals(1000L, parsedProd.sellingPriceMinor)
+
+        val jsonQr = """{"name":"Maziwa Fresh 500ml","sku":"MLK-500","barcode":"6201010101010","price":"1800","cost":"1300","stock":"24","batch":"B-10","expiry":"2026-12-31","category":"Dairy"}"""
+        val parsedJson = ScannedCodeParser.parse(jsonQr)
+        assertEquals(ScannedCodeKind.STRUCTURED_PRODUCT, parsedJson.kind)
+        assertEquals("Maziwa Fresh 500ml", parsedJson.name)
+        assertEquals("MLK-500", parsedJson.sku)
+        assertEquals("6201010101010", parsedJson.barcode)
+        assertEquals(1800L, parsedJson.sellingPriceMinor)
+        assertEquals(1300L, parsedJson.purchasePriceMinor)
+        assertEquals(24L, parsedJson.stockQty)
+        assertEquals("B-10", parsedJson.batchNumber)
+
+        val kvQr = "name=Unga Sembe;sku=SEM-02;barcode=6202020202020;price=2500"
+        val parsedKv = ScannedCodeParser.parse(kvQr)
+        assertEquals(ScannedCodeKind.STRUCTURED_PRODUCT, parsedKv.kind)
+        assertEquals("Unga Sembe", parsedKv.name)
+        assertEquals("6202020202020", parsedKv.barcode)
+
+        val externalVerification = CommerceIdentityEngine.verifyPayload(
+            rawPayload = jsonQr,
+            sales = listOf(sale),
+            products = sampleProducts(),
+            warranties = emptyList<WarrantyRecord>(),
+            currency = "TZS"
+        )
+        assertTrue(externalVerification.valid)
+        assertEquals("SCANNED_QR_DATA", externalVerification.entityType)
+
+        val barcode = ScannedCodeParser.parse("6201234567890")
+        assertEquals(ScannedCodeKind.RETAIL_BARCODE, barcode.kind)
+        assertEquals("6201234567890", barcode.primaryLookupCode)
     }
 
     @Test

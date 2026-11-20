@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.camera.core.Camera
@@ -47,12 +48,15 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -88,8 +92,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.domain.engines.ParsedScannedCode
+import com.example.domain.engines.ScannedCodeKind
+import com.example.domain.engines.ScannedCodeParser
 import com.example.domain.finance.MoneyFormatter
 import com.example.domain.model.Product
+import com.example.domain.model.Sale
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalPosColors
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
@@ -104,8 +112,54 @@ data class BarcodeScanResult(
     val formatLabel: String,
     val matchedProduct: Product? = null,
     val matchedLocalProduct: com.example.data.local.Product? = null,
+    val matchedSale: Sale? = null,
+    val parsedCode: ParsedScannedCode = ScannedCodeParser.parse(rawValue),
     val isContinuousScan: Boolean = false
 )
+
+private fun buildResolvedScanResult(
+    rawValue: String,
+    formatLabel: String,
+    products: List<Product>,
+    localProducts: List<com.example.data.local.Product>,
+    sales: List<Sale>,
+    isContinuousScan: Boolean = false
+): BarcodeScanResult {
+    val parsed = ScannedCodeParser.parse(rawValue)
+    val lookupBarcode = parsed.barcode.ifBlank { rawValue }
+    val lookupSku = parsed.sku.ifBlank { lookupBarcode }
+    val matchedProduct = products.firstOrNull { p ->
+        p.barcode.equals(rawValue, ignoreCase = true) ||
+            p.sku.equals(rawValue, ignoreCase = true) ||
+            (lookupBarcode.isNotBlank() && (p.barcode.equals(lookupBarcode, ignoreCase = true) || p.sku.equals(lookupBarcode, ignoreCase = true))) ||
+            (lookupSku.isNotBlank() && (p.sku.equals(lookupSku, ignoreCase = true) || p.barcode.equals(lookupSku, ignoreCase = true))) ||
+            (parsed.serialNumber.isNotBlank() && p.serialNumber.equals(parsed.serialNumber, ignoreCase = true))
+    }
+    val matchedLocal = localProducts.firstOrNull { lp ->
+        lp.barcode.equals(rawValue, ignoreCase = true) ||
+            (lp.sku.isNotBlank() && lp.sku.equals(rawValue, ignoreCase = true)) ||
+            (lookupBarcode.isNotBlank() && (lp.barcode.equals(lookupBarcode, ignoreCase = true) || lp.sku.equals(lookupBarcode, ignoreCase = true))) ||
+            (lookupSku.isNotBlank() && (lp.barcode.equals(lookupSku, ignoreCase = true) || lp.sku.equals(lookupSku, ignoreCase = true)))
+    }
+    val matchedSale = if (parsed.kind == ScannedCodeKind.RECEIPT_QR) {
+        val recNo = parsed.receiptNumber
+        sales.firstOrNull { s ->
+            (recNo.isNotBlank() && (s.receiptNumber.equals(recNo, ignoreCase = true) || s.id == recNo)) ||
+                s.receiptNumber.equals(rawValue, ignoreCase = true)
+        }
+    } else {
+        null
+    }
+    return BarcodeScanResult(
+        rawValue = rawValue,
+        formatLabel = formatLabel,
+        matchedProduct = matchedProduct,
+        matchedLocalProduct = matchedLocal,
+        matchedSale = matchedSale,
+        parsedCode = parsed,
+        isContinuousScan = isContinuousScan
+    )
+}
 
 /**
  * Reusable Jetpack Compose view powered by CameraX and Google ML Kit Barcode Scanning.
@@ -119,23 +173,20 @@ fun ProductBarcodeScannerView(
     modifier: Modifier = Modifier,
     products: List<Product> = emptyList(),
     localProducts: List<com.example.data.local.Product> = emptyList(),
+    sales: List<Sale> = emptyList(),
     currency: String = "TZS",
     allowContinuousMode: Boolean = false,
+    initialContinuousMode: Boolean = false,
     autoRequestPermission: Boolean = false,
     onBarcodeScanned: (BarcodeScanResult) -> Unit,
     onManualSubmit: (String) -> Unit = { code ->
-        val matched = products.firstOrNull {
-            it.barcode.equals(code, ignoreCase = true) || it.sku.equals(code, ignoreCase = true)
-        }
-        val matchedLocal = localProducts.firstOrNull {
-            it.barcode.equals(code, ignoreCase = true)
-        }
         onBarcodeScanned(
-            BarcodeScanResult(
+            buildResolvedScanResult(
                 rawValue = code,
                 formatLabel = "MANUAL",
-                matchedProduct = matched,
-                matchedLocalProduct = matchedLocal
+                products = products,
+                localProducts = localProducts,
+                sales = sales
             )
         )
     }
@@ -147,11 +198,12 @@ fun ProductBarcodeScannerView(
     val latestOnScanned by rememberUpdatedState(onBarcodeScanned)
     val latestProducts by rememberUpdatedState(products)
     val latestLocalProducts by rememberUpdatedState(localProducts)
+    val latestSales by rememberUpdatedState(sales)
 
     var hasCameraPermission by remember {
         mutableStateOf(hasCameraPermission(context))
     }
-    var continuousMode by remember { mutableStateOf(false) }
+    var continuousMode by remember(initialContinuousMode) { mutableStateOf(initialContinuousMode) }
     var torchEnabled by remember { mutableStateOf(false) }
     var hasFlashUnit by remember { mutableStateOf(false) }
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
@@ -200,6 +252,42 @@ fun ProductBarcodeScannerView(
     val barcodeScanner = remember(scannerOptions) { BarcodeScanning.getClient(scannerOptions) }
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     val mainExecutor = remember(context) { ContextCompat.getMainExecutor(context) }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            runCatching { InputImage.fromFilePath(context, uri) }
+                .onSuccess { inputImage ->
+                    barcodeScanner.process(inputImage)
+                        .addOnSuccessListener(mainExecutor) { barcodes ->
+                            val detected = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }
+                            val raw = detected?.rawValue?.trim().orEmpty()
+                            if (raw.isNotEmpty()) {
+                                scannerError = null
+                                val scanResult = buildResolvedScanResult(
+                                    rawValue = raw,
+                                    formatLabel = barcodeFormatLabel(detected?.format ?: Barcode.FORMAT_UNKNOWN),
+                                    products = latestProducts,
+                                    localProducts = latestLocalProducts,
+                                    sales = latestSales,
+                                    isContinuousScan = false
+                                )
+                                lastScanResult = scanResult
+                                latestOnScanned(scanResult)
+                            } else {
+                                scannerError = "No QR code or barcode detected in selected image."
+                            }
+                        }
+                        .addOnFailureListener(mainExecutor) { err ->
+                            scannerError = err.localizedMessage ?: "Failed to decode image QR/barcode."
+                        }
+                }
+                .onFailure { err ->
+                    scannerError = err.localizedMessage ?: "Unable to read selected image."
+                }
+        }
+    }
 
     DisposableEffect(barcodeScanner, analysisExecutor) {
         onDispose {
@@ -300,18 +388,12 @@ fun ProductBarcodeScannerView(
                                                     if (!isDuplicateCooldown) {
                                                         lastScannedRaw = raw
                                                         lastScanElapsedMs = now
-                                                        val matched = latestProducts.firstOrNull {
-                                                            it.barcode.equals(raw, ignoreCase = true) ||
-                                                                it.sku.equals(raw, ignoreCase = true)
-                                                        }
-                                                        val matchedLocal = latestLocalProducts.firstOrNull {
-                                                            it.barcode.equals(raw, ignoreCase = true)
-                                                        }
-                                                        val scanResult = BarcodeScanResult(
+                                                        val scanResult = buildResolvedScanResult(
                                                             rawValue = raw,
                                                             formatLabel = barcodeFormatLabel(barcode?.format ?: Barcode.FORMAT_UNKNOWN),
-                                                            matchedProduct = matched,
-                                                            matchedLocalProduct = matchedLocal,
+                                                            products = latestProducts,
+                                                            localProducts = latestLocalProducts,
+                                                            sales = latestSales,
                                                             isContinuousScan = true
                                                         )
                                                         lastScanResult = scanResult
@@ -320,18 +402,13 @@ fun ProductBarcodeScannerView(
                                                 } else if (singleScanConsumed.compareAndSet(false, true)) {
                                                     lastScannedRaw = raw
                                                     lastScanElapsedMs = now
-                                                    val matched = latestProducts.firstOrNull {
-                                                        it.barcode.equals(raw, ignoreCase = true) ||
-                                                            it.sku.equals(raw, ignoreCase = true)
-                                                    }
-                                                    val matchedLocal = latestLocalProducts.firstOrNull {
-                                                        it.barcode.equals(raw, ignoreCase = true)
-                                                    }
-                                                    val scanResult = BarcodeScanResult(
+                                                    val scanResult = buildResolvedScanResult(
                                                         rawValue = raw,
                                                         formatLabel = barcodeFormatLabel(barcode?.format ?: Barcode.FORMAT_UNKNOWN),
-                                                        matchedProduct = matched,
-                                                        matchedLocalProduct = matchedLocal
+                                                        products = latestProducts,
+                                                        localProducts = latestLocalProducts,
+                                                        sales = latestSales,
+                                                        isContinuousScan = false
                                                     )
                                                     lastScanResult = scanResult
                                                     latestOnScanned(scanResult)
@@ -520,15 +597,37 @@ fun ProductBarcodeScannerView(
             }
         }
 
+        // Action row: Pick QR/Barcode image from gallery (zero-permission Photo Picker)
+        OutlinedButton(
+            onClick = {
+                photoPickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("scanner_pick_image_button")
+        ) {
+            Icon(
+                imageVector = Icons.Filled.PhotoLibrary,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text("Scan QR / Barcode from Image")
+        }
+
         AnimatedVisibility(
             visible = lastScanResult != null,
             enter = fadeIn(),
             exit = fadeOut()
         ) {
             lastScanResult?.let { result ->
+                val isMatch = result.matchedProduct != null || result.matchedLocalProduct != null || result.matchedSale != null
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = if (result.matchedProduct != null) posColors.successContainer else posColors.accentBlueContainer,
+                    color = if (isMatch) posColors.successContainer else posColors.accentBlueContainer,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("scanner_last_result_card")
@@ -539,9 +638,13 @@ fun ProductBarcodeScannerView(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Icon(
-                            imageVector = if (result.matchedProduct != null) Icons.Filled.CheckCircle else Icons.Filled.Inventory2,
+                            imageVector = when {
+                                result.matchedSale != null -> Icons.Filled.Receipt
+                                isMatch -> Icons.Filled.CheckCircle
+                                else -> Icons.Filled.Inventory2
+                            },
                             contentDescription = null,
-                            tint = if (result.matchedProduct != null) posColors.success else posColors.accentBlue
+                            tint = if (isMatch) posColors.success else posColors.accentBlue
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Row(
@@ -554,7 +657,8 @@ fun ProductBarcodeScannerView(
                                     fontFamily = JetBrainsMonoFamily,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),
@@ -575,6 +679,14 @@ fun ProductBarcodeScannerView(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                            } else if (result.matchedSale != null) {
+                                val s = result.matchedSale
+                                Text(
+                                    text = "Receipt ${s.receiptNumber} • ${MoneyFormatter.format(s.totalMinor, currency)} (${s.status})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             } else if (result.matchedLocalProduct != null) {
                                 val lp = result.matchedLocalProduct
                                 Text(
@@ -585,9 +697,11 @@ fun ProductBarcodeScannerView(
                                 )
                             } else {
                                 Text(
-                                    text = "Barcode captured",
+                                    text = result.parsedCode.summaryLabel.ifBlank { "Code captured" },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = posColors.mutedText
+                                    color = posColors.mutedText,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }

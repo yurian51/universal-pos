@@ -29,6 +29,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -69,11 +71,14 @@ import com.example.domain.engines.CommerceIdentityEngine
 import com.example.domain.finance.MoneyFormatter
 import com.example.domain.model.Product
 import com.example.domain.model.QrVerificationResult
+import com.example.domain.model.Sale
 import com.example.domain.model.VoiceActionType
 import com.example.ui.EngineUiState
 import com.example.ui.EngineViewModelDelegate
 import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
+import com.example.ui.hardware.BarcodeScannerDialog
+import com.example.ui.hardware.rememberCameraPermissionForScanner
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalPosColors
 
@@ -348,16 +353,32 @@ fun VoiceCommerceDialog(
 fun IdentityHubScreen(
     posState: PosUiState,
     engineState: EngineUiState,
-    engineDelegate: EngineViewModelDelegate
+    engineDelegate: EngineViewModelDelegate,
+    onOpenReceipt: (Sale) -> Unit = {}
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var lookupInput by remember { mutableStateOf("") }
     var verifyResult by remember { mutableStateOf<QrVerificationResult?>(null) }
     var showWarrantyDialog by remember { mutableStateOf(false) }
+    var showIdentityScanner by remember { mutableStateOf(false) }
 
     val posColors = LocalPosColors.current
     val currency = posState.activeBusiness?.currency ?: "TZS"
     val latestSale = posState.sales.firstOrNull()
+    val launchIdentityScanner = rememberCameraPermissionForScanner(
+        onLaunchScanner = { showIdentityScanner = true }
+    )
+
+    fun runVerify(payload: String) {
+        lookupInput = payload
+        verifyResult = CommerceIdentityEngine.verifyPayload(
+            rawPayload = payload,
+            sales = posState.sales,
+            products = posState.products,
+            warranties = engineState.warranties,
+            currency = currency
+        )
+    }
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         TabRow(selectedTabIndex = selectedTab) {
@@ -374,12 +395,30 @@ fun IdentityHubScreen(
                         border = BorderStroke(1.dp, posColors.border)
                     ) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Icon(Icons.Filled.QrCode2, contentDescription = null, tint = posColors.accentBlue)
-                                Text("Universal Commerce Identity (SHA-256 & QR)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Filled.QrCode2, contentDescription = null, tint = posColors.accentBlue)
+                                    Text("Universal Commerce Identity (SHA-256 & QR)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                }
+                                OutlinedButton(
+                                    onClick = launchIdentityScanner,
+                                    modifier = Modifier.testTag("identity_scan_qr_button")
+                                ) {
+                                    Icon(Icons.Filled.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Scan QR")
+                                }
                             }
                             Text(
-                                text = "Verify receipt payloads, SKUs, serial numbers, or UPI codes without exposing customer phone numbers or PII.",
+                                text = "Scan or enter receipt QR codes, product barcodes, SKUs, serial numbers, or UPI codes to verify and load data.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = posColors.mutedText
                             )
@@ -393,15 +432,7 @@ fun IdentityHubScreen(
                                 )
                                 Button(
                                     enabled = lookupInput.isNotBlank(),
-                                    onClick = {
-                                        verifyResult = CommerceIdentityEngine.verifyPayload(
-                                            rawPayload = lookupInput,
-                                            sales = posState.sales,
-                                            products = posState.products,
-                                            warranties = engineState.warranties,
-                                            currency = currency
-                                        )
-                                    },
+                                    onClick = { runVerify(lookupInput) },
                                     modifier = Modifier.testTag("identity_verify_button")
                                 ) { Text("Verify") }
                             }
@@ -410,8 +441,7 @@ fun IdentityHubScreen(
                                     selected = false,
                                     onClick = {
                                         val p = CommerceIdentityEngine.buildReceiptVerificationPayload(latestSale, currency)
-                                        lookupInput = p
-                                        verifyResult = CommerceIdentityEngine.verifyPayload(p, posState.sales, posState.products, engineState.warranties, currency)
+                                        runVerify(p)
                                     },
                                     label = { Text("Sample Verify Latest Receipt (${latestSale.receiptNumber})") }
                                 )
@@ -422,6 +452,13 @@ fun IdentityHubScreen(
 
                 verifyResult?.let { res ->
                     item {
+                        val matchedSaleForPreview = if (res.entityType == "RECEIPT") {
+                            posState.sales.firstOrNull {
+                                it.id == res.entityId ||
+                                    it.receiptNumber.equals(res.publicFields["Receipt #"], ignoreCase = true)
+                            }
+                        } else null
+
                         Card(
                             shape = RoundedCornerShape(12.dp),
                             colors = CardDefaults.cardColors(
@@ -448,6 +485,17 @@ fun IdentityHubScreen(
                                         Text(v, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
+                                if (matchedSaleForPreview != null) {
+                                    Spacer(Modifier.size(4.dp))
+                                    Button(
+                                        onClick = { onOpenReceipt(matchedSaleForPreview) },
+                                        modifier = Modifier.testTag("identity_open_receipt_button")
+                                    ) {
+                                        Icon(Icons.Filled.Receipt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Open Full Receipt & QR")
+                                    }
+                                }
                             }
                         }
                     }
@@ -463,6 +511,9 @@ fun IdentityHubScreen(
                                     Text("Latest Receipt QR Badge", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
                                     Text(latestSale.receiptNumber, fontFamily = JetBrainsMonoFamily, style = MaterialTheme.typography.labelMedium)
                                     Text(qrPayload, fontFamily = JetBrainsMonoFamily, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                    TextButton(onClick = { onOpenReceipt(latestSale) }) {
+                                        Text("Preview / Print Receipt")
+                                    }
                                 }
                             }
                         }
@@ -549,6 +600,24 @@ fun IdentityHubScreen(
             }
         )
     }
+
+    if (showIdentityScanner) {
+        BarcodeScannerDialog(
+            title = "Scan Receipt / Product QR",
+            products = posState.products,
+            sales = posState.sales,
+            currency = currency,
+            onBarcodeDetected = { raw ->
+                showIdentityScanner = false
+                runVerify(raw)
+            },
+            onScanResult = { result ->
+                showIdentityScanner = false
+                runVerify(result.rawValue)
+            },
+            onDismiss = { showIdentityScanner = false }
+        )
+    }
 }
 
 @Composable
@@ -557,6 +626,7 @@ fun GlobalCommandSearchDialog(
     engineState: EngineUiState,
     onJumpToRoute: (String) -> Unit,
     onAddProductToCart: (Product) -> Unit,
+    onOpenScanner: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     var query by remember { mutableStateOf("") }
@@ -579,9 +649,26 @@ fun GlobalCommandSearchDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Filled.Search, contentDescription = null, tint = posColors.accentBlue)
-                Text("Global Command Search")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Filled.Search, contentDescription = null, tint = posColors.accentBlue)
+                    Text("Global Command Search")
+                }
+                OutlinedButton(
+                    onClick = {
+                        onDismiss()
+                        onOpenScanner()
+                    },
+                    modifier = Modifier.testTag("global_search_scan_button")
+                ) {
+                    Icon(Icons.Filled.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Scan QR")
+                }
             }
         },
         text = {

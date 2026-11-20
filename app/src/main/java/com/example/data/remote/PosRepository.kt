@@ -1235,11 +1235,13 @@ class PosRepository(
                     return@runTransaction existingSaleSnap.getString("receiptNumber") ?: receiptNumber
                 }
 
-                // 1. Read & verify all product stocks
-                val productSnaps = cartItems.map { item ->
-                    val ref = bizRef.collection("products").document(item.productId)
-                    item to (ref to tx.get(ref))
-                }
+                // 1. Read & verify all cloud product stocks (local Room items are decremented locally)
+                val productSnaps = cartItems
+                    .filterNot { it.productId.startsWith("local_room_") }
+                    .map { item ->
+                        val ref = bizRef.collection("products").document(item.productId)
+                        item to (ref to tx.get(ref))
+                    }
                 for ((item, pair) in productSnaps) {
                     val snap = pair.second
                     if (!snap.exists()) {

@@ -199,4 +199,84 @@ class ProductViewModelTest {
 
         collectorJob.cancel()
     }
+
+    @Test
+    fun qrPayloadScanAutoFill_loadsStructuredFieldsIntoNewProductDraft() = runTest(testDispatcher) {
+        val collectorJob = launch { viewModel.uiState.collect {} }
+
+        val qrPayload = """{"name":"Sabuni ya Mche","barcode":"6208887776665","price":"2500","stock":"30"}"""
+        viewModel.onBarcodeScannedForAutoFill(qrPayload)
+        val loadedState = withTimeout(5_000L) {
+            viewModel.uiState.first {
+                it.formDraft?.barcode == "6208887776665" && it.formDraft?.name == "Sabuni ya Mche"
+            }
+        }
+        val draft = loadedState.formDraft!!
+        assertEquals("Sabuni ya Mche", draft.name)
+        assertEquals("6208887776665", draft.barcode)
+        assertEquals("2500", draft.priceText)
+        assertEquals("30", draft.stockQuantityText)
+
+        viewModel.saveFormDraft()
+        val saved = viewModel.findProductByBarcode("6208887776665")
+        assertNotNull(saved)
+        assertEquals("Sabuni ya Mche", saved!!.name)
+        assertEquals(2500.0, saved.price, 0.001)
+        assertEquals(30, saved.stockQuantity)
+
+        collectorJob.cancel()
+    }
+
+    @Test
+    fun skuAndStockLevelFilters_trackReorderThresholdsAndAdjustments() = runTest(testDispatcher) {
+        val collectorJob = launch { viewModel.uiState.collect {} }
+
+        viewModel.createProduct(
+            name = "Kahawa Instant 100g",
+            price = 5200.0,
+            barcode = "6207771112223",
+            stockQuantity = 2,
+            sku = "KAH-100",
+            minStockLevel = 5
+        )
+        viewModel.createProduct(
+            name = "Maziwa Fresh 1L",
+            price = 2800.0,
+            barcode = "6207771112224",
+            stockQuantity = 18,
+            sku = "MAZ-1L",
+            minStockLevel = 5
+        )
+
+        val allLoaded = withTimeout(5_000L) {
+            viewModel.uiState.first { it.products.size == 2 }
+        }
+        assertEquals(1, allLoaded.lowStockCount)
+        assertEquals(0, allLoaded.outOfStockCount)
+
+        val bySku = viewModel.findProductBySku("KAH-100")
+        assertNotNull(bySku)
+        assertEquals("Kahawa Instant 100g", bySku!!.name)
+
+        viewModel.onStockFilterChange(StockLevelFilter.LOW_STOCK)
+        val lowFiltered = withTimeout(5_000L) {
+            viewModel.uiState.first { it.stockFilter == StockLevelFilter.LOW_STOCK && it.products.size == 1 }
+        }
+        assertEquals("KAH-100", lowFiltered.products.first().sku)
+
+        viewModel.adjustStock(bySku.id, 8)
+        val clearedLow = withTimeout(5_000L) {
+            viewModel.uiState.first { it.lowStockCount == 0 && it.products.isEmpty() }
+        }
+        assertEquals(0, clearedLow.lowStockCount)
+
+        viewModel.onStockFilterChange(StockLevelFilter.ALL)
+        viewModel.onSearchQueryChange("MAZ-1L")
+        val skuSearch = withTimeout(5_000L) {
+            viewModel.uiState.first { it.searchQuery == "MAZ-1L" && it.products.size == 1 }
+        }
+        assertEquals("Maziwa Fresh 1L", skuSearch.products.first().name)
+
+        collectorJob.cancel()
+    }
 }

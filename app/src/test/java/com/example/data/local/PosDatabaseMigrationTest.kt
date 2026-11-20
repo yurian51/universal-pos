@@ -25,7 +25,7 @@ class PosDatabaseMigrationTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         db = Room.inMemoryDatabaseBuilder(context, PosDatabase::class.java)
             .allowMainThreadQueries()
-            .addMigrations(PosDatabase.MIGRATION_2_3, PosDatabase.MIGRATION_3_4)
+            .addMigrations(PosDatabase.MIGRATION_2_3, PosDatabase.MIGRATION_3_4, PosDatabase.MIGRATION_4_5)
             .build()
     }
 
@@ -148,12 +148,73 @@ class PosDatabaseMigrationTest {
         val secondId = db.productDao().insert(
             Product(
                 name = "Azam Mango Juice 500ml",
+                sku = "AZM-500",
                 price = 2000.0,
                 barcode = "6209988776655",
-                stockQuantity = 12
+                stockQuantity = 12,
+                minStockLevel = 5
             )
         ).toInt()
         db.productDao().deleteById(secondId)
         assertTrue(db.productDao().observeAll().first().isEmpty())
+    }
+
+    @Test
+    fun productDao_supportsSkuSearchAndStockLevelQueries() = runBlocking {
+        val lowId = db.productDao().insert(
+            Product(
+                name = "Chai Tea Bags 50s",
+                sku = "TEA-50",
+                price = 3500.0,
+                barcode = "6204441112220",
+                stockQuantity = 3,
+                minStockLevel = 5
+            )
+        ).toInt()
+        val outId = db.productDao().insert(
+            Product(
+                name = "Cooking Oil 2L",
+                sku = "OIL-2L",
+                price = 9800.0,
+                barcode = "6204441112221",
+                stockQuantity = 0,
+                minStockLevel = 4
+            )
+        ).toInt()
+        db.productDao().insert(
+            Product(
+                name = "Mineral Water 500ml",
+                sku = "WAT-500",
+                price = 1000.0,
+                barcode = "6204441112222",
+                stockQuantity = 25,
+                minStockLevel = 10
+            )
+        )
+
+        assertEquals("Chai Tea Bags 50s", db.productDao().findBySku("TEA-50")?.name)
+        assertEquals("Cooking Oil 2L", db.productDao().findByBarcodeOrSku("OIL-2L")?.name)
+        assertEquals("Cooking Oil 2L", db.productDao().findByBarcodeOrSku("6204441112221")?.name)
+
+        val searchResults = db.productDao().searchProducts("TEA-50").first()
+        assertEquals(1, searchResults.size)
+        assertEquals(lowId, searchResults.first().id)
+
+        val lowStock = db.productDao().observeLowStock().first()
+        assertEquals(2, lowStock.size)
+
+        val outOfStock = db.productDao().observeOutOfStock().first()
+        assertEquals(1, outOfStock.size)
+        assertEquals(outId, outOfStock.first().id)
+
+        db.productDao().adjustStock(outId, 6)
+        assertEquals(6, db.productDao().getById(outId)?.stockQuantity)
+        assertTrue(db.productDao().observeOutOfStock().first().isEmpty())
+
+        db.productDao().updateStockLevel(lowId, 12, 6)
+        val refreshedLow = db.productDao().getById(lowId)
+        assertEquals(12, refreshedLow?.stockQuantity)
+        assertEquals(6, refreshedLow?.minStockLevel)
+        assertTrue(db.productDao().observeLowStock().first().isEmpty())
     }
 }

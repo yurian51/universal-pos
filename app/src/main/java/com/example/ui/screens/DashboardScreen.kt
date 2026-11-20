@@ -23,11 +23,13 @@ import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.filled.Inventory
 import androidx.compose.material.icons.filled.PointOfSale
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Store
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -57,7 +59,8 @@ fun DashboardScreen(
     state: PosUiState,
     onNavigateToPos: () -> Unit,
     onNavigateToInventory: () -> Unit,
-    onViewReceipt: (Sale) -> Unit
+    onViewReceipt: (Sale) -> Unit,
+    onOpenQrScanner: () -> Unit = {}
 ) {
     val currency = state.activeBusiness?.currency ?: "TZS"
     val metrics = state.dashboard
@@ -88,13 +91,23 @@ fun DashboardScreen(
                         color = posColors.mutedText
                     )
                 }
-                Button(
-                    onClick = onNavigateToPos,
-                    modifier = Modifier.testTag("dashboard_open_pos_button")
-                ) {
-                    Icon(Icons.Filled.PointOfSale, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(strings.pos)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    FilledTonalButton(
+                        onClick = onOpenQrScanner,
+                        modifier = Modifier.testTag("dashboard_scan_qr_button")
+                    ) {
+                        Icon(Icons.Filled.QrCodeScanner, contentDescription = "Scan QR or barcode", modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Scan QR")
+                    }
+                    Button(
+                        onClick = onNavigateToPos,
+                        modifier = Modifier.testTag("dashboard_open_pos_button")
+                    ) {
+                        Icon(Icons.Filled.PointOfSale, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(strings.pos)
+                    }
                 }
             }
         }

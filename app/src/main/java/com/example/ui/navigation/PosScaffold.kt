@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -91,11 +92,16 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.security.PosLocalPreferences
 import com.example.data.security.PosPreferencesStore
+import com.example.domain.engines.ScannedCodeKind
+import com.example.domain.engines.ScannedCodeParser
 import com.example.domain.finance.MoneyFormatter
 import com.example.domain.model.NotificationSeverity
 import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
+import com.example.ui.hardware.BarcodeScannerDialog
+import com.example.ui.hardware.rememberCameraPermissionForScanner
 import com.example.ui.screens.AboutScreen
+import com.example.ui.screens.BarcodeTransactionScreen
 import com.example.ui.screens.CrmSupplyScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.FinanceScreen
@@ -133,6 +139,7 @@ enum class PosNavDestination(
 ) {
     DASHBOARD(Icons.Filled.Dashboard, NavGroup.WORKSPACE, "Home"),
     POS(Icons.Filled.PointOfSale, NavGroup.COMMERCE, "POS"),
+    SCAN_CHECKOUT(Icons.Filled.QrCodeScanner, NavGroup.COMMERCE, "Scan & Sell"),
     INVENTORY(Icons.Filled.Inventory2, NavGroup.OPERATIONS, "Stock"),
     OPERATIONS_HUB(Icons.Filled.Factory, NavGroup.OPERATIONS, "BOM & Restock"),
     CRM_SUPPLY(Icons.Filled.Groups, NavGroup.OPERATIONS, "CRM & Supply"),
@@ -166,6 +173,11 @@ fun PosAppScaffold(
     var showNotificationsDialog by remember { mutableStateOf(false) }
     var showVoiceDialog by remember { mutableStateOf(false) }
     var showSearchDialog by remember { mutableStateOf(false) }
+    var showGlobalScanner by remember { mutableStateOf(false) }
+
+    val launchGlobalScanner = rememberCameraPermissionForScanner(
+        onLaunchScanner = { showGlobalScanner = true }
+    )
 
     val engineState by viewModel.engines.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -199,6 +211,7 @@ fun PosAppScaffold(
     fun navigateByRouteName(route: String) {
         activeDest = when (route.uppercase()) {
             "POS" -> PosNavDestination.POS
+            "SCAN_CHECKOUT", "BARCODE_CHECKOUT" -> PosNavDestination.SCAN_CHECKOUT
             "INVENTORY" -> PosNavDestination.INVENTORY
             "OPERATIONS_HUB" -> PosNavDestination.OPERATIONS_HUB
             "CRM_SUPPLY" -> PosNavDestination.CRM_SUPPLY
@@ -449,9 +462,19 @@ fun PosAppScaffold(
                                 state = state,
                                 onNavigateToPos = { activeDest = PosNavDestination.POS },
                                 onNavigateToInventory = { activeDest = PosNavDestination.INVENTORY },
-                                onViewReceipt = { viewModel.showReceiptPreview(it) }
+                                onViewReceipt = { viewModel.showReceiptPreview(it) },
+                                onOpenQrScanner = launchGlobalScanner
                             )
-                            PosNavDestination.POS -> PosTerminalScreen(state = state, viewModel = viewModel)
+                            PosNavDestination.POS -> PosTerminalScreen(
+                                state = state,
+                                viewModel = viewModel,
+                                onOpenScanCheckout = { activeDest = PosNavDestination.SCAN_CHECKOUT }
+                            )
+                            PosNavDestination.SCAN_CHECKOUT -> BarcodeTransactionScreen(
+                                state = state,
+                                viewModel = viewModel,
+                                onOpenFullPos = { activeDest = PosNavDestination.POS }
+                            )
                             PosNavDestination.INVENTORY -> InventoryScreen(state = state, viewModel = viewModel)
                             PosNavDestination.OPERATIONS_HUB -> OperationsHubScreen(
                                 posState = state,
@@ -497,7 +520,8 @@ fun PosAppScaffold(
                             PosNavDestination.IDENTITY_HUB -> IdentityHubScreen(
                                 posState = state,
                                 engineState = engineState,
-                                engineDelegate = viewModel.engines
+                                engineDelegate = viewModel.engines,
+                                onOpenReceipt = { viewModel.showReceiptPreview(it) }
                             )
                             PosNavDestination.SETTINGS -> SettingsScreen(
                                 state = state,
@@ -543,7 +567,45 @@ fun PosAppScaffold(
             engineState = engineState,
             onJumpToRoute = ::navigateByRouteName,
             onAddProductToCart = { viewModel.addProductToCart(it) },
+            onOpenScanner = launchGlobalScanner,
             onDismiss = { showSearchDialog = false }
+        )
+    }
+
+    if (showGlobalScanner) {
+        fun handleUniversalScan(rawCode: String) {
+            showGlobalScanner = false
+            val parsed = ScannedCodeParser.parse(rawCode)
+            if (parsed.kind == ScannedCodeKind.RECEIPT_QR) {
+                val sale = viewModel.findSaleByScannedCode(rawCode)
+                if (sale != null) {
+                    viewModel.showReceiptPreview(sale)
+                    viewModel.notify("Loaded receipt ${sale.receiptNumber}")
+                } else {
+                    activeDest = PosNavDestination.IDENTITY_HUB
+                    viewModel.notify("Receipt '${parsed.receiptNumber.ifBlank { rawCode }}' not in local ledger")
+                }
+            } else {
+                val prod = viewModel.findProductByScannedCode(rawCode)
+                if (prod != null) {
+                    viewModel.addProductToCart(prod)
+                    activeDest = PosNavDestination.POS
+                    viewModel.notify("Added ${prod.name} to POS cart")
+                } else {
+                    activeDest = PosNavDestination.INVENTORY
+                    viewModel.notify("No catalog match for '${parsed.primaryLookupCode}'. Open Scan & Load in Inventory to add it.")
+                }
+            }
+        }
+
+        BarcodeScannerDialog(
+            title = "Universal QR / Barcode Scanner",
+            products = state.products,
+            sales = state.sales,
+            currency = state.activeBusiness?.currency ?: "TZS",
+            onBarcodeDetected = ::handleUniversalScan,
+            onScanResult = { res -> handleUniversalScan(res.rawValue) },
+            onDismiss = { showGlobalScanner = false }
         )
     }
 

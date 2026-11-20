@@ -25,4 +25,15 @@
     <string name="local_products_cancel">Cancel</string>
     <string name="local_products_scan_autofill">Scan &amp; Auto-Fill</string>
     <string name="local_products_autofilled_badge">Auto-filled from Room</string>
+    <string name="local_products_search_sku_label">Search name, SKU, or barcode</string>
+    <string name="local_products_field_sku">SKU</string>
+    <string name="local_products_field_min_stock">Min Stock</string>
+    <string name="local_products_filter_all">All</string>
+    <string name="local_products_filter_low_stock">Low Stock (%1$d)</string>
+    <string name="local_products_filter_out_of_stock">Out (%1$d)</string>
+    <string name="local_products_stock_level_detail">Stock: %1$d (Min %2$d)</string>
+    <string name="local_products_increment_stock">Increase stock for %1$s</string>
+    <string name="scan_checkout_title">Scan &amp; Sell</string>
+    <string name="scan_checkout_subtitle">Live ML Kit Barcode Scanning • Auto-adds to transaction</string>
+    <string name="scan_checkout_empty_cart">Point the camera at any product barcode to add it straight to this transaction.</string>
 </resources>

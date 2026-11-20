@@ -37,10 +37,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.domain.engines.CommerceIdentityEngine
 import com.example.domain.finance.MoneyFormatter
@@ -299,6 +302,7 @@ fun ReceiptPreviewDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val biz = business ?: Business(name = "Universal POS")
     val receiptText = remember(biz, branch, sale) {
@@ -309,13 +313,20 @@ fun ReceiptPreviewDialog(
     val qrPayload = remember(biz, sale) {
         CommerceIdentityEngine.buildReceiptVerificationPayload(sale, biz.currency)
     }
+    val upiCode = remember(biz, sale) {
+        CommerceIdentityEngine.generateUpiCode(
+            "REC",
+            sale.businessId.ifBlank { biz.id },
+            sale.id.ifBlank { sale.receiptNumber }
+        )
+    }
 
     val pdfInvoiceLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf")
     ) { uri ->
         if (uri != null) {
             val res = ReceiptAndExportHelper.writeInvoicePdfToUri(context, uri, biz, branch, sale)
-            hardwareStatus = if (res.isSuccess) "PDF invoice saved." else "PDF save failed: ${res.exceptionOrNull()?.message}"
+            hardwareStatus = if (res.isSuccess) "PDF invoice with QR saved." else "PDF save failed: ${res.exceptionOrNull()?.message}"
         }
     }
 
@@ -362,10 +373,23 @@ fun ReceiptPreviewDialog(
                         modifier = Modifier.padding(12.dp)
                     )
                 }
-                QrMatrixCanvas(content = qrPayload, sizeDp = 124.dp)
+                QrMatrixCanvas(
+                    content = qrPayload,
+                    sizeDp = 140.dp,
+                    modifier = Modifier.testTag("receipt_qr_canvas")
+                )
                 Text(
-                    text = "Non-PII Receipt Verification QR",
+                    text = "Scan QR to Verify Receipt • $upiCode",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    color = LocalPosColors.current.accentBlue
+                )
+                Text(
+                    text = qrPayload,
+                    fontFamily = JetBrainsMonoFamily,
                     style = MaterialTheme.typography.labelSmall,
+                    textAlign = TextAlign.Center,
                     color = LocalPosColors.current.mutedText
                 )
                 hardwareStatus?.let {
@@ -380,8 +404,16 @@ fun ReceiptPreviewDialog(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     OutlinedButton(
-                        onClick = { pdfInvoiceLauncher.launch("invoice_${sale.receiptNumber}.pdf") }
-                    ) { Text("Save PDF") }
+                        onClick = { pdfInvoiceLauncher.launch("invoice_${sale.receiptNumber}.pdf") },
+                        modifier = Modifier.testTag("receipt_save_pdf_button")
+                    ) { Text("Save PDF (QR)") }
+                    OutlinedButton(
+                        onClick = {
+                            clipboardManager.setText(AnnotatedString(qrPayload))
+                            hardwareStatus = "QR verification payload copied."
+                        },
+                        modifier = Modifier.testTag("receipt_copy_qr_button")
+                    ) { Text("Copy QR Data") }
                     OutlinedButton(
                         onClick = {
                             if (!ThermalPrinterManager.hasBluetoothPermission(context) &&
@@ -391,7 +423,8 @@ fun ReceiptPreviewDialog(
                             } else {
                                 triggerEscPosPrint()
                             }
-                        }
+                        },
+                        modifier = Modifier.testTag("receipt_escpos_print_button")
                     ) { Text("BT/USB ESC-POS") }
                 }
             }

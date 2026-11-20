@@ -89,7 +89,8 @@ import androidx.compose.foundation.verticalScroll
 @Composable
 fun PosTerminalScreen(
     state: PosUiState,
-    viewModel: PosViewModel
+    viewModel: PosViewModel,
+    onOpenScanCheckout: () -> Unit = {}
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("All") }
@@ -101,9 +102,13 @@ fun PosTerminalScreen(
     var showTablesDialog by remember { mutableStateOf(false) }
     var showSalesHistoryDialog by remember { mutableStateOf(false) }
     var showCameraScanner by remember { mutableStateOf(false) }
+    var showReceiptScanner by remember { mutableStateOf(false) }
     var refundTargetSale by remember { mutableStateOf<Sale?>(null) }
     val launchBarcodeScanner = rememberCameraPermissionForScanner(
         onLaunchScanner = { showCameraScanner = true }
+    )
+    val launchReceiptScanner = rememberCameraPermissionForScanner(
+        onLaunchScanner = { showReceiptScanner = true }
     )
 
     val searchFocus = remember { FocusRequester() }
@@ -176,6 +181,7 @@ fun PosTerminalScreen(
                     searchHint = state.strings.searchProductsHint,
                     searchFocus = searchFocus,
                     onOpenCameraScanner = launchBarcodeScanner,
+                    onOpenScanCheckout = onOpenScanCheckout,
                     onProductTap = { viewModel.addProductToCart(it) }
                 )
                 CartPane(
@@ -211,6 +217,7 @@ fun PosTerminalScreen(
                     searchHint = state.strings.searchProductsHint,
                     searchFocus = searchFocus,
                     onOpenCameraScanner = launchBarcodeScanner,
+                    onOpenScanCheckout = onOpenScanCheckout,
                     onProductTap = { viewModel.addProductToCart(it) }
                 )
                 CartPane(
@@ -367,7 +374,23 @@ fun PosTerminalScreen(
     if (showSalesHistoryDialog) {
         AlertDialog(
             onDismissRequest = { showSalesHistoryDialog = false },
-            title = { Text("Sales History & Refunds") },
+            title = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Sales History & Refunds", modifier = Modifier.weight(1f))
+                    OutlinedButton(
+                        onClick = launchReceiptScanner,
+                        modifier = Modifier.testTag("history_scan_receipt_qr_button")
+                    ) {
+                        Icon(Icons.Filled.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Scan QR")
+                    }
+                }
+            },
             text = {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(state.sales.take(25), key = { it.id }) { sale ->
@@ -385,7 +408,7 @@ fun PosTerminalScreen(
                                     Text("${sale.receiptNumber} • ${MoneyFormatter.format(sale.totalMinor, currency)}", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
                                     Text("${sale.customerName} • ${sale.status}", style = MaterialTheme.typography.labelSmall)
                                 }
-                                TextButton(onClick = { viewModel.showReceiptPreview(sale) }) { Text("Receipt") }
+                                TextButton(onClick = { viewModel.showReceiptPreview(sale) }) { Text("Receipt (QR)") }
                                 if (PosCalculator.maxRefundableAmount(sale.totalMinor, sale.refundedMinor) > 0L &&
                                     state.hasPermission(PosPermission.PROCESS_REFUNDS)
                                 ) {
@@ -417,14 +440,15 @@ fun PosTerminalScreen(
 
     if (showCameraScanner) {
         BarcodeScannerDialog(
-            title = "Scan Product to Cart",
+            title = "Scan Product / Receipt QR",
             products = branchProducts,
+            sales = state.sales,
             currency = currency,
             allowContinuousMode = true,
             onBarcodeDetected = { code ->
                 showCameraScanner = false
                 if (!viewModel.scanBarcodeOrSku(code)) {
-                    searchQuery = code
+                    searchQuery = com.example.domain.engines.ScannedCodeParser.parse(code).primaryLookupCode
                 }
             },
             onScanResult = { result ->
@@ -432,10 +456,32 @@ fun PosTerminalScreen(
                     showCameraScanner = false
                 }
                 if (!viewModel.scanBarcodeOrSku(result.rawValue)) {
-                    searchQuery = result.rawValue
+                    searchQuery = result.parsedCode.primaryLookupCode
                 }
             },
             onDismiss = { showCameraScanner = false }
+        )
+    }
+
+    if (showReceiptScanner) {
+        BarcodeScannerDialog(
+            title = "Scan Receipt QR Code",
+            sales = state.sales,
+            currency = currency,
+            allowContinuousMode = false,
+            onBarcodeDetected = { code ->
+                showReceiptScanner = false
+                if (viewModel.scanBarcodeOrSku(code)) {
+                    showSalesHistoryDialog = false
+                }
+            },
+            onScanResult = { result ->
+                showReceiptScanner = false
+                if (viewModel.scanBarcodeOrSku(result.rawValue)) {
+                    showSalesHistoryDialog = false
+                }
+            },
+            onDismiss = { showReceiptScanner = false }
         )
     }
 }
@@ -456,6 +502,7 @@ private fun CatalogPane(
     searchHint: String,
     searchFocus: FocusRequester,
     onOpenCameraScanner: () -> Unit,
+    onOpenScanCheckout: () -> Unit,
     onProductTap: (Product) -> Unit
 ) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -487,6 +534,16 @@ private fun CatalogPane(
                     .focusRequester(searchFocus)
                     .testTag("pos_search_input")
             )
+            androidx.compose.material3.FilledTonalButton(
+                onClick = onOpenScanCheckout,
+                modifier = Modifier
+                    .height(52.dp)
+                    .testTag("pos_open_scan_checkout_button")
+            ) {
+                Icon(Icons.Filled.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Scan & Sell", maxLines = 1)
+            }
         }
 
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
