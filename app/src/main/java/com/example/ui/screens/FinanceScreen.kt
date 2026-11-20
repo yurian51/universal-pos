@@ -82,7 +82,7 @@ fun FinanceScreen(
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         PosPageHeader(
-            title = "Finance",
+            title = state.strings.finance,
             subtitle = "Cash management, expenses, payments and accounting"
         )
         ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
