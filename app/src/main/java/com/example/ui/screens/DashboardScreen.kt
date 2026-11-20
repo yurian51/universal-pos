@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.ui.components.PosPageHeader
 import com.example.domain.finance.MoneyFormatter
 import com.example.domain.model.Sale
 import com.example.ui.DailyChartPoint
@@ -74,40 +75,25 @@ fun DashboardScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            PosPageHeader(
+                title = state.activeBusiness?.name ?: "Universal POS",
+                subtitle = "${state.activeBranch?.name ?: "All Branches"} • ${state.activeBusiness?.timezone ?: "Africa/Dar_es_Salaam"}"
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = state.activeBusiness?.name ?: "Universal POS",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "${state.activeBranch?.name ?: "All Branches"} • ${state.activeBusiness?.timezone ?: "Africa/Dar_es_Salaam"}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = posColors.mutedText
-                    )
+                FilledTonalButton(
+                    onClick = onOpenQrScanner,
+                    modifier = Modifier.testTag("dashboard_scan_qr_button")
+                ) {
+                    Icon(Icons.Filled.QrCodeScanner, contentDescription = "Scan QR or barcode", modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Scan QR")
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    FilledTonalButton(
-                        onClick = onOpenQrScanner,
-                        modifier = Modifier.testTag("dashboard_scan_qr_button")
-                    ) {
-                        Icon(Icons.Filled.QrCodeScanner, contentDescription = "Scan QR or barcode", modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Scan QR")
-                    }
-                    Button(
-                        onClick = onNavigateToPos,
-                        modifier = Modifier.testTag("dashboard_open_pos_button")
-                    ) {
-                        Icon(Icons.Filled.PointOfSale, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(strings.pos)
-                    }
+                Button(
+                    onClick = onNavigateToPos,
+                    modifier = Modifier.testTag("dashboard_open_pos_button")
+                ) {
+                    Icon(Icons.Filled.PointOfSale, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(strings.pos)
                 }
             }
         }
