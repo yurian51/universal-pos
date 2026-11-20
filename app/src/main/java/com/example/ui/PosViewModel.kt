@@ -65,6 +65,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
+import java.time.ZoneId
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
@@ -1594,7 +1595,10 @@ class PosViewModel @AssistedInject constructor(
         sales: List<Sale>,
         expenses: List<Expense>
     ): DashboardMetrics {
-        val tz = TimeZone.getTimeZone(business?.timezone?.ifBlank { "Africa/Dar_es_Salaam" } ?: "Africa/Dar_es_Salaam")
+        val tz = business?.timezone
+            ?.takeIf { it.isNotBlank() }
+            ?.let { configuredZone -> runCatching { TimeZone.getTimeZone(ZoneId.of(configuredZone)) }.getOrNull() }
+            ?: TimeZone.getDefault()
         val nowCal = Calendar.getInstance(tz)
         val todayYear = nowCal.get(Calendar.YEAR)
         val todayDay = nowCal.get(Calendar.DAY_OF_YEAR)
@@ -1623,19 +1627,22 @@ class PosViewModel @AssistedInject constructor(
             totalRefunded += sale.refundedMinor
             totalCogs += sale.costOfGoodsMinor
 
-            val saleDate = sale.createdAt?.toDate() ?: Date()
-            val saleCal = Calendar.getInstance(tz).apply { time = saleDate }
-            if (saleCal.get(Calendar.YEAR) == todayYear && saleCal.get(Calendar.DAY_OF_YEAR) == todayDay) {
-                todaySales += netSale
-            }
-            if (saleCal.get(Calendar.YEAR) == todayYear && saleCal.get(Calendar.MONTH) == todayMonth) {
-                monthSales += netSale
-            }
+            // Missing timestamps must not be silently treated as sales from today.
+            // Keep the sale in lifetime totals, but only dated sales belong in period metrics.
+            sale.createdAt?.toDate()?.let { saleDate ->
+                val saleCal = Calendar.getInstance(tz).apply { time = saleDate }
+                if (saleCal.get(Calendar.YEAR) == todayYear && saleCal.get(Calendar.DAY_OF_YEAR) == todayDay) {
+                    todaySales += netSale
+                }
+                if (saleCal.get(Calendar.YEAR) == todayYear && saleCal.get(Calendar.MONTH) == todayMonth) {
+                    monthSales += netSale
+                }
 
-            val dayKey = dayFmt.format(saleDate)
-            dayBuckets[dayKey]?.let { (s, p) ->
-                val pGain = PosCalculator.grossProfit(sale.totalMinor, sale.costOfGoodsMinor, sale.refundedMinor)
-                dayBuckets[dayKey] = (s + netSale) to (p + pGain)
+                val dayKey = dayFmt.format(saleDate)
+                dayBuckets[dayKey]?.let { (s, p) ->
+                    val pGain = PosCalculator.grossProfit(sale.totalMinor, sale.costOfGoodsMinor, sale.refundedMinor)
+                    dayBuckets[dayKey] = (s + netSale) to (p + pGain)
+                }
             }
 
             val curBr = branchAgg[sale.branchId] ?: (0L to 0)

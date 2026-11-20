@@ -2,6 +2,10 @@ package com.example
 
 import android.content.Intent
 import android.os.Bundle
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -72,6 +76,7 @@ class MainActivity : ComponentActivity() {
             val prefsStore = remember(context) { PosPreferencesStore(context.applicationContext) }
             val prefs by prefsStore.preferencesFlow.collectAsStateWithLifecycle(initialValue = PosLocalPreferences())
             val systemDark = isSystemInDarkTheme()
+            val hasInternet by remember(context) { context.networkConnectivityFlow() }.collectAsStateWithLifecycle(initialValue = false)
             val isDarkTheme = prefs.darkTheme ?: systemDark
             var showSplash by remember { mutableStateOf(true) }
 
@@ -91,6 +96,7 @@ class MainActivity : ComponentActivity() {
                     } else {
                         AppNavigation(
                             isDarkTheme = isDarkTheme,
+                            hasInternet = hasInternet,
                             prefs = prefs,
                             prefsStore = prefsStore,
                             onToggleDarkTheme = {
@@ -176,7 +182,8 @@ fun AppNavigation(
     isDarkTheme: Boolean = false,
     prefs: PosLocalPreferences = PosLocalPreferences(),
     prefsStore: PosPreferencesStore? = null,
-    onToggleDarkTheme: () -> Unit = {}
+    onToggleDarkTheme: () -> Unit = {},
+    hasInternet: Boolean = false
 ) {
     val authState by authViewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -223,6 +230,7 @@ fun AppNavigation(
                     state = uiState,
                     viewModel = viewModel,
                     isDarkTheme = isDarkTheme,
+                    hasInternet = hasInternet,
                     onToggleDarkTheme = onToggleDarkTheme,
                     prefs = prefs,
                     prefsStore = prefsStore,
