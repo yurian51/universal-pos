@@ -49,6 +49,7 @@ import com.example.domain.finance.MoneyFormatter
 import com.example.domain.finance.PosCalculator
 import com.example.domain.model.PaymentRecord
 import com.example.domain.model.PosPermission
+import com.example.ui.components.PosPageHeader
 import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
 import com.example.ui.theme.LocalPosColors
@@ -79,6 +80,10 @@ fun FinanceScreen(
     val openSession = state.openCashSession
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        PosPageHeader(
+            title = "Finance",
+            subtitle = "Cash management, expenses, payments and accounting"
+        )
         ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
             Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text(state.strings.cashDrawer) })
             Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("${state.strings.expenses} (${state.expenses.size})") })
