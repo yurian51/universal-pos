@@ -43,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.ui.components.PosPageHeader
 import com.example.domain.finance.MoneyFormatter
 import com.example.domain.model.IntegrationConnection
 import com.example.domain.model.MarketplaceAppSpec
@@ -67,6 +68,10 @@ fun HealthAndMarketplaceScreen(
     val eval = engineState.healthEvaluation
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        PosPageHeader(
+            title = if (posState.language == "sw") "Afya ya Biashara na Soko la Programu" else "Business Health & Marketplace",
+            subtitle = if (posState.language == "sw") "Hali ya mfumo, miunganisho na programu" else "System health, integrations and connected apps"
+        )
         TabRow(selectedTabIndex = selectedTab) {
             Tab(
                 selected = selectedTab == 0,
