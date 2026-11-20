@@ -52,6 +52,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.ui.components.PosPageHeader
 import com.example.domain.finance.MoneyFormatter
 import com.example.domain.model.Customer
 import com.example.domain.model.Supplier
@@ -99,6 +100,10 @@ fun CrmSupplyScreen(
             modifier = Modifier.fillMaxSize().padding(pad).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            PosPageHeader(
+                title = "Customers & Suppliers",
+                subtitle = "${state.customers.size} customers • ${state.suppliers.size} suppliers"
+            )
             TabRow(selectedTabIndex = selectedTab) {
                 Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("${state.strings.customers} (${state.customers.size})") })
                 Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("${state.strings.suppliers} (${state.suppliers.size})") })
