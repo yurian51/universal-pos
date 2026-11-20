@@ -47,6 +47,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.ui.components.PosPageHeader
+import com.example.ui.components.PosSectionHeading
 import com.example.domain.finance.MoneyFormatter
 import com.example.domain.model.Sale
 import com.example.ui.DailyChartPoint
@@ -171,10 +172,9 @@ fun DashboardScreen(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "7-Day Sales & Gross Profit",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
+                    PosSectionHeading(
+                        title = "7-Day Sales & Gross Profit",
+                        supportingText = "Sales and gross profit trend"
                     )
                     Spacer(Modifier.height(12.dp))
                     SalesTrendBarChart(
@@ -193,16 +193,10 @@ fun DashboardScreen(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    PosSectionHeading(
+                        title = "${strings.lowStockAlerts} & ${strings.outOfStock}",
+                        supportingText = "Inventory requiring attention"
                     ) {
-                        Text(
-                            text = "${strings.lowStockAlerts} & ${strings.outOfStock}",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
                         Button(onClick = onNavigateToInventory) {
                             Text("Manage Stock")
                         }
@@ -295,7 +289,10 @@ fun DashboardScreen(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Recent Transactions", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    PosSectionHeading(
+                        title = "Recent Transactions",
+                        supportingText = "Latest recorded sales"
+                    )
                     val recent = state.sales.take(6)
                     if (recent.isEmpty()) {
                         Text("No completed transactions yet.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
