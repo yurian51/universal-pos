@@ -1,0 +1,17 @@
+{
+  "name": "UPOS-10 Duplicate Callback & Settlement Reconciliation",
+  "active": false,
+  "nodes": [
+    {"id": "t10", "name": "Reconciliation Webhook", "type": "n8n-nodes-base.webhook", "typeVersion": 2, "position": [240, 300], "parameters": {"httpMethod": "POST", "path": "upos-settlement-reconciliation", "responseMode": "responseNode", "authentication": "headerAuth"}},
+    {"id": "v10", "name": "Validate Settlement Key", "type": "n8n-nodes-base.if", "typeVersion": 2, "position": [480, 300], "parameters": {"conditions": {"combinator": "and", "conditions": [{"leftValue": "={{ $json.body?.idempotencyKey ?? '' }}", "rightValue": "", "operator": {"type": "string", "operation": "notEmpty"}}]}}},
+    {"id": "a10", "name": "Run Idempotent Settlement Check", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.2, "position": [740, 220], "retryOnFail": true, "maxTries": 3, "waitBetweenTries": 2000, "parameters": {"method": "POST", "url": "={{$env.UPOS_BACKEND_URL}}/v1/payments/reconciliation", "sendBody": true, "specifyBody": "json", "jsonBody": "={{ JSON.stringify($json.body) }}"}},
+    {"id": "r10", "name": "Respond Reconciled", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [980, 220], "parameters": {"respondWith": "json", "responseBody": "={\"accepted\":true,\"reconciled\":true}", "options": {"responseCode": 200}}},
+    {"id": "e10", "name": "Reject Missing Reconciliation Key", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [740, 420], "parameters": {"respondWith": "json", "responseBody": "{\"accepted\":false,\"error\":\"Missing idempotencyKey\"}", "options": {"responseCode": 400}}}
+  ],
+  "connections": {
+    "Reconciliation Webhook": {"main": [[{"node": "Validate Settlement Key", "type": "main", "index": 0}]]},
+    "Validate Settlement Key": {"main": [[{"node": "Run Idempotent Settlement Check", "type": "main", "index": 0}], [{"node": "Reject Missing Reconciliation Key", "type": "main", "index": 0}]]},
+    "Run Idempotent Settlement Check": {"main": [[{"node": "Respond Reconciled", "type": "main", "index": 0}]]}
+  },
+  "settings": {"executionOrder": "v1", "saveManualExecutions": true, "saveDataErrorExecution": "all", "errorWorkflow": "UPOS-22 Multi-Country Onboarding & System Health Monitor"}
+}

@@ -1,0 +1,16 @@
+{
+  "name": "UPOS-22 Multi-Country Onboarding & System Health Monitor",
+  "active": false,
+  "nodes": [
+    {"id": "t22a", "name": "Error Trigger (Workflow Failures)", "type": "n8n-nodes-base.errorTrigger", "typeVersion": 1, "position": [240, 180], "parameters": {}},
+    {"id": "t22b", "name": "Health & Country Webhook", "type": "n8n-nodes-base.webhook", "typeVersion": 2, "position": [240, 380], "parameters": {"httpMethod": "POST", "path": "upos-country-and-health-monitor", "responseMode": "responseNode", "authentication": "headerAuth"}},
+    {"id": "a22", "name": "Escalate Alert & Log Health Event", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.2, "position": [560, 280], "retryOnFail": true, "maxTries": 5, "waitBetweenTries": 2000, "parameters": {"method": "POST", "url": "={{$env.UPOS_BACKEND_URL}}/v1/system/health-and-country", "sendBody": true, "specifyBody": "json", "jsonBody": "={{ JSON.stringify($json) }}"}},
+    {"id": "r22", "name": "Respond Monitor Ack", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [820, 380], "parameters": {"respondWith": "json", "responseBody": "={\"accepted\":true,\"monitored\":true}", "options": {"responseCode": 200}}}
+  ],
+  "connections": {
+    "Error Trigger (Workflow Failures)": {"main": [[{"node": "Escalate Alert & Log Health Event", "type": "main", "index": 0}]]},
+    "Health & Country Webhook": {"main": [[{"node": "Escalate Alert & Log Health Event", "type": "main", "index": 0}]]},
+    "Escalate Alert & Log Health Event": {"main": [[{"node": "Respond Monitor Ack", "type": "main", "index": 0}]]}
+  },
+  "settings": {"executionOrder": "v1", "saveManualExecutions": true, "saveDataErrorExecution": "all"}
+}

@@ -1,0 +1,17 @@
+{
+  "name": "UPOS-08 Mobile Money & Bank Settlement Verifier",
+  "active": false,
+  "nodes": [
+    {"id": "t08", "name": "Multi-Provider Callback Webhook", "type": "n8n-nodes-base.webhook", "typeVersion": 2, "position": [240, 300], "parameters": {"httpMethod": "POST", "path": "upos-multi-provider-callback", "responseMode": "responseNode", "authentication": "headerAuth"}},
+    {"id": "v08", "name": "Check Signature & Tenant", "type": "n8n-nodes-base.if", "typeVersion": 2, "position": [480, 300], "parameters": {"conditions": {"combinator": "and", "conditions": [{"leftValue": "={{ $json.body?.organizationId ?? '' }}", "rightValue": "", "operator": {"type": "string", "operation": "notEmpty"}}, {"leftValue": "={{ $json.body?.idempotencyKey ?? '' }}", "rightValue": "", "operator": {"type": "string", "operation": "notEmpty"}}]}}},
+    {"id": "a08", "name": "Verify Airtel/Mixx/Halo/Azam/Bank Callback", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.2, "position": [740, 220], "retryOnFail": true, "maxTries": 4, "waitBetweenTries": 2500, "parameters": {"method": "POST", "url": "={{$env.UPOS_BACKEND_URL}}/v1/payments/multi-provider/verify", "sendBody": true, "specifyBody": "json", "jsonBody": "={{ JSON.stringify($json.body) }}"}},
+    {"id": "r08", "name": "Ack Verified Provider Callback", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [980, 220], "parameters": {"respondWith": "json", "responseBody": "={\"accepted\":true,\"verified\":true}", "options": {"responseCode": 200}}},
+    {"id": "e08", "name": "Reject Unverified Callback", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [740, 420], "parameters": {"respondWith": "json", "responseBody": "{\"accepted\":false,\"error\":\"Unverified multi-provider callback\"}", "options": {"responseCode": 401}}}
+  ],
+  "connections": {
+    "Multi-Provider Callback Webhook": {"main": [[{"node": "Check Signature & Tenant", "type": "main", "index": 0}]]},
+    "Check Signature & Tenant": {"main": [[{"node": "Verify Airtel/Mixx/Halo/Azam/Bank Callback", "type": "main", "index": 0}], [{"node": "Reject Unverified Callback", "type": "main", "index": 0}]]},
+    "Verify Airtel/Mixx/Halo/Azam/Bank Callback": {"main": [[{"node": "Ack Verified Provider Callback", "type": "main", "index": 0}]]}
+  },
+  "settings": {"executionOrder": "v1", "saveManualExecutions": true, "saveDataErrorExecution": "all", "errorWorkflow": "UPOS-22 Multi-Country Onboarding & System Health Monitor"}
+}

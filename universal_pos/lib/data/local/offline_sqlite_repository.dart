@@ -1,0 +1,233 @@
+import 'dart:convert';
+import 'package:sqflite/sqflite.dart';
+import '../../domain/models/pos_models.dart';
+
+class ConflictRecord {
+  const ConflictRecord({
+    required this.id,
+    required this.businessId,
+    required this.outboxId,
+    required this.reason,
+    required this.localSnapshotJson,
+    required this.serverSnapshotJson,
+    required this.resolutionStatus,
+  });
+
+  final String id;
+  final String businessId;
+  final String outboxId;
+  final String reason;
+  final String localSnapshotJson;
+  final String serverSnapshotJson;
+  final String resolutionStatus;
+}
+
+/// Offline-first SQLite repository guaranteeing tenant isolation, atomic stock
+/// deduction + sale persistence + outbox enqueue, and duplicate/conflict handling.
+class OfflineSqliteRepository {
+  OfflineSqliteRepository(this._db);
+  final Database _db;
+
+  Future<void> upsertProduct(ProductModel p) async {
+    await _db.insert(
+      'products',
+      {
+        'id': p.id,
+        'business_id': p.businessId,
+        'branch_id': p.branchId,
+        'sku': p.sku,
+        'barcode': p.barcode,
+        'name': p.name,
+        'category': p.category,
+        'unit': p.unit,
+        'cost_minor': p.costMinor,
+        'price_minor': p.priceMinor,
+        'tax_rate_bps': p.taxRateBps,
+        'stock_qty': p.stockQty,
+        'min_stock_level': p.minStockLevel,
+        'is_active': p.isActive ? 1 : 0,
+        'updated_at_ms': DateTime.now().millisecondsSinceEpoch,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<List<ProductModel>> listProductsForTenant({
+    required String businessId,
+    required String branchId,
+  }) async {
+    final rows = await _db.query(
+      'products',
+      where: 'business_id = ? AND branch_id = ? AND is_active = 1',
+      whereArgs: [businessId, branchId],
+      orderBy: 'name ASC',
+    );
+    return rows
+        .map(
+          (r) => ProductModel(
+            id: r['id'] as String,
+            businessId: r['business_id'] as String,
+            branchId: r['branch_id'] as String,
+            sku: r['sku'] as String,
+            barcode: (r['barcode'] as String?) ?? '',
+            name: r['name'] as String,
+            category: (r['category'] as String?) ?? 'General',
+            unit: (r['unit'] as String?) ?? 'pcs',
+            costMinor: r['cost_minor'] as int,
+            priceMinor: r['price_minor'] as int,
+            taxRateBps: r['tax_rate_bps'] as int,
+            stockQty: r['stock_qty'] as int,
+            minStockLevel: r['min_stock_level'] as int,
+            isActive: (r['is_active'] as int) == 1,
+          ),
+        )
+        .toList();
+  }
+
+  Future<void> commitAtomicSaleAndQueue({
+    required String businessId,
+    required String branchId,
+    required String shiftId,
+    required String cashierId,
+    required String currency,
+    required List<CartLineItem> items,
+    required CompletedSaleResult sale,
+  }) async {
+    await _db.transaction((txn) async {
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      final existing = await txn.query(
+        'pos_transactions',
+        where: 'idempotency_key = ?',
+        whereArgs: [sale.idempotencyKey],
+      );
+      if (existing.isNotEmpty) {
+        return; // Idempotent duplicate commit ignored safely
+      }
+
+      for (final line in items) {
+        final updated = await txn.rawUpdate(
+          'UPDATE products SET stock_qty = stock_qty - ?, updated_at_ms = ? '
+          'WHERE id = ? AND business_id = ? AND stock_qty >= ?',
+          [line.quantity, nowMs, line.product.id, businessId, line.quantity],
+        );
+        if (updated != 1) {
+          throw StateError('Atomic stock deduction failed for ${line.product.sku}');
+        }
+      }
+
+      await txn.insert('pos_transactions', {
+        'id': sale.transactionId,
+        'idempotency_key': sale.idempotencyKey,
+        'business_id': businessId,
+        'branch_id': branchId,
+        'shift_id': shiftId,
+        'cashier_id': cashierId,
+        'lifecycle_stage': sale.stageReached.name,
+        'currency': currency,
+        'subtotal_minor': sale.subtotalMinor,
+        'discount_minor': sale.discountMinor,
+        'tax_minor': sale.taxMinor,
+        'total_minor': sale.totalMinor,
+        'paid_minor': sale.paidConfirmedMinor,
+        'balance_due_minor': sale.balanceDueMinor,
+        'receipt_number': sale.receiptNumber,
+        'sync_status': sale.syncState.name.toUpperCase(),
+        'created_at_ms': nowMs,
+      });
+
+      for (var i = 0; i < items.length; i++) {
+        final l = items[i];
+        await txn.insert('pos_transaction_lines', {
+          'id': '${sale.transactionId}_line_$i',
+          'transaction_id': sale.transactionId,
+          'product_id': l.product.id,
+          'sku': l.product.sku,
+          'product_name': l.product.name,
+          'quantity': l.quantity,
+          'unit_price_minor': l.product.priceMinor,
+          'tax_minor': l.taxMinor,
+          'line_total_minor': l.lineTotalMinor,
+        });
+      }
+
+      for (var i = 0; i < sale.allocations.length; i++) {
+        final a = sale.allocations[i];
+        await txn.insert('payment_allocations', {
+          'id': '${sale.transactionId}_pay_$i',
+          'transaction_id': sale.transactionId,
+          'idempotency_key': a.idempotencyKey,
+          'method_code': a.methodCode,
+          'amount_minor': a.amountMinor,
+          'external_reference': a.externalReference,
+          'confirmed': a.confirmed ? 1 : 0,
+          'gateway_configured': a.gatewayConfigured ? 1 : 0,
+          'status': a.status,
+          'created_at_ms': nowMs,
+        });
+      }
+
+      for (var i = 0; i < sale.journalPostings.length; i++) {
+        final j = sale.journalPostings[i];
+        await txn.insert('journal_entries', {
+          'id': '${sale.transactionId}_jr_$i',
+          'business_id': businessId,
+          'transaction_id': sale.transactionId,
+          'account_code': j.accountCode,
+          'account_name': j.accountName,
+          'debit_minor': j.debitMinor,
+          'credit_minor': j.creditMinor,
+          'currency': currency,
+          'posted_at_ms': nowMs,
+        });
+      }
+
+      await txn.insert('sync_outbox', {
+        'id': 'outbox_${sale.transactionId}',
+        'business_id': businessId,
+        'entity_type': 'POS_SALE',
+        'entity_id': sale.transactionId,
+        'idempotency_key': sale.idempotencyKey,
+        'payload_json': jsonEncode({
+          'transactionId': sale.transactionId,
+          'receiptNumber': sale.receiptNumber,
+          'totalMinor': sale.totalMinor,
+          'currency': currency,
+        }),
+        'retry_count': 0,
+        'status': 'QUEUED',
+        'last_error': '',
+        'created_at_ms': nowMs,
+      });
+    });
+  }
+
+  Future<List<Map<String, Object?>>> listPendingOutbox(String businessId) {
+    return _db.query(
+      'sync_outbox',
+      where: 'business_id = ? AND status IN (?, ?)',
+      whereArgs: [businessId, 'QUEUED', 'FAILED_RETRYABLE'],
+      orderBy: 'created_at_ms ASC',
+    );
+  }
+
+  Future<void> recordSyncConflict(ConflictRecord conflict) async {
+    await _db.transaction((txn) async {
+      await txn.update(
+        'sync_outbox',
+        {'status': 'CONFLICT', 'last_error': conflict.reason},
+        where: 'id = ? AND business_id = ?',
+        whereArgs: [conflict.outboxId, conflict.businessId],
+      );
+      await txn.insert('sync_conflict_log', {
+        'id': conflict.id,
+        'business_id': conflict.businessId,
+        'outbox_id': conflict.outboxId,
+        'conflict_reason': conflict.reason,
+        'local_snapshot_json': conflict.localSnapshotJson,
+        'server_snapshot_json': conflict.serverSnapshotJson,
+        'resolution_status': conflict.resolutionStatus,
+        'created_at_ms': DateTime.now().millisecondsSinceEpoch,
+      });
+    });
+  }
+}

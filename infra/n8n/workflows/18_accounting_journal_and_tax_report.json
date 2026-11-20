@@ -1,0 +1,17 @@
+{
+  "name": "UPOS-18 Automated Journal Entry & Tax Reporting",
+  "active": false,
+  "nodes": [
+    {"id": "t18", "name": "Journal Webhook", "type": "n8n-nodes-base.webhook", "typeVersion": 2, "position": [240, 300], "parameters": {"httpMethod": "POST", "path": "upos-accounting-journal", "responseMode": "responseNode", "authentication": "headerAuth"}},
+    {"id": "v18", "name": "Validate Journal Envelope", "type": "n8n-nodes-base.if", "typeVersion": 2, "position": [480, 300], "parameters": {"conditions": {"combinator": "and", "conditions": [{"leftValue": "={{ $json.body?.organizationId ?? '' }}", "rightValue": "", "operator": {"type": "string", "operation": "notEmpty"}}]}}},
+    {"id": "a18", "name": "Archive Double-Entry Journal & Tax Summary", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.2, "position": [740, 220], "retryOnFail": true, "maxTries": 5, "waitBetweenTries": 2500, "parameters": {"method": "POST", "url": "={{$env.UPOS_BACKEND_URL}}/v1/accounting/tax-ledger", "sendBody": true, "specifyBody": "json", "jsonBody": "={{ JSON.stringify($json.body) }}"}},
+    {"id": "r18", "name": "Respond Journal Archived", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [980, 220], "parameters": {"respondWith": "json", "responseBody": "={\"accepted\":true,\"balanced\":true}", "options": {"responseCode": 200}}},
+    {"id": "e18", "name": "Reject Missing Journal Org", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [740, 420], "parameters": {"respondWith": "json", "responseBody": "{\"accepted\":false,\"error\":\"Invalid accounting journal event\"}", "options": {"responseCode": 400}}}
+  ],
+  "connections": {
+    "Journal Webhook": {"main": [[{"node": "Validate Journal Envelope", "type": "main", "index": 0}]]},
+    "Validate Journal Envelope": {"main": [[{"node": "Archive Double-Entry Journal & Tax Summary", "type": "main", "index": 0}], [{"node": "Reject Missing Journal Org", "type": "main", "index": 0}]]},
+    "Archive Double-Entry Journal & Tax Summary": {"main": [[{"node": "Respond Journal Archived", "type": "main", "index": 0}]]}
+  },
+  "settings": {"executionOrder": "v1", "saveManualExecutions": true, "saveDataErrorExecution": "all", "errorWorkflow": "UPOS-22 Multi-Country Onboarding & System Health Monitor"}
+}

@@ -286,6 +286,56 @@ class EngineViewModelDelegate(
         }
     }
 
+    fun generateAiExecutiveBrief() {
+        val pos = baseStateFlow.value
+        val curEngine = state.value
+        val currency = pos.activeBusiness?.currency ?: "TZS"
+        val bizName = pos.activeBusiness?.name ?: "Universal POS"
+
+        localEngineState.update { it.copy(isBiThinking = true, lastBiError = null) }
+        scope.launch {
+            val groundedCtx = BusinessIntelligenceEngine.buildGroundedPromptContext(
+                snapshot = curEngine.biSnapshot,
+                currency = currency,
+                businessName = bizName
+            )
+            val aiRes = aiOrchestrator.generateExecutiveBrief(
+                groundedDataContext = groundedCtx,
+                language = pos.language
+            )
+            val briefTitle = if (pos.language == "sw") "Muhtasari wa AI wa Leo" else "AI Daily Executive Brief"
+            val msg = aiRes.fold(
+                onSuccess = { ans ->
+                    BiQueryMessage(
+                        id = "bi_brief_${System.nanoTime()}",
+                        question = briefTitle,
+                        answer = ans.answer,
+                        calculationNote = ans.calculationNote,
+                        sourceRefs = ans.sourceRefs,
+                        isAiGenerated = true
+                    )
+                },
+                onFailure = { err ->
+                    localEngineState.update {
+                        it.copy(lastBiError = err.localizedMessage ?: "AI unreachable; showing deterministic executive brief.")
+                    }
+                    BusinessIntelligenceEngine.answerDeterministically(
+                        question = "profit margin revenue",
+                        snapshot = curEngine.biSnapshot,
+                        currency = currency,
+                        language = pos.language
+                    ).copy(question = briefTitle)
+                }
+            )
+            localEngineState.update {
+                it.copy(
+                    isBiThinking = false,
+                    biQueries = listOf(msg) + it.biQueries
+                )
+            }
+        }
+    }
+
     // -------------------------------------------------------------------------
     // Engine 02: Digital Twin Simulation
     // -------------------------------------------------------------------------
@@ -485,16 +535,35 @@ class EngineViewModelDelegate(
                 linkedEntityId = linkedEntityId
             )
 
-            // Read-only @PosBot trigger citing real tenant state
+            // Read-only @PosBot trigger citing real tenant state via Gemini AI with deterministic fallback
             if (body.contains("@PosBot", ignoreCase = true) || body.startsWith("/bot", ignoreCase = true)) {
                 val snap = state.value.biSnapshot
                 val currency = biz.currency
-                val botReply = "PosBot Summary (${biz.name}): ${snap.completedSalesCount} sales = ${MoneyFormatter.format(snap.totalRevenueMinor, currency)}, Net Profit = ${MoneyFormatter.format(snap.netProfitMinor, currency)}, Open Alerts = ${state.value.evaluatedRiskAlerts.size}, Health Score = ${state.value.healthEvaluation.overallScore ?: "Insufficient data"}."
+                val healthScore = state.value.healthEvaluation.overallScore?.toString() ?: "Insufficient data"
+                val groundedContext = buildString {
+                    appendLine(BusinessIntelligenceEngine.buildGroundedPromptContext(snap, currency, biz.name))
+                    appendLine("Open Risk Alerts: ${state.value.evaluatedRiskAlerts.size}")
+                    appendLine("Replenishment Suggestions: ${state.value.replenishmentSuggestions.size}")
+                    appendLine("Business Health Score: $healthScore/100")
+                }
+                val aiBotRes = aiOrchestrator.answerCommandCenterBot(
+                    staffPrompt = body,
+                    groundedDataContext = groundedContext,
+                    language = pos.language
+                )
+                val botReply = aiBotRes.fold(
+                    onSuccess = { aiAns ->
+                        "${aiAns.answer} [Basis: ${aiAns.calculationNote}]"
+                    },
+                    onFailure = {
+                        "PosBot Summary (${biz.name}): ${snap.completedSalesCount} sales = ${MoneyFormatter.format(snap.totalRevenueMinor, currency)}, Net Profit = ${MoneyFormatter.format(snap.netProfitMinor, currency)}, Open Alerts = ${state.value.evaluatedRiskAlerts.size}, Health Score = $healthScore."
+                    }
+                )
                 engineRepo.sendTeamMessage(
                     business = biz,
                     conversationId = convId,
                     senderName = "@PosBot Assistant",
-                    senderRole = "READ_ONLY_BOT",
+                    senderRole = if (aiBotRes.isSuccess) "GEMINI_GROUNDED_BOT" else "READ_ONLY_BOT",
                     body = botReply,
                     linkedEntityType = "REPORT",
                     linkedEntityId = biz.id,

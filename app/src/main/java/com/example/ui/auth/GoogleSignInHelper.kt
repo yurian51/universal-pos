@@ -132,3 +132,62 @@ fun signOutUser(
         }
     }
 }
+
+fun reauthenticateWithGoogle(
+    context: Context,
+    credentialManager: CredentialManager,
+    scope: CoroutineScope,
+    onReauthSuccess: () -> Unit,
+    onReauthError: (String) -> Unit
+) {
+    val user = Firebase.auth.currentUser
+    if (user == null) {
+        onReauthError("No active authenticated session found.")
+        return
+    }
+    val clientId = try {
+        context.getString(R.string.default_web_client_id)
+    } catch (_: Exception) {
+        onReauthError("Google Sign-In configuration missing: default_web_client_id not found")
+        return
+    }
+
+    val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
+    val request = GetCredentialRequest.Builder()
+        .addCredentialOption(signInOption)
+        .build()
+
+    scope.launch {
+        try {
+            val activity = context as? Activity
+                ?: throw IllegalStateException("Activity context required for secondary verification")
+            val result = credentialManager.getCredential(activity, request)
+            val credential = result.credential
+            if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                val googleIdToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
+                val authCredential = GoogleAuthProvider.getCredential(googleIdToken, null)
+                user.reauthenticate(authCredential).await()
+                onReauthSuccess()
+            } else {
+                onReauthError("Unexpected credential returned during verification.")
+            }
+        } catch (e: GetCredentialCancellationException) {
+            onReauthError("Verification cancelled by user.")
+        } catch (e: Exception) {
+            Log.e(AUTH_TAG, "Secondary Google re-authentication failed", e)
+            onReauthError(e.localizedMessage ?: "Secondary verification failed")
+        }
+    }
+}
+
+suspend fun reauthenticateWithPassword(
+    email: String,
+    password: String
+): Result<Unit> = runCatching {
+    val user = Firebase.auth.currentUser
+        ?: throw IllegalStateException("No authenticated user found.")
+    require(email.isNotBlank() && password.isNotBlank()) { "Email and password are required." }
+    val cred = com.google.firebase.auth.EmailAuthProvider.getCredential(email.trim(), password)
+    user.reauthenticate(cred).await()
+    Unit
+}

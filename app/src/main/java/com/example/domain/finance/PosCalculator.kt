@@ -1,8 +1,14 @@
 package com.example.domain.finance
 
+import java.math.BigDecimal
+import java.math.MathContext
+import java.math.RoundingMode
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToLong
+
+private val CALC_MC: MathContext = MathContext.DECIMAL128
+private val BD_TEN_THOUSAND: BigDecimal = BigDecimal(10_000L)
+private val BD_ONE_HUNDRED: BigDecimal = BigDecimal(100L)
 
 data class CartItem(
     val productId: String,
@@ -20,7 +26,14 @@ data class CartItem(
 ) {
     val grossLineMinor: Long get() = max(0L, unitPriceMinor * qty)
     val netLineMinor: Long get() = max(0L, grossLineMinor - min(lineDiscountMinor, grossLineMinor))
-    val lineTaxMinor: Long get() = ((netLineMinor * taxRateBps) / 10_000.0).roundToLong()
+    val lineTaxMinor: Long
+        get() {
+            if (netLineMinor <= 0L || taxRateBps <= 0L) return 0L
+            return BigDecimal.valueOf(netLineMinor)
+                .multiply(BigDecimal.valueOf(taxRateBps), CALC_MC)
+                .divide(BD_TEN_THOUSAND, 0, RoundingMode.HALF_UP)
+                .toLong()
+        }
     val lineCostMinor: Long get() = max(0L, unitCostMinor * qty)
 }
 
@@ -48,6 +61,9 @@ data class PaymentAllocationResult(
     val isFullyCovered: Boolean
 )
 
+/**
+ * Decimal-safe POS financial calculator backed by java.math.BigDecimal (RoundingMode.HALF_UP).
+ */
 object PosCalculator {
 
     fun calculateSaleTotals(
@@ -60,34 +76,66 @@ object PosCalculator {
         val lineDiscounts = items.sumOf { min(it.lineDiscountMinor, it.grossLineMinor) }
         val afterLineDiscounts = max(0L, grossSubtotal - lineDiscounts)
 
-        val percentDiscount = if (cartDiscountPercent > 0) {
-            ((afterLineDiscounts * min(cartDiscountPercent, 100)) / 100.0).roundToLong()
+        val percentDiscount = if (cartDiscountPercent > 0 && afterLineDiscounts > 0L) {
+            BigDecimal.valueOf(afterLineDiscounts)
+                .multiply(BigDecimal.valueOf(min(cartDiscountPercent, 100).toLong()), CALC_MC)
+                .divide(BD_ONE_HUNDRED, 0, RoundingMode.HALF_UP)
+                .toLong()
         } else {
             0L
         }
         val cappedCartDiscount = min(afterLineDiscounts, max(0L, cartDiscountMinor) + percentDiscount)
         val afterAllDiscounts = max(0L, afterLineDiscounts - cappedCartDiscount)
 
-        val ratio = if (afterLineDiscounts <= 0L) 0.0 else afterAllDiscounts.toDouble() / afterLineDiscounts.toDouble()
+        val ratioBd: BigDecimal = if (afterLineDiscounts <= 0L) {
+            BigDecimal.ZERO
+        } else {
+            BigDecimal.valueOf(afterAllDiscounts)
+                .divide(BigDecimal.valueOf(afterLineDiscounts), CALC_MC)
+        }
+
         val taxableAmount: Long
         val taxMinor: Long
         val totalMinor: Long
 
         if (taxInclusivePricing) {
-            val rawInclusiveTax = items.sumOf { item ->
-                if (item.taxRateBps <= 0L || item.netLineMinor <= 0L) 0.0
-                else (item.netLineMinor * ratio) * (item.taxRateBps.toDouble() / (10_000.0 + item.taxRateBps.toDouble()))
+            var rawInclusiveTaxSum = BigDecimal.ZERO
+            for (item in items) {
+                if (item.taxRateBps > 0L && item.netLineMinor > 0L) {
+                    val rateBd = BigDecimal.valueOf(item.taxRateBps)
+                    val denom = BD_TEN_THOUSAND.add(rateBd, CALC_MC)
+                    val lineTax = BigDecimal.valueOf(item.netLineMinor)
+                        .multiply(ratioBd, CALC_MC)
+                        .multiply(rateBd, CALC_MC)
+                        .divide(denom, CALC_MC)
+                    rawInclusiveTaxSum = rawInclusiveTaxSum.add(lineTax, CALC_MC)
+                }
             }
-            taxMinor = rawInclusiveTax.roundToLong().coerceIn(0L, afterAllDiscounts)
+            taxMinor = rawInclusiveTaxSum
+                .setScale(0, RoundingMode.HALF_UP)
+                .toLong()
+                .coerceIn(0L, afterAllDiscounts)
             taxableAmount = max(0L, afterAllDiscounts - taxMinor)
             totalMinor = afterAllDiscounts
         } else {
-            // Proportional tax across taxable items after cart-level discount
-            val rawItemTax = items.sumOf { it.lineTaxMinor }
+            // Proportional tax across taxable items after cart-level discount using exact decimal ratio
+            var rawExclusiveTaxSum = BigDecimal.ZERO
+            for (item in items) {
+                if (item.taxRateBps > 0L && item.netLineMinor > 0L) {
+                    val lineTax = BigDecimal.valueOf(item.netLineMinor)
+                        .multiply(BigDecimal.valueOf(item.taxRateBps), CALC_MC)
+                        .divide(BD_TEN_THOUSAND, CALC_MC)
+                    rawExclusiveTaxSum = rawExclusiveTaxSum.add(lineTax, CALC_MC)
+                }
+            }
             taxMinor = if (afterLineDiscounts <= 0L) {
                 0L
             } else {
-                (rawItemTax * ratio).roundToLong()
+                rawExclusiveTaxSum
+                    .multiply(ratioBd, CALC_MC)
+                    .setScale(0, RoundingMode.HALF_UP)
+                    .toLong()
+                    .coerceAtLeast(0L)
             }
             taxableAmount = afterAllDiscounts
             totalMinor = taxableAmount + taxMinor

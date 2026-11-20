@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Factory
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LightMode
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -91,11 +93,17 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.security.PosLocalPreferences
 import com.example.data.security.PosPreferencesStore
+import com.example.domain.engines.ScannedCodeKind
+import com.example.domain.engines.ScannedCodeParser
 import com.example.domain.finance.MoneyFormatter
 import com.example.domain.model.NotificationSeverity
 import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
+import com.example.ui.components.BusinessLogoBadge
+import com.example.ui.hardware.BarcodeScannerDialog
+import com.example.ui.hardware.rememberCameraPermissionForScanner
 import com.example.ui.screens.AboutScreen
+import com.example.ui.screens.BarcodeTransactionScreen
 import com.example.ui.screens.CrmSupplyScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.FinanceScreen
@@ -104,6 +112,7 @@ import com.example.ui.screens.PosTerminalScreen
 import com.example.ui.screens.ReceiptPreviewDialog
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.automation.AutomationCenterScreen
 import com.example.ui.screens.engines.CommandCenterScreen
 import com.example.ui.screens.engines.DigitalTwinScreen
 import com.example.ui.screens.engines.GlobalCommandSearchDialog
@@ -133,6 +142,7 @@ enum class PosNavDestination(
 ) {
     DASHBOARD(Icons.Filled.Dashboard, NavGroup.WORKSPACE, "Home"),
     POS(Icons.Filled.PointOfSale, NavGroup.COMMERCE, "POS"),
+    SCAN_CHECKOUT(Icons.Filled.QrCodeScanner, NavGroup.COMMERCE, "Scan & Sell"),
     INVENTORY(Icons.Filled.Inventory2, NavGroup.OPERATIONS, "Stock"),
     OPERATIONS_HUB(Icons.Filled.Factory, NavGroup.OPERATIONS, "BOM & Restock"),
     CRM_SUPPLY(Icons.Filled.Groups, NavGroup.OPERATIONS, "CRM & Supply"),
@@ -144,6 +154,7 @@ enum class PosNavDestination(
     COMMAND_CENTER(Icons.Filled.Forum, NavGroup.COMMUNICATION, "Chat"),
     HEALTH_MARKET(Icons.Filled.Favorite, NavGroup.PLATFORM, "Health & Apps"),
     IDENTITY_HUB(Icons.Filled.QrCode2, NavGroup.PLATFORM, "QR & Warranty"),
+    AUTOMATION(Icons.Filled.Hub, NavGroup.PLATFORM, "n8n Automation"),
     SETTINGS(Icons.Filled.Settings, NavGroup.PLATFORM, "Settings"),
     ABOUT(Icons.Filled.Info, NavGroup.PLATFORM, "About")
 }
@@ -154,6 +165,7 @@ fun PosAppScaffold(
     state: PosUiState,
     viewModel: PosViewModel,
     isDarkTheme: Boolean = false,
+    hasInternet: Boolean = false,
     onToggleDarkTheme: () -> Unit = {},
     prefs: PosLocalPreferences = PosLocalPreferences(),
     prefsStore: PosPreferencesStore? = null,
@@ -166,6 +178,11 @@ fun PosAppScaffold(
     var showNotificationsDialog by remember { mutableStateOf(false) }
     var showVoiceDialog by remember { mutableStateOf(false) }
     var showSearchDialog by remember { mutableStateOf(false) }
+    var showGlobalScanner by remember { mutableStateOf(false) }
+
+    val launchGlobalScanner = rememberCameraPermissionForScanner(
+        onLaunchScanner = { showGlobalScanner = true }
+    )
 
     val engineState by viewModel.engines.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -199,6 +216,7 @@ fun PosAppScaffold(
     fun navigateByRouteName(route: String) {
         activeDest = when (route.uppercase()) {
             "POS" -> PosNavDestination.POS
+            "SCAN_CHECKOUT", "BARCODE_CHECKOUT" -> PosNavDestination.SCAN_CHECKOUT
             "INVENTORY" -> PosNavDestination.INVENTORY
             "OPERATIONS_HUB" -> PosNavDestination.OPERATIONS_HUB
             "CRM_SUPPLY" -> PosNavDestination.CRM_SUPPLY
@@ -210,6 +228,7 @@ fun PosAppScaffold(
             "COMMAND_CENTER" -> PosNavDestination.COMMAND_CENTER
             "HEALTH_SCORE", "MARKETPLACE", "HEALTH_MARKET" -> PosNavDestination.HEALTH_MARKET
             "IDENTITY_HUB" -> PosNavDestination.IDENTITY_HUB
+            "AUTOMATION", "N8N" -> PosNavDestination.AUTOMATION
             "SETTINGS" -> PosNavDestination.SETTINGS
             "ABOUT" -> PosNavDestination.ABOUT
             else -> PosNavDestination.DASHBOARD
@@ -254,16 +273,16 @@ fun PosAppScaffold(
             topBar = {
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = posColors.headerNavy,
-                        titleContentColor = MaterialTheme.colorScheme.onPrimary,
-                        actionIconContentColor = MaterialTheme.colorScheme.onPrimary
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        titleContentColor = MaterialTheme.colorScheme.onSurface,
+                        actionIconContentColor = MaterialTheme.colorScheme.onSurface
                     ),
                     navigationIcon = {
                         IconButton(
                             onClick = { scope.launch { drawerState.open() } },
                             modifier = Modifier.testTag("drawer_menu_button")
                         ) {
-                            Icon(Icons.Filled.Menu, contentDescription = "Open navigation menu", tint = MaterialTheme.colorScheme.onPrimary)
+                            Icon(Icons.Filled.Menu, contentDescription = "Open navigation menu", tint = MaterialTheme.colorScheme.onSurface)
                         }
                     },
                     title = {
@@ -276,19 +295,29 @@ fun PosAppScaffold(
                                 Surface(
                                     onClick = { showBusinessMenu = true },
                                     shape = RoundedCornerShape(8.dp),
-                                    color = posColors.accentBlue.copy(alpha = 0.28f),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
                                     modifier = Modifier.testTag("business_switcher_button")
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
-                                        Icon(Icons.Filled.Business, contentDescription = "Business", modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onPrimary)
+                                        val bizLogo = state.activeBusiness?.logoBase64.orEmpty()
+                                        if (bizLogo.isNotBlank()) {
+                                            BusinessLogoBadge(
+                                                logoBase64 = bizLogo,
+                                                businessName = state.activeBusiness?.name ?: "Business",
+                                                sizeDp = 18.dp,
+                                                cornerRadius = 4.dp
+                                            )
+                                        } else {
+                                            Icon(Icons.Filled.Business, contentDescription = "Business", modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onPrimary)
+                                        }
                                         Text(
                                             text = (state.activeBusiness?.name ?: "Business").take(14),
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            color = MaterialTheme.colorScheme.onSurface,
                                             maxLines = 1
                                         )
                                     }
@@ -310,7 +339,7 @@ fun PosAppScaffold(
                                 Surface(
                                     onClick = { showBranchMenu = true },
                                     shape = RoundedCornerShape(8.dp),
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
                                     modifier = Modifier.testTag("branch_switcher_button")
                                 ) {
                                     Row(
@@ -318,11 +347,11 @@ fun PosAppScaffold(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        Icon(Icons.Filled.Store, contentDescription = "Branch", modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onPrimary)
+                                        Icon(Icons.Filled.Store, contentDescription = "Branch", modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurface)
                                         Text(
                                             text = (state.activeBranch?.name ?: "Branch").take(12),
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            color = MaterialTheme.colorScheme.onSurface,
                                             maxLines = 1
                                         )
                                     }
@@ -360,15 +389,15 @@ fun PosAppScaffold(
                                 horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 Icon(
-                                    imageVector = if (state.isOfflineMode) Icons.Filled.CloudOff else Icons.Filled.CloudQueue,
+                                    imageVector = if (state.isOfflineMode || !hasInternet) Icons.Filled.CloudOff else Icons.Filled.CloudQueue,
                                     contentDescription = "Sync status",
-                                    tint = if (state.isOfflineMode) posColors.warning else posColors.success,
+                                    tint = if (state.isOfflineMode || !hasInternet) posColors.warning else posColors.success,
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Text(
-                                    text = if (pendingSyncCount + pendingOutboxCount > 0) "${pendingSyncCount + pendingOutboxCount}" else if (state.isOfflineMode) "Off" else "Sync",
+                                    text = if (pendingSyncCount + pendingOutboxCount > 0) "${pendingSyncCount + pendingOutboxCount}" else if (state.isOfflineMode) "Off" else if (!hasInternet) "No net" else "Sync",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (state.isOfflineMode) posColors.warning else MaterialTheme.colorScheme.onPrimary
+                                    color = if (state.isOfflineMode || !hasInternet) posColors.warning else MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         }
@@ -388,8 +417,8 @@ fun PosAppScaffold(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
-                                Icon(Icons.Filled.Notifications, contentDescription = "Notifications", modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onPrimary)
-                                Text(text = "${state.notifications.size}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimary)
+                                Icon(Icons.Filled.Notifications, contentDescription = "Notifications", modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurface)
+                                Text(text = "${state.notifications.size}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
                             }
                         }
                         IconButton(onClick = onToggleDarkTheme, modifier = Modifier.testTag("theme_toggle_button")) {
@@ -402,7 +431,7 @@ fun PosAppScaffold(
                             onClick = { viewModel.switchLanguage(if (state.language == "en") "sw" else "en") },
                             modifier = Modifier.testTag("language_toggle_button")
                         ) {
-                            Text(text = state.language.uppercase(), color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold)
+                            Text(text = state.language.uppercase(), color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
                         }
                         IconButton(onClick = onSignOut, modifier = Modifier.testTag("sign_out_button")) {
                             Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Sign out")
@@ -447,11 +476,22 @@ fun PosAppScaffold(
                         when (activeDest) {
                             PosNavDestination.DASHBOARD -> DashboardScreen(
                                 state = state,
+                                hasInternet = hasInternet,
                                 onNavigateToPos = { activeDest = PosNavDestination.POS },
                                 onNavigateToInventory = { activeDest = PosNavDestination.INVENTORY },
-                                onViewReceipt = { viewModel.showReceiptPreview(it) }
+                                onViewReceipt = { viewModel.showReceiptPreview(it) },
+                                onOpenQrScanner = launchGlobalScanner
                             )
-                            PosNavDestination.POS -> PosTerminalScreen(state = state, viewModel = viewModel)
+                            PosNavDestination.POS -> PosTerminalScreen(
+                                state = state,
+                                viewModel = viewModel,
+                                onOpenScanCheckout = { activeDest = PosNavDestination.SCAN_CHECKOUT }
+                            )
+                            PosNavDestination.SCAN_CHECKOUT -> BarcodeTransactionScreen(
+                                state = state,
+                                viewModel = viewModel,
+                                onOpenFullPos = { activeDest = PosNavDestination.POS }
+                            )
                             PosNavDestination.INVENTORY -> InventoryScreen(state = state, viewModel = viewModel)
                             PosNavDestination.OPERATIONS_HUB -> OperationsHubScreen(
                                 posState = state,
@@ -497,7 +537,12 @@ fun PosAppScaffold(
                             PosNavDestination.IDENTITY_HUB -> IdentityHubScreen(
                                 posState = state,
                                 engineState = engineState,
-                                engineDelegate = viewModel.engines
+                                engineDelegate = viewModel.engines,
+                                onOpenReceipt = { viewModel.showReceiptPreview(it) }
+                            )
+                            PosNavDestination.AUTOMATION -> AutomationCenterScreen(
+                                posState = state,
+                                outboxEvents = engineState.outboxEvents
                             )
                             PosNavDestination.SETTINGS -> SettingsScreen(
                                 state = state,
@@ -543,7 +588,45 @@ fun PosAppScaffold(
             engineState = engineState,
             onJumpToRoute = ::navigateByRouteName,
             onAddProductToCart = { viewModel.addProductToCart(it) },
+            onOpenScanner = launchGlobalScanner,
             onDismiss = { showSearchDialog = false }
+        )
+    }
+
+    if (showGlobalScanner) {
+        fun handleUniversalScan(rawCode: String) {
+            showGlobalScanner = false
+            val parsed = ScannedCodeParser.parse(rawCode)
+            if (parsed.kind == ScannedCodeKind.RECEIPT_QR) {
+                val sale = viewModel.findSaleByScannedCode(rawCode)
+                if (sale != null) {
+                    viewModel.showReceiptPreview(sale)
+                    viewModel.notify("Loaded receipt ${sale.receiptNumber}")
+                } else {
+                    activeDest = PosNavDestination.IDENTITY_HUB
+                    viewModel.notify("Receipt '${parsed.receiptNumber.ifBlank { rawCode }}' not in local ledger")
+                }
+            } else {
+                val prod = viewModel.findProductByScannedCode(rawCode)
+                if (prod != null) {
+                    viewModel.addProductToCart(prod)
+                    activeDest = PosNavDestination.POS
+                    viewModel.notify("Added ${prod.name} to POS cart")
+                } else {
+                    activeDest = PosNavDestination.INVENTORY
+                    viewModel.notify("No catalog match for '${parsed.primaryLookupCode}'. Open Scan & Load in Inventory to add it.")
+                }
+            }
+        }
+
+        BarcodeScannerDialog(
+            title = "Universal QR / Barcode Scanner",
+            products = state.products,
+            sales = state.sales,
+            currency = state.activeBusiness?.currency ?: "TZS",
+            onBarcodeDetected = ::handleUniversalScan,
+            onScanResult = { res -> handleUniversalScan(res.rawValue) },
+            onDismiss = { showGlobalScanner = false }
         )
     }
 
@@ -553,6 +636,8 @@ fun PosAppScaffold(
             outboxEvents = engineState.outboxEvents,
             onToggleOffline = { viewModel.toggleOfflineMode(it) },
             onSyncNow = { viewModel.syncOfflineQueueNow() },
+            onRetryQueueItem = { viewModel.requeueOfflineSale(it) },
+            onDismissQueueItem = { viewModel.dismissOfflineQueueItem(it) },
             onDismiss = { showSyncQueueDialog = false }
         )
     }
@@ -609,13 +694,24 @@ private fun GroupedNavigationSidebar(
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Text(
-            text = "UNIVERSAL POS",
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Bold,
-            color = posColors.accentBlue,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-        )
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                text = "UNIVERSAL POS",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "BUSINESS WORKSPACE",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = posColors.mutedText
+            )
+        }
+        HorizontalDivider(color = posColors.border, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
         NavGroup.entries.forEach { group ->
             val items = PosNavDestination.entries.filter { it.group == group }
             if (items.isNotEmpty()) {
@@ -629,8 +725,8 @@ private fun GroupedNavigationSidebar(
                     val selected = activeDest == dest
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = if (selected) posColors.accentBlueContainer else MaterialTheme.colorScheme.surface,
-                        border = if (selected) BorderStroke(1.dp, posColors.accentBlue.copy(alpha = 0.5f)) else null,
+                        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                        border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)) else null,
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { onSelect(dest) }
@@ -644,14 +740,14 @@ private fun GroupedNavigationSidebar(
                             Icon(
                                 imageVector = dest.icon,
                                 contentDescription = labelFor(dest),
-                                tint = if (selected) posColors.accentBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
                                 text = labelFor(dest),
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) posColors.accentBlue else MaterialTheme.colorScheme.onSurface
+                                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
@@ -667,6 +763,8 @@ private fun SyncAndOutboxDialog(
     outboxEvents: List<com.example.data.local.OutboxEventEntity>,
     onToggleOffline: (Boolean) -> Unit,
     onSyncNow: () -> Unit,
+    onRetryQueueItem: (String) -> Unit,
+    onDismissQueueItem: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     var syncTab by remember { mutableIntStateOf(0) }
@@ -694,13 +792,31 @@ private fun SyncAndOutboxDialog(
                     if (state.offlineQueue.isEmpty()) {
                         Text("All offline sales are synchronized.", style = MaterialTheme.typography.bodySmall)
                     } else {
-                        state.offlineQueue.take(8).forEach { q ->
+                        state.offlineQueue.take(12).forEach { q ->
                             Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(8.dp)) {
+                                Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text("${q.receiptNumber} • ${MoneyFormatter.format(q.totalMinor, currency)}", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
                                     Text("State: ${q.syncStatus} (seq #${q.localSequence}, retries: ${q.retryCount})", style = MaterialTheme.typography.labelSmall)
                                     if (q.lastError.isNotBlank()) {
                                         Text(q.lastError, style = MaterialTheme.typography.labelSmall, color = posColors.warning)
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (q.syncStatus != "SYNCHRONIZED") {
+                                            TextButton(
+                                                onClick = { onRetryQueueItem(q.localId) },
+                                                modifier = Modifier.testTag("retry_offline_${q.localId}")
+                                            ) {
+                                                Text("Retry")
+                                            }
+                                        }
+                                        if (q.syncStatus == "SYNCHRONIZED" || q.syncStatus == "RECONCILIATION_REQUIRED" || q.syncStatus == "FAILED") {
+                                            TextButton(
+                                                onClick = { onDismissQueueItem(q.localId) },
+                                                modifier = Modifier.testTag("dismiss_offline_${q.localId}")
+                                            ) {
+                                                Text(if (q.syncStatus == "SYNCHRONIZED") "Clear" else "Acknowledge")
+                                            }
+                                        }
                                     }
                                 }
                             }

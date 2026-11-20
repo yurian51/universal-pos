@@ -46,6 +46,38 @@ interface ProductDao {
     @Query("SELECT * FROM products WHERE barcode = :barcode LIMIT 1")
     fun observeByBarcode(barcode: String): Flow<Product?>
 
+    @Query("SELECT * FROM products WHERE sku = :sku LIMIT 1")
+    suspend fun findBySku(sku: String): Product?
+
+    @Query("SELECT * FROM products WHERE sku = :sku LIMIT 1")
+    fun observeBySku(sku: String): Flow<Product?>
+
+    @Query("SELECT * FROM products WHERE barcode = :code OR sku = :code LIMIT 1")
+    suspend fun findByBarcodeOrSku(code: String): Product?
+
+    @Query(
+        """
+        SELECT * FROM products
+        WHERE name LIKE '%' || :query || '%'
+           OR sku LIKE '%' || :query || '%'
+           OR barcode LIKE '%' || :query || '%'
+        ORDER BY name ASC
+        """
+    )
+    fun searchProducts(query: String): Flow<List<Product>>
+
+    @Query("SELECT * FROM products WHERE stock_quantity <= min_stock_level ORDER BY stock_quantity ASC, name ASC")
+    fun observeLowStock(): Flow<List<Product>>
+
+    @Query("SELECT * FROM products WHERE stock_quantity <= 0 ORDER BY name ASC")
+    fun observeOutOfStock(): Flow<List<Product>>
+
     @Query("UPDATE products SET stock_quantity = MAX(0, stock_quantity - :quantity) WHERE id = :productId")
     suspend fun decrementStock(productId: Int, quantity: Int)
+
+    @Query("UPDATE products SET stock_quantity = MAX(0, stock_quantity + :delta) WHERE id = :productId")
+    suspend fun adjustStock(productId: Int, delta: Int)
+
+    @Query("UPDATE products SET stock_quantity = MAX(0, :stockQuantity), min_stock_level = MAX(0, :minStockLevel) WHERE id = :productId")
+    suspend fun updateStockLevel(productId: Int, stockQuantity: Int, minStockLevel: Int)
 }

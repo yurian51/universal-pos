@@ -236,7 +236,7 @@ CREATE TABLE payments (
     receipt_number          VARCHAR(64)  NOT NULL DEFAULT '',
     branch_id               UUID         NOT NULL REFERENCES branches(id),
     idempotency_key         VARCHAR(128) NOT NULL,
-    method                  VARCHAR(32)  NOT NULL CHECK (method IN ('CASH', 'MPESA', 'AIRTEL_MONEY', 'MIXX_BY_YAS', 'HALOPESA', 'BANK_TRANSFER', 'CARD', 'CUSTOMER_CREDIT')),
+    method                  VARCHAR(32)  NOT NULL CHECK (method IN ('CASH', 'MPESA', 'AIRTEL_MONEY', 'MIXX_BY_YAS', 'HALOPESA', 'AZAMPESA', 'BANK_TRANSFER', 'CARD', 'CUSTOMER_CREDIT')),
     amount_minor            BIGINT       NOT NULL CHECK (amount_minor > 0),
     status                  VARCHAR(32)  NOT NULL CHECK (status IN ('CONFIRMED', 'PENDING_VERIFICATION', 'FAILED', 'RECONCILIATION_REQUIRED')),
     provider_ref            VARCHAR(128) NOT NULL,

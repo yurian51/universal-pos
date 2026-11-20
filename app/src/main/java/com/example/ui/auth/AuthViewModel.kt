@@ -1,0 +1,219 @@
+package com.example.ui.auth
+
+import android.app.Activity
+import android.content.Context
+import android.util.Log
+import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.R
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.GoogleAuthProvider
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import javax.inject.Inject
+
+private const val AUTH_VM_TAG = "AuthViewModel"
+
+sealed interface AuthUiStatus {
+    data object CheckingSession : AuthUiStatus
+    data object Unauthenticated : AuthUiStatus
+    data object SigningIn : AuthUiStatus
+    data class Authenticated(val user: FirebaseUser) : AuthUiStatus
+}
+
+data class AuthUiState(
+    val status: AuthUiStatus = AuthUiStatus.CheckingSession,
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null,
+    val hasAttemptedAutoSignIn: Boolean = false
+) {
+    val currentUser: FirebaseUser?
+        get() = (status as? AuthUiStatus.Authenticated)?.user
+}
+
+@HiltViewModel
+class AuthViewModel @Inject constructor(
+    private val auth: FirebaseAuth
+) : ViewModel() {
+
+    private val localState = MutableStateFlow(
+        AuthUiState(
+            status = auth.currentUser?.let { AuthUiStatus.Authenticated(it) }
+                ?: AuthUiStatus.Unauthenticated
+        )
+    )
+
+    private val firebaseUserFlow: Flow<FirebaseUser?> = callbackFlow {
+        val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+            trySend(firebaseAuth.currentUser)
+        }
+        auth.addAuthStateListener(listener)
+        awaitClose { auth.removeAuthStateListener(listener) }
+    }
+
+    val uiState: StateFlow<AuthUiState> = combine(
+        firebaseUserFlow,
+        localState
+    ) { firebaseUser, local ->
+        val resolvedStatus = when {
+            firebaseUser != null -> AuthUiStatus.Authenticated(firebaseUser)
+            local.isLoading -> AuthUiStatus.SigningIn
+            else -> AuthUiStatus.Unauthenticated
+        }
+        local.copy(
+            status = resolvedStatus,
+            isLoading = if (firebaseUser != null) false else local.isLoading
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = AuthUiState(
+            status = auth.currentUser?.let { AuthUiStatus.Authenticated(it) }
+                ?: AuthUiStatus.CheckingSession
+        )
+    )
+
+    fun attemptAutoSignIn(context: Context, credentialManager: CredentialManager) {
+        if (auth.currentUser != null || localState.value.hasAttemptedAutoSignIn) return
+        localState.update { it.copy(hasAttemptedAutoSignIn = true) }
+
+        val clientId = resolveWebClientId(context) ?: return
+        val googleIdOption = GetGoogleIdOption.Builder()
+            .setFilterByAuthorizedAccounts(true)
+            .setServerClientId(clientId)
+            .setAutoSelectEnabled(true)
+            .build()
+
+        val request = GetCredentialRequest.Builder()
+            .addCredentialOption(googleIdOption)
+            .build()
+
+        viewModelScope.launch {
+            try {
+                val result = credentialManager.getCredential(context, request)
+                val credential = result.credential
+                if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                    val googleIdToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
+                    val authCredential = GoogleAuthProvider.getCredential(googleIdToken, null)
+                    auth.signInWithCredential(authCredential).await()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.d(AUTH_VM_TAG, "Silent Google auto sign-in unavailable: ${e.message}")
+            }
+        }
+    }
+
+    fun signInWithGoogle(context: Context, credentialManager: CredentialManager) {
+        val clientId = resolveWebClientId(context)
+        if (clientId == null) {
+            localState.update {
+                it.copy(
+                    isLoading = false,
+                    errorMessage = "Google Sign-In configuration missing: default_web_client_id not found"
+                )
+            }
+            return
+        }
+
+        val activity = context as? Activity
+        if (activity == null) {
+            localState.update {
+                it.copy(
+                    isLoading = false,
+                    errorMessage = "Activity context required for interactive sign-in"
+                )
+            }
+            return
+        }
+
+        val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
+        val request = GetCredentialRequest.Builder()
+            .addCredentialOption(signInOption)
+            .build()
+
+        localState.update { it.copy(isLoading = true, errorMessage = null) }
+        viewModelScope.launch {
+            try {
+                val result = credentialManager.getCredential(activity, request)
+                val credential = result.credential
+                if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                    val googleIdToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
+                    val authCredential = GoogleAuthProvider.getCredential(googleIdToken, null)
+                    auth.signInWithCredential(authCredential).await()
+                    localState.update { it.copy(isLoading = false, errorMessage = null) }
+                } else {
+                    localState.update {
+                        it.copy(
+                            isLoading = false,
+                            errorMessage = "Unexpected credential type received"
+                        )
+                    }
+                }
+            } catch (e: GetCredentialCancellationException) {
+                Log.w(AUTH_VM_TAG, "Google Sign-In flow cancelled by user: ${e.message}", e)
+                localState.update { it.copy(isLoading = false) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(AUTH_VM_TAG, "Google Sign-In failed", e)
+                localState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = e.localizedMessage ?: "Sign in failed"
+                    )
+                }
+            }
+        }
+    }
+
+    fun signOut(credentialManager: CredentialManager, onSignOutComplete: () -> Unit = {}) {
+        viewModelScope.launch {
+            withContext(NonCancellable) {
+                try {
+                    credentialManager.clearCredentialState(ClearCredentialStateRequest())
+                } catch (e: Exception) {
+                    Log.w(AUTH_VM_TAG, "Failed to clear credential state: ${e.message}")
+                } finally {
+                    auth.signOut()
+                    localState.update { it.copy(isLoading = false, errorMessage = null) }
+                    onSignOutComplete()
+                }
+            }
+        }
+    }
+
+    fun clearError() {
+        localState.update { it.copy(errorMessage = null) }
+    }
+
+    private fun resolveWebClientId(context: Context): String? = try {
+        context.getString(R.string.default_web_client_id).takeIf { it.isNotBlank() }
+    } catch (_: Exception) {
+        null
+    }
+}

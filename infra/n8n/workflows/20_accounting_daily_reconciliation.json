@@ -1,0 +1,12 @@
+{
+  "name": "UPOS-20 Daily Financial Reconciliation",
+  "active": false,
+  "nodes": [
+    {"id": "t20", "name": "Nightly 23:55 Reconciliation Cron", "type": "n8n-nodes-base.scheduleTrigger", "typeVersion": 1.2, "position": [240, 300], "parameters": {"rule": {"interval": [{"field": "cronExpression", "expression": "55 23 * * *"}]}}},
+    {"id": "a20", "name": "Run Daily POS & Settlement Reconciliation", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.2, "position": [520, 300], "retryOnFail": true, "maxTries": 5, "waitBetweenTries": 3000, "parameters": {"method": "POST", "url": "={{$env.UPOS_BACKEND_URL}}/v1/accounting/daily-reconcile", "sendBody": true, "specifyBody": "json", "jsonBody": "{\"verifyCashAndGateways\":true}"}}
+  ],
+  "connections": {
+    "Nightly 23:55 Reconciliation Cron": {"main": [[{"node": "Run Daily POS & Settlement Reconciliation", "type": "main", "index": 0}]]}
+  },
+  "settings": {"executionOrder": "v1", "saveManualExecutions": true, "saveDataErrorExecution": "all", "errorWorkflow": "UPOS-22 Multi-Country Onboarding & System Health Monitor"}
+}

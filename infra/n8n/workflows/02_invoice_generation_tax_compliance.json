@@ -1,0 +1,17 @@
+{
+  "name": "UPOS-02 Fiscal Tax Invoice Generation",
+  "active": false,
+  "nodes": [
+    {"id": "t02", "name": "Invoice Webhook Trigger", "type": "n8n-nodes-base.webhook", "typeVersion": 2, "position": [240, 300], "parameters": {"httpMethod": "POST", "path": "upos-invoice-generate", "responseMode": "responseNode", "authentication": "headerAuth"}},
+    {"id": "v02", "name": "Validate Tenant & Country", "type": "n8n-nodes-base.if", "typeVersion": 2, "position": [480, 300], "parameters": {"conditions": {"combinator": "and", "conditions": [{"leftValue": "={{ $json.body?.organizationId ?? '' }}", "rightValue": "", "operator": {"type": "string", "operation": "notEmpty"}}, {"leftValue": "={{ $json.body?.entityId ?? '' }}", "rightValue": "", "operator": {"type": "string", "operation": "notEmpty"}}]}}},
+    {"id": "a02", "name": "Submit Fiscal Invoice", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.2, "position": [740, 220], "retryOnFail": true, "maxTries": 5, "waitBetweenTries": 3000, "parameters": {"method": "POST", "url": "={{$env.UPOS_BACKEND_URL}}/v1/fiscal/invoices", "sendBody": true, "specifyBody": "json", "jsonBody": "={{ JSON.stringify($json.body) }}"}},
+    {"id": "r02", "name": "Respond Invoice Issued", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [980, 220], "parameters": {"respondWith": "json", "responseBody": "={\"accepted\":true,\"eventType\":\"invoice.generated\"}", "options": {"responseCode": 200}}},
+    {"id": "e02", "name": "Reject Missing Invoice Fields", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [740, 420], "parameters": {"respondWith": "json", "responseBody": "{\"accepted\":false,\"error\":\"Missing tenant or invoice entityId\"}", "options": {"responseCode": 400}}}
+  ],
+  "connections": {
+    "Invoice Webhook Trigger": {"main": [[{"node": "Validate Tenant & Country", "type": "main", "index": 0}]]},
+    "Validate Tenant & Country": {"main": [[{"node": "Submit Fiscal Invoice", "type": "main", "index": 0}], [{"node": "Reject Missing Invoice Fields", "type": "main", "index": 0}]]},
+    "Submit Fiscal Invoice": {"main": [[{"node": "Respond Invoice Issued", "type": "main", "index": 0}]]}
+  },
+  "settings": {"executionOrder": "v1", "saveManualExecutions": true, "saveDataErrorExecution": "all", "errorWorkflow": "UPOS-22 Multi-Country Onboarding & System Health Monitor"}
+}

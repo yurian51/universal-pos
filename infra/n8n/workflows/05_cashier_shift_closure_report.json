@@ -1,0 +1,17 @@
+{
+  "name": "UPOS-05 Cashier Shift Closure & Sales Summary",
+  "active": false,
+  "nodes": [
+    {"id": "t05", "name": "Shift Closed Webhook", "type": "n8n-nodes-base.webhook", "typeVersion": 2, "position": [240, 300], "parameters": {"httpMethod": "POST", "path": "upos-shift-closure", "responseMode": "responseNode", "authentication": "headerAuth"}},
+    {"id": "v05", "name": "Validate Shift & Branch", "type": "n8n-nodes-base.if", "typeVersion": 2, "position": [480, 300], "parameters": {"conditions": {"combinator": "and", "conditions": [{"leftValue": "={{ $json.body?.branchId ?? '' }}", "rightValue": "", "operator": {"type": "string", "operation": "notEmpty"}}]}}},
+    {"id": "a05", "name": "Archive Shift Close Report", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.2, "position": [740, 220], "retryOnFail": true, "maxTries": 3, "waitBetweenTries": 2000, "parameters": {"method": "POST", "url": "={{$env.UPOS_BACKEND_URL}}/v1/reports/shift-close", "sendBody": true, "specifyBody": "json", "jsonBody": "={{ JSON.stringify($json.body) }}"}},
+    {"id": "r05", "name": "Respond Report Logged", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [980, 220], "parameters": {"respondWith": "json", "responseBody": "={\"accepted\":true,\"eventType\":\"shift.closed\"}", "options": {"responseCode": 200}}},
+    {"id": "e05", "name": "Reject Missing Branch", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [740, 420], "parameters": {"respondWith": "json", "responseBody": "{\"accepted\":false,\"error\":\"branchId required\"}", "options": {"responseCode": 400}}}
+  ],
+  "connections": {
+    "Shift Closed Webhook": {"main": [[{"node": "Validate Shift & Branch", "type": "main", "index": 0}]]},
+    "Validate Shift & Branch": {"main": [[{"node": "Archive Shift Close Report", "type": "main", "index": 0}], [{"node": "Reject Missing Branch", "type": "main", "index": 0}]]},
+    "Archive Shift Close Report": {"main": [[{"node": "Respond Report Logged", "type": "main", "index": 0}]]}
+  },
+  "settings": {"executionOrder": "v1", "saveManualExecutions": true, "saveDataErrorExecution": "all", "errorWorkflow": "UPOS-22 Multi-Country Onboarding & System Health Monitor"}
+}

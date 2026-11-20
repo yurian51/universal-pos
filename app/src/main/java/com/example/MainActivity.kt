@@ -1,6 +1,11 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -38,34 +43,24 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
-import com.example.data.local.PosDatabase
-import com.example.data.remote.PosRepository
 import com.example.data.security.PosLocalPreferences
 import com.example.data.security.PosPreferencesStore
 import com.example.domain.model.AppBrand
 import com.example.ui.PosViewModel
 import com.example.ui.auth.AuthScreen
+import com.example.ui.auth.AuthViewModel
 import com.example.ui.auth.configureAppCheck
-import com.example.ui.auth.signOutUser
 import com.example.ui.navigation.PosAppScaffold
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalPosColors
 import com.example.ui.theme.UniversalPosTheme
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestore
-import kotlinx.coroutines.channels.awaitClose
+import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 
+@AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -81,6 +76,7 @@ class MainActivity : ComponentActivity() {
             val prefsStore = remember(context) { PosPreferencesStore(context.applicationContext) }
             val prefs by prefsStore.preferencesFlow.collectAsStateWithLifecycle(initialValue = PosLocalPreferences())
             val systemDark = isSystemInDarkTheme()
+            val hasInternet by remember(context) { context.networkConnectivityFlow() }.collectAsStateWithLifecycle(initialValue = false)
             val isDarkTheme = prefs.darkTheme ?: systemDark
             var showSplash by remember { mutableStateOf(true) }
 
@@ -99,8 +95,8 @@ class MainActivity : ComponentActivity() {
                         SplashScreenView(onDismiss = { showSplash = false })
                     } else {
                         AppNavigation(
-                            auth = Firebase.auth,
                             isDarkTheme = isDarkTheme,
+                            hasInternet = hasInternet,
                             prefs = prefs,
                             prefsStore = prefsStore,
                             onToggleDarkTheme = {
@@ -111,6 +107,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        configureAppCheck(this, intent)
     }
 }
 
@@ -174,50 +176,33 @@ private fun SplashScreenView(onDismiss: () -> Unit) {
     }
 }
 
-private fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
-    val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
-        trySend(firebaseAuth.currentUser)
-    }
-    addAuthStateListener(listener)
-    awaitClose { removeAuthStateListener(listener) }
-}
-
 @Composable
 fun AppNavigation(
-    auth: FirebaseAuth,
+    authViewModel: AuthViewModel = hiltViewModel(),
     isDarkTheme: Boolean = false,
     prefs: PosLocalPreferences = PosLocalPreferences(),
     prefsStore: PosPreferencesStore? = null,
-    onToggleDarkTheme: () -> Unit = {}
+    onToggleDarkTheme: () -> Unit = {},
+    hasInternet: Boolean = false
 ) {
-    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    val authState by authViewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
-    val signedInUser = currentUser
+    val signedInUser = authState.currentUser
     if (signedInUser == null) {
-        AuthScreen(onAuthSuccess = {})
+        AuthScreen(authViewModel = authViewModel)
     } else {
         key(signedInUser.uid) {
-            val viewModel: PosViewModel = viewModel(
-                key = signedInUser.uid,
-                factory = viewModelFactory {
-                    initializer {
-                        val appContext = context.applicationContext
-                        val databaseId = appContext.getString(R.string.firestore_database_id)
-                        val db = FirebaseFirestore.getInstance(databaseId)
-                        val localDb = PosDatabase.getInstance(appContext)
-                        val repository = PosRepository(db, localDb, auth)
-                        PosViewModel(
-                            repository = repository,
-                            currentUserId = signedInUser.uid,
-                            userDisplayName = signedInUser.displayName ?: "Store Manager",
-                            userEmail = signedInUser.email ?: ""
-                        )
-                    }
-                }
-            )
+            val viewModel = hiltViewModel<PosViewModel, PosViewModel.Factory>(
+                key = signedInUser.uid
+            ) { factory ->
+                factory.create(
+                    currentUserId = signedInUser.uid,
+                    userDisplayName = signedInUser.displayName ?: "Store Manager",
+                    userEmail = signedInUser.email ?: ""
+                )
+            }
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             if (uiState.isBootstrapping) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -245,14 +230,12 @@ fun AppNavigation(
                     state = uiState,
                     viewModel = viewModel,
                     isDarkTheme = isDarkTheme,
+                    hasInternet = hasInternet,
                     onToggleDarkTheme = onToggleDarkTheme,
                     prefs = prefs,
                     prefsStore = prefsStore,
                     onSignOut = {
-                        signOutUser(
-                            credentialManager = credentialManager,
-                            scope = scope
-                        )
+                        authViewModel.signOut(credentialManager = credentialManager)
                     }
                 )
             }

@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.domain.model.Product
+import com.example.domain.model.Sale
 
 /**
  * Responsive Material 3 dialog hosting [ProductBarcodeScannerView] for POS checkout
@@ -38,6 +39,8 @@ fun BarcodeScannerDialog(
     onDismiss: () -> Unit,
     title: String = "Scan Product Barcode / QR",
     products: List<Product> = emptyList(),
+    localProducts: List<com.example.data.local.Product> = emptyList(),
+    sales: List<Sale> = emptyList(),
     currency: String = "TZS",
     allowContinuousMode: Boolean = false,
     onScanResult: ((BarcodeScanResult) -> Unit)? = null
@@ -94,6 +97,8 @@ fun BarcodeScannerDialog(
 
                 ProductBarcodeScannerView(
                     products = products,
+                    localProducts = localProducts,
+                    sales = sales,
                     currency = currency,
                     allowContinuousMode = allowContinuousMode,
                     onBarcodeScanned = { result ->

@@ -1,0 +1,12 @@
+{
+  "name": "UPOS-12 Expiry Detection & Quarantine Alert",
+  "active": false,
+  "nodes": [
+    {"id": "t12", "name": "Daily Expiry Scan Cron", "type": "n8n-nodes-base.scheduleTrigger", "typeVersion": 1.2, "position": [240, 300], "parameters": {"rule": {"interval": [{"field": "cronExpression", "expression": "0 6 * * *"}]}}},
+    {"id": "a12", "name": "Scan Expiring & Expired Batches", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.2, "position": [520, 300], "retryOnFail": true, "maxTries": 3, "waitBetweenTries": 3000, "parameters": {"method": "POST", "url": "={{$env.UPOS_BACKEND_URL}}/v1/inventory/expiry-scan", "sendBody": true, "specifyBody": "json", "jsonBody": "{\"horizonDays\":30}"}}
+  ],
+  "connections": {
+    "Daily Expiry Scan Cron": {"main": [[{"node": "Scan Expiring & Expired Batches", "type": "main", "index": 0}]]}
+  },
+  "settings": {"executionOrder": "v1", "saveManualExecutions": true, "saveDataErrorExecution": "all", "errorWorkflow": "UPOS-22 Multi-Country Onboarding & System Health Monitor"}
+}

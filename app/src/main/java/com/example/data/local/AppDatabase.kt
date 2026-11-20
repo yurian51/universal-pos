@@ -1,0 +1,120 @@
+package com.example.data.local
+
+import android.content.Context
+import androidx.room.Database
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+
+@Database(
+    entities = [
+        Product::class,
+        CachedProductEntity::class,
+        CachedCustomerEntity::class,
+        OfflineSaleQueueEntity::class,
+        ParkedCartEntity::class,
+        OutboxEventEntity::class,
+        SimulationScenarioEntity::class
+    ],
+    version = 5,
+    exportSchema = false
+)
+abstract class AppDatabase : RoomDatabase() {
+    abstract fun productDao(): ProductDao
+    abstract fun productCacheDao(): ProductCacheDao
+    abstract fun customerCacheDao(): CustomerCacheDao
+    abstract fun offlineSaleQueueDao(): OfflineSaleQueueDao
+    abstract fun parkedCartDao(): ParkedCartDao
+    abstract fun outboxEventDao(): OutboxEventDao
+    abstract fun eventDao(): EventDao
+    abstract fun simulationScenarioDao(): SimulationScenarioDao
+
+    companion object {
+        @Volatile
+        private var INSTANCE: AppDatabase? = null
+
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE cached_products ADD COLUMN size TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE cached_products ADD COLUMN color TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE cached_products ADD COLUMN weightOrMeasure TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE cached_products ADD COLUMN warrantyMonths INTEGER NOT NULL DEFAULT 0")
+
+                db.execSQL("ALTER TABLE offline_sale_queue ADD COLUMN transactionId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE offline_sale_queue ADD COLUMN terminalId TEXT NOT NULL DEFAULT 'POS-01'")
+                db.execSQL("ALTER TABLE offline_sale_queue ADD COLUMN localSequence INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE offline_sale_queue ADD COLUMN payloadVersion INTEGER NOT NULL DEFAULT 2")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS outbox_events (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        businessId TEXT NOT NULL,
+                        branchId TEXT NOT NULL,
+                        eventType TEXT NOT NULL,
+                        correlationId TEXT NOT NULL,
+                        payloadVersion INTEGER NOT NULL,
+                        payloadJson TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        retryCount INTEGER NOT NULL,
+                        lastError TEXT NOT NULL,
+                        createdEpochMs INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS simulation_scenarios (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        businessId TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        scenarioType TEXT NOT NULL,
+                        parametersJson TEXT NOT NULL,
+                        resultJson TEXT NOT NULL,
+                        createdByUid TEXT NOT NULL,
+                        createdEpochMs INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS products (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        name TEXT NOT NULL,
+                        price REAL NOT NULL,
+                        barcode TEXT NOT NULL,
+                        stock_quantity INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_products_barcode ON products (barcode)")
+            }
+        }
+
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE products ADD COLUMN sku TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE products ADD COLUMN min_stock_level INTEGER NOT NULL DEFAULT 5")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_products_sku ON products (sku)")
+            }
+        }
+
+        fun getInstance(context: Context): AppDatabase {
+            return INSTANCE ?: synchronized(this) {
+                INSTANCE ?: Room.databaseBuilder(
+                    context.applicationContext,
+                    AppDatabase::class.java,
+                    "universal_pos_offline.db"
+                ).addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .build().also { INSTANCE = it }
+            }
+        }
+    }
+}

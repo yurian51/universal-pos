@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>Universal POS</string>
+    <key>CFBundleIdentifier</key>
+    <string>space.altavox.universalpos</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Camera access is required to scan product barcodes and verification QR codes.</string>
+    <key>NFCReaderUsageDescription</key>
+    <string>NFC reader is used for contactless loyalty tags and terminal integrations.</string>
+    <key>NSFaceIDUsageDescription</key>
+    <string>Face ID secures manager overrides, refunds, and vault access.</string>
+</dict>
+</plist>

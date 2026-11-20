@@ -169,9 +169,17 @@ fun IntelligenceScreen(
                         }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(
+                            selected = false,
+                            enabled = !engineState.isBiThinking,
+                            onClick = { engineDelegate.generateAiExecutiveBrief() },
+                            label = { Text(if (posState.language == "sw") "Muhtasari wa Leo" else "AI Daily Brief", maxLines = 1) },
+                            modifier = Modifier.testTag("bi_daily_brief_chip")
+                        )
                         quickPrompts.take(2).forEach { prompt ->
                             FilterChip(
                                 selected = false,
+                                enabled = !engineState.isBiThinking,
                                 onClick = { engineDelegate.askBiQuestion(prompt) },
                                 label = { Text(prompt, maxLines = 1) },
                                 modifier = Modifier.weight(1f)
