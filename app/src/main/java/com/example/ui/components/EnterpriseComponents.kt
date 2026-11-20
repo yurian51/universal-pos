@@ -32,7 +32,7 @@ import com.example.ui.theme.LocalPosColors
 fun PosPageHeader(
     title: String,
     subtitle: String? = null,
-    actions: @Composable RowScope.() -> Unit = {}
+    actions: (@Composable RowScope.() -> Unit)? = null
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         if (maxWidth < 560.dp) {
@@ -52,12 +52,14 @@ fun PosPageHeader(
                         )
                     }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    content = actions
-                )
+                actions?.let { actionContent ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        content = actionContent
+                    )
+                }
             }
         } else {
             Row(
@@ -80,11 +82,13 @@ fun PosPageHeader(
                         )
                     }
                 }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    content = actions
-                )
+                actions?.let { actionContent ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        content = actionContent
+                    )
+                }
             }
         }
     }
@@ -94,7 +98,7 @@ fun PosPageHeader(
 fun PosSectionHeading(
     title: String,
     supportingText: String? = null,
-    trailing: @Composable RowScope.() -> Unit = {}
+    trailing: (@Composable RowScope.() -> Unit)? = null
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         if (maxWidth < 560.dp) {
@@ -105,12 +109,14 @@ fun PosSectionHeading(
                         Text(supportingText, style = MaterialTheme.typography.bodySmall, color = LocalPosColors.current.mutedText)
                     }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically,
-                    content = trailing
-                )
+                trailing?.let { trailingContent ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
+                        content = trailingContent
+                    )
+                }
             }
         } else {
             Row(
@@ -124,7 +130,9 @@ fun PosSectionHeading(
                         Text(supportingText, style = MaterialTheme.typography.bodySmall, color = LocalPosColors.current.mutedText)
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, content = trailing)
+                trailing?.let { trailingContent ->
+                    Row(verticalAlignment = Alignment.CenterVertically, content = trailingContent)
+                }
             }
         }
     }
