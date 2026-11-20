@@ -131,7 +131,7 @@ fun SettingsScreen(
     Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         PosPageHeader(
             title = state.strings.settings,
-            subtitle = "Business profile, branches, team access and system controls"
+            subtitle = if (state.language == "sw") "Wasifu wa biashara, matawi, timu na mipangilio ya mfumo" else "Business profile, branches, team access and system controls"
         )
         ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
             Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Business") })
