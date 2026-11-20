@@ -148,7 +148,7 @@ fun InventoryScreen(
         Column(modifier = Modifier.fillMaxSize().padding(pad).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             PosPageHeader(
                 title = state.strings.inventory,
-                subtitle = "${state.products.size} products • ${state.stockMovements.size} stock movements"
+                subtitle = if (state.language == "sw") "${state.products.size} bidhaa • ${state.stockMovements.size} miamala ya stoo" else "${state.products.size} products • ${state.stockMovements.size} stock movements"
             )
             TabRow(selectedTabIndex = selectedTab) {
                 Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Products (${state.products.size})") })
