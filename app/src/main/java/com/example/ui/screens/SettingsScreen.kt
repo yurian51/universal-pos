@@ -1330,6 +1330,22 @@ private fun SecurityPrinterBackupTab(
                     OutlinedButton(
                         onClick = {
                             scope.launch {
+                                statusText = "Validating the latest scheduled device backup..."
+                                runCatching {
+                                    withContext(Dispatchers.IO) {
+                                        DeviceBackupRestoreManager.stageLatestScheduledBackup(context).getOrThrow()
+                                    }
+                                }.onSuccess {
+                                    statusText = "Latest scheduled backup validated and staged. Close and reopen Universal POS to apply it."
+                                }.onFailure { error ->
+                                    statusText = "Scheduled restore failed: ${error.message}"
+                                }
+                            }
+                        }
+                    ) { Text("Restore Latest Auto") }
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
                                 statusText = "Validating the latest scheduled device snapshot..."
                                 withContext(Dispatchers.IO) {
                                     DeviceBackupRestoreManager.stageLatestScheduledBackup(context)
