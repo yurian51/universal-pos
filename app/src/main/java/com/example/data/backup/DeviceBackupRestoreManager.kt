@@ -3,6 +3,8 @@ package com.example.data.backup
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.util.Base64
+import androidx.room.Room
+import com.example.data.local.AppDatabase
 import com.example.data.security.AndroidKeystoreVault
 import com.example.data.security.PortableBackupArchive
 import org.json.JSONObject
@@ -12,6 +14,7 @@ import java.io.DataOutputStream
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.util.UUID
 
 /**
  * Stages and installs authenticated same-device or password-protected portable Room snapshots.
@@ -24,6 +27,9 @@ object DeviceBackupRestoreManager {
     private const val RESTORE_PACKAGE_VERSION = 1
     private const val PENDING_NAME = "pending-device-restore.pkg"
     private const val ROLLBACK_NAME = "universal_pos_offline.pre-restore.db"
+
+    @Volatile
+    private var expectedRoomIdentityHash: String? = null
 
     fun stageRestore(context: Context, encryptedEnvelope: String, ownerUid: String): Result<File> = runCatching {
         require(encryptedEnvelope.length <= 180 * 1024 * 1024) { "Backup envelope exceeds the supported 180 MiB limit." }
@@ -72,7 +78,7 @@ object DeviceBackupRestoreManager {
                 output.write(bytes)
                 output.fd.sync()
             }
-            validateDatabase(candidate)
+            validateDatabase(context, candidate)
 
             FileOutputStream(packageTemp).use { fileOutput ->
                 DataOutputStream(fileOutput).use { output ->
@@ -181,7 +187,7 @@ object DeviceBackupRestoreManager {
                 }
                 require(input.read() == -1) { "Staged restore package contains unexpected trailing bytes." }
             }
-            validateDatabase(replacement)
+            validateDatabase(context, replacement)
 
             if (rollback.exists()) check(rollback.delete()) { "Unable to clear old restore rollback file." }
             val hadDatabase = database.exists()
@@ -197,7 +203,7 @@ object DeviceBackupRestoreManager {
 
             try {
                 check(replacement.renameTo(database)) { "Unable to install the restored database." }
-                validateDatabase(database)
+                validateDatabase(context, database)
                 check(pending.delete()) { "Restore was installed but the staging package could not be removed." }
                 true
             } catch (error: Exception) {
@@ -233,7 +239,36 @@ object DeviceBackupRestoreManager {
         }
     }
 
-    private fun validateDatabase(file: File) {
+
+    private fun resolveExpectedRoomIdentityHash(context: Context): String {
+        expectedRoomIdentityHash?.let { return it }
+        return synchronized(this) {
+            expectedRoomIdentityHash?.let { return@synchronized it }
+            val temporaryName = "upos-room-schema-${UUID.randomUUID()}.db"
+            val schemaDatabase = Room.databaseBuilder(
+                context.applicationContext,
+                AppDatabase::class.java,
+                temporaryName
+            )
+                .allowMainThreadQueries()
+                .build()
+            try {
+                val identity = schemaDatabase.openHelper.readableDatabase.query(
+                    "SELECT identity_hash FROM room_master_table WHERE id = 42"
+                ).use { cursor ->
+                    require(cursor.moveToFirst()) { "Current Room schema identity is unavailable." }
+                    cursor.getString(0)
+                }
+                expectedRoomIdentityHash = identity
+                identity
+            } finally {
+                schemaDatabase.close()
+                context.deleteDatabase(temporaryName)
+            }
+        }
+    }
+
+    private fun validateDatabase(context: Context, file: File) {
         require(file.isFile && file.length() > 0L) { "Backup database file is missing or empty." }
         val database = SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
         try {
@@ -252,6 +287,15 @@ object DeviceBackupRestoreManager {
                 "parked_carts", "outbox_events", "simulation_scenarios", "products",
                 "room_master_table"
             )
+            val expectedIdentity = resolveExpectedRoomIdentityHash(context)
+            database.rawQuery(
+                "SELECT identity_hash FROM room_master_table WHERE id = 42",
+                null
+            ).use { cursor ->
+                require(cursor.moveToFirst() && cursor.getString(0) == expectedIdentity) {
+                    "Backup Room identity hash does not match this application schema."
+                }
+            }
             val actualTables = mutableSetOf<String>()
             database.rawQuery(
                 "SELECT name FROM sqlite_master WHERE type = 'table'",
