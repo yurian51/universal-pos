@@ -952,10 +952,10 @@ class PosRepository(
                     "Warehouse reassignment is not supported. Create a destination warehouse and use a stock transfer."
                 }
                 if (warehouse.getBoolean("isDefault") == true && !makeDefault) {
-                    val replacementDefaults = tx.get(
-                        warehousesRef.whereEqualTo("branchId", branchId).whereEqualTo("isDefault", true)
+                    val replacementWarehouses = tx.get(
+                        warehousesRef.whereEqualTo("branchId", branchId)
                     ).documents.filter { it.id != warehouseId }
-                    require(replacementDefaults.isNotEmpty()) {
+                    require(replacementWarehouses.isNotEmpty()) {
                         "The only default warehouse cannot be unset. Choose another warehouse as default first."
                     }
                 }
