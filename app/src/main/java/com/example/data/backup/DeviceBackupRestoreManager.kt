@@ -11,7 +11,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 
 /**
- * Stages and installs a same-device encrypted Room database backup.
+ * Stages and installs authenticated same-device or password-protected portable Room snapshots.
  * Installation is deferred until the next process start so no live Room handle
  * is replaced underneath ViewModels or repositories.
  */
