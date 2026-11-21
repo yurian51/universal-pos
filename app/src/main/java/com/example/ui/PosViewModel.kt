@@ -950,10 +950,11 @@ class PosViewModel @AssistedInject constructor(
         val idempotencyKey = checkoutRequestKeys.getOrPut(requestFingerprint) {
             "idem_${UUID.randomUUID().toString().replace("-", "").take(16)}"
         }
-        if (!activeCheckoutFingerprints.add(requestFingerprint)) {
-            notify("This checkout is already being processed.")
+        if (activeCheckoutFingerprints.isNotEmpty()) {
+            notify("Another checkout is already being processed. Wait for its result before starting another sale.")
             return
         }
+        activeCheckoutFingerprints.add(requestFingerprint)
 
         viewModelScope.launch {
             try {
@@ -1033,13 +1034,19 @@ class PosViewModel @AssistedInject constructor(
                             )
                         }
                     )
-                    localState.update {
-                        it.copy(
-                            cartItems = emptyList(),
-                            selectedCustomer = null,
-                            cartDiscountMinor = 0L,
-                            cartDiscountPercent = 0,
-                            loadedQuotationId = null,
+                    localState.update { current ->
+                        val cartUnchanged =
+                            current.cartItems == state.cartItems &&
+                                current.selectedCustomer?.id == state.selectedCustomer?.id &&
+                                current.cartDiscountMinor == state.cartDiscountMinor &&
+                                current.cartDiscountPercent == state.cartDiscountPercent &&
+                                current.loadedQuotationId == sourceQuoteId
+                        current.copy(
+                            cartItems = if (cartUnchanged) emptyList() else current.cartItems,
+                            selectedCustomer = if (cartUnchanged) null else current.selectedCustomer,
+                            cartDiscountMinor = if (cartUnchanged) 0L else current.cartDiscountMinor,
+                            cartDiscountPercent = if (cartUnchanged) 0 else current.cartDiscountPercent,
+                            loadedQuotationId = if (cartUnchanged) null else current.loadedQuotationId,
                             lastCompletedSale = receiptSale,
                             snackbarMessage = when (sub) {
                                 is SaleSubmissionResult.Synchronized -> "Sale ${sub.receiptNumber} completed & posted to ledger"
