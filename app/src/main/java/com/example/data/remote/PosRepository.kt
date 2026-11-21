@@ -15,6 +15,7 @@ import com.example.domain.finance.AccountingEngine
 import com.example.domain.finance.CartItem
 import com.example.domain.finance.PaymentGatewayRegistry
 import com.example.domain.finance.PaymentMethod
+import com.example.domain.finance.PaymentTransactionStatus
 import com.example.domain.finance.PosCalculator
 import com.example.domain.finance.SplitPaymentEntry
 import com.example.domain.model.AuditLog
@@ -1299,6 +1300,18 @@ class PosRepository(
                     amountMinor = entry.amountMinor,
                     reference = entry.reference,
                     isOffline = false
+                )
+            }
+            val unverifiedPayments = paymentInitiations.filter {
+                it.txStatus != PaymentTransactionStatus.SUCCESS
+            }
+            if (unverifiedPayments.isNotEmpty()) {
+                val methods = unverifiedPayments.joinToString { it.method.label }
+                return Result.failure(
+                    IllegalStateException(
+                        "Payment verification is required before checkout can complete: $methods. " +
+                            "No sale or stock movement was committed. Configure the provider or reconcile the payment first."
+                    )
                 )
             }
             val paymentSummary = payments.joinToString(" + ") { "${it.method.label}" }
