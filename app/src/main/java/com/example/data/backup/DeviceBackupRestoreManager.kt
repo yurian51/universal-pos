@@ -11,6 +11,7 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.security.MessageDigest
 
 /**
  * Stages and installs authenticated same-device or password-protected portable Room snapshots.
@@ -20,6 +21,7 @@ import java.io.FileOutputStream
 object DeviceBackupRestoreManager {
     private const val DATABASE_NAME = "universal_pos_offline.db"
     private const val EXPECTED_SCHEMA_VERSION = 6
+    private const val RESTORE_PACKAGE_VERSION = 1
     private const val PENDING_NAME = "pending-device-restore.pkg"
     private const val ROLLBACK_NAME = "universal_pos_offline.pre-restore.db"
 
@@ -75,6 +77,10 @@ object DeviceBackupRestoreManager {
             FileOutputStream(packageTemp).use { fileOutput ->
                 DataOutputStream(fileOutput).use { output ->
                     output.writeUTF(ownerScope)
+                    output.writeInt(RESTORE_PACKAGE_VERSION)
+                    val checksum = MessageDigest.getInstance("SHA-256").digest(bytes)
+                    output.writeInt(checksum.size)
+                    output.write(checksum)
                     output.writeInt(bytes.size)
                     output.write(bytes)
                     output.flush()
@@ -147,10 +153,17 @@ object DeviceBackupRestoreManager {
                 require(stagedOwnerScope == expectedOwnerScope) {
                     "Staged backup belongs to a different account; current database was not changed."
                 }
+                require(input.readInt() == RESTORE_PACKAGE_VERSION) {
+                    "Unsupported staged restore package version."
+                }
+                val checksumSize = input.readInt()
+                require(checksumSize == 32) { "Staged restore checksum is invalid." }
+                val expectedChecksum = ByteArray(checksumSize).also(input::readFully)
                 val payloadSize = input.readInt()
                 require(payloadSize in 1..(128 * 1024 * 1024)) {
                     "Staged database payload is empty or exceeds the supported size limit."
                 }
+                val digest = MessageDigest.getInstance("SHA-256")
                 FileOutputStream(replacement).use { output ->
                     val buffer = ByteArray(8 * 1024)
                     var remaining = payloadSize
@@ -158,9 +171,13 @@ object DeviceBackupRestoreManager {
                         val count = input.read(buffer, 0, minOf(buffer.size, remaining))
                         require(count > 0) { "Staged restore package is truncated." }
                         output.write(buffer, 0, count)
+                        digest.update(buffer, 0, count)
                         remaining -= count
                     }
                     output.fd.sync()
+                }
+                require(MessageDigest.isEqual(expectedChecksum, digest.digest())) {
+                    "Staged restore package checksum mismatch."
                 }
                 require(input.read() == -1) { "Staged restore package contains unexpected trailing bytes." }
             }
