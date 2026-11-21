@@ -76,6 +76,21 @@ class PaymentAdapterTest {
     }
 
     @Test
+    fun customerCredit_isRecordedAsReceivable_notExternalCashSettlement() {
+        val result = DirectSettlementAdapter(PaymentMethod.CUSTOMER_CREDIT).initiatePayment(
+            saleId = "sale-credit-001",
+            amountMinor = 80000L,
+            reference = "",
+            isOffline = false
+        )
+
+        assertEquals(PaymentTransactionStatus.SUCCESS, result.txStatus)
+        assertEquals("CONFIRMED", result.status)
+        assertTrue(result.message.contains("accounts-receivable", ignoreCase = true))
+        assertFalse(result.message.contains("cash received", ignoreCase = false))
+    }
+
+    @Test
     fun configuredMobileMoney_waitsForProviderCallback() {
         val result = MobileMoneyProviderAdapter(
             method = PaymentMethod.MPESA,
