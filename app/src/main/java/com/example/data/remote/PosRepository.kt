@@ -1795,18 +1795,9 @@ class PosRepository(
                 )
 
                 if (result.isSuccess) {
-                    if (hasUnverifiedExternalPayment) {
-                        queueDao.updateSyncState(
-                            entry.localId,
-                            "RECONCILIATION_REQUIRED",
-                            entry.retryCount + 1,
-                            "Synced, mobile money payment requires reconciliation"
-                        )
-                        reconciliation++
-                    } else {
-                        queueDao.updateSyncState(entry.localId, "SYNCHRONIZED", entry.retryCount + 1, "")
-                        synced++
-                    }
+                    // completeSaleAtomic only succeeds after every online payment adapter reports SUCCESS.
+                    queueDao.updateSyncState(entry.localId, "SYNCHRONIZED", entry.retryCount + 1, "")
+                    synced++
                 } else {
                     val msg = result.exceptionOrNull()?.message ?: "Conflict during sync"
                     val isConflict = msg.contains("Insufficient stock", ignoreCase = true)
