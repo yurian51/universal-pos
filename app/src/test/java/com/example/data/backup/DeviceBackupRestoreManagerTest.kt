@@ -181,6 +181,31 @@ class DeviceBackupRestoreManagerTest {
     }
 
     @Test
+    fun restoreRejectsDatabaseWithMismatchedRoomIdentityHash() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val source = File(context.cacheDir, "wrong-room-identity.db")
+        createValidDatabase(context, source)
+        val db = SQLiteDatabase.openDatabase(source.absolutePath, null, SQLiteDatabase.OPEN_READWRITE)
+        try {
+            db.execSQL("UPDATE room_master_table SET identity_hash = 'tampered' WHERE id = 42")
+        } finally {
+            db.close()
+        }
+        val payload = Base64.encodeToString(source.readBytes(), Base64.NO_WRAP)
+        val envelope = AndroidKeystoreVault.sealBackupEnvelope(
+            PortableBackupArchive.ownerScopeId("test-user-1"),
+            "Test device",
+            payload
+        )
+
+        assertTrue(
+            DeviceBackupRestoreManager.stageRestore(context, envelope, "test-user-1").isFailure
+        )
+        assertFalse(File(context.noBackupFilesDir, "pending-device-restore.pkg").exists())
+        source.delete()
+    }
+
+    @Test
     fun backupForAnotherScopeIsRejected() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val source = File(context.cacheDir, "wrong-scope.db")
