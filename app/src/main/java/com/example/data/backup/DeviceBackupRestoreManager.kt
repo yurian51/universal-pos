@@ -80,6 +80,7 @@ object DeviceBackupRestoreManager {
 
         File(parent, "$DATABASE_NAME-wal").delete()
         File(parent, "$DATABASE_NAME-shm").delete()
+        File(parent, "$DATABASE_NAME-journal").delete()
         if (rollback.exists()) check(rollback.delete()) { "Unable to clear old restore rollback file." }
         val hadDatabase = database.exists()
         if (hadDatabase) check(database.renameTo(rollback)) { "Unable to preserve the current database before restore." }
@@ -116,7 +117,8 @@ object DeviceBackupRestoreManager {
             }
             val requiredTables = setOf(
                 "cached_products", "cached_customers", "offline_sale_queue",
-                "parked_carts", "outbox_events", "simulation_scenarios", "products"
+                "parked_carts", "outbox_events", "simulation_scenarios", "products",
+                "room_master_table"
             )
             val actualTables = mutableSetOf<String>()
             database.rawQuery(
