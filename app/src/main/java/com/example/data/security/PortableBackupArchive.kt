@@ -102,7 +102,7 @@ object PortableBackupArchive {
         require(archive.isNotEmpty() && archive.size <= MAX_PAYLOAD_BYTES + 4096)
         require(expectedBusinessId.isNotBlank())
         require(supportedSchemaVersion > 0)
-        require(password.size >= 12) { "Backup password must contain at least 12 characters." }
+        require(password.size >= 12 && password.any { !it.isWhitespace() }) { "Backup password must contain at least 12 non-whitespace characters." }
 
         val envelope = DataInputStream(ByteArrayInputStream(archive))
         require(envelope.readInt() == MAGIC) { "Not a Universal POS backup archive." }
