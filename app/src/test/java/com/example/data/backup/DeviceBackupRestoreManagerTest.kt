@@ -36,7 +36,7 @@ class DeviceBackupRestoreManagerTest {
         assertTrue(DeviceBackupRestoreManager.installPendingRestore(context))
         val installed = context.getDatabasePath(databaseName)
         assertTrue(installed.isFile)
-        assertFalse(File(context.filesDir, "pending-device-restore.db").exists())
+        assertFalse(File(context.noBackupFilesDir, "pending-device-restore.db").exists())
 
         val db = SQLiteDatabase.openDatabase(installed.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
         try {
@@ -52,7 +52,7 @@ class DeviceBackupRestoreManagerTest {
             db.close()
             source.delete()
             context.deleteDatabase(databaseName)
-            File(context.filesDir, "universal_pos_offline.pre-restore.db").delete()
+            File(context.noBackupFilesDir, "universal_pos_offline.pre-restore.db").delete()
         }
     }
 
@@ -67,7 +67,7 @@ class DeviceBackupRestoreManagerTest {
             "Scheduled device backup",
             encoded
         )
-        val directory = File(context.filesDir, "device-operational-backups")
+        val directory = File(context.noBackupFilesDir, "device-operational-backups")
         directory.mkdirs()
         File(directory, "device-test.upos.enc").writeText(envelope)
 
