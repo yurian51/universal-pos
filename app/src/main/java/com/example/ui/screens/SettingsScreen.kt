@@ -737,7 +737,7 @@ private fun BusinessSettingsEditor(
                                 "Database exceeds the supported 128 MiB portable backup limit."
                             }
                             val archive = PortableBackupArchive.seal(
-                                businessId = DeviceOperationalBackupWorker.DEVICE_SCOPE_ID,
+                                businessId = PortableBackupArchive.ownerScopeId(Firebase.auth.currentUser?.uid ?: error("Sign in before creating a portable backup.")),
                                 schemaVersion = 6,
                                 payload = snapshot.readBytes(),
                                 password = password
@@ -788,7 +788,9 @@ private fun BusinessSettingsEditor(
                             require(totalBytes > 0) { "Portable backup file is empty." }
                             output.toByteArray()
                         } ?: error("Unable to read the selected portable backup.")
-                        DeviceBackupRestoreManager.stagePortableRestore(context, archive, password).getOrThrow()
+                        val ownerUid = Firebase.auth.currentUser?.uid
+                            ?: error("Sign in to the same account that created this portable backup.")
+                        DeviceBackupRestoreManager.stagePortableRestore(context, archive, password, ownerUid).getOrThrow()
                     }
                 }.onSuccess {
                     statusText = "Portable backup authenticated and staged. Close and reopen Universal POS to apply it."
