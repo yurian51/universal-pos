@@ -2190,6 +2190,7 @@ class PosRepository(
 
                 val currentStatus = paymentSnap.getString("status").orEmpty().uppercase()
                 val currentProviderTxId = paymentSnap.getString("providerTxId").orEmpty()
+                val paymentMethod = paymentSnap.getString("method").orEmpty()
 
                 // Replaying the exact same confirmation is idempotent.
                 if (currentStatus == normalizedStatus &&
@@ -2212,6 +2213,7 @@ class PosRepository(
 
                 if (normalizedProviderTxId.isNotBlank()) {
                     val duplicateQuery = bizRef.collection("payments")
+                        .whereEqualTo("method", paymentMethod)
                         .whereEqualTo("providerTxId", normalizedProviderTxId)
                     val duplicateSnapshot = tx.get(duplicateQuery)
                     val duplicate = duplicateSnapshot.documents.firstOrNull {
