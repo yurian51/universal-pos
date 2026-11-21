@@ -260,7 +260,11 @@ fun filterAuditRecords(records: List<AuditRecordView>, filter: AuditRecordFilter
     }.sortedByDescending { it.createdAtEpochMs }
 
 fun exportAuditRecordsCsv(records: List<AuditRecordView>): String {
-    fun escape(value: String): String = "\"" + value.replace("\"", "\"\"") + "\""
+    fun escape(value: String): String {
+        val first = value.firstOrNull()
+        val safe = if (first in setOf('=', '+', '-', '@', '\\t', '\\r')) "'$value" else value
+        return "\"" + safe.replace("\"", "\"\"") + "\""
+    }
     val header = listOf("id", "action", "entity_type", "details", "actor_name", "actor_role", "created_at_epoch_ms")
     return buildString {
         appendLine(header.joinToString(","))
