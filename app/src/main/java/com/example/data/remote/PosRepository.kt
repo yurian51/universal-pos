@@ -948,6 +948,17 @@ class PosRepository(
                 require(branch.exists() && branch.getString("businessId") == business.id) {
                     "Branch does not belong to this business."
                 }
+                require(warehouse.getString("branchId") == branchId) {
+                    "Warehouse reassignment is not supported. Create a destination warehouse and use a stock transfer."
+                }
+                if (warehouse.getBoolean("isDefault") == true && !makeDefault) {
+                    val replacementDefaults = tx.get(
+                        warehousesRef.whereEqualTo("branchId", branchId).whereEqualTo("isDefault", true)
+                    ).documents.filter { it.id != warehouseId }
+                    require(replacementDefaults.isNotEmpty()) {
+                        "The only default warehouse cannot be unset. Choose another warehouse as default first."
+                    }
+                }
                 if (makeDefault) {
                     tx.get(warehousesRef.whereEqualTo("branchId", branchId).whereEqualTo("isDefault", true))
                         .documents.filter { it.id != warehouseId }
