@@ -92,6 +92,10 @@ import com.example.domain.model.IndustryProfile
 import com.example.domain.model.PosPermission
 import com.example.domain.model.PosRole
 import com.example.domain.model.RolePermissionMatrix
+import com.example.domain.settings.AuditRecordFilter
+import com.example.domain.settings.AuditRecordView
+import com.example.domain.settings.exportAuditRecordsCsv
+import com.example.domain.settings.filterAuditRecords
 import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
 import com.example.ui.auth.reauthenticateWithGoogle
@@ -121,12 +125,29 @@ fun SettingsScreen(
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var settingsSearch by remember { mutableStateOf("") }
+    var auditSearch by remember { mutableStateOf("") }
+    var auditActionFilter by remember { mutableStateOf("ALL") }
     var showAddBranch by remember { mutableStateOf(false) }
     var showCreateBusiness by remember { mutableStateOf(false) }
     var showStaffDialog by remember { mutableStateOf(false) }
     var editingStaff by remember { mutableStateOf<BusinessMember?>(null) }
 
     val posColors = LocalPosColors.current
+    val context = LocalContext.current
+    val auditExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        if (uri != null) {
+            val filtered = filterAuditRecords(
+                state.auditLogs.map { AuditRecordView(it.id, it.action, it.entityType, it.details, it.actorName, it.actorRole, it.createdAt?.toDate()?.time ?: 0L) },
+                AuditRecordFilter(query = auditSearch, action = auditActionFilter)
+            )
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { output ->
+                    output.write(exportAuditRecordsCsv(filtered).toByteArray(Charsets.UTF_8))
+                } ?: error("Unable to open selected destination")
+            }.onSuccess { viewModel.notify("Audit records exported") }
+             .onFailure { viewModel.notify("Audit export failed: ${it.message ?: "Unknown error"}") }
+        }
+    }
     val tz = state.activeBusiness?.timezone?.takeIf { it.isNotBlank() } ?: TimeZone.getDefault().id
 
     Column(modifier = Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
@@ -325,16 +346,48 @@ fun SettingsScreen(
                 }
             }
             4 -> {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(state.auditLogs, key = { it.id }) { log ->
-                        Card(shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("${log.action} • ${log.entityType}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                                    Text(MoneyFormatter.formatTimestamp(log.createdAt, tz), style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                val auditRecords = remember(state.auditLogs, auditSearch, auditActionFilter) {
+                    filterAuditRecords(
+                        state.auditLogs.map { AuditRecordView(it.id, it.action, it.entityType, it.details, it.actorName, it.actorRole, it.createdAt?.toDate()?.time ?: 0L) },
+                        AuditRecordFilter(query = auditSearch, action = auditActionFilter)
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = auditSearch,
+                        onValueChange = { auditSearch = it },
+                        label = { Text("Search actor, action, entity or details") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("audit_search")
+                    )
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("ALL", "CREATE", "UPDATE", "DELETE", "LOGIN", "STOCK").forEach { action ->
+                            FilterChip(selected = auditActionFilter == action, onClick = { auditActionFilter = action }, label = { Text(action) })
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("${auditRecords.size} of ${state.auditLogs.size} events", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                        OutlinedButton(
+                            enabled = auditRecords.isNotEmpty(),
+                            onClick = { auditExportLauncher.launch("universal_pos_audit_${System.currentTimeMillis()}.csv") },
+                            modifier = Modifier.testTag("audit_export_csv")
+                        ) { Text("Export CSV") }
+                    }
+                    if (auditRecords.isEmpty()) {
+                        Text("No audit events match the current filters.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                    } else {
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(auditRecords, key = { it.id }) { log ->
+                                Card(shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text("${log.action} • ${log.entityType}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                            Text(MoneyFormatter.formatEpochMillis(log.createdAtEpochMs, tz), style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                        }
+                                        Text(log.details, style = MaterialTheme.typography.bodySmall)
+                                        Text("Actor: ${log.actorName} (${log.actorRole})", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                    }
                                 }
-                                Text(log.details, style = MaterialTheme.typography.bodySmall)
-                                Text("Actor: ${log.actorName} (${log.actorRole})", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                             }
                         }
                     }
@@ -476,6 +529,10 @@ private fun BusinessSettingsEditor(
     var fxSummary by remember(biz.id) { mutableStateOf(biz.fxRatesSummary) }
     var fiscalPeriod by remember(biz.id) { mutableStateOf(biz.fiscalPeriodLabel) }
     var timezone by remember(biz.id) { mutableStateOf(biz.timezone) }
+    var dateFormat by remember(biz.id) { mutableStateOf(biz.dateFormat.ifBlank { "DD/MM/YYYY" }) }
+    var quantityPrecision by remember(biz.id) { mutableStateOf(biz.quantityDecimalPlaces.coerceIn(0L, 4L).toString()) }
+    var decimalSeparator by remember(biz.id) { mutableStateOf(biz.decimalSeparator.ifBlank { "." }) }
+    var groupingSeparator by remember(biz.id) { mutableStateOf(biz.groupingSeparator.ifBlank { "," }) }
     var taxPct by remember(biz.id) { mutableStateOf((biz.taxRateBps / 100.0).toString()) }
     var tin by remember(biz.id) { mutableStateOf(biz.tinNumber) }
     var vat by remember(biz.id) { mutableStateOf(biz.vatNumber) }
@@ -638,6 +695,50 @@ private fun BusinessSettingsEditor(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = timezone, onValueChange = { timezone = it }, label = { Text("Timezone") }, singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = taxPct, onValueChange = { taxPct = it }, label = { Text("VAT / Tax %") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
+                }
+                Text("Regional display & quantity precision", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Date format", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                        listOf("DD/MM/YYYY", "MM/DD/YYYY", "YYYY-MM-DD").forEach { format ->
+                            FilterChip(
+                                selected = dateFormat == format,
+                                onClick = { dateFormat = format },
+                                label = { Text(format) },
+                                modifier = Modifier.testTag("settings_date_format_${format.lowercase().replace('/', '_').replace('-', '_')}")
+                            )
+                        }
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Quantity decimal places", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            (0L..4L).forEach { precision ->
+                                FilterChip(
+                                    selected = quantityPrecision == precision.toString(),
+                                    onClick = { quantityPrecision = precision.toString() },
+                                    label = { Text(precision.toString()) }
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Decimal separator", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            listOf("." to "1.25", "," to "1,25").forEach { (value, label) ->
+                                FilterChip(selected = decimalSeparator == value, onClick = { decimalSeparator = value }, label = { Text(label) })
+                            }
+                        }
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text("Grouping separator", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            listOf("," to "1,000", " " to "1 000", "'" to "1'000").forEach { (value, label) ->
+                                FilterChip(selected = groupingSeparator == value, onClick = { groupingSeparator = value }, label = { Text(label) })
+                            }
+                        }
+                    }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = tin, onValueChange = { tin = it }, label = { Text("TIN Number") }, singleLine = true, modifier = Modifier.weight(1f))
@@ -820,6 +921,10 @@ private fun BusinessSettingsEditor(
                         fxRatesSummary = fxSummary.trim(),
                         fiscalPeriodLabel = fiscalPeriod.trim().ifBlank { "FY2026" },
                         timezone = timezone.trim().ifBlank { TimeZone.getDefault().id },
+                        dateFormat = dateFormat,
+                        quantityDecimalPlaces = quantityPrecision.toLongOrNull()?.coerceIn(0L, 4L) ?: 2L,
+                        decimalSeparator = decimalSeparator,
+                        groupingSeparator = groupingSeparator,
                         taxRateBps = bps,
                         tinNumber = tin.trim(),
                         vatNumber = vat.trim(),
