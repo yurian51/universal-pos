@@ -63,3 +63,5 @@ This work is staged as domain contracts first, then persistence/provider adapter
 - National Audit Office of Tanzania EFD performance audit (16 Apr 2025): https://www.nao.go.tz/reports/view/performance-audit-report-on-the-administration-of-electronic-fiscal-devices
 
 - Invoice template Firestore CRUD, branch-independent business scoping, default selection and Settings editor are now implemented with a Firestore emulator regression test. Thermal/PDF renderer integration remains open.
+
+- Integration registry metadata CRUD is now implemented with vault-reference validation, fail-closed verification states, Firestore anti-forgery rules and emulator regression coverage. Live provider checks remain blocked on server-side adapters and credentials.
