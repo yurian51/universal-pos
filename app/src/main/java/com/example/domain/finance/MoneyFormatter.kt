@@ -45,6 +45,27 @@ object MoneyFormatter {
         }
     }
 
+    fun formatQuantity(
+        quantity: java.math.BigDecimal,
+        decimalPlaces: Int = 0,
+        decimalSeparator: Char = '.',
+        groupingSeparator: Char = ','
+    ): String {
+        require(decimalPlaces in 0..4) { "Quantity precision must be between 0 and 4." }
+        require(decimalSeparator != groupingSeparator) { "Quantity separators must differ." }
+        require(decimalSeparator in setOf('.', ',')) { "Unsupported decimal separator." }
+        require(groupingSeparator in setOf('.', ',', ' ', '\\'')) { "Unsupported grouping separator." }
+        val symbols = java.text.DecimalFormatSymbols(Locale.US).apply {
+            this.decimalSeparator = decimalSeparator
+            this.groupingSeparator = groupingSeparator
+        }
+        val pattern = "#,##0" + if (decimalPlaces == 0) "" else "." + "0".repeat(decimalPlaces)
+        return java.text.DecimalFormat(pattern, symbols).apply {
+            isGroupingUsed = true
+            roundingMode = java.math.RoundingMode.HALF_UP
+        }.format(quantity)
+    }
+
     fun formatTimestamp(
         timestamp: Timestamp?,
         timezoneId: String = "Africa/Dar_es_Salaam",
