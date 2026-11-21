@@ -2,6 +2,7 @@ package com.example.data.security
 
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyInfo
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -64,10 +65,20 @@ object AndroidKeystoreVault {
         }
     }
 
+    fun isKeyHardwareBacked(): Boolean = runCatching {
+        val (key, provider) = getOrCreateKey()
+        if (provider != ANDROID_KEYSTORE) return@runCatching false
+        val keyInfo = javax.crypto.SecretKeyFactory
+            .getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+            .getKeySpec(key, KeyInfo::class.java) as KeyInfo
+        keyInfo.isInsideSecureHardware
+    }.getOrDefault(false)
+
     fun getKeystoreStatusSummary(): String {
         val (_, provider) = getOrCreateKey()
         return if (provider == ANDROID_KEYSTORE) {
-            "AndroidKeyStore AES-256-GCM active ($KEY_ALIAS)"
+            val hardware = if (isKeyHardwareBacked()) "hardware-backed" else "software-backed"
+            "AndroidKeyStore AES-256-GCM active ($hardware, $KEY_ALIAS)"
         } else {
             "Local AES-256-GCM active ($provider)"
         }
