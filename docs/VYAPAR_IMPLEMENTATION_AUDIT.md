@@ -144,3 +144,26 @@ A feature must not be marked `IMPLEMENTED_VERIFIED` until all applicable gates p
 - Production deployment/APK/AAB: not changed by this audit.
 
 **Conclusion:** Universal POS has substantial foundations, but complete Vyapar parity is not yet proven. Fix P0 transaction integrity first, then implement and verify the remaining feature groups in dependency order. No feature is promoted to verified based only on documentation or UI presence.
+
+## 7. Implementation update — 2026-11-21
+
+The findings above remain the historical baseline. The following source changes have since been added on `feat/vyapar-feature-parity-ultimate`. They are implementation mitigations, not a declaration of full feature parity.
+
+| Finding / area | Current implementation | Status after change | Still required |
+|---|---|---|---|
+| P0-01 unverified payment | `completeSaleAtomic` rejects any adapter result not in `SUCCESS` before Firestore transaction writes. Card and bank transfer remain pending without terminal/provider proof; mobile money waits for callback; customer credit is described and accounted for as receivable, not cash. | MITIGATED — fail closed | Real provider initiation, signed callbacks, durable event inbox, settlement journal and full sale/payment state machine |
+| Payment reconciliation | Firestore transaction validates tenant ownership and allowed transition; exact callback replay is a no-op; duplicate provider transaction IDs are checked within the payment-method namespace. | IMPLEMENTED IN SOURCE / NOT TEST-VERIFIED | Emulator run, provider signature verification and reconciliation of sale, journal, drawer and customer balances |
+| P0-02 partial refund | Partial monetary refund requesting full-basket restock is rejected until returned item quantities exist. | MITIGATED — safe rejection | Returned sale-line quantities, cumulative return validation and disposition-aware restock/COGS reversal |
+| P0-03 refund idempotency | Deterministic refund document identity, stable automation outbox identity, request key reuse across ViewModel retries, and same-sale in-flight guard. | IMPLEMENTED IN SOURCE / PARTIAL DURABILITY | Persist request keys across process death and run concurrent/replay emulator tests |
+| P0-06 cached stock scope | Cached stock decrement now requires business, branch, active product, non-quarantined status, positive quantity and sufficient stock. | IMPLEMENTED IN SOURCE / NOT TEST-VERIFIED | Audit every remaining Room/offline mutation and run cross-tenant emulator/device tests |
+| Offline queue atomicity | Offline stock reservation and queue insertion execute in one Room transaction. Missing/wrong-branch/quarantined/insufficient cached stock rolls back the queue write. Legacy `local_room_` products without tenant/branch identity are rejected for offline checkout. | IMPLEMENTED IN SOURCE / NOT TEST-VERIFIED | Historical Room fixtures, process-death tests and durable offline external-payment reconciliation UI |
+| Offline automation | Queue entries emit `sale.queued_offline`, use a dedicated `upos-sale-queued-offline` webhook and carry payment methods plus a reconciliation flag. Added importable n8n template UPOS-23. | IMPLEMENTED IN SOURCE / NOT TEST-VERIFIED | Import/activate against a real configured n8n instance and verify webhook delivery/retry/dead-letter behavior |
+| Enterprise UI | Shared responsive headers, section headings, neutral surfaces, semantic badges and full Material 3 typography scale applied across core and intelligence screens. Latest main-branch navigation and terminal work preserved during branch sync. | IMPLEMENTED IN SOURCE / NOT UI-TEST-VERIFIED | Run Compose tests, screenshot/device matrix, accessibility and localization audit |
+
+### Validation after implementation update
+
+- Regression tests have been added for payment adapter states, unverified checkout, payment reconciliation replay/duplicate IDs, refund replay, cached-stock tenant/branch scope, insufficient stock, quarantine, offline n8n event contract and shared Compose components.
+- Tests and Gradle build have not been executed in this session. Do not mark these changes `IMPLEMENTED_VERIFIED` until CI succeeds.
+- GitHub Actions currently returns `startup_failure` for the branch's `BuildFailed` runs with zero jobs created; no Android Gradle job has been observed.
+- Feature branch was synchronized with current `main`; current comparison reports 0 commits behind and the PR reports `mergeable=true`.
+- Room migration 1→2 history and historical migration fixtures remain unresolved. No speculative migration was added.
