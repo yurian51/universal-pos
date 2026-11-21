@@ -73,6 +73,16 @@ class SettingsEnterpriseEnginesTest {
         assertTrue(parseAuditDateBounds("not-a-date", "", "UTC").isFailure)
     }
 
+    @Test fun auditFilterCanTargetStableActorUidInsteadOfDisplayName() {
+        val rows = listOf(
+            AuditRecordView("1", "LOGIN", "SESSION", "Signed in", "Asha", "MANAGER", 100L, "uid-asha-01"),
+            AuditRecordView("2", "LOGIN", "SESSION", "Signed in", "Asha", "CASHIER", 200L, "uid-asha-02")
+        )
+        val filtered = filterAuditRecords(rows, AuditRecordFilter(actor = "uid-asha-02"))
+        assertEquals(listOf("2"), filtered.map { it.id })
+        assertTrue(exportAuditRecordsCsv(filtered).contains("uid-asha-02"))
+    }
+
     @Test fun auditCsvNeutralizesSpreadsheetFormulaPrefixes() {
         val row = AuditRecordView("=1+1", "LOGIN", "SESSION", "=HYPERLINK(\"https://bad.example\")", "@attacker", "USER", 100L)
         val csv = exportAuditRecordsCsv(listOf(row))
