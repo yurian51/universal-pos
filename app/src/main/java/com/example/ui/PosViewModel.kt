@@ -179,7 +179,8 @@ private data class CoreBusinessData(
     val warehouses: List<Warehouse> = emptyList(),
     val invoiceTemplates: List<InvoiceTemplateDefinition> = emptyList(),
     val integrationConnections: List<IntegrationConnection> = emptyList(),
-    val members: List<BusinessMember> = emptyList(),    val products: List<Product> = emptyList(),
+    val members: List<BusinessMember> = emptyList(),
+    val products: List<Product> = emptyList(),
     val cachedProducts: List<CachedProductEntity> = emptyList()
 )
 
