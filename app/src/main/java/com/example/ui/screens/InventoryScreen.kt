@@ -107,6 +107,17 @@ fun InventoryScreen(
     val canManage = state.hasPermission(PosPermission.MANAGE_INVENTORY)
     val currency = state.activeBusiness?.currency ?: "TZS"
     val posColors = LocalPosColors.current
+    val quantityPrecision = (state.activeBusiness?.quantityDecimalPlaces ?: 0L).toInt().coerceIn(0, 4)
+    val quantityDecimalSeparator = state.activeBusiness?.decimalSeparator?.firstOrNull() ?: '.'
+    val quantityGroupingSeparator = state.activeBusiness?.groupingSeparator?.firstOrNull() ?: ','
+    val formatQuantity: (Long) -> String = { value ->
+        MoneyFormatter.formatQuantity(
+            java.math.BigDecimal.valueOf(value),
+            quantityPrecision,
+            quantityDecimalSeparator,
+            quantityGroupingSeparator
+        )
+    }
 
     val exportCsvLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/csv")
@@ -223,7 +234,7 @@ fun InventoryScreen(
                                         Text("SKU: ${prod.sku} • ${prod.category} • ${prod.brand.ifBlank { "Standard" }}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                                     }
                                     PosStatusBadge(
-                                        label = "${prod.stockQty} ${prod.unit}",
+                                        label = "${formatQuantity(prod.stockQty)} ${prod.unit}",
                                         foreground = if (prod.stockQty <= 0) posColors.danger else if (prod.stockQty <= prod.minStockLevel) posColors.warning else posColors.success,
                                         container = if (prod.stockQty <= 0) posColors.dangerContainer else if (prod.stockQty <= prod.minStockLevel) posColors.warningContainer else posColors.successContainer
                                     )
@@ -313,7 +324,7 @@ fun InventoryScreen(
                                     Text("${mov.reason} • By ${mov.performedByName}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                                 }
                                 Text(
-                                    text = "${if (mov.quantityDelta >= 0) "+" else ""}${mov.quantityDelta} (${mov.previousQty} -> ${mov.newQty})",
+                                    text = "${if (mov.quantityDelta >= 0) "+" else ""}${formatQuantity(mov.quantityDelta)} (${formatQuantity(mov.previousQty)} -> ${formatQuantity(mov.newQty)})",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = if (mov.quantityDelta >= 0) posColors.success else posColors.danger
                                 )
@@ -405,7 +416,7 @@ fun InventoryScreen(
             title = { Text("Transfer ${prod.name}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Available: ${prod.stockQty} ${prod.unit}", style = MaterialTheme.typography.bodySmall)
+                    Text("Available: ${formatQuantity(prod.stockQty)} ${prod.unit}", style = MaterialTheme.typography.bodySmall)
                     otherBranches.forEach { br ->
                         FilterChip(
                             selected = selectedBranchId == br.id,
