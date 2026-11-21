@@ -174,8 +174,12 @@ data class IntegrationConnection(
     fun validate(): Result<IntegrationConnection> = runCatching {
         require(id.isNotBlank() && businessId.isNotBlank()) { "Integration identity is required." }
         require(providerCode.matches(Regex("[A-Z0-9_]{2,40}"))) { "Provider code must use 2-40 uppercase letters, numbers or underscores." }
-        require(credentialReference.isBlank() || credentialReference.startsWith("vault://") || credentialReference.startsWith("server-secret://")) {
-            "Store secrets in a vault and save only a vault:// or server-secret:// reference."
+        require(
+            credentialReference.isBlank() ||
+                credentialReference.length <= 180 &&
+                credentialReference.matches(Regex("^(vault|server-secret)://[A-Za-z0-9_./:-]{1,180}$"))
+        ) {
+            "Store secrets in a vault and save only a valid vault:// or server-secret:// reference (max 180 characters)."
         }
         require(status != IntegrationStatus.CONNECTED ||
             (!verificationReference.isNullOrBlank() && (lastVerifiedAtEpochMs ?: 0L) > 0L)) {
