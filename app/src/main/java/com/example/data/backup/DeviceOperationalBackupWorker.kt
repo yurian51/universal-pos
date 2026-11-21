@@ -1,0 +1,117 @@
+package com.example.data.backup
+
+import android.util.Base64
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import com.example.data.local.AppDatabase
+import com.example.data.security.AndroidKeystoreVault
+import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.TimeUnit
+
+/**
+ * Scheduled same-device operational backup of the local Room database.
+ *
+ * This does NOT export Firestore/cloud business records and is not a cross-device
+ * recovery artifact. The archive is encrypted with this device's Android Keystore
+ * key. Portable, password-protected export is handled separately.
+ */
+class DeviceOperationalBackupWorker(
+    appContext: android.content.Context,
+    params: WorkerParameters
+) : CoroutineWorker(appContext, params) {
+
+    override suspend fun doWork(): Result {
+        val backupDirectory = File(applicationContext.filesDir, "device-operational-backups")
+        val snapshot = File(backupDirectory, "snapshot-${id}.db")
+        val encryptedTemp = File(backupDirectory, "backup-${id}.tmp")
+        return try {
+            check(AndroidKeystoreVault.getKeystoreStatusSummary().startsWith("AndroidKeyStore")) {
+                "Hardware-backed Android Keystore is unavailable; refusing an unprotected scheduled backup."
+            }
+            check(backupDirectory.isDirectory || backupDirectory.mkdirs()) {
+                "Unable to create private backup directory."
+            }
+
+            val database = AppDatabase.getInstance(applicationContext)
+            DatabaseSnapshotExporter.export(
+                database = database.openHelper.writableDatabase,
+                destination = snapshot,
+                privateStorageRoot = applicationContext.filesDir
+            )
+
+            val payloadBase64 = Base64.encodeToString(snapshot.readBytes(), Base64.NO_WRAP)
+            val envelope = AndroidKeystoreVault.sealBackupEnvelope(
+                businessId = DEVICE_SCOPE_ID,
+                businessName = "This device - local operational data",
+                jsonPayload = payloadBase64
+            )
+            FileOutputStream(encryptedTemp).use { output ->
+                output.write(envelope.toByteArray(Charsets.UTF_8))
+                output.fd.sync()
+            }
+
+            val finalFile = File(backupDirectory, "device-${System.currentTimeMillis()}.upos.enc")
+            check(encryptedTemp.renameTo(finalFile)) { "Unable to finalize encrypted backup file." }
+            pruneOldBackups(backupDirectory, inputData.getInt(KEY_RETENTION_COUNT, DEFAULT_RETENTION))
+            Result.success()
+        } catch (error: Exception) {
+            Result.retry()
+        } finally {
+            snapshot.delete()
+            encryptedTemp.delete()
+        }
+    }
+
+    private fun pruneOldBackups(directory: File, requestedRetention: Int) {
+        val retention = requestedRetention.coerceIn(1, 30)
+        directory.listFiles { file -> file.isFile && file.name.endsWith(".upos.enc") }
+            .orEmpty()
+            .sortedByDescending(File::lastModified)
+            .drop(retention)
+            .forEach(File::delete)
+    }
+
+    companion object {
+        const val KEY_RETENTION_COUNT = "retention_count"
+        const val DEFAULT_RETENTION = 7
+        const val DEVICE_SCOPE_ID = "DEVICE_LOCAL"
+    }
+}
+
+object DeviceOperationalBackupScheduler {
+    private const val UNIQUE_WORK_NAME = "universal-pos-device-operational-backup"
+
+    fun schedule(context: android.content.Context, retentionCount: Int = 7) {
+        require(retentionCount in 1..30) { "Backup retention must be between 1 and 30." }
+        val constraints = Constraints.Builder()
+            .setRequiresBatteryNotLow(true)
+            .setRequiresStorageNotLow(true)
+            .build()
+        val request = PeriodicWorkRequestBuilder<DeviceOperationalBackupWorker>(
+            24, TimeUnit.HOURS,
+            6, TimeUnit.HOURS
+        )
+            .setConstraints(constraints)
+            .setInputData(
+                androidx.work.workDataOf(
+                    DeviceOperationalBackupWorker.KEY_RETENTION_COUNT to retentionCount
+                )
+            )
+            .build()
+        WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
+            UNIQUE_WORK_NAME,
+            ExistingPeriodicWorkPolicy.UPDATE,
+            request
+        )
+    }
+
+    fun cancel(context: android.content.Context) {
+        WorkManager.getInstance(context.applicationContext).cancelUniqueWork(UNIQUE_WORK_NAME)
+    }
+}
