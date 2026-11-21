@@ -2163,8 +2163,8 @@ class PosRepository(
                     auditMap(
                         business, uid, actorName, actorRole,
                         if (isExchange) "PROCESS_EXCHANGE" else "PROCESS_REFUND",
-                        "SALE", sale.id,
-                        "Refunded $refundAmountMinor on $authReceiptNumber: $reason",
+                        "REFUND", refundId,
+                        "Refunded $refundAmountMinor on $authReceiptNumber: $reason (request=$idempotencyKey)",
                         authBranchId
                     )
                 )
