@@ -918,7 +918,7 @@ fun SettingsScreen(
                     }
                     OutlinedTextField(
                         value = credentialReference,
-                        onValueChange = { credentialReference = it.trim() },
+                        onValueChange = { if (it.length <= 180) credentialReference = it.trim() },
                         label = { Text("Vault reference (not the API secret)") },
                         placeholder = { Text("vault://payments/mpesa/main") },
                         modifier = Modifier.fillMaxWidth(),
