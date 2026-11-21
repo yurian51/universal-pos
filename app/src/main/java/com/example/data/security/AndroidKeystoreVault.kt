@@ -33,6 +33,9 @@ object AndroidKeystoreVault {
     @Volatile
     private var jvmTestFallbackKey: SecretKey? = null
 
+    fun isAndroidKeystoreKeyActive(): Boolean =
+        runCatching { getOrCreateKey().second == ANDROID_KEYSTORE }.getOrDefault(false)
+
     fun isHardwareKeystoreAvailable(): Boolean = runCatching {
         KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         true
