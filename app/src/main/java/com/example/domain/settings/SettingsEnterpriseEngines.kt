@@ -216,7 +216,8 @@ data class AuditRecordView(
     val details: String,
     val actorName: String,
     val actorRole: String,
-    val createdAtEpochMs: Long
+    val createdAtEpochMs: Long,
+    val actorUid: String = ""
 )
 
 data class AuditDateBounds(val fromEpochMs: Long?, val toEpochMs: Long?)
@@ -241,6 +242,7 @@ data class AuditRecordFilter(
     val query: String = "",
     val action: String = "ALL",
     val actor: String = "",
+    val actorUid: String = "",
     val fromEpochMs: Long? = null,
     val toEpochMs: Long? = null
 )
@@ -253,10 +255,13 @@ fun filterAuditRecords(records: List<AuditRecordView>, filter: AuditRecordFilter
         val actionMatch = filter.action == "ALL" ||
             record.action.contains(filter.action, ignoreCase = true) ||
             record.entityType.contains(filter.action, ignoreCase = true)
-        val actorMatch = filter.actor.isBlank() || record.actorName.contains(filter.actor, ignoreCase = true)
+        val actorMatch = filter.actor.isBlank() ||
+            record.actorName.contains(filter.actor, ignoreCase = true) ||
+            record.actorUid.contains(filter.actor, ignoreCase = true)
+        val actorUidMatch = filter.actorUid.isBlank() || record.actorUid == filter.actorUid
         val fromMatch = filter.fromEpochMs == null || record.createdAtEpochMs >= filter.fromEpochMs
         val toMatch = filter.toEpochMs == null || record.createdAtEpochMs <= filter.toEpochMs
-        queryMatch && actionMatch && actorMatch && fromMatch && toMatch
+        queryMatch && actionMatch && actorMatch && actorUidMatch && fromMatch && toMatch
     }.sortedByDescending { it.createdAtEpochMs }
 
 fun exportAuditRecordsCsv(records: List<AuditRecordView>): String {
@@ -265,13 +270,13 @@ fun exportAuditRecordsCsv(records: List<AuditRecordView>): String {
         val safe = if (first != null && first in setOf('=', '+', '-', '@', '\\t', '\\r')) "'$value" else value
         return "\"" + safe.replace("\"", "\"\"") + "\""
     }
-    val header = listOf("id", "action", "entity_type", "details", "actor_name", "actor_role", "created_at_epoch_ms")
+    val header = listOf("id", "action", "entity_type", "details", "actor_name", "actor_role", "actor_uid", "created_at_epoch_ms")
     return buildString {
         appendLine(header.joinToString(","))
         records.forEach { record ->
             appendLine(listOf(
                 record.id, record.action, record.entityType, record.details,
-                record.actorName, record.actorRole, record.createdAtEpochMs.toString()
+                record.actorName, record.actorRole, record.actorUid, record.createdAtEpochMs.toString()
             ).joinToString(",") { escape(it) })
         }
     }
