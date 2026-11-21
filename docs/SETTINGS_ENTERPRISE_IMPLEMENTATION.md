@@ -11,6 +11,9 @@ This work is staged as domain contracts first, then persistence/provider adapter
 
 ## 2. Date and decimal precision
 - Business-scoped display settings are persisted on the Firestore business document: date format, quantity decimal places (0–4), decimal separator and grouping separator.
+- Shared date formatting now consumes the business date format in Settings audit timestamps and Finance activity timestamps; supported patterns are DD/MM/YYYY, MM/DD/YYYY and YYYY-MM-DD.
+- Inventory stock badges, stock movement quantities and available-stock text now use the configured decimal precision and separators.
+- IMPORTANT: product and cached stock quantities are still stored as Long integers, and stock entry currently accepts digits only. The decimal precision preference therefore controls presentation of integer quantities only; fractional stock quantities require a separate scaled-integer model/migration and are not yet supported.
 - Money remains integer minor units. Quantity display precision must never change ledger values or silently round stock during persistence.
 
 ## 3. Multi-device synchronization
@@ -45,7 +48,7 @@ This work is staged as domain contracts first, then persistence/provider adapter
 
 ## Verified in this change
 - Domain validation contracts and unit tests cover settings precision, backup manifest business/integrity checks, sync health, warehouse transfer state transitions, invoice template validation, integration verification evidence, fiscalization evidence, and audit filtering/CSV escaping.
-- Date and quantity presentation settings are persisted with business configuration; Firestore rules validate and allowlist these fields.
+- Date and quantity presentation settings are persisted with business configuration; Firestore rules validate and allowlist these fields. Date formatting is wired into Settings/Finance timestamps, and quantity formatting is wired into key Inventory views. Fractional stock storage/input remains an explicit gap.
 - Audit search/action filters and CSV export are exposed in Settings.
 - Unit tests have been added for the pure domain policies; execution is pending because the current GitHub Actions runs fail during workflow startup before jobs are created.
 - Warehouse create/edit and branch-default invariants are implemented in Firestore transactions and exposed in Settings; an emulator regression test was added for per-branch defaults and audit events. Warehouse dispatch/receive stock lifecycle remains incomplete.
