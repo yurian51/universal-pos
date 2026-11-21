@@ -92,6 +92,7 @@ import com.example.domain.model.IndustryProfile
 import com.example.domain.model.PosPermission
 import com.example.domain.model.PosRole
 import com.example.domain.model.RolePermissionMatrix
+import com.example.domain.model.Warehouse
 import com.example.domain.settings.AuditRecordFilter
 import com.example.domain.settings.AuditRecordView
 import com.example.domain.settings.exportAuditRecordsCsv
@@ -128,6 +129,8 @@ fun SettingsScreen(
     var auditSearch by remember { mutableStateOf("") }
     var auditActionFilter by remember { mutableStateOf("ALL") }
     var showAddBranch by remember { mutableStateOf(false) }
+    var showWarehouseDialog by remember { mutableStateOf(false) }
+    var editingWarehouse by remember { mutableStateOf<Warehouse?>(null) }
     var showCreateBusiness by remember { mutableStateOf(false) }
     var showStaffDialog by remember { mutableStateOf(false) }
     var editingStaff by remember { mutableStateOf<BusinessMember?>(null) }
@@ -299,18 +302,42 @@ fun SettingsScreen(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Branches (${state.branches.size}) & Warehouses (${state.warehouses.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     if (canManageSettings) {
-                        Button(onClick = { showAddBranch = true }, modifier = Modifier.testTag("add_branch_button")) {
-                            Icon(Icons.Filled.Add, contentDescription = null)
-                            Text("Branch")
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(onClick = { editingWarehouse = null; showWarehouseDialog = true }, modifier = Modifier.testTag("add_warehouse_button")) {
+                                Icon(Icons.Filled.Add, contentDescription = null)
+                                Text("Warehouse")
+                            }
+                            Button(onClick = { showAddBranch = true }, modifier = Modifier.testTag("add_branch_button")) {
+                                Icon(Icons.Filled.Add, contentDescription = null)
+                                Text("Branch")
+                            }
                         }
                     }
                 }
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item { Text("BRANCH NETWORK", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold) }
                     items(state.branches, key = { it.id }) { br ->
                         Card(shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text("${br.name} (${br.code}) ${if (br.isMain) "• HQ" else ""}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                 Text("${br.address} • ${br.phone} • Mgr: ${br.managerName}", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                            }
+                        }
+                    }
+                    item { Text("WAREHOUSE LOCATIONS", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold) }
+                    items(state.warehouses, key = { it.id }) { warehouse ->
+                        Card(shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                            Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(warehouse.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                    Text("${state.branches.firstOrNull { it.id == warehouse.branchId }?.name ?: "Branch unavailable"} • ${warehouse.location}", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                                    if (warehouse.isDefault) Text("DEFAULT WAREHOUSE", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold)
+                                }
+                                if (canManageSettings) {
+                                    IconButton(onClick = { editingWarehouse = warehouse; showWarehouseDialog = true }, modifier = Modifier.testTag("edit_warehouse_${warehouse.id}")) {
+                                        Icon(Icons.Filled.Edit, contentDescription = "Edit warehouse")
+                                    }
+                                }
                             }
                         }
                     }
@@ -430,6 +457,49 @@ fun SettingsScreen(
                 }) { Text("Create") }
             },
             dismissButton = { TextButton(onClick = { showAddBranch = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (showWarehouseDialog) {
+        val existing = editingWarehouse
+        var name by remember(existing?.id) { mutableStateOf(existing?.name.orEmpty()) }
+        var location by remember(existing?.id) { mutableStateOf(existing?.location.orEmpty()) }
+        var branchId by remember(existing?.id) { mutableStateOf(existing?.branchId ?: state.branches.firstOrNull()?.id.orEmpty()) }
+        var makeDefault by remember(existing?.id) { mutableStateOf(existing?.isDefault ?: false) }
+        AlertDialog(
+            onDismissRequest = { showWarehouseDialog = false; editingWarehouse = null },
+            title = { Text(if (existing == null) "Create Warehouse" else "Edit Warehouse") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Warehouse name*") }, singleLine = true)
+                    OutlinedTextField(value = location, onValueChange = { location = it }, label = { Text("Location / zone") }, singleLine = true)
+                    Text("Branch", style = MaterialTheme.typography.labelMedium)
+                    state.branches.forEach { branch ->
+                        FilterChip(
+                            selected = branchId == branch.id,
+                            onClick = { branchId = branch.id },
+                            label = { Text("${branch.name} (${branch.code})") }
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = makeDefault, onCheckedChange = { makeDefault = it })
+                        Text("Default warehouse for this branch")
+                    }
+                    Text("Making this the default warehouse clears the previous default in the selected branch.", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = name.trim().length >= 2 && branchId.isNotBlank() && state.hasPermission(PosPermission.MANAGE_SETTINGS),
+                    onClick = {
+                        if (existing == null) viewModel.createWarehouse(branchId, name.trim(), location.trim(), makeDefault)
+                        else viewModel.updateWarehouse(existing.id, branchId, name.trim(), location.trim(), makeDefault)
+                        showWarehouseDialog = false
+                        editingWarehouse = null
+                    }
+                ) { Text(if (existing == null) "Create warehouse" else "Save changes") }
+            },
+            dismissButton = { TextButton(onClick = { showWarehouseDialog = false; editingWarehouse = null }) { Text("Cancel") } }
         )
     }
 
