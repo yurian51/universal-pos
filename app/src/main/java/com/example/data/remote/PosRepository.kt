@@ -908,14 +908,22 @@ class PosRepository(
                 if (validated.isDefault) {
                     tx.get(templatesRef.whereEqualTo("isDefault", true))
                         .documents.filter { it.id != validated.id }
-                        .forEach { tx.update(it.reference, "isDefault", false, "updatedAt", FieldValue.serverTimestamp()) }
+                        .forEach {
+                            tx.update(
+                                it.reference,
+                                mapOf("isDefault" to false, "updatedAt" to FieldValue.serverTimestamp())
+                            )
+                        }
                 } else if (existing.getBoolean("isDefault") == true) {
                     val alternatives = tx.get(templatesRef.whereEqualTo("isActive", true))
                         .documents.filter { it.id != validated.id }
                     require(alternatives.isNotEmpty()) {
                         "The only default invoice template cannot be unset. Create another active template first."
                     }
-                    tx.update(alternatives.first().reference, "isDefault", true, "updatedAt", FieldValue.serverTimestamp())
+                    tx.update(
+                        alternatives.first().reference,
+                        mapOf("isDefault" to true, "updatedAt" to FieldValue.serverTimestamp())
+                    )
                 }
                 tx.set(
                     templateRef,
