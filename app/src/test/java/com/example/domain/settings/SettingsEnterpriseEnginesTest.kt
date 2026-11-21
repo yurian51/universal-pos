@@ -55,6 +55,21 @@ class SettingsEnterpriseEnginesTest {
         assertEquals(IntegrationStatus.DEGRADED, connection.recordVerification(false, 101L, "timeout").getOrThrow().status)
     }
 
+    @Test fun integrationRegistryAcceptsVaultReferencesButRejectsRawSecretsAndFakeConnectedState() {
+        val valid = IntegrationConnection(
+            "integration-1", "biz", "MPESA_DARAJA",
+            "vault://payments/mpesa/main", IntegrationStatus.UNVERIFIED
+        )
+        assertTrue(valid.validate().isSuccess)
+        assertTrue(valid.copy(credentialReference = "sk_live_secret_value").validate().isFailure)
+        assertTrue(valid.copy(status = IntegrationStatus.CONNECTED).validate().isFailure)
+        assertTrue(valid.recordVerification(true, 100L, null).isFailure)
+        assertEquals(
+            IntegrationStatus.CONNECTED,
+            valid.recordVerification(true, 100L, "provider-check-2026-01").getOrThrow().status
+        )
+    }
+
     @Test fun fiscalReceiptRequiresCertifiedProfileAndValidCredential() {
         val profile = TaxJurisdictionProfile("biz", "TZ", "TRA_EFDMS", FiscalProviderStatus.SANDBOX, "TIN-1", "cert-ref", 500L)
         assertFalse(profile.canIssueFiscalReceipt(100L))
