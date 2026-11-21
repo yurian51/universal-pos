@@ -39,14 +39,15 @@ object DeviceBackupRestoreManager {
     fun stagePortableRestore(
         context: Context,
         archive: ByteArray,
-        password: CharArray
+        password: CharArray,
+        ownerUid: String
     ): Result<File> = runCatching {
         require(archive.size in 1..(128 * 1024 * 1024 + 4096)) {
             "Portable backup archive exceeds the supported size limit."
         }
         val restored = PortableBackupArchive.open(
             archive = archive,
-            expectedBusinessId = DEVICE_SCOPE_ID,
+            expectedBusinessId = PortableBackupArchive.ownerScopeId(ownerUid),
             supportedSchemaVersion = EXPECTED_SCHEMA_VERSION,
             password = password
         )
