@@ -143,13 +143,13 @@ fun SettingsScreen(
     val context = LocalContext.current
     val auditExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         if (uri != null) {
+            val bounds = parseAuditDateBounds(
+                auditFromDate,
+                auditToDate,
+                state.activeBusiness?.timezone ?: "Africa/Dar_es_Salaam"
+            ).getOrNull()
             val filtered = filterAuditRecords(
                 state.auditLogs.map { AuditRecordView(it.id, it.action, it.entityType, it.details, it.actorName, it.actorRole, it.createdAt?.toDate()?.time ?: 0L) },
-                val bounds = parseAuditDateBounds(
-                    auditFromDate,
-                    auditToDate,
-                    state.activeBusiness?.timezone ?: "Africa/Dar_es_Salaam"
-                ).getOrNull()
                 AuditRecordFilter(
                     query = auditSearch,
                     action = auditActionFilter,
