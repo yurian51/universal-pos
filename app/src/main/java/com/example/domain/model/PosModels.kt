@@ -297,6 +297,7 @@ data class RefundRecord(
     val reason: String = "",
     val amountMinor: Long = 0L,
     val isExchange: Boolean = false,
+    val idempotencyKey: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 

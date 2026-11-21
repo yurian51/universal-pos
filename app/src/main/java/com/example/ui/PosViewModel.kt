@@ -68,6 +68,7 @@ import java.text.SimpleDateFormat
 import java.time.ZoneId
 import java.util.Calendar
 import java.util.Date
+import java.util.UUID
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
@@ -221,6 +222,8 @@ class PosViewModel @AssistedInject constructor(
 
     private val localState = MutableStateFlow(PosLocalState())
     private val activeBizIdFlow = MutableStateFlow("")
+    private val activeRefundSaleIds = mutableSetOf<String>()
+    private val refundRequestKeys = mutableMapOf<String, String>()
 
     init {
         viewModelScope.launch {
@@ -1084,21 +1087,45 @@ class PosViewModel @AssistedInject constructor(
             notify("Permission denied: PROCESS_REFUNDS required")
             return
         }
+
+        val requestFingerprint = listOf(
+            sale.id,
+            amountMinor.toString(),
+            reason.trim(),
+            isExchange.toString(),
+            restoreInventory.toString()
+        ).joinToString("|")
+        val requestIdempotencyKey = refundRequestKeys.getOrPut(requestFingerprint) {
+            UUID.randomUUID().toString()
+        }
+
+        if (!activeRefundSaleIds.add(sale.id)) {
+            notify("A refund for this sale is already being processed.")
+            return
+        }
+
         viewModelScope.launch {
-            repository.processRefundAtomic(
-                business = biz,
-                sale = sale,
-                refundAmountMinor = amountMinor,
-                reason = reason,
-                isExchange = isExchange,
-                restoreInventory = restoreInventory,
-                actorName = state.activeMember?.displayName ?: userDisplayName,
-                actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name,
-                activeCashSessionId = state.openCashSession?.id
-            ).onSuccess {
-                notify(if (isExchange) "Exchange processed" else "Refund processed")
-            }.onFailure {
-                notify(it.message ?: "Refund failed")
+            try {
+                repository.processRefundAtomic(
+                    business = biz,
+                    sale = sale,
+                    refundAmountMinor = amountMinor,
+                    reason = reason,
+                    isExchange = isExchange,
+                    restoreInventory = restoreInventory,
+                    actorName = state.activeMember?.displayName ?: userDisplayName,
+                    actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name,
+                    activeCashSessionId = state.openCashSession?.id,
+                    idempotencyKey = requestIdempotencyKey
+                ).onSuccess {
+                    refundRequestKeys.remove(requestFingerprint)
+                    notify(if (isExchange) "Exchange processed" else "Refund processed")
+                }.onFailure {
+                    // Keep the same request key so a retry after a lost response cannot duplicate a refund.
+                    notify(it.message ?: "Refund failed")
+                }
+            } finally {
+                activeRefundSaleIds.remove(sale.id)
             }
         }
     }

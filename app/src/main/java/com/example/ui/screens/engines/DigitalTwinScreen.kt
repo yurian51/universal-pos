@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.ui.components.PosPageHeader
 import com.example.domain.finance.MoneyFormatter
 import com.example.domain.model.ScenarioCaseProjection
 import com.example.domain.model.SimulationInput
@@ -82,6 +83,12 @@ fun DigitalTwinScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item {
+            PosPageHeader(
+                title = if (posState.language == "sw") "Digital Twin" else "Digital Twin",
+                subtitle = if (posState.language == "sw") "Uigaji wa hali za biashara bila kubadilisha data halisi" else "Explore business scenarios without changing live records"
+            )
+        }
         item {
             Surface(shape = RoundedCornerShape(10.dp), color = posColors.warningContainer, modifier = Modifier.fillMaxWidth()) {
                 Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

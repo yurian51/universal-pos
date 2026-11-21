@@ -98,6 +98,7 @@ import com.example.ui.auth.reauthenticateWithGoogle
 import com.example.ui.auth.reauthenticateWithPassword
 import com.example.ui.auth.signOutUser
 import com.example.ui.components.BusinessLogoBadge
+import com.example.ui.components.PosPageHeader
 import com.example.ui.components.BusinessLogoUtils
 import com.example.ui.hardware.ThermalPrinterDevice
 import com.example.ui.hardware.ThermalPrinterManager
@@ -128,10 +129,12 @@ fun SettingsScreen(
     val tz = state.activeBusiness?.timezone?.takeIf { it.isNotBlank() } ?: TimeZone.getDefault().id
 
     Column(modifier = Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("WORKSPACE", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold)
-            Text("Settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text("Business profile, team access, devices and security", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+            PosPageHeader(
+                title = state.strings.settings,
+                subtitle = if (state.language == "sw") "Wasifu wa biashara, timu, vifaa na usalama" else "Business profile, team access, devices and security"
+            )
         }
         ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
             Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Business") })

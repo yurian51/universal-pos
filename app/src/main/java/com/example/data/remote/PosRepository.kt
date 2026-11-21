@@ -15,6 +15,7 @@ import com.example.domain.finance.AccountingEngine
 import com.example.domain.finance.CartItem
 import com.example.domain.finance.PaymentGatewayRegistry
 import com.example.domain.finance.PaymentMethod
+import com.example.domain.finance.PaymentTransactionStatus
 import com.example.domain.finance.PosCalculator
 import com.example.domain.finance.SplitPaymentEntry
 import com.example.domain.model.AuditLog
@@ -1301,6 +1302,18 @@ class PosRepository(
                     isOffline = false
                 )
             }
+            val unverifiedPayments = paymentInitiations.filter {
+                it.txStatus != PaymentTransactionStatus.SUCCESS
+            }
+            if (unverifiedPayments.isNotEmpty()) {
+                val methods = unverifiedPayments.joinToString { it.method.label }
+                return Result.failure(
+                    IllegalStateException(
+                        "Payment verification is required before checkout can complete: $methods. " +
+                            "No sale or stock movement was committed. Configure the provider or reconcile the payment first."
+                    )
+                )
+            }
             val paymentSummary = payments.joinToString(" + ") { "${it.method.label}" }
 
             val committedReceipt = db.runTransaction { tx ->
@@ -1697,7 +1710,7 @@ class PosRepository(
         )
         enqueueAutomationOutbox(
             event = PosDomainEvent(
-                eventType = AutomationEventTypes.SALE_COMPLETED,
+                eventType = AutomationEventTypes.SALE_QUEUED_OFFLINE,
                 organizationId = business.id,
                 branchId = branchId,
                 correlationId = "sale_offline_$idempotencyKey",
@@ -1785,9 +1798,14 @@ class PosRepository(
                 } else {
                     val msg = result.exceptionOrNull()?.message ?: "Conflict during sync"
                     val isConflict = msg.contains("Insufficient stock", ignoreCase = true)
-                    val nextStatus = if (isConflict) "RECONCILIATION_REQUIRED" else "FAILED"
+                    val paymentNeedsVerification =
+                        hasUnverifiedMobileMoney ||
+                            msg.contains("payment verification", ignoreCase = true) ||
+                            msg.contains("PENDING_VERIFICATION", ignoreCase = true)
+                    val requiresReconciliation = isConflict || paymentNeedsVerification
+                    val nextStatus = if (requiresReconciliation) "RECONCILIATION_REQUIRED" else "FAILED"
                     queueDao.updateSyncState(entry.localId, nextStatus, entry.retryCount + 1, msg)
-                    if (isConflict) reconciliation++ else failed++
+                    if (requiresReconciliation) reconciliation++ else failed++
                 }
             } catch (e: Exception) {
                 queueDao.updateSyncState(
@@ -1904,25 +1922,54 @@ class PosRepository(
         restoreInventory: Boolean,
         actorName: String,
         actorRole: String,
-        activeCashSessionId: String? = null
+        activeCashSessionId: String? = null,
+        idempotencyKey: String = UUID.randomUUID().toString()
     ): Result<Unit> {
         return try {
             val uid = requireUserId()
-            if (!PosCalculator.isRefundValid(refundAmountMinor, sale.totalMinor, sale.refundedMinor)) {
-                return Result.failure(IllegalArgumentException("Refund exceeds refundable balance."))
-            }
+            require(idempotencyKey.isNotBlank()) { "Refund idempotency key is required." }
+            require(refundAmountMinor > 0L) { "Refund amount must be greater than zero." }
             val bizRef = db.collection("businesses").document(business.id)
             val saleRef = bizRef.collection("sales").document(sale.id)
+            val refundId = "ref_${sanitizeId(idempotencyKey)}"
+            val refundRef = bizRef.collection("refunds").document(refundId)
+            val normalizedReason = reason.ifBlank { "Customer return" }.take(240)
 
-            db.runTransaction { tx ->
+            val refundCreated = db.runTransaction { tx ->
                 val snap = tx.get(saleRef)
                 if (!snap.exists()) {
                     throw IllegalStateException("Sale ${sale.receiptNumber} not found.")
                 }
+
+                // A repeated request with the same key must not apply stock, cash or ledger effects twice.
+                val existingRefund = tx.get(refundRef)
+                if (existingRefund.exists()) {
+                    val sameRequest =
+                        existingRefund.getString("businessId") == business.id &&
+                            existingRefund.getString("saleId") == sale.id &&
+                            existingRefund.getLong("amountMinor") == refundAmountMinor &&
+                            existingRefund.getBoolean("isExchange") == isExchange &&
+                            existingRefund.getString("reason") == normalizedReason
+                    if (!sameRequest) {
+                        throw IllegalStateException("Refund idempotency key was reused for a different request.")
+                    }
+                    return@runTransaction false
+                }
+
                 val totalMinor = snap.getLong("totalMinor") ?: 0L
                 val taxMinor = snap.getLong("taxMinor") ?: 0L
                 val cogsMinor = snap.getLong("costOfGoodsMinor") ?: 0L
                 val alreadyRefunded = snap.getLong("refundedMinor") ?: 0L
+                // The current refund contract has no item-level returned quantities.
+                // Restocking the original basket for a partial refund would overstate inventory.
+                // Until item-level return lines are implemented, only a first full-sale refund
+                // may restore the complete original basket.
+                if (restoreInventory && (alreadyRefunded > 0L || refundAmountMinor != totalMinor)) {
+                    throw IllegalArgumentException(
+                        "Inventory can only be restored for a first full-sale refund. " +
+                            "For a partial refund, disable stock restoration until returned item quantities are recorded."
+                    )
+                }
                 val authBranchId = snap.getString("branchId") ?: sale.branchId
                 val authReceiptNumber = snap.getString("receiptNumber") ?: sale.receiptNumber
                 val authPaymentSummary = snap.getString("paymentSummary") ?: sale.paymentSummary
@@ -1962,9 +2009,8 @@ class PosRepository(
                     )
                 )
 
-                val refundId = newDocId("ref")
                 tx.set(
-                    bizRef.collection("refunds").document(refundId),
+                    refundRef,
                     mapOf(
                         "businessId" to business.id,
                         "ownerId" to business.ownerId,
@@ -1973,9 +2019,10 @@ class PosRepository(
                         "receiptNumber" to authReceiptNumber,
                         "branchId" to authBranchId,
                         "processedByUid" to uid,
-                        "reason" to reason.ifBlank { "Customer return" }.take(240),
+                        "reason" to normalizedReason,
                         "amountMinor" to refundAmountMinor,
                         "isExchange" to isExchange,
+                        "idempotencyKey" to idempotencyKey,
                         "createdAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -2074,25 +2121,28 @@ class PosRepository(
                         authBranchId
                     )
                 )
+                true
             }.await()
-            enqueueAutomationOutbox(
-                event = PosDomainEvent(
-                    eventType = AutomationEventTypes.REFUND_APPROVED,
-                    organizationId = business.id,
-                    branchId = sale.branchId,
-                    correlationId = "refund_${sale.id}_${refundAmountMinor}",
-                    idempotencyKey = "idem_refund_${sale.id}_${System.currentTimeMillis()}",
-                    entityType = "SALE",
-                    entityId = sale.id,
-                    minimalPayload = mapOf(
-                        "receiptNumber" to sale.receiptNumber,
-                        "refundAmountMinor" to refundAmountMinor.toString(),
-                        "isExchange" to isExchange.toString(),
-                        "restoreInventory" to restoreInventory.toString()
-                    )
-                ),
-                webhookSlug = "upos-refund-approval"
-            )
+            if (refundCreated) {
+                enqueueAutomationOutbox(
+                    event = PosDomainEvent(
+                        eventType = AutomationEventTypes.REFUND_APPROVED,
+                        organizationId = business.id,
+                        branchId = sale.branchId,
+                        correlationId = "refund_$refundId",
+                        idempotencyKey = "idem_refund_$refundId",
+                        entityType = "REFUND",
+                        entityId = refundId,
+                        minimalPayload = mapOf(
+                            "receiptNumber" to sale.receiptNumber,
+                            "refundAmountMinor" to refundAmountMinor.toString(),
+                            "isExchange" to isExchange.toString(),
+                            "restoreInventory" to restoreInventory.toString()
+                        )
+                    ),
+                    webhookSlug = "upos-refund-approval"
+                )
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2112,29 +2162,87 @@ class PosRepository(
     ): Result<Unit> {
         return try {
             val uid = requireUserId()
-            if (newStatus == "CONFIRMED" && providerTxId.isNotBlank() && !PaymentGatewayRegistry.acceptCallbackOnce(providerTxId)) {
-                return Result.failure(IllegalStateException("Duplicate provider transaction ID $providerTxId rejected."))
+            val normalizedStatus = newStatus.trim().uppercase()
+            val allowedFinalStatuses = setOf("CONFIRMED", "FAILED", "CANCELLED")
+            if (normalizedStatus !in allowedFinalStatuses) {
+                throw IllegalArgumentException(
+                    "Unsupported reconciliation status '$newStatus'. Use CONFIRMED, FAILED or CANCELLED."
+                )
             }
+            val normalizedProviderTxId = providerTxId.trim().take(128)
+            if (normalizedStatus == "CONFIRMED" && normalizedProviderTxId.isBlank()) {
+                throw IllegalArgumentException("A provider transaction/reference ID is required to confirm payment.")
+            }
+
             val bizRef = db.collection("businesses").document(business.id)
-            val batch = db.batch()
-            batch.update(
-                bizRef.collection("payments").document(payment.id),
-                mapOf(
-                    "status" to newStatus,
-                    "providerTxId" to providerTxId.take(128),
-                    "updatedAt" to FieldValue.serverTimestamp()
+            val paymentRef = bizRef.collection("payments").document(payment.id)
+            val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
+
+            db.runTransaction { tx ->
+                val paymentSnap = tx.get(paymentRef)
+                if (!paymentSnap.exists()) {
+                    throw IllegalStateException("Payment ${payment.id} was not found.")
+                }
+                val storedBusinessId = paymentSnap.getString("businessId").orEmpty()
+                if (storedBusinessId != business.id || payment.businessId != business.id) {
+                    throw SecurityException("Payment does not belong to the active business.")
+                }
+
+                val currentStatus = paymentSnap.getString("status").orEmpty().uppercase()
+                val currentProviderTxId = paymentSnap.getString("providerTxId").orEmpty()
+
+                // Replaying the exact same confirmation is idempotent.
+                if (currentStatus == normalizedStatus &&
+                    currentProviderTxId == normalizedProviderTxId
+                ) {
+                    return@runTransaction false
+                }
+
+                val pendingStatuses = setOf(
+                    "PENDING",
+                    "PROCESSING",
+                    "PENDING_VERIFICATION",
+                    "RECONCILIATION_REQUIRED"
                 )
-            )
-            batch.set(
-                bizRef.collection("audit_logs").document(newDocId("aud")),
-                auditMap(
-                    business, uid, actorName, actorRole,
-                    "RECONCILE_PAYMENT", "PAYMENT", payment.id,
-                    "Payment ${payment.method} (${payment.receiptNumber}) -> $newStatus tx=$providerTxId",
-                    payment.branchId
+                if (currentStatus !in pendingStatuses) {
+                    throw IllegalStateException(
+                        "Payment cannot transition from $currentStatus to $normalizedStatus."
+                    )
+                }
+
+                if (normalizedProviderTxId.isNotBlank()) {
+                    val duplicateQuery = bizRef.collection("payments")
+                        .whereEqualTo("providerTxId", normalizedProviderTxId)
+                    val duplicateSnapshot = tx.get(duplicateQuery)
+                    val duplicate = duplicateSnapshot.documents.firstOrNull {
+                        it.id != payment.id
+                    }
+                    if (duplicate != null) {
+                        throw IllegalStateException(
+                            "Provider transaction ID is already linked to another payment."
+                        )
+                    }
+                }
+
+                tx.update(
+                    paymentRef,
+                    mapOf(
+                        "status" to normalizedStatus,
+                        "providerTxId" to normalizedProviderTxId,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            )
-            batch.commit().await()
+                tx.set(
+                    auditRef,
+                    auditMap(
+                        business, uid, actorName, actorRole,
+                        "RECONCILE_PAYMENT", "PAYMENT", payment.id,
+                        "Payment ${payment.method} (${payment.receiptNumber}) -> $normalizedStatus tx=$normalizedProviderTxId",
+                        payment.branchId
+                    )
+                )
+                true
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
