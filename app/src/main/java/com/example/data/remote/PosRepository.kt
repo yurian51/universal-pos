@@ -1927,9 +1927,8 @@ class PosRepository(
     ): Result<Unit> {
         return try {
             val uid = requireUserId()
-            if (!PosCalculator.isRefundValid(refundAmountMinor, sale.totalMinor, sale.refundedMinor)) {
-                return Result.failure(IllegalArgumentException("Refund exceeds refundable balance."))
-            }
+            require(idempotencyKey.isNotBlank()) { "Refund idempotency key is required." }
+            require(refundAmountMinor > 0L) { "Refund amount must be greater than zero." }
             val bizRef = db.collection("businesses").document(business.id)
             val saleRef = bizRef.collection("sales").document(sale.id)
             val refundId = "ref_${sanitizeId(idempotencyKey)}"
