@@ -30,8 +30,8 @@ object DeviceBackupRestoreManager {
         val bytes = Base64.decode(base64Payload, Base64.DEFAULT)
         require(bytes.isNotEmpty()) { "Backup database is empty." }
 
-        val pending = File(context.filesDir, PENDING_NAME)
-        val temporary = File(context.filesDir, "$PENDING_NAME.tmp")
+        val pending = File(context.noBackupFilesDir, PENDING_NAME)
+        val temporary = File(context.noBackupFilesDir, "$PENDING_NAME.tmp")
         FileOutputStream(temporary).use { output ->
             output.write(bytes)
             output.fd.sync()
@@ -47,7 +47,7 @@ object DeviceBackupRestoreManager {
     }
 
     fun stageLatestScheduledBackup(context: Context): Result<File> = runCatching {
-        val directory = File(context.filesDir, "device-operational-backups")
+        val directory = File(context.noBackupFilesDir, "device-operational-backups")
         val latest = directory.listFiles { file ->
             file.isFile && file.name.endsWith(".upos.enc")
         }.orEmpty().maxByOrNull(File::lastModified)
@@ -60,7 +60,7 @@ object DeviceBackupRestoreManager {
      * Returns false when no restore is waiting.
      */
     fun installPendingRestore(context: Context): Boolean {
-        val pending = File(context.filesDir, PENDING_NAME)
+        val pending = File(context.noBackupFilesDir, PENDING_NAME)
         if (!pending.isFile) return false
         validateDatabase(pending)
 
