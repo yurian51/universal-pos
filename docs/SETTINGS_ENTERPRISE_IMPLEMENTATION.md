@@ -44,13 +44,13 @@ This work is staged as domain contracts first, then persistence/provider adapter
 - Fiscal receipt status must only become accepted/fiscalized after an authenticated authority response and a persisted authority receipt/reference.
 
 ## 8. Audit filtering/export
-- Filtering is tenant-local against the already-authorized audit stream and now supports free-text search, action/entity category, actor name, inclusive date range interpreted in the business timezone, and CSV export using the same filters. CSV output quotes fields and escapes embedded quotes.
+- Filtering is tenant-local against the already-authorized audit stream and now supports free-text search, action/entity category, actor name or stable actor UID, inclusive date range interpreted in the business timezone, and CSV export using the same filters. CSV output quotes fields and escapes embedded quotes.
 - Server-side date-range pagination and immutable retention/export policies remain follow-up work for large audit histories.
 
 ## Verified in this change
 - Domain validation contracts and unit tests cover settings precision, backup manifest business/integrity checks, sync health, warehouse transfer state transitions, invoice template validation, integration verification evidence, fiscalization evidence, and audit filtering/CSV escaping.
 - Date and quantity presentation settings are persisted with business configuration; Firestore rules validate and allowlist these fields. Date formatting is wired into Settings/Finance timestamps, and quantity formatting is wired into key Inventory views. Fractional stock storage/input remains an explicit gap.
-- Audit search/action/actor/date filters and CSV export using the same filter set are exposed in Settings.
+- Audit search/action/actor-name-or-UID/date filters and CSV export using the same filter set are exposed in Settings.
 - Unit tests have been added for the pure domain policies; execution is pending because the current GitHub Actions runs fail during workflow startup before jobs are created.
 - Warehouse create/edit and branch-default invariants are implemented in Firestore transactions and exposed in Settings; an emulator regression test was added for per-branch defaults and audit events. Warehouse dispatch/receive stock lifecycle remains incomplete.
 - Scheduled same-device Room backup, manual encrypted export, and next-launch staged restore code have been added; no successful on-device restore drill is claimed. Full cloud Firestore backup, portable archive UI/import, cross-device device registry, warehouse dispatch/receive Firestore transaction, invoice template Firestore CRUD, live provider credential verification, and TRA production certification remain incomplete.
