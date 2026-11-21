@@ -87,6 +87,7 @@ import com.example.data.backup.DeviceOperationalBackupScheduler
 import com.example.data.backup.DeviceOperationalBackupWorker
 import com.example.data.local.AppDatabase
 import com.example.data.security.AndroidKeystoreVault
+import com.example.data.security.PortableBackupArchive
 import com.example.data.security.PosLocalPreferences
 import com.example.data.security.PosPreferencesStore
 import com.example.domain.engines.BusinessDnaEngine
@@ -710,6 +711,87 @@ private fun BusinessSettingsEditor(
     }
 
     val posColors = LocalPosColors.current
+
+    val portableExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val password = portableBackupPassword.toCharArray()
+                portableBackupPassword = ""
+                statusText = "Creating a portable password-protected database archive..."
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        val tempDirectory = File(context.cacheDir, "upos-portable-export")
+                        check(tempDirectory.isDirectory || tempDirectory.mkdirs())
+                        val snapshot = File.createTempFile("upos-portable-", ".db", tempDirectory)
+                        check(snapshot.delete()) { "Unable to prepare the portable snapshot destination." }
+                        try {
+                            DatabaseSnapshotExporter.export(
+                                database = AppDatabase.getInstance(context).openHelper.writableDatabase,
+                                destination = snapshot,
+                                privateStorageRoot = context.cacheDir
+                            )
+                            check(snapshot.length() in 1..(128L * 1024L * 1024L)) {
+                                "Database exceeds the supported 128 MiB portable backup limit."
+                            }
+                            val archive = PortableBackupArchive.seal(
+                                businessId = DeviceOperationalBackupWorker.DEVICE_SCOPE_ID,
+                                schemaVersion = 6,
+                                payload = snapshot.readBytes(),
+                                password = password
+                            )
+                            context.contentResolver.openOutputStream(uri)?.use {
+                                it.write(archive)
+                                it.flush()
+                            } ?: error("Unable to open the selected portable backup destination.")
+                        } finally {
+                            snapshot.delete()
+                        }
+                    }
+                }.onSuccess {
+                    statusText = "Portable backup exported. Keep the password safe; compatible devices can restore this archive."
+                }.onFailure { error ->
+                    statusText = "Portable backup export failed: ${error.message}"
+                }
+                password.fill('\\u0000')
+            }
+        } else {
+            portableBackupPassword = ""
+        }
+    }
+
+    val portableRestoreLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val password = portableBackupPassword.toCharArray()
+                portableBackupPassword = ""
+                statusText = "Authenticating portable backup and validating database..."
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        val archive = context.contentResolver.openInputStream(uri)?.use { input ->
+                            input.readBytes().also {
+                                require(it.size in 1..(128 * 1024 * 1024 + 4096)) {
+                                    "Portable backup exceeds the supported size limit."
+                                }
+                            }
+                        } ?: error("Unable to read the selected portable backup.")
+                        DeviceBackupRestoreManager.stagePortableRestore(context, archive, password).getOrThrow()
+                    }
+                }.onSuccess {
+                    statusText = "Portable backup authenticated and staged. Close and reopen Universal POS to apply it."
+                }.onFailure { error ->
+                    statusText = "Portable restore failed: ${error.message}"
+                }
+                password.fill('\\u0000')
+            }
+        } else {
+            portableBackupPassword = ""
+        }
+    }
+
     val cardBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
 
     Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1141,6 +1223,9 @@ private fun SecurityPrinterBackupTab(
     var statusText by remember { mutableStateOf<String?>(null) }
     var showDeleteAccountDialog by remember { mutableStateOf(false) }
     var backupRetentionCount by remember { mutableIntStateOf(7) }
+    var showPortableBackupDialog by remember { mutableStateOf(false) }
+    var portableBackupMode by remember { mutableStateOf("EXPORT") }
+    var portableBackupPassword by remember { mutableStateOf("") }
 
     val btLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -1347,22 +1432,6 @@ private fun SecurityPrinterBackupTab(
                     OutlinedButton(
                         onClick = {
                             scope.launch {
-                                statusText = "Validating the latest scheduled device backup..."
-                                runCatching {
-                                    withContext(Dispatchers.IO) {
-                                        DeviceBackupRestoreManager.stageLatestScheduledBackup(context).getOrThrow()
-                                    }
-                                }.onSuccess {
-                                    statusText = "Latest scheduled backup validated and staged. Close and reopen Universal POS to apply it."
-                                }.onFailure { error ->
-                                    statusText = "Scheduled restore failed: ${error.message}"
-                                }
-                            }
-                        }
-                    ) { Text("Restore Latest Auto") }
-                    OutlinedButton(
-                        onClick = {
-                            scope.launch {
                                 statusText = "Validating the latest scheduled device snapshot..."
                                 withContext(Dispatchers.IO) {
                                     DeviceBackupRestoreManager.stageLatestScheduledBackup(context)
@@ -1374,6 +1443,20 @@ private fun SecurityPrinterBackupTab(
                             }
                         }
                     ) { Text("Restore Latest Scheduled") }
+                    OutlinedButton(
+                        onClick = {
+                            portableBackupMode = "EXPORT"
+                            portableBackupPassword = ""
+                            showPortableBackupDialog = true
+                        }
+                    ) { Text("Portable Export") }
+                    OutlinedButton(
+                        onClick = {
+                            portableBackupMode = "RESTORE"
+                            portableBackupPassword = ""
+                            showPortableBackupDialog = true
+                        }
+                    ) { Text("Portable Restore") }
                 }
             }
         }
@@ -1481,6 +1564,49 @@ private fun SecurityPrinterBackupTab(
                 AltavoxAttributionFooter()
             }
         }
+    }
+
+    if (showPortableBackupDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showPortableBackupDialog = false
+                portableBackupPassword = ""
+            },
+            title = { Text(if (portableBackupMode == "EXPORT") "Create Portable Backup" else "Restore Portable Backup") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Use a password with at least 12 characters. The password is never stored and cannot be recovered if lost.")
+                    OutlinedTextField(
+                        value = portableBackupPassword,
+                        onValueChange = { portableBackupPassword = it.take(128) },
+                        label = { Text("Backup password") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth().testTag("portable_backup_password")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = portableBackupPassword.length >= 12,
+                    onClick = {
+                        showPortableBackupDialog = false
+                        if (portableBackupMode == "EXPORT") {
+                            portableExportLauncher.launch("universal_pos_portable_backup.upos")
+                        } else {
+                            portableRestoreLauncher.launch(arrayOf("application/octet-stream", "application/x-universal-pos-backup", "*/*"))
+                        }
+                    }
+                ) { Text(if (portableBackupMode == "EXPORT") "Create Archive" else "Choose Archive") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showPortableBackupDialog = false
+                    portableBackupPassword = ""
+                }) { Text("Cancel") }
+            }
+        )
     }
 
     if (showDeleteAccountDialog) {
