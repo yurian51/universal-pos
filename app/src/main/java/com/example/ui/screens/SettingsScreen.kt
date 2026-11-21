@@ -1140,6 +1140,7 @@ private fun SecurityPrinterBackupTab(
     var discoveredPrinters by remember { mutableStateOf(ThermalPrinterManager.listAvailablePrinters(context)) }
     var statusText by remember { mutableStateOf<String?>(null) }
     var showDeleteAccountDialog by remember { mutableStateOf(false) }
+    var backupRetentionCount by remember { mutableIntStateOf(7) }
 
     val btLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -1293,6 +1294,16 @@ private fun SecurityPrinterBackupTab(
                     style = MaterialTheme.typography.labelSmall,
                     color = posColors.mutedText
                 )
+                Text("Automatic backup retention", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(7, 14, 30).forEach { count ->
+                        FilterChip(
+                            selected = backupRetentionCount == count,
+                            onClick = { backupRetentionCount = count },
+                            label = { Text("$count snapshots") }
+                        )
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = {
@@ -1304,8 +1315,8 @@ private fun SecurityPrinterBackupTab(
                     ) { Text("Rotate Session") }
                     Button(
                         onClick = {
-                            runCatching { DeviceOperationalBackupScheduler.schedule(context, retentionCount = 7) }
-                                .onSuccess { statusText = "Daily encrypted device backup scheduled. Local Room data only; same-device restore scope." }
+                            runCatching { DeviceOperationalBackupScheduler.schedule(context, retentionCount = backupRetentionCount) }
+                                .onSuccess { statusText = "Daily encrypted device backup scheduled with $backupRetentionCount retained snapshots. Local Room data only; same-device restore scope." }
                                 .onFailure { statusText = "Could not schedule device backup: ${it.message}" }
                         }
                     ) { Text("Enable Daily Backup") }
