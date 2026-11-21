@@ -1736,7 +1736,16 @@ class PosRepository(
             webhookSlug = "upos-sale-queued-offline"
         )
 
-        cartItems.forEach { productDao.decrementLocalStock(it.productId, it.qty) }
+        cartItems
+            .filterNot { it.productId.startsWith("local_room_") }
+            .forEach { item ->
+                productDao.decrementLocalStock(
+                    businessId = business.id,
+                    branchId = branchId,
+                    productId = item.productId,
+                    qty = item.qty
+                )
+            }
 
         return Result.success(
             SaleSubmissionResult.QueuedOffline(
