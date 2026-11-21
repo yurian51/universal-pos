@@ -1161,6 +1161,9 @@ private fun SecurityPrinterBackupTab(
                 statusText = "Creating an encrypted device database snapshot..."
                 runCatching {
                     withContext(Dispatchers.IO) {
+                        check(AndroidKeystoreVault.isAndroidKeystoreKeyActive()) {
+                            "Persistent Android Keystore is unavailable; refusing an export encrypted with an ephemeral test key."
+                        }
                         val tempDirectory = File(context.cacheDir, "upos-backup-export")
                         check(tempDirectory.isDirectory || tempDirectory.mkdirs()) {
                             "Unable to create private export staging directory."
