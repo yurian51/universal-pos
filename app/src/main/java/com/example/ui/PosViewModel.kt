@@ -69,6 +69,8 @@ import java.time.ZoneId
 import java.util.Calendar
 import java.util.Date
 import java.util.UUID
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
@@ -224,6 +226,8 @@ class PosViewModel @AssistedInject constructor(
     private val activeBizIdFlow = MutableStateFlow("")
     private val activeRefundSaleIds = mutableSetOf<String>()
     private val refundRequestKeys = mutableMapOf<String, String>()
+    private val activeCheckoutFingerprints = mutableSetOf<String>()
+    private val checkoutRequestKeys = mutableMapOf<String, String>()
 
     init {
         viewModelScope.launch {
@@ -846,6 +850,61 @@ class PosViewModel @AssistedInject constructor(
         }
     }
 
+    private fun checkoutRequestFingerprint(
+        businessId: String,
+        branchId: String,
+        cashierUid: String,
+        customerId: String,
+        cartItems: List<CartItem>,
+        cartDiscountMinor: Long,
+        cartDiscountPercent: Int,
+        payments: List<SplitPaymentEntry>,
+        notes: String,
+        prescriptionRef: String,
+        tableName: String,
+        sourceQuotationId: String?,
+        cashSessionId: String?
+    ): String = JSONObject().apply {
+        put("businessId", businessId)
+        put("branchId", branchId)
+        put("cashierUid", cashierUid)
+        put("customerId", customerId)
+        put("cartDiscountMinor", cartDiscountMinor)
+        put("cartDiscountPercent", cartDiscountPercent)
+        put("sourceQuotationId", sourceQuotationId.orEmpty())
+        put("cashSessionId", cashSessionId.orEmpty())
+        put("items", JSONArray().apply {
+            cartItems.forEach { item ->
+                put(
+                    JSONObject().apply {
+                        put("productId", item.productId)
+                        put("sku", item.sku)
+                        put("qty", item.qty)
+                        put("unitPriceMinor", item.unitPriceMinor)
+                        put("unitCostMinor", item.unitCostMinor)
+                        put("lineDiscountMinor", item.lineDiscountMinor)
+                        put("taxRateBps", item.taxRateBps)
+                        put("netLineMinor", item.netLineMinor)
+                    }
+                )
+            }
+        })
+        put("payments", JSONArray().apply {
+            payments.forEach { payment ->
+                put(
+                    JSONObject().apply {
+                        put("method", payment.method.name)
+                        put("amountMinor", payment.amountMinor)
+                        put("reference", payment.reference.trim())
+                    }
+                )
+            }
+        })
+        put("notes", notes.take(300))
+        put("prescriptionRef", prescriptionRef.take(120))
+        put("tableName", tableName.take(80))
+    }.toString()
+
     fun submitSale(
         payments: List<SplitPaymentEntry>,
         notes: String = "",
@@ -872,89 +931,128 @@ class PosViewModel @AssistedInject constructor(
         }
         val actorName = state.activeMember?.displayName ?: userDisplayName
         val actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
-        val idempotencyKey = "idem_${UUID.randomUUID().toString().replace("-", "").take(16)}"
-
         val sourceQuoteId = localState.value.loadedQuotationId
+        val requestFingerprint = checkoutRequestFingerprint(
+            businessId = biz.id,
+            branchId = branch.id,
+            cashierUid = currentUserId,
+            customerId = state.selectedCustomer?.id.orEmpty(),
+            cartItems = state.cartItems,
+            cartDiscountMinor = state.cartDiscountMinor,
+            cartDiscountPercent = state.cartDiscountPercent,
+            payments = payments,
+            notes = notes,
+            prescriptionRef = prescriptionRef,
+            tableName = tableName,
+            sourceQuotationId = sourceQuoteId,
+            cashSessionId = state.openCashSession?.id
+        )
+        val idempotencyKey = checkoutRequestKeys.getOrPut(requestFingerprint) {
+            "idem_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        }
+        if (!activeCheckoutFingerprints.add(requestFingerprint)) {
+            notify("This checkout is already being processed.")
+            return
+        }
 
         viewModelScope.launch {
-            val res = repository.completeSaleAtomic(
-                business = biz,
-                branchId = branch.id,
-                cashierName = actorName,
-                cashierRole = actorRole,
-                customer = state.selectedCustomer,
-                cartItems = state.cartItems,
-                cartDiscountMinor = state.cartDiscountMinor,
-                cartDiscountPercent = state.cartDiscountPercent,
-                payments = payments,
-                activeCashSessionId = state.openCashSession?.id,
-                idempotencyKey = idempotencyKey,
-                notes = notes,
-                isOfflineMode = state.isOfflineMode,
-                prescriptionRef = prescriptionRef,
-                tableName = tableName,
-                sourceQuotationId = sourceQuoteId
-            )
-            res.onSuccess { sub ->
-                state.cartItems.filter { it.productId.startsWith("local_room_") }.forEach { ci ->
-                    val roomId = ci.productId.removePrefix("local_room_").toIntOrNull()
-                    if (roomId != null) {
-                        productDao.decrementStock(roomId, ci.qty.toInt())
-                    }
-                }
-                val totals = state.cartTotals
-                val receiptSale = Sale(
-                    id = when (sub) {
-                        is SaleSubmissionResult.Synchronized -> sub.saleId
-                        is SaleSubmissionResult.QueuedOffline -> sub.localId
-                    },
-                    businessId = biz.id,
+            try {
+                val res = repository.completeSaleAtomic(
+                    business = biz,
                     branchId = branch.id,
-                    receiptNumber = when (sub) {
-                        is SaleSubmissionResult.Synchronized -> sub.receiptNumber
-                        is SaleSubmissionResult.QueuedOffline -> sub.receiptNumber
-                    },
-                    idempotencyKey = idempotencyKey,
-                    cashierUid = currentUserId,
                     cashierName = actorName,
-                    customerName = state.selectedCustomer?.name ?: "Walk-in Customer",
-                    status = "COMPLETED",
-                    subtotalMinor = totals.subtotalMinor,
-                    discountMinor = totals.totalDiscountMinor,
-                    taxMinor = totals.taxMinor,
-                    totalMinor = totals.totalMinor,
-                    paidMinor = payments.sumOf { it.amountMinor },
-                    balanceMinor = (payments.sumOf { it.amountMinor } - totals.totalMinor).coerceAtLeast(0L),
-                    paymentSummary = payments.joinToString(" + ") { it.method.label },
-                    syncStatus = if (sub is SaleSubmissionResult.Synchronized) "SYNCHRONIZED" else "PENDING",
+                    cashierRole = actorRole,
+                    customer = state.selectedCustomer,
+                    cartItems = state.cartItems,
+                    cartDiscountMinor = state.cartDiscountMinor,
+                    cartDiscountPercent = state.cartDiscountPercent,
+                    payments = payments,
+                    activeCashSessionId = state.openCashSession?.id,
+                    idempotencyKey = idempotencyKey,
+                    notes = notes,
+                    isOfflineMode = state.isOfflineMode,
                     prescriptionRef = prescriptionRef,
                     tableName = tableName,
-                    items = state.cartItems.map { ci ->
-                        mapOf(
-                            "productId" to ci.productId,
-                            "name" to ci.name,
-                            "qty" to ci.qty,
-                            "unitPriceMinor" to ci.unitPriceMinor,
-                            "netLineMinor" to ci.netLineMinor
-                        )
-                    }
+                    sourceQuotationId = sourceQuoteId
                 )
-                localState.update {
-                    it.copy(
-                        cartItems = emptyList(),
-                        selectedCustomer = null,
-                        cartDiscountMinor = 0L,
-                        cartDiscountPercent = 0,
-                        loadedQuotationId = null,
-                        lastCompletedSale = receiptSale,
-                        snackbarMessage = when (sub) {
-                            is SaleSubmissionResult.Synchronized -> "Sale ${sub.receiptNumber} completed & posted to ledger"
-                            is SaleSubmissionResult.QueuedOffline -> "Offline sale ${sub.receiptNumber} queued for sync"
+                res.onSuccess { sub ->
+                    checkoutRequestKeys.remove(requestFingerprint)
+                    val shouldApplyLegacyLocalStock = when (sub) {
+                        is SaleSubmissionResult.Synchronized -> !sub.isReplay
+                        is SaleSubmissionResult.QueuedOffline -> !sub.isReplay
+                    }
+                    if (shouldApplyLegacyLocalStock) {
+                        state.cartItems.filter { it.productId.startsWith("local_room_") }.forEach { item ->
+                            val roomId = item.productId.removePrefix("local_room_").toIntOrNull()
+                            if (roomId != null) {
+                                productDao.decrementStock(roomId, item.qty.toInt())
+                            }
+                        }
+                    }
+
+                    val totals = state.cartTotals
+                    val receiptSale = Sale(
+                        id = when (sub) {
+                            is SaleSubmissionResult.Synchronized -> sub.saleId
+                            is SaleSubmissionResult.QueuedOffline -> sub.localId
+                        },
+                        businessId = biz.id,
+                        branchId = branch.id,
+                        receiptNumber = when (sub) {
+                            is SaleSubmissionResult.Synchronized -> sub.receiptNumber
+                            is SaleSubmissionResult.QueuedOffline -> sub.receiptNumber
+                        },
+                        idempotencyKey = idempotencyKey,
+                        cashierUid = currentUserId,
+                        cashierName = actorName,
+                        customerName = state.selectedCustomer?.name ?: "Walk-in Customer",
+                        status = when (sub) {
+                            is SaleSubmissionResult.Synchronized -> "COMPLETED"
+                            is SaleSubmissionResult.QueuedOffline -> "QUEUED_OFFLINE"
+                        },
+                        subtotalMinor = totals.subtotalMinor,
+                        discountMinor = totals.totalDiscountMinor,
+                        taxMinor = totals.taxMinor,
+                        totalMinor = totals.totalMinor,
+                        paidMinor = payments.sumOf { it.amountMinor },
+                        balanceMinor = (payments.sumOf { it.amountMinor } - totals.totalMinor).coerceAtLeast(0L),
+                        paymentSummary = payments.joinToString(" + ") { it.method.label },
+                        syncStatus = when (sub) {
+                            is SaleSubmissionResult.Synchronized -> "SYNCHRONIZED"
+                            is SaleSubmissionResult.QueuedOffline -> "PENDING"
+                        },
+                        prescriptionRef = prescriptionRef,
+                        tableName = tableName,
+                        items = state.cartItems.map { item ->
+                            mapOf(
+                                "productId" to item.productId,
+                                "name" to item.name,
+                                "qty" to item.qty,
+                                "unitPriceMinor" to item.unitPriceMinor,
+                                "netLineMinor" to item.netLineMinor
+                            )
                         }
                     )
+                    localState.update {
+                        it.copy(
+                            cartItems = emptyList(),
+                            selectedCustomer = null,
+                            cartDiscountMinor = 0L,
+                            cartDiscountPercent = 0,
+                            loadedQuotationId = null,
+                            lastCompletedSale = receiptSale,
+                            snackbarMessage = when (sub) {
+                                is SaleSubmissionResult.Synchronized -> "Sale ${sub.receiptNumber} completed & posted to ledger"
+                                is SaleSubmissionResult.QueuedOffline -> "Offline sale ${sub.receiptNumber} queued for sync"
+                            }
+                        )
+                    }
+                }.onFailure { err ->
+                    // Keep the same key and cart so a retry cannot create a second sale.
+                    notify(err.message ?: "Checkout failed")
                 }
-            }.onFailure { err ->
-                notify(err.message ?: "Checkout failed")
+            } finally {
+                activeCheckoutFingerprints.remove(requestFingerprint)
             }
         }
     }
