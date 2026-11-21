@@ -31,8 +31,10 @@ This work is staged as domain contracts first, then persistence/provider adapter
 - Full warehouse stock ledger, transfer request approval, dispatch, in-transit custody, receipt confirmation, discrepancy handling, and idempotent stock posting are still not implemented. Existing inter-branch transfer remains separate and must not be represented as warehouse dispatch/receipt.
 
 ## 5. Invoice template designer
-- Template validation supports 58mm, 80mm and A4; template records must be business-scoped and preview output must match the selected print renderer.
-- Fiscal QR/verification elements must only render verified authority references, not preview placeholders on live receipts.
+- Added a business-scoped Firestore invoice-template library and Settings editor for 58mm, 80mm and A4 layouts, logo/tax/verified-QR options, footer text, active state and default selection.
+- Default-template changes are performed transactionally, previous defaults are cleared, the only active default cannot be unset, default templates cannot be deleted, and save/delete operations emit audit events.
+- Settings includes an explicitly labeled sample layout preview; it is not a fiscal receipt and does not fabricate live transaction data.
+- Remaining: connect the selected template to thermal receipt, A4 PDF and print renderers; add margin/font/column/branding controls and actual rendered preview. Fiscal QR/verification elements must only render verified authority references, not preview placeholders on live receipts.
 
 ## 6. Integrations
 - Integration records store provider codes and credential references only; raw API secrets must remain in Android Keystore/server secret storage.
@@ -59,3 +61,5 @@ This work is staged as domain contracts first, then persistence/provider adapter
 - TRA EFD receipt API test portal: https://virtual.tra.go.tz/efdmsRctApi
 - Tax Administration (General) Regulations: https://www.trat.go.tz/uploads/documents/en-1691743987-en-1662107221-tax%20administration%20general%20regulations.pdf
 - National Audit Office of Tanzania EFD performance audit (16 Apr 2025): https://www.nao.go.tz/reports/view/performance-audit-report-on-the-administration-of-electronic-fiscal-devices
+
+- Invoice template Firestore CRUD, branch-independent business scoping, default selection and Settings editor are now implemented with a Firestore emulator regression test. Thermal/PDF renderer integration remains open.
