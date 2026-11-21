@@ -22,6 +22,7 @@ object DeviceBackupRestoreManager {
     private const val ROLLBACK_NAME = "universal_pos_offline.pre-restore.db"
 
     fun stageRestore(context: Context, encryptedEnvelope: String): Result<File> = runCatching {
+        require(encryptedEnvelope.length <= 180 * 1024 * 1024) { "Backup envelope exceeds the supported 180 MiB limit." }
         val metadata = JSONObject(encryptedEnvelope)
         require(metadata.optString("businessId") == DEVICE_SCOPE_ID) {
             "This file is not a device operational backup."
@@ -29,7 +30,7 @@ object DeviceBackupRestoreManager {
         val base64Payload = AndroidKeystoreVault.unsealBackupEnvelope(encryptedEnvelope).getOrThrow()
         val bytes = Base64.decode(base64Payload, Base64.DEFAULT)
         require(bytes.isNotEmpty()) { "Backup database is empty." }
-        require(bytes.size <= 256 * 1024 * 1024) { "Backup exceeds the supported 256 MiB restore limit." }
+        require(bytes.size <= 128 * 1024 * 1024) { "Backup exceeds the supported 128 MiB restore limit." }
 
         val pending = File(context.noBackupFilesDir, PENDING_NAME)
         val temporary = File(context.noBackupFilesDir, "$PENDING_NAME.tmp")
