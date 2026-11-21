@@ -7,6 +7,8 @@ import com.example.data.security.AndroidKeystoreVault
 import com.example.data.security.PortableBackupArchive
 import org.json.JSONObject
 import java.io.File
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.FileInputStream
 import java.io.FileOutputStream
 
@@ -18,8 +20,7 @@ import java.io.FileOutputStream
 object DeviceBackupRestoreManager {
     private const val DATABASE_NAME = "universal_pos_offline.db"
     private const val EXPECTED_SCHEMA_VERSION = 6
-    private const val PENDING_NAME = "pending-device-restore.db"
-    private const val PENDING_OWNER_NAME = "pending-device-restore.owner"
+    private const val PENDING_NAME = "pending-device-restore.pkg"
     private const val ROLLBACK_NAME = "universal_pos_offline.pre-restore.db"
 
     fun stageRestore(context: Context, encryptedEnvelope: String, ownerUid: String): Result<File> = runCatching {
@@ -60,27 +61,37 @@ object DeviceBackupRestoreManager {
             "Backup database is empty or exceeds the supported 128 MiB limit."
         }
         val pending = File(context.noBackupFilesDir, PENDING_NAME)
-        val temporary = File(context.noBackupFilesDir, "$PENDING_NAME.tmp")
-        FileOutputStream(temporary).use { output ->
-            output.write(bytes)
-            output.fd.sync()
-        }
+        val candidate = File(context.noBackupFilesDir, "$PENDING_NAME.validate")
+        val packageTemp = File(context.noBackupFilesDir, "$PENDING_NAME.tmp")
+
         try {
-            validateDatabase(temporary)
-            if (pending.exists()) check(pending.delete()) { "Unable to replace the previous staged restore." }
-            check(temporary.renameTo(pending)) { "Unable to stage the validated restore file." }
-            val ownerTemp = File(context.noBackupFilesDir, "$PENDING_OWNER_NAME.tmp")
-            FileOutputStream(ownerTemp).use { output ->
-                output.write(ownerScope.toByteArray(Charsets.UTF_8))
+            FileOutputStream(candidate).use { output ->
+                output.write(bytes)
                 output.fd.sync()
             }
-            val ownerFile = File(context.noBackupFilesDir, PENDING_OWNER_NAME)
-            if (ownerFile.exists()) check(ownerFile.delete()) { "Unable to replace staged restore ownership metadata." }
-            check(ownerTemp.renameTo(ownerFile)) { "Unable to save staged restore ownership metadata." }
+            validateDatabase(candidate)
+
+            FileOutputStream(packageTemp).use { fileOutput ->
+                DataOutputStream(fileOutput).use { output ->
+                    output.writeUTF(ownerScope)
+                    output.writeInt(bytes.size)
+                    output.write(bytes)
+                    output.flush()
+                    fileOutput.fd.sync()
+                }
+            }
+
+            if (pending.exists()) check(pending.delete()) {
+                "Unable to replace the previous staged restore package."
+            }
+            check(packageTemp.renameTo(pending)) {
+                "Unable to atomically stage the validated restore package."
+            }
+            return pending
         } finally {
-            temporary.delete()
+            candidate.delete()
+            packageTemp.delete()
         }
-        return pending
     }
 
     fun stageLatestScheduledBackup(context: Context, ownerUid: String): Result<File> = runCatching {
@@ -111,25 +122,37 @@ object DeviceBackupRestoreManager {
     fun installPendingRestore(context: Context, ownerUid: String?): Boolean {
         val pending = File(context.noBackupFilesDir, PENDING_NAME)
         if (!pending.isFile) return false
-        require(!ownerUid.isNullOrBlank()) { "Sign in to the account that owns this staged backup before restoring it." }
-        val expectedOwnerScope = PortableBackupArchive.ownerScopeId(ownerUid)
-        val ownerFile = File(context.noBackupFilesDir, PENDING_OWNER_NAME)
-        require(ownerFile.isFile && ownerFile.readText(Charsets.UTF_8) == expectedOwnerScope) {
-            "Staged backup belongs to a different account; current database was not changed."
+        require(!ownerUid.isNullOrBlank()) {
+            "Sign in to the account that owns this staged backup before restoring it."
         }
-        validateDatabase(pending)
-
+        val expectedOwnerScope = PortableBackupArchive.ownerScopeId(ownerUid)
         val database = context.getDatabasePath(DATABASE_NAME)
         val parent = database.parentFile ?: error("Database directory is unavailable.")
         check(parent.isDirectory || parent.mkdirs()) { "Unable to access database directory." }
         val replacement = File(parent, "$DATABASE_NAME.restore-tmp")
         val rollback = File(parent, ROLLBACK_NAME)
 
-        FileInputStream(pending).use { input ->
+        DataInputStream(FileInputStream(pending)).use { input ->
+            val stagedOwnerScope = input.readUTF()
+            require(stagedOwnerScope == expectedOwnerScope) {
+                "Staged backup belongs to a different account; current database was not changed."
+            }
+            val payloadSize = input.readInt()
+            require(payloadSize in 1..(128 * 1024 * 1024)) {
+                "Staged database payload is empty or exceeds the supported size limit."
+            }
             FileOutputStream(replacement).use { output ->
-                input.copyTo(output)
+                val buffer = ByteArray(8 * 1024)
+                var remaining = payloadSize
+                while (remaining > 0) {
+                    val count = input.read(buffer, 0, minOf(buffer.size, remaining))
+                    require(count > 0) { "Staged restore package is truncated." }
+                    output.write(buffer, 0, count)
+                    remaining -= count
+                }
                 output.fd.sync()
             }
+            require(input.read() == -1) { "Staged restore package contains unexpected trailing bytes." }
         }
         validateDatabase(replacement)
 
@@ -140,26 +163,28 @@ object DeviceBackupRestoreManager {
             listOf("-wal", "-shm", "-journal").forEach { suffix ->
                 File(parent, "$DATABASE_NAME$suffix").delete()
             }
-            check(database.renameTo(rollback)) { "Unable to preserve the current database before restore." }
+            check(database.renameTo(rollback)) {
+                "Unable to preserve the current database before restore."
+            }
         }
 
         try {
             check(replacement.renameTo(database)) { "Unable to install the restored database." }
             validateDatabase(database)
-            check(pending.delete()) { "Restore was installed but the staging file could not be removed." }
-            ownerFile.delete()
+            check(pending.delete()) { "Restore was installed but the staging package could not be removed." }
             true
         } catch (error: Exception) {
             database.delete()
             if (hadDatabase && rollback.exists()) {
-                check(rollback.renameTo(database)) { "Restore failed and the previous database could not be recovered." }
+                check(rollback.renameTo(database)) {
+                    "Restore failed and the previous database could not be recovered."
+                }
             }
             throw error
         } finally {
             replacement.delete()
         }
     }
-
 
     private fun checkpointExistingDatabase(file: File) {
         val current = SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READWRITE)
