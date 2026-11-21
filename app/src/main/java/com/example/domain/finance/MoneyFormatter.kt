@@ -54,7 +54,7 @@ object MoneyFormatter {
         require(decimalPlaces in 0..4) { "Quantity precision must be between 0 and 4." }
         require(decimalSeparator != groupingSeparator) { "Quantity separators must differ." }
         require(decimalSeparator in setOf('.', ',')) { "Unsupported decimal separator." }
-        require(groupingSeparator in setOf('.', ',', ' ', '\\'')) { "Unsupported grouping separator." }
+        require(groupingSeparator in setOf('.', ',', ' ', '\'')) { "Unsupported grouping separator." }
         val symbols = java.text.DecimalFormatSymbols(Locale.US).apply {
             this.decimalSeparator = decimalSeparator
             this.groupingSeparator = groupingSeparator
