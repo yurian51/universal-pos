@@ -14,7 +14,9 @@ internal enum class SettingsSection(
     BRANCHES(2, "Branches & Warehouses", setOf("branch", "branches", "matawi", "warehouse", "warehouses", "ghala", "location", "store")),
     PEOPLE(3, "People & Access", setOf("staff", "employee", "employees", "wafanyakazi", "team", "role", "roles", "permission", "permissions", "ruhusa")),
     AUDIT(4, "Audit Trail", setOf("audit", "logs", "activity", "history", "ukaguzi", "rekodi")),
-    SECURITY_DEVICES(5, "Security & Devices", setOf("security", "usalama", "printer", "print", "kichapishi", "device", "devices", "vifaa", "backup", "restore", "keystore", "session", "diagnostics", "scanner"));
+    SECURITY_DEVICES(5, "Security & Devices", setOf("security", "usalama", "printer", "print", "kichapishi", "device", "devices", "vifaa", "backup", "restore", "keystore", "session", "diagnostics", "scanner")),
+    INVOICE_TEMPLATES(6, "Invoice Templates", setOf("invoice", "template", "templates", "receipt design", "paper width", "thermal", "a4", "risiti")),
+    INTEGRATIONS(7, "Integrations", setOf("integration", "provider", "payment gateway", "mpesa", "airtel money", "mixx", "halopesa", "azampesa", "vault", "credential reference", "connection status"));
 
     companion object {
         fun search(query: String): List<SettingsSection> {
