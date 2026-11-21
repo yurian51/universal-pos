@@ -10,6 +10,9 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.example.data.local.AppDatabase
 import com.example.data.security.AndroidKeystoreVault
+import com.example.data.security.PortableBackupArchive
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
@@ -32,6 +35,7 @@ class DeviceOperationalBackupWorker(
         val encryptedTemp = File(backupDirectory, "backup-${id}.tmp")
         return try {
             if (!AndroidKeystoreVault.isKeyHardwareBacked()) return Result.failure()
+            val ownerUid = Firebase.auth.currentUser?.uid ?: return Result.failure()
             check(backupDirectory.isDirectory || backupDirectory.mkdirs()) {
                 "Unable to create private backup directory."
             }
@@ -47,7 +51,7 @@ class DeviceOperationalBackupWorker(
             if (snapshot.length() !in 1..(128L * 1024L * 1024L)) return Result.failure()
             val payloadBase64 = Base64.encodeToString(snapshot.readBytes(), Base64.NO_WRAP)
             val envelope = AndroidKeystoreVault.sealBackupEnvelope(
-                businessId = DEVICE_SCOPE_ID,
+                businessId = PortableBackupArchive.ownerScopeId(ownerUid),
                 businessName = "This device - local operational data",
                 jsonPayload = payloadBase64
             )
@@ -81,7 +85,6 @@ class DeviceOperationalBackupWorker(
     companion object {
         const val KEY_RETENTION_COUNT = "retention_count"
         const val DEFAULT_RETENTION = 7
-        const val DEVICE_SCOPE_ID = "DEVICE_LOCAL"
     }
 }
 
