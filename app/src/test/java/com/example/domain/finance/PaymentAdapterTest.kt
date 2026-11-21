@@ -87,7 +87,7 @@ class PaymentAdapterTest {
         assertEquals(PaymentTransactionStatus.SUCCESS, result.txStatus)
         assertEquals("CONFIRMED", result.status)
         assertTrue(result.message.contains("accounts-receivable", ignoreCase = true))
-        assertFalse(result.message.contains("cash received", ignoreCase = false))
+        assertTrue(result.message.contains("not as cash received", ignoreCase = true))
     }
 
     @Test
