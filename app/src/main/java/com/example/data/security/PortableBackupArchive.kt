@@ -43,7 +43,7 @@ object PortableBackupArchive {
     fun ownerScopeId(ownerUid: String): String {
         require(ownerUid.isNotBlank()) { "An authenticated account is required for portable backups." }
         val digest = MessageDigest.getInstance("SHA-256").digest(ownerUid.toByteArray(Charsets.UTF_8))
-        val hex = digest.joinToString("") { byte -> "%02x".format(byte) }
+        val hex = digest.joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
         return "USER_SCOPE_$hex"
     }
 
