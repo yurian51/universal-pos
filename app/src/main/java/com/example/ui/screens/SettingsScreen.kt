@@ -1152,7 +1152,7 @@ private fun SecurityPrinterBackupTab(
                 }
                 Text(
                     if (state.isOfflineMode) "OFFLINE — operations remain on this device until connectivity returns."
-                    else "ONLINE — pending operations can be submitted for synchronization.",
+                    else "ONLINE MODE SELECTED — network connectivity is checked when synchronization runs.",
                     style = MaterialTheme.typography.bodySmall,
                     color = if (state.isOfflineMode) posColors.warning else posColors.mutedText
                 )
