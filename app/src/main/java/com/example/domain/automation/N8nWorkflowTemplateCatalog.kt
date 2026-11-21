@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Operational catalog of 22 importable n8n workflow templates covering:
+ * Operational catalog of 23 importable n8n workflow templates covering:
  * Sales, Payments, Inventory, Customers, Accounting, Localization (i18n/l10n),
  * Multi-Country, AI & System Monitoring.
  * Every template exports valid n8n workflow JSON with trigger, validation,
@@ -363,6 +363,21 @@ object N8nWorkflowTemplateCatalog {
             outputContract = "{ countryCode, healthStatus, alertedAdmins }",
             setupNotes = "Assign as Error Workflow across UPOS templates and handle country.onboarded / workflow.failed.",
             testScenario = "Simulate workflow.failed & country.onboarded -> admin alert & country tax configured."
+        ),
+        TemplateBlueprint(
+            code = "23",
+            name = "UPOS-23 Offline Sale Queue & Payment Reconciliation",
+            domain = "SALES_AND_PAYMENTS",
+            eventType = AutomationEventTypes.SALE_QUEUED_OFFLINE,
+            triggerType = "webhook",
+            webhookSlug = "upos-sale-queued-offline",
+            requiredFields = listOf("eventId", "organizationId", "branchId", "correlationId", "idempotencyKey", "entityId"),
+            downstreamEndpoint = "/v1/sales/offline-queue",
+            retryStrategy = "Exponential retry with durable dead-letter and explicit reconciliation state",
+            securityRequirement = "HMAC-SHA256 signature + tenant/branch scope + idempotent event handling",
+            outputContract = "{ queued: true, reconciliationRequired, paymentMethods, correlationId }",
+            setupNotes = "Never issue a receipt-delivered or sale-completed side effect until online synchronization and payment verification succeed.",
+            testScenario = "Queue offline sale containing M-Pesa; assert event is sale.queued_offline and payment remains reconciliation-required."
         )
     )
 
