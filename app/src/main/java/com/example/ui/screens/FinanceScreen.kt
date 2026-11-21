@@ -121,7 +121,7 @@ fun FinanceScreen(
                                             container = posColors.successContainer
                                         )
                                     }
-                                    Text("Cashier: ${openSession.cashierName} • Opened ${MoneyFormatter.formatTimestamp(openSession.createdAt, tz)}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                    Text("Cashier: ${openSession.cashierName} • Opened ${MoneyFormatter.formatTimestamp(openSession.createdAt, tz, state.activeBusiness?.dateFormat ?: "DD/MM/YYYY")}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                                     HorizontalDivider()
                                     FinanceLine("Opening Float", MoneyFormatter.format(openSession.openingBalanceMinor, currency))
                                     FinanceLine("Cash Sales", MoneyFormatter.format(openSession.cashSalesMinor, currency))
@@ -170,7 +170,7 @@ fun FinanceScreen(
                             Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(exp.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                    Text("${exp.category} • ${exp.paymentMethod} • ${MoneyFormatter.formatTimestamp(exp.createdAt, tz)}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                    Text("${exp.category} • ${exp.paymentMethod} • ${MoneyFormatter.formatTimestamp(exp.createdAt, tz, state.activeBusiness?.dateFormat ?: "DD/MM/YYYY")}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                                 }
                                 Text(MoneyFormatter.format(exp.amountMinor, currency), style = MaterialTheme.typography.titleSmall, color = posColors.danger, fontWeight = FontWeight.Bold)
                             }
@@ -321,7 +321,7 @@ fun FinanceScreen(
                                         )
                                     }
                                 }
-                                Text("${jrn.description} • ${MoneyFormatter.formatTimestamp(jrn.createdAt, tz)}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                Text("${jrn.description} • ${MoneyFormatter.formatTimestamp(jrn.createdAt, tz, state.activeBusiness?.dateFormat ?: "DD/MM/YYYY")}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                                 jrn.lines.forEach { line ->
                                     val code = line["accountCode"] as? String ?: ""
                                     val name = line["accountName"] as? String ?: ""
