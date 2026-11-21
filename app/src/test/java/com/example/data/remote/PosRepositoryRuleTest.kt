@@ -200,10 +200,15 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
         }
 
         // Replaying the same refund request must not restore stock or post a second refund.
+        val alreadyRefundedSale = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeSales(business.id).first { list ->
+                list.firstOrNull { it.id == completedSale.id }?.status == "REFUNDED"
+            }
+        }.first { it.id == completedSale.id }
         withTimeout(TIMEOUT_MS) {
             repo.processRefundAtomic(
                 business = business,
-                sale = completedSale,
+                sale = alreadyRefundedSale,
                 refundAmountMinor = completedSale.totalMinor,
                 reason = "Damaged seal",
                 isExchange = false,
