@@ -4,10 +4,11 @@
 This work is staged as domain contracts first, then persistence/provider adapters, then UI integration and device/provider verification. A feature is not complete merely because a settings control exists.
 
 ## 1. Scheduled backup and restore
-- Current app backup control exports only business metadata counts encrypted with the local Android Keystore. It is not a full business-data backup.
-- The local Room database currently stores product/customer caches, offline sales, parked carts, outbox events and simulation scenarios. It does not contain the complete Firestore business ledger.
-- A scheduled device backup must therefore be labelled **device cache/outbox backup**, encrypted per device, checksummed, retained under a bounded policy and restored only to the originating business/device unless a portable key-encryption design is approved.
-- Full cloud backup requires a trusted server-side Firestore export/storage workflow and verified restore drills. It is not claimed implemented by the local backup contract.
+- Added a WorkManager daily device-operational backup with a bounded retention count (1–30, default 7), battery/storage constraints, SQLite WAL checkpointing and a `VACUUM INTO` consistent snapshot. The snapshot is encrypted with AES-256-GCM using this device's Android Keystore key and retained in app-private storage.
+- Settings exposes enable/stop controls and manual encrypted database export. Restore validates the authenticated envelope, SQLite integrity, required tables and exact Room schema version before staging; installation is deferred to the next app process start and preserves a rollback database.
+- These are **same-device Room operational backups**, not full business backups. Room contains local product/customer caches, offline sales, parked carts, outbox events and simulation scenarios; it does not contain the complete Firestore business ledger. Restore cannot decrypt on a replacement device because the Android Keystore key is device-bound.
+- Added a separate password-derived portable archive engine (PBKDF2-HMAC-SHA256 + AES-256-GCM) and unit tests for round-trip, wrong-password, tenant mismatch, schema mismatch and tamper rejection. Portable archive UI/import and a full cloud Firestore export/restore workflow are not yet wired.
+- `VACUUM INTO` requires SQLite 3.27.0 or newer; unsupported devices fail closed rather than copying a live database/WAL pair unsafely. An actual on-device backup/restore drill and automated execution of the new tests are still pending.
 
 ## 2. Date and decimal precision
 - Business-scoped display settings are persisted on the Firestore business document: date format, quantity decimal places (0–4), decimal separator and grouping separator.
@@ -52,7 +53,7 @@ This work is staged as domain contracts first, then persistence/provider adapter
 - Audit search/action/actor/date filters and CSV export using the same filter set are exposed in Settings.
 - Unit tests have been added for the pure domain policies; execution is pending because the current GitHub Actions runs fail during workflow startup before jobs are created.
 - Warehouse create/edit and branch-default invariants are implemented in Firestore transactions and exposed in Settings; an emulator regression test was added for per-branch defaults and audit events. Warehouse dispatch/receive stock lifecycle remains incomplete.
-- No scheduled device backup worker, full cloud backup, full restore, cross-device device registry, warehouse dispatch/receive Firestore transaction, invoice template Firestore CRUD, live provider credential verification, or TRA production certification is claimed complete yet.
+- Scheduled same-device Room backup, manual encrypted export, and next-launch staged restore code have been added; no successful on-device restore drill is claimed. Full cloud Firestore backup, portable archive UI/import, cross-device device registry, warehouse dispatch/receive Firestore transaction, invoice template Firestore CRUD, live provider credential verification, and TRA production certification remain incomplete.
 
 ## TRA references
 - TRA EFD receipt API test portal: https://virtual.tra.go.tz/efdmsRctApi
