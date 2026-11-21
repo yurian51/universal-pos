@@ -31,6 +31,12 @@ class AndroidKeystoreVaultTest {
 
         val changedName = JSONObject(envelope).put("businessName", "Other workspace").toString()
         assertTrue(AndroidKeystoreVault.unsealBackupEnvelope(changedName).isFailure)
+
+        val missingChecksum = JSONObject(envelope).put("plaintextSha256", "").toString()
+        assertTrue(AndroidKeystoreVault.unsealBackupEnvelope(missingChecksum).isFailure)
+
+        val changedChecksum = JSONObject(envelope).put("plaintextSha256", "0".repeat(64)).toString()
+        assertTrue(AndroidKeystoreVault.unsealBackupEnvelope(changedChecksum).isFailure)
     }
 
     @Test
