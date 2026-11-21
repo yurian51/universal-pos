@@ -865,6 +865,62 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
     }
 
     @Test
+    fun invoiceTemplates_persistTenantScopedDefaultsAndAuditLifecycle() = runBlocking {
+        val email = "invoice_template_${UUID.randomUUID().toString().take(8)}@pos.co.tz"
+        signInTestUser(email)
+        val repo = PosRepository(firestore, localDb = null, auth = auth)
+        val profile = withTimeout(TIMEOUT_MS) {
+            repo.ensureWorkspaceBootstrapped("Invoice Admin", email).getOrThrow()
+        }
+        val business = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeBusinesses().first { rows -> rows.any { it.id == profile.activeBusinessId } }
+        }.first { it.id == profile.activeBusinessId }
+
+        val first = com.example.domain.settings.InvoiceTemplateDefinition(
+            id = "invoice-default-a",
+            businessId = business.id,
+            name = "A4 Office",
+            paperWidthMm = 210,
+            showLogo = true,
+            showTaxBreakdown = true,
+            showQrVerification = false,
+            footerText = "Thank you",
+            isDefault = true
+        )
+        val second = first.copy(
+            id = "invoice-thermal-b",
+            name = "Thermal 80mm",
+            paperWidthMm = 80,
+            showQrVerification = true
+        )
+
+        withTimeout(TIMEOUT_MS) { repo.saveInvoiceTemplate(business, first).getOrThrow() }
+        withTimeout(TIMEOUT_MS) { repo.saveInvoiceTemplate(business, second).getOrThrow() }
+
+        val templates = firestore.collection("businesses").document(business.id).collection("invoice_templates")
+        val defaultsAfterSecondSave = templates.whereEqualTo("isDefault", true).get().await()
+        assertEquals(1, defaultsAfterSecondSave.size())
+        assertEquals(second.id, defaultsAfterSecondSave.documents.single().id)
+
+        withTimeout(TIMEOUT_MS) {
+            repo.saveInvoiceTemplate(business, second.copy(isDefault = false)).getOrThrow()
+        }
+        val promotedDefault = templates.whereEqualTo("isDefault", true).get().await()
+        assertEquals(1, promotedDefault.size())
+        assertEquals(first.id, promotedDefault.documents.single().id)
+
+        withTimeout(TIMEOUT_MS) { repo.deleteInvoiceTemplate(business, second.id).getOrThrow() }
+        assertTrue(repo.deleteInvoiceTemplate(business, first.id).isFailure)
+
+        val audit = firestore.collection("businesses").document(business.id)
+            .collection("audit_logs")
+            .whereEqualTo("entityType", "INVOICE_TEMPLATE")
+            .get().await()
+        assertTrue(audit.documents.any { it.getString("action") == "SAVE_INVOICE_TEMPLATE" })
+        assertTrue(audit.documents.any { it.getString("action") == "DELETE_INVOICE_TEMPLATE" })
+    }
+
+    @Test
     fun branchAndWarehouseProvisioning_preservesDefaultsPerBranchAndAuditsChanges() = runBlocking {
         val email = "warehouse_admin_${UUID.randomUUID().toString().take(8)}@pos.co.tz"
         signInTestUser(email)
