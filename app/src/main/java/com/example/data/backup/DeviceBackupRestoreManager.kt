@@ -29,6 +29,7 @@ object DeviceBackupRestoreManager {
         val base64Payload = AndroidKeystoreVault.unsealBackupEnvelope(encryptedEnvelope).getOrThrow()
         val bytes = Base64.decode(base64Payload, Base64.DEFAULT)
         require(bytes.isNotEmpty()) { "Backup database is empty." }
+        require(bytes.size <= 256 * 1024 * 1024) { "Backup exceeds the supported 256 MiB restore limit." }
 
         val pending = File(context.noBackupFilesDir, PENDING_NAME)
         val temporary = File(context.noBackupFilesDir, "$PENDING_NAME.tmp")
@@ -78,13 +79,13 @@ object DeviceBackupRestoreManager {
         }
         validateDatabase(replacement)
 
-        File(parent, "$DATABASE_NAME-wal").delete()
-        File(parent, "$DATABASE_NAME-shm").delete()
-        File(parent, "$DATABASE_NAME-journal").delete()
         if (rollback.exists()) check(rollback.delete()) { "Unable to clear old restore rollback file." }
         val hadDatabase = database.exists()
         if (hadDatabase) {
             checkpointExistingDatabase(database)
+            listOf("-wal", "-shm", "-journal").forEach { suffix ->
+                File(parent, "$DATABASE_NAME$suffix").delete()
+            }
             check(database.renameTo(rollback)) { "Unable to preserve the current database before restore." }
         }
 
@@ -109,7 +110,13 @@ object DeviceBackupRestoreManager {
         val current = SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READWRITE)
         try {
             current.rawQuery("PRAGMA wal_checkpoint(FULL)", null).use { cursor ->
-                require(cursor.moveToFirst() && cursor.getInt(0) == 0) {
+                require(cursor.moveToFirst()) {
+                    "Current database WAL checkpoint returned no status."
+                }
+                val busy = cursor.getInt(0)
+                val logFrames = cursor.getInt(1)
+                val checkpointedFrames = cursor.getInt(2)
+                require(busy == 0 && (logFrames < 0 || checkpointedFrames >= logFrames)) {
                     "Current database is busy; restore cannot safely replace it yet."
                 }
             }
