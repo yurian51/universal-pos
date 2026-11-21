@@ -63,6 +63,16 @@ class SettingsEnterpriseEnginesTest {
         assertFalse(accepted.canIssueFiscalReceipt(501L))
     }
 
+    @Test fun auditDateBoundsAreTimezoneAwareInclusiveAndRejectReversedRanges() {
+        val bounds = parseAuditDateBounds("2026-11-21", "2026-11-21", "Africa/Dar_es_Salaam").getOrThrow()
+        val start = java.time.Instant.parse("2026-11-20T21:00:00Z").toEpochMilli()
+        val end = java.time.Instant.parse("2026-11-21T20:59:59.999Z").toEpochMilli()
+        assertEquals(start, bounds.fromEpochMs)
+        assertEquals(end, bounds.toEpochMs)
+        assertTrue(parseAuditDateBounds("2026-11-22", "2026-11-21", "UTC").isFailure)
+        assertTrue(parseAuditDateBounds("not-a-date", "", "UTC").isFailure)
+    }
+
     @Test fun auditFilteringAndCsvEscapeQuotesAndCommas() {
         val rows = listOf(
             AuditRecordView("1", "STOCK_TRANSFER", "PRODUCT", "Moved, \"blue\" item", "Asha", "MANAGER", 100L),
