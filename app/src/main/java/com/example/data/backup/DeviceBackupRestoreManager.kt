@@ -20,20 +20,21 @@ object DeviceBackupRestoreManager {
     private const val EXPECTED_SCHEMA_VERSION = 6
     private const val DEVICE_SCOPE_ID = "DEVICE_LOCAL"
     private const val PENDING_NAME = "pending-device-restore.db"
+    private const val PENDING_OWNER_NAME = "pending-device-restore.owner"
     private const val ROLLBACK_NAME = "universal_pos_offline.pre-restore.db"
 
-    fun stageRestore(context: Context, encryptedEnvelope: String): Result<File> = runCatching {
+    fun stageRestore(context: Context, encryptedEnvelope: String, ownerUid: String): Result<File> = runCatching {
         require(encryptedEnvelope.length <= 180 * 1024 * 1024) { "Backup envelope exceeds the supported 180 MiB limit." }
         val metadata = JSONObject(encryptedEnvelope)
-        require(metadata.optString("businessId") == DEVICE_SCOPE_ID) {
-            "This file is not a device operational backup."
+        require(metadata.optString("businessId") == PortableBackupArchive.ownerScopeId(ownerUid)) {
+            "Backup belongs to a different account."
         }
         val base64Payload = AndroidKeystoreVault.unsealBackupEnvelope(encryptedEnvelope).getOrThrow()
         val bytes = Base64.decode(base64Payload, Base64.DEFAULT)
         require(bytes.isNotEmpty()) { "Backup database is empty." }
         require(bytes.size <= 128 * 1024 * 1024) { "Backup exceeds the supported 128 MiB restore limit." }
 
-        stageDatabaseBytes(context, bytes)
+        stageDatabaseBytes(context, bytes, PortableBackupArchive.ownerScopeId(ownerUid))
     }
 
     fun stagePortableRestore(
@@ -45,16 +46,17 @@ object DeviceBackupRestoreManager {
         require(archive.size in 1..(128 * 1024 * 1024 + 4096)) {
             "Portable backup archive exceeds the supported size limit."
         }
+        val ownerScope = PortableBackupArchive.ownerScopeId(ownerUid)
         val restored = PortableBackupArchive.open(
             archive = archive,
-            expectedBusinessId = PortableBackupArchive.ownerScopeId(ownerUid),
+            expectedBusinessId = ownerScope,
             supportedSchemaVersion = EXPECTED_SCHEMA_VERSION,
             password = password
         )
-        stageDatabaseBytes(context, restored.payload)
+        stageDatabaseBytes(context, restored.payload, ownerScope)
     }
 
-    private fun stageDatabaseBytes(context: Context, bytes: ByteArray): File {
+    private fun stageDatabaseBytes(context: Context, bytes: ByteArray, ownerScope: String): File {
         require(bytes.isNotEmpty() && bytes.size <= 128 * 1024 * 1024) {
             "Backup database is empty or exceeds the supported 128 MiB limit."
         }
@@ -68,13 +70,21 @@ object DeviceBackupRestoreManager {
             validateDatabase(temporary)
             if (pending.exists()) check(pending.delete()) { "Unable to replace the previous staged restore." }
             check(temporary.renameTo(pending)) { "Unable to stage the validated restore file." }
+            val ownerTemp = File(context.noBackupFilesDir, "$PENDING_OWNER_NAME.tmp")
+            FileOutputStream(ownerTemp).use { output ->
+                output.write(ownerScope.toByteArray(Charsets.UTF_8))
+                output.fd.sync()
+            }
+            val ownerFile = File(context.noBackupFilesDir, PENDING_OWNER_NAME)
+            if (ownerFile.exists()) check(ownerFile.delete()) { "Unable to replace staged restore ownership metadata." }
+            check(ownerTemp.renameTo(ownerFile)) { "Unable to save staged restore ownership metadata." }
         } finally {
             temporary.delete()
         }
         return pending
     }
 
-    fun stageLatestScheduledBackup(context: Context): Result<File> = runCatching {
+    fun stageLatestScheduledBackup(context: Context, ownerUid: String): Result<File> = runCatching {
         val directory = File(context.noBackupFilesDir, "device-operational-backups")
         val candidates = directory.listFiles { file ->
             file.isFile && file.name.endsWith(".upos.enc")
@@ -87,7 +97,7 @@ object DeviceBackupRestoreManager {
                 require(candidate.length() in 1..(180L * 1024L * 1024L)) {
                     "Scheduled backup envelope exceeds the supported size limit."
                 }
-                stageRestore(context, candidate.readText(Charsets.UTF_8)).getOrThrow()
+                stageRestore(context, candidate.readText(Charsets.UTF_8), ownerUid).getOrThrow()
             }
             if (attempt.isSuccess) return@runCatching attempt.getOrThrow()
             lastFailure = attempt.exceptionOrNull()
@@ -99,9 +109,15 @@ object DeviceBackupRestoreManager {
      * Must be called from Application.onCreate before any code opens Room.
      * Returns false when no restore is waiting.
      */
-    fun installPendingRestore(context: Context): Boolean {
+    fun installPendingRestore(context: Context, ownerUid: String?): Boolean {
         val pending = File(context.noBackupFilesDir, PENDING_NAME)
         if (!pending.isFile) return false
+        require(!ownerUid.isNullOrBlank()) { "Sign in to the account that owns this staged backup before restoring it." }
+        val expectedOwnerScope = PortableBackupArchive.ownerScopeId(ownerUid)
+        val ownerFile = File(context.noBackupFilesDir, PENDING_OWNER_NAME)
+        require(ownerFile.isFile && ownerFile.readText(Charsets.UTF_8) == expectedOwnerScope) {
+            "Staged backup belongs to a different account; current database was not changed."
+        }
         validateDatabase(pending)
 
         val database = context.getDatabasePath(DATABASE_NAME)
@@ -132,6 +148,7 @@ object DeviceBackupRestoreManager {
             check(replacement.renameTo(database)) { "Unable to install the restored database." }
             validateDatabase(database)
             check(pending.delete()) { "Restore was installed but the staging file could not be removed." }
+            ownerFile.delete()
             true
         } catch (error: Exception) {
             database.delete()
