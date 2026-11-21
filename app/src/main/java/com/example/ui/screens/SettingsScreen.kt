@@ -409,7 +409,7 @@ fun SettingsScreen(
                                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                             Text("${log.action} • ${log.entityType}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                                            Text(MoneyFormatter.formatEpochMillis(log.createdAtEpochMs, tz), style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                            Text(MoneyFormatter.formatEpochMillis(log.createdAtEpochMs, tz, state.activeBusiness?.dateFormat ?: "DD/MM/YYYY"), style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                                         }
                                         Text(log.details, style = MaterialTheme.typography.bodySmall)
                                         Text("Actor: ${log.actorName} (${log.actorRole})", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
