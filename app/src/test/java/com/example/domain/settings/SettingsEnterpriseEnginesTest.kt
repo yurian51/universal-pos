@@ -73,6 +73,14 @@ class SettingsEnterpriseEnginesTest {
         assertTrue(parseAuditDateBounds("not-a-date", "", "UTC").isFailure)
     }
 
+    @Test fun auditCsvNeutralizesSpreadsheetFormulaPrefixes() {
+        val row = AuditRecordView("=1+1", "LOGIN", "SESSION", "=HYPERLINK(\"https://bad.example\")", "@attacker", "USER", 100L)
+        val csv = exportAuditRecordsCsv(listOf(row))
+        assertTrue(csv.contains("\"'=1+1\""))
+        assertTrue(csv.contains("\"'=HYPERLINK("))
+        assertTrue(csv.contains("\"'@attacker\""))
+    }
+
     @Test fun auditFilteringAndCsvEscapeQuotesAndCommas() {
         val rows = listOf(
             AuditRecordView("1", "STOCK_TRANSFER", "PRODUCT", "Moved, \"blue\" item", "Asha", "MANAGER", 100L),
