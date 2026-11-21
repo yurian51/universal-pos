@@ -160,7 +160,7 @@ fun SettingsScreen(
                 state.activeBusiness?.timezone ?: "Africa/Dar_es_Salaam"
             ).getOrNull()
             val filtered = filterAuditRecords(
-                state.auditLogs.map { AuditRecordView(it.id, it.action, it.entityType, it.details, it.actorName, it.actorRole, it.createdAt?.toDate()?.time ?: 0L) },
+                state.auditLogs.map { AuditRecordView(it.id, it.action, it.entityType, it.details, it.actorName, it.actorRole, it.createdAt?.toDate()?.time ?: 0L, it.actorUid) },
                 AuditRecordFilter(
                     query = auditSearch,
                     action = auditActionFilter,
@@ -415,7 +415,7 @@ fun SettingsScreen(
                         emptyList()
                     } else {
                         filterAuditRecords(
-                            state.auditLogs.map { AuditRecordView(it.id, it.action, it.entityType, it.details, it.actorName, it.actorRole, it.createdAt?.toDate()?.time ?: 0L) },
+                            state.auditLogs.map { AuditRecordView(it.id, it.action, it.entityType, it.details, it.actorName, it.actorRole, it.createdAt?.toDate()?.time ?: 0L, it.actorUid) },
                             AuditRecordFilter(
                                 query = auditSearch,
                                 action = auditActionFilter,
@@ -437,7 +437,7 @@ fun SettingsScreen(
                     OutlinedTextField(
                         value = auditActorFilter,
                         onValueChange = { auditActorFilter = it },
-                        label = { Text("Filter by actor name") },
+                        label = { Text("Filter by actor name or user ID") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("audit_actor_filter")
                     )
