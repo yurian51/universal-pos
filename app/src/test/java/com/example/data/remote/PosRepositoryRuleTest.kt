@@ -147,6 +147,27 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
         }
         assertTrue(dupRes is SaleSubmissionResult.Synchronized)
 
+        val changedCartItem = cartItem.copy(qty = cartItem.qty + 1L)
+        val changedTotals = PosCalculator.calculateSaleTotals(listOf(changedCartItem))
+        val mismatchedReplay = repo.completeSaleAtomic(
+            business = business,
+            branchId = profile.activeBranchId,
+            cashierName = "Alice Mushi",
+            cashierRole = "BUSINESS_OWNER",
+            customer = null,
+            cartItems = listOf(changedCartItem),
+            cartDiscountMinor = 0L,
+            cartDiscountPercent = 0,
+            payments = listOf(SplitPaymentEntry(PaymentMethod.CASH, changedTotals.totalMinor)),
+            activeCashSessionId = null,
+            idempotencyKey = idempotencyKey
+        )
+        assertTrue(mismatchedReplay.isFailure)
+        assertTrue(
+            mismatchedReplay.exceptionOrNull()?.message.orEmpty()
+                .contains("idempotency key was reused", ignoreCase = true)
+        )
+
         val updatedProducts = withTimeout(FLOW_TIMEOUT_MS) {
             repo.observeProducts(business.id).first { list ->
                 list.firstOrNull { it.id == prodId }?.stockQty == 17L
