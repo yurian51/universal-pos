@@ -239,6 +239,7 @@ data class Sale(
     val memberUids: List<String> = emptyList(),
     val receiptNumber: String = "",
     val idempotencyKey: String = "",
+    val requestFingerprint: String = "",
     val branchId: String = "",
     val cashierUid: String = "",
     val cashierName: String = "",
