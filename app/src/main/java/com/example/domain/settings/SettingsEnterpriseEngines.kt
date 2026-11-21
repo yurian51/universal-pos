@@ -143,7 +143,9 @@ data class InvoiceTemplateDefinition(
     val showLogo: Boolean,
     val showTaxBreakdown: Boolean,
     val showQrVerification: Boolean,
-    val footerText: String
+    val footerText: String,
+    val isDefault: Boolean = false,
+    val isActive: Boolean = true
 ) {
     fun validate(): Result<InvoiceTemplateDefinition> = runCatching {
         require(id.isNotBlank() && businessId.isNotBlank()) { "Template identity is required." }
