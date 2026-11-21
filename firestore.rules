@@ -566,6 +566,10 @@ service cloud.firestore {
                            (incoming().status in ['NEEDS_CONFIGURATION', 'UNVERIFIED', 'DISABLED'] &&
                             incoming().lastVerifiedAtEpochMs == null &&
                             incoming().verificationReference == null)) &&
+                         ((!incoming().diff(existing()).affectedKeys().hasAny(['lastVerifiedAtEpochMs', 'verificationReference'])) ||
+                           (incoming().status in ['NEEDS_CONFIGURATION', 'UNVERIFIED', 'DISABLED'] &&
+                            incoming().lastVerifiedAtEpochMs == null &&
+                            incoming().verificationReference == null)) &&
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'providerCode', 'credentialReference', 'isActive', 'status',
                            'lastVerifiedAtEpochMs', 'verificationReference', 'memberUids', 'updatedAt'
