@@ -400,16 +400,20 @@ fun SettingsScreen(
                     parsedAuditBounds
                 ) {
                     val bounds = parsedAuditBounds.getOrNull()
-                    filterAuditRecords(
-                        state.auditLogs.map { AuditRecordView(it.id, it.action, it.entityType, it.details, it.actorName, it.actorRole, it.createdAt?.toDate()?.time ?: 0L) },
-                        AuditRecordFilter(
-                            query = auditSearch,
-                            action = auditActionFilter,
-                            actor = auditActorFilter,
-                            fromEpochMs = bounds?.fromEpochMs,
-                            toEpochMs = bounds?.toEpochMs
+                    if (bounds == null && parsedAuditBounds.isFailure) {
+                        emptyList()
+                    } else {
+                        filterAuditRecords(
+                            state.auditLogs.map { AuditRecordView(it.id, it.action, it.entityType, it.details, it.actorName, it.actorRole, it.createdAt?.toDate()?.time ?: 0L) },
+                            AuditRecordFilter(
+                                query = auditSearch,
+                                action = auditActionFilter,
+                                actor = auditActorFilter,
+                                fromEpochMs = bounds?.fromEpochMs,
+                                toEpochMs = bounds?.toEpochMs
+                            )
                         )
-                    )
+                    }
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
