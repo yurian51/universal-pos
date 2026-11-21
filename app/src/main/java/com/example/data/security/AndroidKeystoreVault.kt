@@ -142,12 +142,13 @@ object AndroidKeystoreVault {
         val encrypted = obj.getString("ciphertextEnvelope")
         val authenticatedPayload = decrypt(encrypted)
         val expectedSha = obj.optString("plaintextSha256")
-        if (expectedSha.isNotBlank()) {
-            val actualSha = MessageDigest.getInstance("SHA-256")
-                .digest(authenticatedPayload.toByteArray(Charsets.UTF_8))
-                .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
-            require(actualSha == expectedSha) { "Backup integrity checksum mismatch" }
+        require(expectedSha.matches(Regex("[0-9a-f]{64}"))) {
+            "Backup integrity checksum is missing or malformed."
         }
+        val actualSha = MessageDigest.getInstance("SHA-256")
+            .digest(authenticatedPayload.toByteArray(Charsets.UTF_8))
+            .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
+        require(actualSha == expectedSha) { "Backup integrity checksum mismatch" }
         val bound = JSONObject(authenticatedPayload)
         require(bound.optString("businessId") == obj.optString("businessId")) {
             "Backup account scope authentication failed."
