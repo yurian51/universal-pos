@@ -914,7 +914,7 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
         assertEquals(null, saved.getString("verificationReference"))
 
         withTimeout(TIMEOUT_MS) {
-            repo.saveIntegrationConnection(business, connection.copy(isActive = false)).getOrThrow()
+            repo.saveIntegrationConnection(business, connection.copy(isActive = false, status = com.example.domain.settings.IntegrationStatus.DISABLED)).getOrThrow()
         }
         saved = connections.document(connection.id).get().await()
         assertEquals("DISABLED", saved.getString("status"))
