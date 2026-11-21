@@ -108,6 +108,8 @@ class DeviceBackupRestoreManagerTest {
             ).forEach { table ->
                 db.execSQL("CREATE TABLE $table (id TEXT NOT NULL)")
             }
+            db.execSQL("CREATE TABLE room_master_table (id INTEGER PRIMARY KEY, identity_hash TEXT)")
+            db.execSQL("INSERT INTO room_master_table(id, identity_hash) VALUES (42, 'test-room-hash')")
             db.execSQL("CREATE TABLE restore_probe (value TEXT NOT NULL)")
             db.execSQL("INSERT INTO restore_probe(value) VALUES ('restored')")
             db.version = 6
