@@ -1812,6 +1812,20 @@ class PosRepository(
                 it.method == PaymentMethod.CARD ||
                 it.method == PaymentMethod.CUSTOMER_CREDIT
         }
+        val requestFingerprint = saleRequestFingerprint(
+            businessId = business.id,
+            branchId = branchId,
+            cashierUid = cashierUid,
+            customer = customer,
+            cartItems = cartItems,
+            totals = totals,
+            cartDiscountMinor = cartDiscountMinor,
+            cartDiscountPercent = cartDiscountPercent,
+            payments = payments,
+            notes = notes,
+            prescriptionRef = prescriptionRef,
+            tableName = tableName
+        )
         val localId = newDocId("loc")
         val queueEntry = OfflineSaleQueueEntity(
             localId = localId,
@@ -1847,33 +1861,48 @@ class PosRepository(
                 "External payment or customer credit requires provider/manual reconciliation"
             } else {
                 reason
-            }
+            },
+            requestFingerprint = requestFingerprint
         )
 
         return try {
             // Stock reservation and queue persistence are one local transaction.
             // A missing cache row, wrong branch, quarantined item or insufficient stock
             // rolls back the entire queue write.
-            database.withTransaction {
-                cartItems.forEach { item ->
-                    val updatedRows = productDao.decrementLocalStock(
-                        businessId = business.id,
-                        branchId = branchId,
-                        productId = item.productId,
-                        qty = item.qty
-                    )
-                    if (updatedRows != 1) {
+            val (persistedQueueEntry, created) = database.withTransaction {
+                val existing = dao.findByIdempotencyKey(business.id, idempotencyKey)
+                if (existing != null) {
+                    if (existing.requestFingerprint.isBlank() ||
+                        existing.requestFingerprint != requestFingerprint
+                    ) {
                         throw IllegalStateException(
-                            "Offline stock unavailable for ${item.name} in the active branch. " +
-                                "Refresh inventory or resolve quarantine/stock conflicts before checkout."
+                            "Offline sale idempotency key was reused for a different checkout request."
                         )
                     }
+                    existing to false
+                } else {
+                    cartItems.forEach { item ->
+                        val updatedRows = productDao.decrementLocalStock(
+                            businessId = business.id,
+                            branchId = branchId,
+                            productId = item.productId,
+                            qty = item.qty
+                        )
+                        if (updatedRows != 1) {
+                            throw IllegalStateException(
+                                "Offline stock unavailable for ${item.name} in the active branch. " +
+                                    "Refresh inventory or resolve quarantine/stock conflicts before checkout."
+                            )
+                        }
+                    }
+                    dao.upsert(queueEntry)
+                    queueEntry to true
                 }
-                dao.upsert(queueEntry)
             }
 
-            enqueueAutomationOutbox(
-                event = PosDomainEvent(
+            if (created) {
+                enqueueAutomationOutbox(
+                    event = PosDomainEvent(
                     eventType = AutomationEventTypes.SALE_QUEUED_OFFLINE,
                     organizationId = business.id,
                     branchId = branchId,
@@ -1890,15 +1919,16 @@ class PosRepository(
                         "requiresReconciliation" to requiresReconciliation.toString(),
                         "offlineMode" to "true"
                     )
-                ),
-                webhookSlug = "upos-sale-queued-offline"
-            )
+                    ),
+                    webhookSlug = "upos-sale-queued-offline"
+                )
+            }
 
             Result.success(
                 SaleSubmissionResult.QueuedOffline(
-                    localId = localId,
-                    receiptNumber = receiptNumber,
-                    reason = reason
+                    localId = persistedQueueEntry.localId,
+                    receiptNumber = persistedQueueEntry.receiptNumber,
+                    reason = if (created) reason else persistedQueueEntry.lastError
                 )
             )
         } catch (e: CancellationException) {
