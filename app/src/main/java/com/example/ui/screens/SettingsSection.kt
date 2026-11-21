@@ -10,7 +10,7 @@ internal enum class SettingsSection(
     private val keywords: Set<String>
 ) {
     OVERVIEW(0, "Command Center", setOf("home", "overview", "dashboard", "muhtasari", "nyumbani")),
-    BUSINESS(1, "Business OS", setOf("business", "biashara", "tax", "vat", "tin", "ushuru", "currency", "sarafu", "receipt", "risiti", "invoice", "logo", "fiscal", "timezone", "date", "date format", "decimal", "precision", "separator", "locale")),
+    BUSINESS(1, "Business OS", setOf("business", "biashara", "tax", "vat", "tin", "ushuru", "currency", "sarafu", "receipt", "risiti", "logo", "fiscal", "timezone", "date", "date format", "decimal", "precision", "separator", "locale")),
     BRANCHES(2, "Branches & Warehouses", setOf("branch", "branches", "matawi", "warehouse", "warehouses", "ghala", "location", "store")),
     PEOPLE(3, "People & Access", setOf("staff", "employee", "employees", "wafanyakazi", "team", "role", "roles", "permission", "permissions", "ruhusa")),
     AUDIT(4, "Audit Trail", setOf("audit", "logs", "activity", "history", "ukaguzi", "rekodi")),
