@@ -2020,6 +2020,20 @@ class PosRepository(
                 val authBranchId = snap.getString("branchId") ?: sale.branchId
                 val authReceiptNumber = snap.getString("receiptNumber") ?: sale.receiptNumber
                 val authPaymentSummary = snap.getString("paymentSummary") ?: sale.paymentSummary
+                val recordedPaymentMethods = authPaymentSummary
+                    .split("+")
+                    .map { it.trim().uppercase() }
+                    .filter { it.isNotBlank() }
+                if (recordedPaymentMethods.size > 1) {
+                    throw IllegalArgumentException(
+                        "Refunds for split-payment sales are blocked until tender allocation is supported."
+                    )
+                }
+                if (recordedPaymentMethods.isEmpty()) {
+                    throw IllegalArgumentException(
+                        "Refund is blocked because the original sale payment method is missing."
+                    )
+                }
                 if (!PosCalculator.isRefundValid(refundAmountMinor, totalMinor, alreadyRefunded)) {
                     throw IllegalStateException("Refund exceeds refundable amount.")
                 }
@@ -2041,7 +2055,10 @@ class PosRepository(
                     }
                 } else emptyList()
 
-                val isCashRefund = authPaymentSummary.contains("Cash", ignoreCase = true)
+                val singlePaymentMethod = recordedPaymentMethods.single()
+                val isCashRefund = singlePaymentMethod == PaymentMethod.CASH.name ||
+                    singlePaymentMethod == PaymentMethod.CASH.label.uppercase()
+                val isCreditRefund = singlePaymentMethod.contains("CREDIT")
                 val sessionRef = activeCashSessionId?.takeIf { it.isNotBlank() && isCashRefund }?.let {
                     bizRef.collection("cash_sessions").document(it)
                 }
@@ -2126,7 +2143,7 @@ class PosRepository(
                 } else 0L
                 val (creditCode, creditName) = when {
                     isCashRefund -> "1010" to "Cash on Hand & Drawer"
-                    authPaymentSummary.contains("Credit", ignoreCase = true) -> "1200" to "Accounts Receivable"
+                    isCreditRefund -> "1200" to "Accounts Receivable"
                     else -> "1020" to "Bank & Mobile Money Clearing"
                 }
                 val refundJournal = AccountingEngine.buildRefundJournal(
