@@ -96,7 +96,7 @@ class DeviceBackupRestoreManagerTest {
         createValidDatabase(source)
         val password = "Portable-Backup-2026!".toCharArray()
         val archive = PortableBackupArchive.seal(
-            businessId = DeviceOperationalBackupWorker.DEVICE_SCOPE_ID,
+            businessId = PortableBackupArchive.ownerScopeId("test-user-1"),
             schemaVersion = 6,
             payload = source.readBytes(),
             password = password
@@ -105,15 +105,25 @@ class DeviceBackupRestoreManagerTest {
         val staged = DeviceBackupRestoreManager.stagePortableRestore(
             context,
             archive,
-            password
+            password,
+            ownerUid = "test-user-1"
         ).getOrThrow()
         assertTrue(staged.isFile)
         assertTrue(staged.length() > 0L)
 
+        val otherAccount = DeviceBackupRestoreManager.stagePortableRestore(
+            context,
+            archive,
+            password,
+            ownerUid = "test-user-2"
+        )
+        assertTrue(otherAccount.isFailure)
+
         val wrongPassword = DeviceBackupRestoreManager.stagePortableRestore(
             context,
             archive,
-            "Wrong-Portable-Password!".toCharArray()
+            "Wrong-Portable-Password!".toCharArray(),
+            ownerUid = "test-user-1"
         )
         assertTrue(wrongPassword.isFailure)
 
