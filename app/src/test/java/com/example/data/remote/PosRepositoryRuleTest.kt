@@ -356,6 +356,44 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
         val stillPending = payments.document(second.id).get().await()
         assertEquals("PENDING_VERIFICATION", stillPending.getString("status"))
         assertEquals("", stillPending.getString("providerTxId"))
+
+        // Provider transaction IDs are unique within a provider namespace, not across providers.
+        val third = PaymentRecord(
+            id = "payment_reconcile_other_provider",
+            businessId = business.id,
+            ownerId = business.ownerId,
+            saleId = "sale_reconcile_other_provider",
+            receiptNumber = "RCP-RECON-003",
+            method = "AIRTEL_MONEY",
+            amountMinor = 15000L,
+            status = "PENDING_VERIFICATION",
+            providerRef = "CUSTOMER-REF-003",
+            gatewayConfigured = false,
+            branchId = profile.activeBranchId
+        )
+        payments.document(third.id).set(
+            mapOf(
+                "businessId" to third.businessId,
+                "ownerId" to third.ownerId,
+                "saleId" to third.saleId,
+                "receiptNumber" to third.receiptNumber,
+                "method" to third.method,
+                "amountMinor" to third.amountMinor,
+                "status" to third.status,
+                "providerRef" to third.providerRef,
+                "providerTxId" to "",
+                "branchId" to third.branchId
+            )
+        ).await()
+
+        repo.verifyPaymentReconciliation(
+            business = business,
+            payment = third,
+            newStatus = "CONFIRMED",
+            providerTxId = "DAR-SETTLED-0001",
+            actorName = "Payment Reconciler",
+            actorRole = "BUSINESS_OWNER"
+        ).getOrThrow()
     }
 
     @Test
