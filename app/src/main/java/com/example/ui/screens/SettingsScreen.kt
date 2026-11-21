@@ -1281,7 +1281,7 @@ private fun SecurityPrinterBackupTab(
                             }
                             val payload = Base64.encodeToString(snapshot.readBytes(), Base64.NO_WRAP)
                             val sealed = AndroidKeystoreVault.sealBackupEnvelope(
-                                businessId = DeviceOperationalBackupWorker.DEVICE_SCOPE_ID,
+                                businessId = PortableBackupArchive.ownerScopeId(Firebase.auth.currentUser?.uid ?: error("Sign in before exporting a device backup.")),
                                 businessName = "This device - local operational data",
                                 jsonPayload = payload
                             )
@@ -1312,7 +1312,7 @@ private fun SecurityPrinterBackupTab(
                     withContext(Dispatchers.IO) {
                         val envelope = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
                             ?: error("Unable to read the selected backup.")
-                        DeviceBackupRestoreManager.stageRestore(context, envelope).getOrThrow()
+                        DeviceBackupRestoreManager.stageRestore(context, envelope, Firebase.auth.currentUser?.uid ?: error("Sign in to the account that created this backup.")).getOrThrow()
                     }
                 }.onSuccess {
                     statusText = "Backup validated and staged. Close and reopen Universal POS to apply it. Current data remains untouched until the next app start."
@@ -1446,7 +1446,7 @@ private fun SecurityPrinterBackupTab(
                             scope.launch {
                                 statusText = "Validating the latest scheduled device snapshot..."
                                 withContext(Dispatchers.IO) {
-                                    DeviceBackupRestoreManager.stageLatestScheduledBackup(context)
+                                    DeviceBackupRestoreManager.stageLatestScheduledBackup(context, Firebase.auth.currentUser?.uid ?: error("Sign in to the account that created this backup."))
                                 }.onSuccess {
                                     statusText = "Latest scheduled snapshot validated and staged. Close and reopen the app to apply it."
                                 }.onFailure { error ->
