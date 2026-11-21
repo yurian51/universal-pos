@@ -1,0 +1,32 @@
+package com.example.ui.screens
+
+/**
+ * Real destinations currently exposed by SettingsScreen.
+ * Search only routes to sections that exist; it never advertises an unimplemented settings page.
+ */
+internal enum class SettingsSection(
+    val tabIndex: Int,
+    val title: String,
+    private val keywords: Set<String>
+) {
+    OVERVIEW(0, "Command Center", setOf("home", "overview", "dashboard", "muhtasari", "nyumbani")),
+    BUSINESS(1, "Business OS", setOf("business", "biashara", "tax", "vat", "tin", "ushuru", "currency", "sarafu", "receipt", "risiti", "invoice", "logo", "fiscal", "timezone")),
+    BRANCHES(2, "Branches & Warehouses", setOf("branch", "branches", "matawi", "warehouse", "warehouses", "ghala", "location", "store")),
+    PEOPLE(3, "People & Access", setOf("staff", "employee", "employees", "wafanyakazi", "team", "role", "roles", "permission", "permissions", "ruhusa")),
+    AUDIT(4, "Audit Trail", setOf("audit", "logs", "activity", "history", "ukaguzi", "rekodi")),
+    SECURITY_DEVICES(5, "Security & Devices", setOf("security", "usalama", "printer", "print", "kichapishi", "device", "devices", "vifaa", "backup", "restore", "keystore", "session", "diagnostics", "scanner"));
+
+    companion object {
+        fun search(query: String): List<SettingsSection> {
+            val normalized = query.trim().lowercase()
+            if (normalized.isBlank()) return entries.toList()
+            return entries.filter { section ->
+                section.title.lowercase().contains(normalized) ||
+                    section.keywords.any { keyword -> keyword.contains(normalized) || normalized.contains(keyword) }
+            }
+        }
+    }
+}
+
+internal fun searchSettingsSections(query: String): List<SettingsSection> =
+    SettingsSection.search(query)

@@ -120,6 +120,7 @@ fun SettingsScreen(
     onOpenAbout: () -> Unit = {}
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
+    var settingsSearch by remember { mutableStateOf("") }
     var showAddBranch by remember { mutableStateOf(false) }
     var showCreateBusiness by remember { mutableStateOf(false) }
     var showStaffDialog by remember { mutableStateOf(false) }
@@ -136,16 +137,130 @@ fun SettingsScreen(
                 subtitle = if (state.language == "sw") "Wasifu wa biashara, timu, vifaa na usalama" else "Business profile, team access, devices and security"
             )
         }
-        ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
-            Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Business") })
-            Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text(state.strings.branches) })
-            Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text(state.strings.employees) })
-            Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text(state.strings.auditLogs) })
-            Tab(selected = selectedTab == 4, onClick = { selectedTab = 4 }, text = { Text("Security & Printer") })
+        OutlinedTextField(
+            value = settingsSearch,
+            onValueChange = { settingsSearch = it },
+            modifier = Modifier.fillMaxWidth().testTag("settings_global_search"),
+            singleLine = true,
+            label = { Text(if (state.language == "sw") "Tafuta mipangilio" else "Search settings") },
+            placeholder = { Text("Business, tax, branches, staff, printer, backup...") }
+        )
+        if (settingsSearch.isNotBlank()) {
+            val matches = searchSettingsSections(settingsSearch).filter { it != SettingsSection.OVERVIEW }
+            if (matches.isEmpty()) {
+                Text(
+                    if (state.language == "sw") "Hakuna sehemu iliyopatikana." else "No matching settings sections.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = posColors.mutedText,
+                    modifier = Modifier.testTag("settings_search_empty")
+                )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    matches.forEach { section ->
+                        FilterChip(
+                            selected = selectedTab == section.tabIndex,
+                            onClick = { selectedTab = section.tabIndex },
+                            label = { Text(section.title) },
+                            modifier = Modifier.testTag("settings_search_result_${section.name.lowercase()}")
+                        )
+                    }
+                }
+            }
+        }
+        ScrollableTabRow(selectedTabIndex = selectedTab.coerceIn(0, 5), edgePadding = 0.dp) {
+            Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Overview") })
+            Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Business OS") })
+            Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text(state.strings.branches) })
+            Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("People & Access") })
+            Tab(selected = selectedTab == 4, onClick = { selectedTab = 4 }, text = { Text("Audit Trail") })
+            Tab(selected = selectedTab == 5, onClick = { selectedTab = 5 }, text = { Text("Security & Devices") })
         }
 
         when (selectedTab) {
             0 -> {
+                Column(
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.62f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                    ) {
+                        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                "UNIVERSAL POS / CONTROL PLANE",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = posColors.accentBlue,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                if (state.language == "sw") "Kituo cha Udhibiti wa Biashara" else "Business Command Center",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                state.activeBusiness?.name ?: if (state.language == "sw") "Hakuna biashara iliyochaguliwa" else "No active business selected",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = posColors.mutedText
+                            )
+                            Text(
+                                if (state.language == "sw") "Dhibiti biashara, timu, matawi, vifaa na usalama kutoka sehemu moja." else "Manage your workspace, people, branches, devices and security from one control surface.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SettingsMetricCard("Businesses", state.businesses.size.toString(), "Loaded workspaces", Modifier.weight(1f))
+                        SettingsMetricCard("Branches", state.branches.size.toString(), "Current workspace", Modifier.weight(1f))
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SettingsMetricCard("Team members", state.members.size.toString(), "Workspace access", Modifier.weight(1f))
+                        SettingsMetricCard("Audit events", state.auditLogs.size.toString(), "Loaded activity records", Modifier.weight(1f))
+                    }
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Quick access", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text(
+                                "Open a real settings area. Counts above come from the currently loaded POS state; they are not simulated health scores.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = posColors.mutedText
+                            )
+                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(selected = false, onClick = { selectedTab = 1 }, label = { Text("Business profile & tax") }, modifier = Modifier.testTag("settings_quick_business"))
+                                FilterChip(selected = false, onClick = { selectedTab = 2 }, label = { Text("Branches & warehouses") }, modifier = Modifier.testTag("settings_quick_branches"))
+                                FilterChip(selected = false, onClick = { selectedTab = 3 }, label = { Text("Staff & permissions") }, modifier = Modifier.testTag("settings_quick_people"))
+                                FilterChip(selected = false, onClick = { selectedTab = 4 }, label = { Text("Audit trail") }, modifier = Modifier.testTag("settings_quick_audit"))
+                                FilterChip(selected = false, onClick = { selectedTab = 5 }, label = { Text("Security & devices") }, modifier = Modifier.testTag("settings_quick_security"))
+                            }
+                        }
+                    }
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Text("Workspace snapshot", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("Offline queue: ${state.offlineQueue.size} pending item(s)", style = MaterialTheme.typography.bodySmall)
+                            Text("Products: ${state.products.size} • Sales: ${state.sales.size} • Customers: ${state.customers.size}", style = MaterialTheme.typography.bodySmall)
+                            Text("Snapshot reflects data currently loaded on this device.", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                        }
+                    }
+                }
+            }
+            1 -> {
                 val biz = state.activeBusiness
                 if (biz != null) {
                     BusinessSettingsEditor(
@@ -158,7 +273,7 @@ fun SettingsScreen(
                     )
                 }
             }
-            1 -> {
+            2 -> {
                 val canManageSettings = state.hasPermission(PosPermission.MANAGE_SETTINGS)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Branches (${state.branches.size}) & Warehouses (${state.warehouses.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -180,7 +295,7 @@ fun SettingsScreen(
                     }
                 }
             }
-            2 -> {
+            3 -> {
                 val canManageStaff = state.hasPermission(PosPermission.MANAGE_EMPLOYEES)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Staff & 14-Role RBAC (${state.members.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -209,7 +324,7 @@ fun SettingsScreen(
                     }
                 }
             }
-            3 -> {
+            4 -> {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(state.auditLogs, key = { it.id }) { log ->
                         Card(shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
@@ -318,6 +433,27 @@ fun SettingsScreen(
             },
             dismissButton = { TextButton(onClick = { showCreateBusiness = false }) { Text("Cancel") } }
         )
+    }
+}
+
+@Composable
+private fun SettingsMetricCard(
+    label: String,
+    value: String,
+    detail: String,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+    ) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Text(detail, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 
