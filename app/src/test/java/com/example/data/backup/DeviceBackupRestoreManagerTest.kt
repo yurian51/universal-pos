@@ -8,6 +8,7 @@ import com.example.data.security.PortableBackupArchive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -33,6 +34,12 @@ class DeviceBackupRestoreManagerTest {
         val staged = DeviceBackupRestoreManager.stageRestore(context, envelope, "test-user-1").getOrThrow()
         assertTrue(staged.isFile)
         assertFalse(context.getDatabasePath(databaseName).exists())
+
+        assertThrows(IllegalArgumentException::class.java) {
+            DeviceBackupRestoreManager.installPendingRestore(context, "different-user")
+        }
+        assertFalse(context.getDatabasePath(databaseName).exists())
+        assertTrue(staged.isFile)
 
         assertTrue(DeviceBackupRestoreManager.installPendingRestore(context, "test-user-1"))
         val installed = context.getDatabasePath(databaseName)
