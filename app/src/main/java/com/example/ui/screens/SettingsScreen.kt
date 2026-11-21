@@ -101,6 +101,7 @@ import com.example.domain.model.PosRole
 import com.example.domain.model.RolePermissionMatrix
 import com.example.domain.model.Warehouse
 import com.example.domain.settings.AuditRecordFilter
+import com.example.domain.settings.InvoiceTemplateDefinition
 import com.example.domain.settings.AuditRecordView
 import com.example.domain.settings.exportAuditRecordsCsv
 import com.example.domain.settings.filterAuditRecords
@@ -146,6 +147,9 @@ fun SettingsScreen(
     var showAddBranch by remember { mutableStateOf(false) }
     var showWarehouseDialog by remember { mutableStateOf(false) }
     var editingWarehouse by remember { mutableStateOf<Warehouse?>(null) }
+    var showInvoiceTemplateDialog by remember { mutableStateOf(false) }
+    var editingInvoiceTemplate by remember { mutableStateOf<InvoiceTemplateDefinition?>(null) }
+    var templateToDelete by remember { mutableStateOf<InvoiceTemplateDefinition?>(null) }
     var showCreateBusiness by remember { mutableStateOf(false) }
     var showStaffDialog by remember { mutableStateOf(false) }
     var editingStaff by remember { mutableStateOf<BusinessMember?>(null) }
@@ -220,13 +224,14 @@ fun SettingsScreen(
                 }
             }
         }
-        ScrollableTabRow(selectedTabIndex = selectedTab.coerceIn(0, 5), edgePadding = 0.dp) {
+        ScrollableTabRow(selectedTabIndex = selectedTab.coerceIn(0, 6), edgePadding = 0.dp) {
             Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Overview") })
             Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Business OS") })
             Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text(state.strings.branches) })
             Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("People & Access") })
             Tab(selected = selectedTab == 4, onClick = { selectedTab = 4 }, text = { Text("Audit Trail") })
             Tab(selected = selectedTab == 5, onClick = { selectedTab = 5 }, text = { Text("Security & Devices") })
+            Tab(selected = selectedTab == 6, onClick = { selectedTab = 6 }, text = { Text("Invoice Templates") })
         }
 
         when (selectedTab) {
@@ -491,6 +496,84 @@ fun SettingsScreen(
                             }
                         }
                     }
+                }
+            }
+            6 -> {
+                Column(
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Invoice & Receipt Templates", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("Business-scoped layouts for thermal printers and A4 invoices.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                        }
+                        Button(
+                            enabled = state.activeBusiness != null && state.hasPermission(PosPermission.MANAGE_SETTINGS),
+                            onClick = { editingInvoiceTemplate = null; showInvoiceTemplateDialog = true },
+                            modifier = Modifier.testTag("add_invoice_template")
+                        ) { Text("New Template") }
+                    }
+                    if (state.invoiceTemplates.isEmpty()) {
+                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("No invoice templates yet", fontWeight = FontWeight.SemiBold)
+                                Text("Create a 58mm, 80mm or A4 layout. Templates are stored in this business workspace.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                            }
+                        }
+                    }
+                    state.invoiceTemplates.forEach { template ->
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                        ) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(template.name, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            when (template.paperWidthMm) {
+                                                58 -> "58mm thermal"
+                                                80 -> "80mm thermal"
+                                                else -> "A4 paper"
+                                            } + if (template.isActive) " • Active" else " • Inactive",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = posColors.mutedText
+                                        )
+                                    }
+                                    if (template.isDefault) {
+                                        Text("DEFAULT", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                Text(
+                                    "Logo: ${if (template.showLogo) "On" else "Off"} • Tax: ${if (template.showTaxBreakdown) "On" else "Off"} • Authority QR: ${if (template.showQrVerification) "Enabled when verified" else "Off"}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = posColors.mutedText
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        enabled = state.hasPermission(PosPermission.MANAGE_SETTINGS),
+                                        onClick = { editingInvoiceTemplate = template; showInvoiceTemplateDialog = true }
+                                    ) { Icon(Icons.Filled.Edit, contentDescription = null); Text("Edit") }
+                                    if (!template.isDefault) {
+                                        OutlinedButton(
+                                            enabled = state.hasPermission(PosPermission.MANAGE_SETTINGS),
+                                            onClick = { templateToDelete = template }
+                                        ) { Icon(Icons.Filled.Delete, contentDescription = null); Text("Delete") }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Text(
+                        "A template can enable an authority QR slot, but the live renderer must only print it when a verified authority receipt/reference exists. Preview content is illustrative, not a fiscal receipt.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = posColors.mutedText
+                    )
                 }
             }
             else -> {
