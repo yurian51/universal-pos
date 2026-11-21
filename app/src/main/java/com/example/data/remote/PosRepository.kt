@@ -1922,7 +1922,8 @@ class PosRepository(
         restoreInventory: Boolean,
         actorName: String,
         actorRole: String,
-        activeCashSessionId: String? = null
+        activeCashSessionId: String? = null,
+        idempotencyKey: String = UUID.randomUUID().toString()
     ): Result<Unit> {
         return try {
             val uid = requireUserId()
@@ -1931,12 +1932,31 @@ class PosRepository(
             }
             val bizRef = db.collection("businesses").document(business.id)
             val saleRef = bizRef.collection("sales").document(sale.id)
+            val refundId = "ref_${sanitizeId(idempotencyKey)}"
+            val refundRef = bizRef.collection("refunds").document(refundId)
+            val normalizedReason = reason.ifBlank { "Customer return" }.take(240)
 
-            db.runTransaction { tx ->
+            val refundCreated = db.runTransaction { tx ->
                 val snap = tx.get(saleRef)
                 if (!snap.exists()) {
                     throw IllegalStateException("Sale ${sale.receiptNumber} not found.")
                 }
+
+                // A repeated request with the same key must not apply stock, cash or ledger effects twice.
+                val existingRefund = tx.get(refundRef)
+                if (existingRefund.exists()) {
+                    val sameRequest =
+                        existingRefund.getString("businessId") == business.id &&
+                            existingRefund.getString("saleId") == sale.id &&
+                            existingRefund.getLong("amountMinor") == refundAmountMinor &&
+                            existingRefund.getBoolean("isExchange") == isExchange &&
+                            existingRefund.getString("reason") == normalizedReason
+                    if (!sameRequest) {
+                        throw IllegalStateException("Refund idempotency key was reused for a different request.")
+                    }
+                    return@runTransaction false
+                }
+
                 val totalMinor = snap.getLong("totalMinor") ?: 0L
                 val taxMinor = snap.getLong("taxMinor") ?: 0L
                 val cogsMinor = snap.getLong("costOfGoodsMinor") ?: 0L
@@ -1990,9 +2010,8 @@ class PosRepository(
                     )
                 )
 
-                val refundId = newDocId("ref")
                 tx.set(
-                    bizRef.collection("refunds").document(refundId),
+                    refundRef,
                     mapOf(
                         "businessId" to business.id,
                         "ownerId" to business.ownerId,
@@ -2001,9 +2020,10 @@ class PosRepository(
                         "receiptNumber" to authReceiptNumber,
                         "branchId" to authBranchId,
                         "processedByUid" to uid,
-                        "reason" to reason.ifBlank { "Customer return" }.take(240),
+                        "reason" to normalizedReason,
                         "amountMinor" to refundAmountMinor,
                         "isExchange" to isExchange,
+                        "idempotencyKey" to idempotencyKey,
                         "createdAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -2102,25 +2122,28 @@ class PosRepository(
                         authBranchId
                     )
                 )
+                true
             }.await()
-            enqueueAutomationOutbox(
-                event = PosDomainEvent(
-                    eventType = AutomationEventTypes.REFUND_APPROVED,
-                    organizationId = business.id,
-                    branchId = sale.branchId,
-                    correlationId = "refund_${sale.id}_${refundAmountMinor}",
-                    idempotencyKey = "idem_refund_${sale.id}_${System.currentTimeMillis()}",
-                    entityType = "SALE",
-                    entityId = sale.id,
-                    minimalPayload = mapOf(
-                        "receiptNumber" to sale.receiptNumber,
-                        "refundAmountMinor" to refundAmountMinor.toString(),
-                        "isExchange" to isExchange.toString(),
-                        "restoreInventory" to restoreInventory.toString()
-                    )
-                ),
-                webhookSlug = "upos-refund-approval"
-            )
+            if (refundCreated) {
+                enqueueAutomationOutbox(
+                    event = PosDomainEvent(
+                        eventType = AutomationEventTypes.REFUND_APPROVED,
+                        organizationId = business.id,
+                        branchId = sale.branchId,
+                        correlationId = "refund_$refundId",
+                        idempotencyKey = "idem_refund_$refundId",
+                        entityType = "REFUND",
+                        entityId = refundId,
+                        minimalPayload = mapOf(
+                            "receiptNumber" to sale.receiptNumber,
+                            "refundAmountMinor" to refundAmountMinor.toString(),
+                            "isExchange" to isExchange.toString(),
+                            "restoreInventory" to restoreInventory.toString()
+                        )
+                    ),
+                    webhookSlug = "upos-refund-approval"
+                )
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
