@@ -78,6 +78,35 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
             taxRateBps = savedProduct.taxRateBps
         )
         val totals = PosCalculator.calculateSaleTotals(listOf(cartItem))
+
+        // Unverified mobile-money initiation must not complete a sale or deduct stock.
+        val pendingPaymentResult = withTimeout(TIMEOUT_MS) {
+            repo.completeSaleAtomic(
+                business = business,
+                branchId = profile.activeBranchId,
+                cashierName = "Alice Mushi",
+                cashierRole = "BUSINESS_OWNER",
+                customer = null,
+                cartItems = listOf(cartItem),
+                cartDiscountMinor = 0L,
+                cartDiscountPercent = 0,
+                payments = listOf(SplitPaymentEntry(PaymentMethod.MPESA, totals.totalMinor)),
+                activeCashSessionId = null,
+                idempotencyKey = "pending_${UUID.randomUUID()}"
+            )
+        }
+        assertTrue(pendingPaymentResult.isFailure)
+        assertTrue(
+            pendingPaymentResult.exceptionOrNull()?.message.orEmpty()
+                .contains("verification", ignoreCase = true)
+        )
+        val stockAfterPendingPayment = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeProducts(business.id).first { list ->
+                list.firstOrNull { it.id == prodId }?.stockQty == 20L
+            }
+        }
+        assertEquals(20L, stockAfterPendingPayment.first { it.id == prodId }.stockQty)
+
         val idempotencyKey = "idem_${UUID.randomUUID()}"
 
         val saleRes = withTimeout(TIMEOUT_MS) {
