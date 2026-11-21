@@ -45,17 +45,31 @@ object MoneyFormatter {
         }
     }
 
-    fun formatTimestamp(timestamp: Timestamp?, timezoneId: String = "Africa/Dar_es_Salaam"): String {
+    fun formatTimestamp(
+        timestamp: Timestamp?,
+        timezoneId: String = "Africa/Dar_es_Salaam",
+        dateFormat: String = "DD MMM YYYY"
+    ): String {
         val date = timestamp?.toDate() ?: Date()
-        return formatDate(date, timezoneId)
+        return formatDate(date, timezoneId, dateFormat)
     }
 
-    fun formatEpochMillis(epochMillis: Long, timezoneId: String = "Africa/Dar_es_Salaam"): String {
-        return formatDate(Date(epochMillis), timezoneId)
+    fun formatEpochMillis(
+        epochMillis: Long,
+        timezoneId: String = "Africa/Dar_es_Salaam",
+        dateFormat: String = "DD MMM YYYY"
+    ): String {
+        return formatDate(Date(epochMillis), timezoneId, dateFormat)
     }
 
-    private fun formatDate(date: Date, timezoneId: String): String {
-        val sdf = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.US)
+    private fun formatDate(date: Date, timezoneId: String, dateFormat: String): String {
+        val datePattern = when (dateFormat.uppercase(Locale.US)) {
+            "DD/MM/YYYY" -> "dd/MM/yyyy"
+            "MM/DD/YYYY" -> "MM/dd/yyyy"
+            "YYYY-MM-DD" -> "yyyy-MM-dd"
+            else -> "dd MMM yyyy"
+        }
+        val sdf = SimpleDateFormat("$datePattern, HH:mm", Locale.US)
         sdf.timeZone = TimeZone.getTimeZone(timezoneId.ifBlank { "Africa/Dar_es_Salaam" })
         return sdf.format(date)
     }
