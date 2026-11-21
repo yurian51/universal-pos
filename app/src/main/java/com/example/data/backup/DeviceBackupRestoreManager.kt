@@ -18,7 +18,6 @@ import java.io.FileOutputStream
 object DeviceBackupRestoreManager {
     private const val DATABASE_NAME = "universal_pos_offline.db"
     private const val EXPECTED_SCHEMA_VERSION = 6
-    private const val DEVICE_SCOPE_ID = "DEVICE_LOCAL"
     private const val PENDING_NAME = "pending-device-restore.db"
     private const val PENDING_OWNER_NAME = "pending-device-restore.owner"
     private const val ROLLBACK_NAME = "universal_pos_offline.pre-restore.db"
