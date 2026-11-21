@@ -124,6 +124,7 @@ import com.google.firebase.auth.auth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import org.json.JSONObject
 
@@ -772,11 +773,20 @@ private fun BusinessSettingsEditor(
                 runCatching {
                     withContext(Dispatchers.IO) {
                         val archive = context.contentResolver.openInputStream(uri)?.use { input ->
-                            input.readBytes().also {
-                                require(it.size in 1..(128 * 1024 * 1024 + 4096)) {
+                            val output = ByteArrayOutputStream()
+                            val buffer = ByteArray(8 * 1024)
+                            var totalBytes = 0
+                            while (true) {
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                totalBytes += count
+                                require(totalBytes <= 128 * 1024 * 1024 + 4096) {
                                     "Portable backup exceeds the supported size limit."
                                 }
+                                output.write(buffer, 0, count)
                             }
+                            require(totalBytes > 0) { "Portable backup file is empty." }
+                            output.toByteArray()
                         } ?: error("Unable to read the selected portable backup.")
                         DeviceBackupRestoreManager.stagePortableRestore(context, archive, password).getOrThrow()
                     }
