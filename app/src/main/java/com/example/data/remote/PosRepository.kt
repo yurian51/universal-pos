@@ -934,12 +934,17 @@ class PosRepository(
             db.runTransaction { tx ->
                 val existing = tx.get(connectionRef)
                 val previousCredentialReference = existing.getString("credentialReference").orEmpty()
-                val credentialChanged = existing.exists() && previousCredentialReference != validated.credentialReference
+                val configurationChanged = existing.exists() && (
+                    previousCredentialReference != validated.credentialReference ||
+                        existing.getString("providerCode") != validated.providerCode ||
+                        existing.getBoolean("isActive") != validated.isActive
+                    )
                 val status = when {
+                    !validated.isActive -> IntegrationStatus.DISABLED
                     !existing.exists() && validated.credentialReference.isBlank() -> IntegrationStatus.NEEDS_CONFIGURATION
                     !existing.exists() -> IntegrationStatus.UNVERIFIED
-                    credentialChanged && validated.credentialReference.isBlank() -> IntegrationStatus.NEEDS_CONFIGURATION
-                    credentialChanged -> IntegrationStatus.UNVERIFIED
+                    configurationChanged && validated.credentialReference.isBlank() -> IntegrationStatus.NEEDS_CONFIGURATION
+                    configurationChanged -> IntegrationStatus.UNVERIFIED
                     else -> runCatching {
                         IntegrationStatus.valueOf(existing.getString("status") ?: IntegrationStatus.NEEDS_CONFIGURATION.name)
                     }.getOrDefault(IntegrationStatus.NEEDS_CONFIGURATION)
@@ -953,8 +958,8 @@ class PosRepository(
                         "providerCode" to validated.providerCode,
                         "credentialReference" to validated.credentialReference,
                         "status" to status.name,
-                        "lastVerifiedAtEpochMs" to if (credentialChanged) null else existing.getLong("lastVerifiedAtEpochMs"),
-                        "verificationReference" to if (credentialChanged) null else existing.getString("verificationReference"),
+                        "lastVerifiedAtEpochMs" to if (configurationChanged) null else existing.getLong("lastVerifiedAtEpochMs"),
+                        "verificationReference" to if (configurationChanged) null else existing.getString("verificationReference"),
                         "isActive" to validated.isActive,
                         "createdAt" to (existing.get("createdAt") ?: FieldValue.serverTimestamp()),
                         "updatedAt" to FieldValue.serverTimestamp()
