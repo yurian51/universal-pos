@@ -1,0 +1,94 @@
+package com.example.data.backup
+
+import android.database.sqlite.SQLiteDatabase
+import android.util.Base64
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.security.AndroidKeystoreVault
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+class DeviceBackupRestoreManagerTest {
+    private val databaseName = "universal_pos_offline.db"
+
+    @Test
+    fun validEncryptedBackup_isStagedAndInstalledOnNextStartup() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        context.deleteDatabase(databaseName)
+        val source = File(context.cacheDir, "restore-source.db")
+        createValidDatabase(source)
+        val encoded = Base64.encodeToString(source.readBytes(), Base64.NO_WRAP)
+        val envelope = AndroidKeystoreVault.sealBackupEnvelope(
+            DeviceOperationalBackupWorker.DEVICE_SCOPE_ID,
+            "Test device",
+            encoded
+        )
+
+        val staged = DeviceBackupRestoreManager.stageRestore(context, envelope).getOrThrow()
+        assertTrue(staged.isFile)
+        assertFalse(context.getDatabasePath(databaseName).exists())
+
+        assertTrue(DeviceBackupRestoreManager.installPendingRestore(context))
+        val installed = context.getDatabasePath(databaseName)
+        assertTrue(installed.isFile)
+        assertFalse(File(context.filesDir, "pending-device-restore.db").exists())
+
+        val db = SQLiteDatabase.openDatabase(installed.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
+        try {
+            db.rawQuery("PRAGMA user_version", null).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals(6, cursor.getInt(0))
+            }
+            db.rawQuery("SELECT value FROM restore_probe", null).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("restored", cursor.getString(0))
+            }
+        } finally {
+            db.close()
+            source.delete()
+            context.deleteDatabase(databaseName)
+            File(context.filesDir, "universal_pos_offline.pre-restore.db").delete()
+        }
+    }
+
+    @Test
+    fun backupForAnotherScopeIsRejected() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val source = File(context.cacheDir, "wrong-scope.db")
+        createValidDatabase(source)
+        val encoded = Base64.encodeToString(source.readBytes(), Base64.NO_WRAP)
+        val envelope = AndroidKeystoreVault.sealBackupEnvelope("another-business", "Wrong scope", encoded)
+
+        assertTrue(DeviceBackupRestoreManager.stageRestore(context, envelope).isFailure)
+        source.delete()
+    }
+
+    private fun createValidDatabase(file: File) {
+        file.parentFile?.mkdirs()
+        file.delete()
+        val db = SQLiteDatabase.openOrCreateDatabase(file, null)
+        try {
+            listOf(
+                "cached_products",
+                "cached_customers",
+                "offline_sale_queue",
+                "parked_carts",
+                "outbox_events",
+                "simulation_scenarios",
+                "products"
+            ).forEach { table ->
+                db.execSQL("CREATE TABLE $table (id TEXT NOT NULL)")
+            }
+            db.execSQL("CREATE TABLE restore_probe (value TEXT NOT NULL)")
+            db.execSQL("INSERT INTO restore_probe(value) VALUES ('restored')")
+            db.version = 6
+        } finally {
+            db.close()
+        }
+    }
+}
