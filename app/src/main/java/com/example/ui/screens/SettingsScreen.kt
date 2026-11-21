@@ -1171,8 +1171,8 @@ private fun SecurityPrinterBackupTab(
                                 destination = snapshot,
                                 privateStorageRoot = context.cacheDir
                             )
-                            check(snapshot.length() <= 256L * 1024L * 1024L) {
-                                "Device database exceeds the supported 256 MiB backup limit."
+                            check(snapshot.length() <= 128L * 1024L * 1024L) {
+                                "Device database exceeds the supported 128 MiB backup limit."
                             }
                             val payload = Base64.encodeToString(snapshot.readBytes(), Base64.NO_WRAP)
                             val sealed = AndroidKeystoreVault.sealBackupEnvelope(
