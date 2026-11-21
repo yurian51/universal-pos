@@ -132,55 +132,57 @@ object DeviceBackupRestoreManager {
         val replacement = File(parent, "$DATABASE_NAME.restore-tmp")
         val rollback = File(parent, ROLLBACK_NAME)
 
-        DataInputStream(FileInputStream(pending)).use { input ->
-            val stagedOwnerScope = input.readUTF()
-            require(stagedOwnerScope == expectedOwnerScope) {
-                "Staged backup belongs to a different account; current database was not changed."
-            }
-            val payloadSize = input.readInt()
-            require(payloadSize in 1..(128 * 1024 * 1024)) {
-                "Staged database payload is empty or exceeds the supported size limit."
-            }
-            FileOutputStream(replacement).use { output ->
-                val buffer = ByteArray(8 * 1024)
-                var remaining = payloadSize
-                while (remaining > 0) {
-                    val count = input.read(buffer, 0, minOf(buffer.size, remaining))
-                    require(count > 0) { "Staged restore package is truncated." }
-                    output.write(buffer, 0, count)
-                    remaining -= count
-                }
-                output.fd.sync()
-            }
-            require(input.read() == -1) { "Staged restore package contains unexpected trailing bytes." }
-        }
-        validateDatabase(replacement)
-
-        if (rollback.exists()) check(rollback.delete()) { "Unable to clear old restore rollback file." }
-        val hadDatabase = database.exists()
-        if (hadDatabase) {
-            checkpointExistingDatabase(database)
-            listOf("-wal", "-shm", "-journal").forEach { suffix ->
-                File(parent, "$DATABASE_NAME$suffix").delete()
-            }
-            check(database.renameTo(rollback)) {
-                "Unable to preserve the current database before restore."
-            }
-        }
-
         try {
-            check(replacement.renameTo(database)) { "Unable to install the restored database." }
-            validateDatabase(database)
-            check(pending.delete()) { "Restore was installed but the staging package could not be removed." }
-            true
-        } catch (error: Exception) {
-            database.delete()
-            if (hadDatabase && rollback.exists()) {
-                check(rollback.renameTo(database)) {
-                    "Restore failed and the previous database could not be recovered."
+            DataInputStream(FileInputStream(pending)).use { input ->
+                val stagedOwnerScope = input.readUTF()
+                require(stagedOwnerScope == expectedOwnerScope) {
+                    "Staged backup belongs to a different account; current database was not changed."
+                }
+                val payloadSize = input.readInt()
+                require(payloadSize in 1..(128 * 1024 * 1024)) {
+                    "Staged database payload is empty or exceeds the supported size limit."
+                }
+                FileOutputStream(replacement).use { output ->
+                    val buffer = ByteArray(8 * 1024)
+                    var remaining = payloadSize
+                    while (remaining > 0) {
+                        val count = input.read(buffer, 0, minOf(buffer.size, remaining))
+                        require(count > 0) { "Staged restore package is truncated." }
+                        output.write(buffer, 0, count)
+                        remaining -= count
+                    }
+                    output.fd.sync()
+                }
+                require(input.read() == -1) { "Staged restore package contains unexpected trailing bytes." }
+            }
+            validateDatabase(replacement)
+
+            if (rollback.exists()) check(rollback.delete()) { "Unable to clear old restore rollback file." }
+            val hadDatabase = database.exists()
+            if (hadDatabase) {
+                checkpointExistingDatabase(database)
+                listOf("-wal", "-shm", "-journal").forEach { suffix ->
+                    File(parent, "$DATABASE_NAME$suffix").delete()
+                }
+                check(database.renameTo(rollback)) {
+                    "Unable to preserve the current database before restore."
                 }
             }
-            throw error
+
+            try {
+                check(replacement.renameTo(database)) { "Unable to install the restored database." }
+                validateDatabase(database)
+                check(pending.delete()) { "Restore was installed but the staging package could not be removed." }
+                true
+            } catch (error: Exception) {
+                database.delete()
+                if (hadDatabase && rollback.exists()) {
+                    check(rollback.renameTo(database)) {
+                        "Restore failed and the previous database could not be recovered."
+                    }
+                }
+                throw error
+            }
         } finally {
             replacement.delete()
         }
