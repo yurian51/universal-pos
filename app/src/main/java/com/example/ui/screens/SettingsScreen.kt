@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.KeyguardManager
 import android.content.Context
 import android.os.Build
+import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -80,7 +81,11 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import com.example.data.backup.DatabaseSnapshotExporter
+import com.example.data.backup.DeviceBackupRestoreManager
 import com.example.data.backup.DeviceOperationalBackupScheduler
+import com.example.data.backup.DeviceOperationalBackupWorker
+import com.example.data.local.AppDatabase
 import com.example.data.security.AndroidKeystoreVault
 import com.example.data.security.PosLocalPreferences
 import com.example.data.security.PosPreferencesStore
@@ -115,7 +120,9 @@ import com.example.ui.theme.LocalPosColors
 import com.google.firebase.Firebase
 import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 @Composable
@@ -1148,28 +1155,64 @@ private fun SecurityPrinterBackupTab(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
         if (uri != null) {
-            val biz = state.activeBusiness
-            val snapshotJson = JSONObject().apply {
-                put("businessName", biz?.name ?: "Universal POS")
-                put("businessId", biz?.id ?: "")
-                put("currency", biz?.currency ?: "TZS")
-                put("productsCount", state.products.size)
-                put("salesCount", state.sales.size)
-                put("customersCount", state.customers.size)
-                put("expensesCount", state.expenses.size)
-                put("queuedOfflineSales", state.offlineQueue.size)
-            }.toString()
-            val sealed = AndroidKeystoreVault.sealBackupEnvelope(
-                businessId = biz?.id ?: "workspace",
-                businessName = biz?.name ?: AppBrand.APP_NAME,
-                jsonPayload = snapshotJson
-            )
-            runCatching {
-                context.contentResolver.openOutputStream(uri)?.use { it.write(sealed.toByteArray()) }
-            }.onSuccess {
-                statusText = "Workspace summary exported. It contains counts only, not transaction or database records."
-            }.onFailure { err ->
-                statusText = "Backup export failed: ${err.message}"
+            scope.launch {
+                statusText = "Creating an encrypted device database snapshot..."
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        val tempDirectory = File(context.cacheDir, "upos-backup-export")
+                        check(tempDirectory.isDirectory || tempDirectory.mkdirs()) {
+                            "Unable to create private export staging directory."
+                        }
+                        val snapshot = File.createTempFile("upos-snapshot-", ".db", tempDirectory)
+                        try {
+                            DatabaseSnapshotExporter.export(
+                                database = AppDatabase.getInstance(context).openHelper.writableDatabase,
+                                destination = snapshot,
+                                privateStorageRoot = context.cacheDir
+                            )
+                            check(snapshot.length() <= 256L * 1024L * 1024L) {
+                                "Device database exceeds the supported 256 MiB backup limit."
+                            }
+                            val payload = Base64.encodeToString(snapshot.readBytes(), Base64.NO_WRAP)
+                            val sealed = AndroidKeystoreVault.sealBackupEnvelope(
+                                businessId = DeviceOperationalBackupWorker.DEVICE_SCOPE_ID,
+                                businessName = "This device - local operational data",
+                                jsonPayload = payload
+                            )
+                            context.contentResolver.openOutputStream(uri)?.use {
+                                it.write(sealed.toByteArray(Charsets.UTF_8))
+                                it.flush()
+                            } ?: error("Unable to open the selected backup destination.")
+                        } finally {
+                            snapshot.delete()
+                        }
+                    }
+                }.onSuccess {
+                    statusText = "Encrypted local Room database backup exported. Device-bound; Firestore/cloud business records are not included."
+                }.onFailure { error ->
+                    statusText = "Device backup export failed: ${error.message}"
+                }
+            }
+        }
+    }
+
+    val restoreBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                statusText = "Validating backup integrity and database schema..."
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        val envelope = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                            ?: error("Unable to read the selected backup.")
+                        DeviceBackupRestoreManager.stageRestore(context, envelope).getOrThrow()
+                    }
+                }.onSuccess {
+                    statusText = "Backup validated and staged. Close and reopen Universal POS to apply it. Current data remains untouched until the next app start."
+                }.onFailure { error ->
+                    statusText = "Restore validation failed: ${error.message}"
+                }
             }
         }
     }
@@ -1274,9 +1317,14 @@ private fun SecurityPrinterBackupTab(
                     ) { Text("Stop") }
                     OutlinedButton(
                         onClick = {
-                            encryptedBackupLauncher.launch("universal_pos_workspace_summary.json")
+                            encryptedBackupLauncher.launch("universal_pos_device_backup.json")
                         }
-                    ) { Text("Export Summary") }
+                    ) { Text("Export Backup") }
+                    OutlinedButton(
+                        onClick = {
+                            restoreBackupLauncher.launch(arrayOf("application/json", "application/octet-stream", "text/plain"))
+                        }
+                    ) { Text("Restore Backup") }
                 }
             }
         }
