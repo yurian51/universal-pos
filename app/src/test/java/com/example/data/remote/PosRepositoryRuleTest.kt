@@ -7,6 +7,7 @@ import com.example.domain.finance.PosCalculator
 import com.example.domain.finance.SplitPaymentEntry
 import com.example.domain.model.Customer
 import com.example.domain.model.Product
+import com.example.domain.model.Sale
 import com.example.domain.model.PaymentRecord
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.flow.first
