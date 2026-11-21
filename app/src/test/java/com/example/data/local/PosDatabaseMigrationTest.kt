@@ -159,6 +159,28 @@ class PosDatabaseMigrationTest {
                     batchNumber = "",
                     expiryDateIso = "",
                     isActive = true
+                ),
+                CachedProductEntity(
+                    id = "prod_quarantined",
+                    businessId = "biz_a",
+                    branchId = "branch_a",
+                    name = "Recalled Juice",
+                    sku = "REC-01",
+                    barcode = "620000000004",
+                    category = "Beverages",
+                    brand = "",
+                    variantName = "",
+                    unit = "Bottle",
+                    purchasePriceMinor = 500L,
+                    sellingPriceMinor = 1000L,
+                    wholesalePriceMinor = 800L,
+                    taxRateBps = 1800L,
+                    stockQty = 5L,
+                    minStockLevel = 2L,
+                    batchNumber = "RECALL-1",
+                    expiryDateIso = "",
+                    isQuarantined = true,
+                    isActive = true
                 )
             )
         )
@@ -174,6 +196,26 @@ class PosDatabaseMigrationTest {
         val businessA = dao.observeProducts("biz_a").first()
         assertEquals(7L, businessA.first { it.id == "prod_biz_a_branch_a" }.stockQty)
         assertEquals(12L, businessA.first { it.id == "prod_biz_a_branch_b" }.stockQty)
+
+        val insufficientStockRows = dao.decrementLocalStock(
+            businessId = "biz_a",
+            branchId = "branch_a",
+            productId = "prod_biz_a_branch_a",
+            qty = 8L
+        )
+        assertEquals(0, insufficientStockRows)
+        val afterInsufficientAttempt = dao.observeProducts("biz_a").first()
+        assertEquals(7L, afterInsufficientAttempt.first { it.id == "prod_biz_a_branch_a" }.stockQty)
+
+        val quarantinedRows = dao.decrementLocalStock(
+            businessId = "biz_a",
+            branchId = "branch_a",
+            productId = "prod_quarantined",
+            qty = 1L
+        )
+        assertEquals(0, quarantinedRows)
+        val quarantined = dao.observeProducts("biz_a").first().first { it.id == "prod_quarantined" }
+        assertEquals(5L, quarantined.stockQty)
 
         val businessB = dao.observeProducts("biz_b").first()
         assertEquals(20L, businessB.single().stockQty)
