@@ -16,8 +16,16 @@ interface ProductCacheDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(products: List<CachedProductEntity>)
 
-    @Query("UPDATE cached_products SET stockQty = MAX(0, stockQty - :qty) WHERE id = :productId")
-    suspend fun decrementLocalStock(productId: String, qty: Long)
+    @Query(
+        "UPDATE cached_products SET stockQty = MAX(0, stockQty - :qty) " +
+            "WHERE id = :productId AND businessId = :businessId AND branchId = :branchId AND isActive = 1"
+    )
+    suspend fun decrementLocalStock(
+        businessId: String,
+        branchId: String,
+        productId: String,
+        qty: Long
+    ): Int
 
     @Query("DELETE FROM cached_products WHERE businessId = :businessId")
     suspend fun clearForBusiness(businessId: String)
