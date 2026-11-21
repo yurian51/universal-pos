@@ -519,6 +519,7 @@ service cloud.firestore {
                          isValidWarehouse(incoming()) &&
                          hasPermission(businessId, 'MANAGE_SETTINGS') &&
                          immutableTenantFields() &&
+                         (isBusinessOwner(businessId) || incoming().memberUids == existing().memberUids) &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['branchId', 'name', 'location', 'isDefault', 'memberUids', 'updatedAt']);
         allow delete: if isSignedIn() && isValidId(businessId) && isValidId(warehouseId) && isBusinessOwner(businessId);
       }
