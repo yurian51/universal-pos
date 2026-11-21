@@ -1766,7 +1766,11 @@ class PosRepository(
                     Customer(id = entry.customerId, name = entry.customerName)
                 } else null
 
-                val hasUnverifiedMobileMoney = payments.any { it.method.isMobileMoney }
+                val hasUnverifiedExternalPayment = payments.any {
+                    it.method.isMobileMoney ||
+                        it.method == PaymentMethod.BANK_TRANSFER ||
+                        it.method == PaymentMethod.CARD
+                }
                 val syncNote = listOfNotNull(
                     entry.notes.takeIf { it.isNotBlank() },
                     "Synced from offline queue (${entry.localId})"
@@ -1791,7 +1795,7 @@ class PosRepository(
                 )
 
                 if (result.isSuccess) {
-                    if (hasUnverifiedMobileMoney) {
+                    if (hasUnverifiedExternalPayment) {
                         queueDao.updateSyncState(
                             entry.localId,
                             "RECONCILIATION_REQUIRED",
@@ -1807,7 +1811,7 @@ class PosRepository(
                     val msg = result.exceptionOrNull()?.message ?: "Conflict during sync"
                     val isConflict = msg.contains("Insufficient stock", ignoreCase = true)
                     val paymentNeedsVerification =
-                        hasUnverifiedMobileMoney ||
+                        hasUnverifiedExternalPayment ||
                             msg.contains("payment verification", ignoreCase = true) ||
                             msg.contains("PENDING_VERIFICATION", ignoreCase = true)
                     val requiresReconciliation = isConflict || paymentNeedsVerification
