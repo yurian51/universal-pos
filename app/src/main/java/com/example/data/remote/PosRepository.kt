@@ -1725,7 +1725,7 @@ class PosRepository(
                     "offlineMode" to "true"
                 )
             ),
-            webhookSlug = "upos-sale-completed"
+            webhookSlug = "upos-sale-queued-offline"
         )
 
         cartItems.forEach { productDao.decrementLocalStock(it.productId, it.qty) }
