@@ -40,7 +40,7 @@ object BusinessOperationalBackupManager {
 
         val directory = File(context.cacheDir, SNAPSHOT_DIRECTORY)
         check(directory.isDirectory || directory.mkdirs()) { "Unable to create a private snapshot directory." }
-        val snapshot = File(directory, "business-\u001\u001".replace("\u001", "") + System.nanoTime() + ".db")
+        val snapshot = File(directory, "business-" + System.nanoTime() + ".db")
         try {
             val roomDatabase = AppDatabase.getInstance(context.applicationContext)
             DatabaseSnapshotExporter.export(
@@ -80,7 +80,7 @@ object BusinessOperationalBackupManager {
             )
         } finally {
             snapshot.delete()
-            password.fill('\\u0000')
+            password.fill(0.toChar())
         }
     }
 
@@ -135,7 +135,7 @@ object BusinessOperationalBackupManager {
             candidate.delete()
         }
     }.also {
-        password.fill('\\u0000')
+        password.fill(0.toChar())
     }
 
     /**
