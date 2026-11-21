@@ -52,7 +52,6 @@ import com.example.domain.model.UserProfile
 import com.example.domain.model.Warehouse
 import com.example.domain.settings.InvoiceTemplateDefinition
 import com.example.domain.settings.IntegrationConnection
-import com.example.domain.settings.IntegrationStatus
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
