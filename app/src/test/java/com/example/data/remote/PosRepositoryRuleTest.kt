@@ -146,6 +146,7 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
             ).getOrThrow()
         }
         assertTrue(dupRes is SaleSubmissionResult.Synchronized)
+        assertTrue((dupRes as SaleSubmissionResult.Synchronized).isReplay)
 
         val changedCartItem = cartItem.copy(qty = cartItem.qty + 1L)
         val changedTotals = PosCalculator.calculateSaleTotals(listOf(changedCartItem))
