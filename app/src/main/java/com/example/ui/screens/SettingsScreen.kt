@@ -1167,6 +1167,9 @@ private fun SecurityPrinterBackupTab(
                         }
                         val snapshot = File.createTempFile("upos-snapshot-", ".db", tempDirectory)
                         try {
+                            check(AndroidKeystoreVault.isKeyHardwareBacked()) {
+                                "A hardware-backed Android Keystore is required for a recoverable device backup."
+                            }
                             DatabaseSnapshotExporter.export(
                                 database = AppDatabase.getInstance(context).openHelper.writableDatabase,
                                 destination = snapshot,
