@@ -50,11 +50,23 @@ object DeviceBackupRestoreManager {
 
     fun stageLatestScheduledBackup(context: Context): Result<File> = runCatching {
         val directory = File(context.noBackupFilesDir, "device-operational-backups")
-        val latest = directory.listFiles { file ->
+        val candidates = directory.listFiles { file ->
             file.isFile && file.name.endsWith(".upos.enc")
-        }.orEmpty().maxByOrNull(File::lastModified)
-            ?: error("No scheduled device backup is available on this device.")
-        stageRestore(context, latest.readText(Charsets.UTF_8)).getOrThrow()
+        }.orEmpty().sortedByDescending(File::lastModified)
+        require(candidates.isNotEmpty()) { "No scheduled device backup is available on this device." }
+
+        var lastFailure: Throwable? = null
+        for (candidate in candidates) {
+            val attempt = runCatching {
+                require(candidate.length() in 1..(180L * 1024L * 1024L)) {
+                    "Scheduled backup envelope exceeds the supported size limit."
+                }
+                stageRestore(context, candidate.readText(Charsets.UTF_8)).getOrThrow()
+            }
+            if (attempt.isSuccess) return@runCatching attempt.getOrThrow()
+            lastFailure = attempt.exceptionOrNull()
+        }
+        throw lastFailure ?: IllegalStateException("No valid scheduled device backup could be restored.")
     }
 
     /**
