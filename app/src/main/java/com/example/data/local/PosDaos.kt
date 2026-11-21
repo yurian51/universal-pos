@@ -53,6 +53,15 @@ interface OfflineSaleQueueDao {
     )
     suspend fun getPendingItems(businessId: String): List<OfflineSaleQueueEntity>
 
+    @Query(
+        "SELECT * FROM offline_sale_queue WHERE businessId = :businessId " +
+            "AND idempotencyKey = :idempotencyKey LIMIT 1"
+    )
+    suspend fun findByIdempotencyKey(
+        businessId: String,
+        idempotencyKey: String
+    ): OfflineSaleQueueEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(item: OfflineSaleQueueEntity)
 
