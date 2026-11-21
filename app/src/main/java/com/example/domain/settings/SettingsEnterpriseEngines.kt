@@ -168,8 +168,22 @@ data class IntegrationConnection(
     val credentialReference: String,
     val status: IntegrationStatus,
     val lastVerifiedAtEpochMs: Long? = null,
-    val verificationReference: String? = null
+    val verificationReference: String? = null,
+    val isActive: Boolean = true
 ) {
+    fun validate(): Result<IntegrationConnection> = runCatching {
+        require(id.isNotBlank() && businessId.isNotBlank()) { "Integration identity is required." }
+        require(providerCode.matches(Regex("[A-Z0-9_]{2,40}"))) { "Provider code must use 2-40 uppercase letters, numbers or underscores." }
+        require(credentialReference.isBlank() || credentialReference.startsWith("vault://") || credentialReference.startsWith("server-secret://")) {
+            "Store secrets in a vault and save only a vault:// or server-secret:// reference."
+        }
+        require(status != IntegrationStatus.CONNECTED ||
+            (!verificationReference.isNullOrBlank() && (lastVerifiedAtEpochMs ?: 0L) > 0L)) {
+            "CONNECTED requires provider evidence and a verification timestamp."
+        }
+        this
+    }
+
     fun recordVerification(success: Boolean, verifiedAtEpochMs: Long, evidenceReference: String?): Result<IntegrationConnection> = runCatching {
         require(verifiedAtEpochMs > 0L) { "Verification timestamp is required." }
         if (success) {
