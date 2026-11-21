@@ -91,6 +91,9 @@ object DeviceOperationalBackupScheduler {
 
     fun schedule(context: android.content.Context, retentionCount: Int = 7) {
         require(retentionCount in 1..30) { "Backup retention must be between 1 and 30." }
+        require(AndroidKeystoreVault.isKeyHardwareBacked()) {
+            "Automatic backup requires a hardware-backed Android Keystore on this device."
+        }
         val constraints = Constraints.Builder()
             .setRequiresBatteryNotLow(true)
             .setRequiresStorageNotLow(true)
