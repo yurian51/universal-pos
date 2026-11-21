@@ -863,4 +863,81 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
         const val TIMEOUT_MS = 8000L
         const val FLOW_TIMEOUT_MS = 5000L
     }
+
+    @Test
+    fun branchAndWarehouseProvisioning_preservesDefaultsPerBranchAndAuditsChanges() = runBlocking {
+        val email = "warehouse_admin_${UUID.randomUUID().toString().take(8)}@pos.co.tz"
+        signInTestUser(email)
+        val repo = PosRepository(firestore, localDb = null, auth = auth)
+        val profile = withTimeout(TIMEOUT_MS) {
+            repo.ensureWorkspaceBootstrapped("Warehouse Admin", email).getOrThrow()
+        }
+        val business = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeBusinesses().first { rows -> rows.any { it.id == profile.activeBusinessId } }
+        }.first { it.id == profile.activeBusinessId }
+        val warehouses = firestore.collection("businesses")
+            .document(business.id)
+            .collection("warehouses")
+
+        val initialMainWarehouse = warehouses
+            .whereEqualTo("branchId", profile.activeBranchId)
+            .whereEqualTo("isDefault", true)
+            .get().await()
+        assertEquals(1, initialMainWarehouse.size())
+
+        val secondBranchId = withTimeout(TIMEOUT_MS) {
+            repo.createBranch(business, "Arusha Outlet", "ARU-02", "Arusha", "+255700000002", "Manager").getOrThrow()
+        }
+        val secondBranchDefaults = warehouses
+            .whereEqualTo("branchId", secondBranchId)
+            .whereEqualTo("isDefault", true)
+            .get().await()
+        assertEquals(1, secondBranchDefaults.size())
+
+        // Creating another branch must not unset the existing HQ default warehouse.
+        val mainAfterBranchCreate = warehouses
+            .whereEqualTo("branchId", profile.activeBranchId)
+            .whereEqualTo("isDefault", true)
+            .get().await()
+        assertEquals(1, mainAfterBranchCreate.size())
+
+        val newMainWarehouseId = withTimeout(TIMEOUT_MS) {
+            repo.createWarehouse(
+                business = business,
+                branchId = profile.activeBranchId,
+                name = "High Value Store",
+                location = "Secure room",
+                makeDefault = true
+            ).getOrThrow()
+        }
+        val mainDefaultsAfterCreate = warehouses
+            .whereEqualTo("branchId", profile.activeBranchId)
+            .whereEqualTo("isDefault", true)
+            .get().await()
+        assertEquals(1, mainDefaultsAfterCreate.size())
+        assertEquals(newMainWarehouseId, mainDefaultsAfterCreate.documents.single().id)
+
+        withTimeout(TIMEOUT_MS) {
+            repo.updateWarehouse(
+                business = business,
+                warehouseId = newMainWarehouseId,
+                branchId = profile.activeBranchId,
+                name = "High Value Vault",
+                location = "Secure room A",
+                makeDefault = true
+            ).getOrThrow()
+        }
+        val updated = warehouses.document(newMainWarehouseId).get().await()
+        assertEquals("High Value Vault", updated.getString("name"))
+        assertEquals("Secure room A", updated.getString("location"))
+
+        val audit = firestore.collection("businesses")
+            .document(business.id)
+            .collection("audit_logs")
+            .whereEqualTo("entityId", newMainWarehouseId)
+            .get().await()
+        assertTrue(audit.documents.any { it.getString("action") == "CREATE_WAREHOUSE" })
+        assertTrue(audit.documents.any { it.getString("action") == "UPDATE_WAREHOUSE" })
+    }
+
 }
