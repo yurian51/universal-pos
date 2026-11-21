@@ -888,6 +888,114 @@ fun SettingsScreen(
         )
     }
 
+    if (showIntegrationDialog) {
+        val existing = editingIntegration
+        val providerCodes = listOf(
+            "MPESA_DARAJA", "AIRTEL_MONEY", "MIXX_BY_YAS", "HALOPESA", "AZAMPESA",
+            "N8N", "SMTP", "WHATSAPP", "FIREBASE"
+        )
+        var providerCode by remember(existing?.id) { mutableStateOf(existing?.providerCode ?: "MPESA_DARAJA") }
+        var credentialReference by remember(existing?.id) { mutableStateOf(existing?.credentialReference.orEmpty()) }
+        var isActive by remember(existing?.id) { mutableStateOf(existing?.isActive ?: true) }
+        val validReference = credentialReference.isBlank() ||
+            credentialReference.startsWith("vault://") ||
+            credentialReference.startsWith("server-secret://")
+        AlertDialog(
+            onDismissRequest = { showIntegrationDialog = false; editingIntegration = null },
+            title = { Text(if (existing == null) "Add Integration" else "Edit Integration") },
+            text = {
+                Column(
+                    Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("Provider", style = MaterialTheme.typography.labelMedium)
+                    providerCodes.forEach { code ->
+                        FilterChip(
+                            selected = providerCode == code,
+                            onClick = { providerCode = code },
+                            label = { Text(code.replace('_', ' ')) }
+                        )
+                    }
+                    OutlinedTextField(
+                        value = credentialReference,
+                        onValueChange = { credentialReference = it.trim() },
+                        label = { Text("Vault reference (not the API secret)") },
+                        placeholder = { Text("vault://payments/mpesa/main") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        isError = !validReference
+                    )
+                    Text(
+                        "Raw API keys, passwords and certificates must never be pasted here or stored in Firestore. Save only a vault:// or server-secret:// reference.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = posColors.mutedText
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = isActive, onCheckedChange = { isActive = it })
+                        Text("Integration is active")
+                    }
+                    Text(
+                        "Current verification: ${existing?.status?.name ?: "NOT CONFIGURED"}. Saving a provider or credential change clears previous evidence and returns it to UNVERIFIED. Only a trusted server adapter may mark it CONNECTED.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = posColors.mutedText
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = validReference && state.activeBusiness != null &&
+                        state.hasPermission(PosPermission.MANAGE_SETTINGS),
+                    onClick = {
+                        val businessId = state.activeBusiness?.id ?: return@Button
+                        val nextStatus = when {
+                            !isActive -> IntegrationStatus.DISABLED
+                            existing == null && credentialReference.isBlank() -> IntegrationStatus.NEEDS_CONFIGURATION
+                            existing == null -> IntegrationStatus.UNVERIFIED
+                            existing.status == IntegrationStatus.DISABLED ->
+                                if (credentialReference.isBlank()) IntegrationStatus.NEEDS_CONFIGURATION else IntegrationStatus.UNVERIFIED
+                            else -> existing.status
+                        }
+                        viewModel.saveIntegrationConnection(
+                            IntegrationConnection(
+                                id = existing?.id ?: java.util.UUID.randomUUID().toString(),
+                                businessId = businessId,
+                                providerCode = providerCode,
+                                credentialReference = credentialReference,
+                                status = nextStatus,
+                                lastVerifiedAtEpochMs = existing?.lastVerifiedAtEpochMs,
+                                verificationReference = existing?.verificationReference,
+                                isActive = isActive
+                            )
+                        )
+                        showIntegrationDialog = false
+                        editingIntegration = null
+                    }
+                ) { Text(if (existing == null) "Add integration" else "Save integration") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showIntegrationDialog = false; editingIntegration = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    integrationToDelete?.let { connection ->
+        AlertDialog(
+            onDismissRequest = { integrationToDelete = null },
+            title = { Text("Remove integration?") },
+            text = { Text("Remove ${connection.providerCode} from this business registry? The external vault secret is not deleted.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.deleteIntegrationConnection(connection.id)
+                        integrationToDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text("Remove") }
+            },
+            dismissButton = { TextButton(onClick = { integrationToDelete = null }) { Text("Cancel") } }
+        )
+    }
+
     if (showStaffDialog) {
         StaffRoleDialog(
             existing = editingStaff,
