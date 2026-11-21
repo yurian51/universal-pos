@@ -111,12 +111,18 @@ object AndroidKeystoreVault {
     }
 
     fun sealBackupEnvelope(businessId: String, businessName: String, jsonPayload: String): String {
-        val encrypted = encrypt(jsonPayload)
+        require(businessId.isNotBlank()) { "Backup account scope is required." }
+        val authenticatedPayload = JSONObject().apply {
+            put("businessId", businessId)
+            put("businessName", businessName)
+            put("payload", jsonPayload)
+        }.toString()
+        val encrypted = encrypt(authenticatedPayload)
         val sha = MessageDigest.getInstance("SHA-256")
-            .digest(jsonPayload.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
+            .digest(authenticatedPayload.toByteArray(Charsets.UTF_8))
+            .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
         return JSONObject().apply {
-            put("format", "UNIVERSAL_POS_ENCRYPTED_BACKUP_V1")
+            put("format", "UNIVERSAL_POS_ENCRYPTED_BACKUP_V2")
             put("developer", "Altavox Tech")
             put("website", "https://altavox.space")
             put("businessId", businessId)
@@ -130,19 +136,26 @@ object AndroidKeystoreVault {
 
     fun unsealBackupEnvelope(envelopeJson: String): Result<String> = runCatching {
         val obj = JSONObject(envelopeJson)
-        require(obj.optString("format") == "UNIVERSAL_POS_ENCRYPTED_BACKUP_V1") {
-            "Unsupported backup envelope format"
+        require(obj.optString("format") == "UNIVERSAL_POS_ENCRYPTED_BACKUP_V2") {
+            "Unsupported or legacy backup envelope format."
         }
         val encrypted = obj.getString("ciphertextEnvelope")
-        val plain = decrypt(encrypted)
+        val authenticatedPayload = decrypt(encrypted)
         val expectedSha = obj.optString("plaintextSha256")
         if (expectedSha.isNotBlank()) {
             val actualSha = MessageDigest.getInstance("SHA-256")
-                .digest(plain.toByteArray(Charsets.UTF_8))
-                .joinToString("") { "%02x".format(it) }
+                .digest(authenticatedPayload.toByteArray(Charsets.UTF_8))
+                .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
             require(actualSha == expectedSha) { "Backup integrity checksum mismatch" }
         }
-        plain
+        val bound = JSONObject(authenticatedPayload)
+        require(bound.optString("businessId") == obj.optString("businessId")) {
+            "Backup account scope authentication failed."
+        }
+        require(bound.optString("businessName") == obj.optString("businessName")) {
+            "Backup business identity authentication failed."
+        }
+        bound.getString("payload")
     }
 }
 
