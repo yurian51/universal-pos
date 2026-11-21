@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "399075446513",
+    "project_id": "space-altavox-universalp-ea47a",
+    "storage_bucket": "space-altavox-universalp-ea47a.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:399075446513:android:52074311c6df8a12c02350",
+        "android_client_info": {
+          "package_name": "space.altavox.universalpos"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAelL6_hb0zmdn0z7lG8DvAGtkppMxneMQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
