@@ -254,6 +254,82 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
     }
 
     @Test
+    fun splitPaymentRefund_isRejectedUntilTenderAllocationIsSupported() = runBlocking {
+        val email = "split_refund_${UUID.randomUUID().toString().take(8)}@pos.co.tz"
+        signInTestUser(email)
+        val repo = PosRepository(firestore, localDb = null, auth = auth)
+        val profile = withTimeout(TIMEOUT_MS) {
+            repo.ensureWorkspaceBootstrapped("Refund Reconciler", email).getOrThrow()
+        }
+        val business = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeBusinesses().first { list -> list.any { it.id == profile.activeBusinessId } }
+        }.first { it.id == profile.activeBusinessId }
+
+        val sale = Sale(
+            id = "sale_split_refund_001",
+            businessId = business.id,
+            ownerId = business.ownerId,
+            branchId = profile.activeBranchId,
+            receiptNumber = "RCP-SPLIT-001",
+            totalMinor = 10000L,
+            paymentSummary = "Cash + M-Pesa"
+        )
+        firestore.collection("businesses")
+            .document(business.id)
+            .collection("sales")
+            .document(sale.id)
+            .set(
+                mapOf(
+                    "businessId" to sale.businessId,
+                    "ownerId" to sale.ownerId,
+                    "branchId" to sale.branchId,
+                    "receiptNumber" to sale.receiptNumber,
+                    "status" to "COMPLETED",
+                    "totalMinor" to sale.totalMinor,
+                    "taxMinor" to 0L,
+                    "costOfGoodsMinor" to 0L,
+                    "refundedMinor" to 0L,
+                    "paymentSummary" to sale.paymentSummary,
+                    "items" to emptyList<Map<String, Any>>()
+                )
+            ).await()
+
+        val result = repo.processRefundAtomic(
+            business = business,
+            sale = sale,
+            refundAmountMinor = 5000L,
+            reason = "Split tender return",
+            isExchange = false,
+            restoreInventory = false,
+            actorName = "Refund Reconciler",
+            actorRole = "BUSINESS_OWNER",
+            idempotencyKey = "split-refund-request-001"
+        )
+
+        assertTrue(result.isFailure)
+        assertTrue(
+            result.exceptionOrNull()?.message.orEmpty()
+                .contains("split-payment", ignoreCase = true)
+        )
+        val unchangedSale = firestore.collection("businesses")
+            .document(business.id)
+            .collection("sales")
+            .document(sale.id)
+            .get()
+            .await()
+        assertEquals(0L, unchangedSale.getLong("refundedMinor"))
+        assertTrue(
+            firestore.collection("businesses")
+                .document(business.id)
+                .collection("refunds")
+                .whereEqualTo("saleId", sale.id)
+                .get()
+                .await()
+                .isEmpty
+        )
+    }
+
+    @Test
     fun paymentReconciliation_isIdempotent_andRejectsDuplicateProviderTransaction() = runBlocking {
         val email = "payment_reconcile_${UUID.randomUUID().toString().take(8)}@pos.co.tz"
         signInTestUser(email)
