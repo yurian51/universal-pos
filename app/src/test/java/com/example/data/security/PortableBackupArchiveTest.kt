@@ -2,12 +2,21 @@ package com.example.data.security
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class PortableBackupArchiveTest {
     private val password = "Correct-Horse-42!".toCharArray()
     private val payload = ByteArray(4096) { index -> (index % 251).toByte() }
+
+    @Test
+    fun ownerScopeIsStablePseudonymousAndAccountSpecific() {
+        val first = PortableBackupArchive.ownerScopeId("firebase-user-1")
+        assertEquals(first, PortableBackupArchive.ownerScopeId("firebase-user-1"))
+        assertNotEquals(first, PortableBackupArchive.ownerScopeId("firebase-user-2"))
+        org.junit.Assert.assertFalse(first.contains("firebase-user-1"))
+    }
 
     @Test
     fun roundTrip_preservesPayloadAndBusinessMetadata() {
