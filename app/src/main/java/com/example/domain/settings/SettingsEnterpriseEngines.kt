@@ -152,6 +152,7 @@ data class InvoiceTemplateDefinition(
         require(name.isNotBlank() && name.length <= 80) { "Template name must be 1-80 characters." }
         require(paperWidthMm in setOf(58, 80, A4_WIDTH_MM)) { "Supported paper widths are 58mm, 80mm or A4." }
         require(footerText.length <= 500) { "Footer text is too long." }
+        require(!isDefault || isActive) { "An inactive invoice template cannot be the default." }
         this
     }
 
