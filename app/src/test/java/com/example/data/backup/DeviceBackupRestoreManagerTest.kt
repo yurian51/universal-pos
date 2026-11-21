@@ -37,7 +37,7 @@ class DeviceBackupRestoreManagerTest {
         assertTrue(DeviceBackupRestoreManager.installPendingRestore(context, "test-user-1"))
         val installed = context.getDatabasePath(databaseName)
         assertTrue(installed.isFile)
-        assertFalse(File(context.noBackupFilesDir, "pending-device-restore.db").exists())
+        assertFalse(File(context.noBackupFilesDir, "pending-device-restore.pkg").exists())
 
         val db = SQLiteDatabase.openDatabase(installed.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
         try {
@@ -84,7 +84,6 @@ class DeviceBackupRestoreManagerTest {
         assertTrue(staged.length() > 0L)
 
         staged.delete()
-        File(context.noBackupFilesDir, "pending-device-restore.owner").delete()
         validOlder.delete()
         corruptNewest.delete()
         source.delete()
@@ -129,8 +128,7 @@ class DeviceBackupRestoreManagerTest {
         assertTrue(wrongPassword.isFailure)
 
         staged.delete()
-        File(context.noBackupFilesDir, "pending-device-restore.owner").delete()
-        File(context.noBackupFilesDir, "pending-device-restore.db.tmp").delete()
+        File(context.noBackupFilesDir, "pending-device-restore.pkg.tmp").delete()
         source.delete()
     }
 
