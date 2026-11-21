@@ -1166,6 +1166,7 @@ private fun SecurityPrinterBackupTab(
                             "Unable to create private export staging directory."
                         }
                         val snapshot = File.createTempFile("upos-snapshot-", ".db", tempDirectory)
+                        check(snapshot.delete()) { "Unable to prepare the temporary snapshot destination." }
                         try {
                             check(AndroidKeystoreVault.isKeyHardwareBacked()) {
                                 "A hardware-backed Android Keystore is required for a recoverable device backup."
