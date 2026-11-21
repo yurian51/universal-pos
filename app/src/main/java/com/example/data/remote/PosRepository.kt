@@ -883,8 +883,12 @@ class PosRepository(
 
             db.runTransaction { tx ->
                 val branch = tx.get(branchRef)
-                require(branch.exists() && branch.getString("businessId") == business.id) {
-                    "Destination branch does not belong to this business."
+                require(
+                    branch.exists() &&
+                        branch.getString("businessId") == business.id &&
+                        branch.getBoolean("isActive") != false
+                ) {
+                    "Destination branch is unavailable or does not belong to this business."
                 }
                 if (makeDefault) {
                     tx.get(warehousesRef.whereEqualTo("branchId", branchId).whereEqualTo("isDefault", true))
@@ -948,8 +952,12 @@ class PosRepository(
                 require(warehouse.exists() && warehouse.getString("businessId") == business.id) {
                     "Warehouse does not belong to this business."
                 }
-                require(branch.exists() && branch.getString("businessId") == business.id) {
-                    "Branch does not belong to this business."
+                require(
+                    branch.exists() &&
+                        branch.getString("businessId") == business.id &&
+                        branch.getBoolean("isActive") != false
+                ) {
+                    "Branch is unavailable or does not belong to this business."
                 }
                 require(warehouse.getString("branchId") == branchId) {
                     "Warehouse reassignment is not supported. Create a destination warehouse and use a stock transfer."
