@@ -1647,8 +1647,15 @@ class PosViewModel @AssistedInject constructor(
             return
         }
         viewModelScope.launch {
-            repository.createWarehouse(biz, branchId, name, location, makeDefault)
-                .onSuccess { notify("Warehouse $name created") }
+            repository.createWarehouse(
+                business = biz,
+                branchId = branchId,
+                name = name,
+                location = location,
+                makeDefault = makeDefault,
+                actorName = state.userProfile?.displayName ?: auth.currentUser?.displayName ?: "Unknown",
+                actorRole = state.activeMember?.role?.name ?: PosRole.BUSINESS_OWNER.name
+            ).onSuccess { notify("Warehouse $name created") }
                 .onFailure { notify(it.message ?: "Failed to create warehouse") }
         }
     }
@@ -1667,8 +1674,16 @@ class PosViewModel @AssistedInject constructor(
             return
         }
         viewModelScope.launch {
-            repository.updateWarehouse(biz, warehouseId, branchId, name, location, makeDefault)
-                .onSuccess { notify("Warehouse $name updated") }
+            repository.updateWarehouse(
+                business = biz,
+                warehouseId = warehouseId,
+                branchId = branchId,
+                name = name,
+                location = location,
+                makeDefault = makeDefault,
+                actorName = state.userProfile?.displayName ?: auth.currentUser?.displayName ?: "Unknown",
+                actorRole = state.activeMember?.role?.name ?: PosRole.BUSINESS_OWNER.name
+            ).onSuccess { notify("Warehouse $name updated") }
                 .onFailure { notify(it.message ?: "Failed to update warehouse") }
         }
     }
