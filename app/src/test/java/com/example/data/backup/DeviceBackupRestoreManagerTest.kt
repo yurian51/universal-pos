@@ -84,6 +84,7 @@ class DeviceBackupRestoreManagerTest {
         assertTrue(staged.length() > 0L)
 
         staged.delete()
+        File(context.noBackupFilesDir, "pending-device-restore.owner").delete()
         validOlder.delete()
         corruptNewest.delete()
         source.delete()
@@ -128,6 +129,7 @@ class DeviceBackupRestoreManagerTest {
         assertTrue(wrongPassword.isFailure)
 
         staged.delete()
+        File(context.noBackupFilesDir, "pending-device-restore.owner").delete()
         File(context.noBackupFilesDir, "pending-device-restore.db.tmp").delete()
         source.delete()
     }
