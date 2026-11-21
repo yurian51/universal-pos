@@ -1,5 +1,6 @@
 package com.example.data.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
@@ -97,6 +98,7 @@ data class OfflineSaleQueueEntity(
     val syncStatus: String,
     val retryCount: Int = 0,
     val lastError: String = "",
+    @ColumnInfo(defaultValue = "''") val requestFingerprint: String = "",
     val createdEpochMs: Long = System.currentTimeMillis()
 )
 
