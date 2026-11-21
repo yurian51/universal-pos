@@ -956,8 +956,9 @@ class PosRepository(
                         warehousesRef.whereEqualTo("branchId", branchId)
                     ).documents.filter { it.id != warehouseId }
                     require(replacementWarehouses.isNotEmpty()) {
-                        "The only default warehouse cannot be unset. Choose another warehouse as default first."
+                        "The only default warehouse cannot be unset. Create another warehouse first."
                     }
+                    tx.update(replacementWarehouses.first().reference, "isDefault", true)
                 }
                 if (makeDefault) {
                     tx.get(warehousesRef.whereEqualTo("branchId", branchId).whereEqualTo("isDefault", true))
