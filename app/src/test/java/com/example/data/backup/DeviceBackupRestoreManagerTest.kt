@@ -25,16 +25,16 @@ class DeviceBackupRestoreManagerTest {
         createValidDatabase(source)
         val encoded = Base64.encodeToString(source.readBytes(), Base64.NO_WRAP)
         val envelope = AndroidKeystoreVault.sealBackupEnvelope(
-            DeviceOperationalBackupWorker.DEVICE_SCOPE_ID,
+            PortableBackupArchive.ownerScopeId("test-user-1"),
             "Test device",
             encoded
         )
 
-        val staged = DeviceBackupRestoreManager.stageRestore(context, envelope).getOrThrow()
+        val staged = DeviceBackupRestoreManager.stageRestore(context, envelope, "test-user-1").getOrThrow()
         assertTrue(staged.isFile)
         assertFalse(context.getDatabasePath(databaseName).exists())
 
-        assertTrue(DeviceBackupRestoreManager.installPendingRestore(context))
+        assertTrue(DeviceBackupRestoreManager.installPendingRestore(context, "test-user-1"))
         val installed = context.getDatabasePath(databaseName)
         assertTrue(installed.isFile)
         assertFalse(File(context.noBackupFilesDir, "pending-device-restore.db").exists())
@@ -79,7 +79,7 @@ class DeviceBackupRestoreManagerTest {
             setLastModified(System.currentTimeMillis() + 10_000L)
         }
 
-        val staged = DeviceBackupRestoreManager.stageLatestScheduledBackup(context).getOrThrow()
+        val staged = DeviceBackupRestoreManager.stageLatestScheduledBackup(context, "test-user-1").getOrThrow()
         assertTrue(staged.isFile)
         assertTrue(staged.length() > 0L)
 
@@ -138,9 +138,9 @@ class DeviceBackupRestoreManagerTest {
         val source = File(context.cacheDir, "wrong-scope.db")
         createValidDatabase(source)
         val encoded = Base64.encodeToString(source.readBytes(), Base64.NO_WRAP)
-        val envelope = AndroidKeystoreVault.sealBackupEnvelope("another-business", "Wrong scope", encoded)
+        val envelope = AndroidKeystoreVault.sealBackupEnvelope(PortableBackupArchive.ownerScopeId("different-user"), "Wrong scope", encoded)
 
-        assertTrue(DeviceBackupRestoreManager.stageRestore(context, envelope).isFailure)
+        assertTrue(DeviceBackupRestoreManager.stageRestore(context, envelope, "test-user-1").isFailure)
         source.delete()
     }
 
