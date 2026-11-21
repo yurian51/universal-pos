@@ -17,8 +17,9 @@ interface ProductCacheDao {
     suspend fun upsertAll(products: List<CachedProductEntity>)
 
     @Query(
-        "UPDATE cached_products SET stockQty = MAX(0, stockQty - :qty) " +
-            "WHERE id = :productId AND businessId = :businessId AND branchId = :branchId AND isActive = 1"
+        "UPDATE cached_products SET stockQty = stockQty - :qty " +
+            "WHERE id = :productId AND businessId = :businessId AND branchId = :branchId " +
+            "AND isActive = 1 AND isQuarantined = 0 AND :qty > 0 AND stockQty >= :qty"
     )
     suspend fun decrementLocalStock(
         businessId: String,
