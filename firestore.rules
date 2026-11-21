@@ -524,6 +524,57 @@ service cloud.firestore {
         allow delete: if isSignedIn() && isValidId(businessId) && isValidId(warehouseId) && isBusinessOwner(businessId);
       }
 
+      // Integration registry stores references only. Client writes cannot
+      // fabricate CONNECTED/DEGRADED verification results; trusted server
+      // adapters must write provider evidence using Admin SDK.
+      match /integration_connections/{connectionId} {
+        allow get: if isSignedIn() && isValidId(businessId) && isValidId(connectionId) && isMemberOfDoc(existing());
+        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow create: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(connectionId) &&
+                         hasPermission(businessId, 'MANAGE_SETTINGS') &&
+                         hasBusinessTenantFields(incoming(), businessId) &&
+                         incoming().providerCode is string &&
+                         incoming().providerCode.matches('^[A-Z0-9_]{2,40}$') &&
+                         incoming().credentialReference is string &&
+                         (incoming().credentialReference == '' ||
+                           incoming().credentialReference.matches('^(vault|server-secret)://[A-Za-z0-9_./:-]{1,180}$')) &&
+                         incoming().status in ['NEEDS_CONFIGURATION', 'UNVERIFIED', 'DISABLED'] &&
+                         incoming().isActive is bool &&
+                         (incoming().isActive || incoming().status == 'DISABLED') &&
+                         (incoming().status != 'DISABLED' || !incoming().isActive) &&
+                         incoming().lastVerifiedAtEpochMs == null &&
+                         incoming().verificationReference == null;
+        allow update: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(connectionId) &&
+                         hasPermission(businessId, 'MANAGE_SETTINGS') &&
+                         immutableTenantFields() &&
+                         (isBusinessOwner(businessId) || incoming().memberUids == existing().memberUids) &&
+                         incoming().providerCode is string &&
+                         incoming().providerCode.matches('^[A-Z0-9_]{2,40}$') &&
+                         incoming().credentialReference is string &&
+                         (incoming().credentialReference == '' ||
+                           incoming().credentialReference.matches('^(vault|server-secret)://[A-Za-z0-9_./:-]{1,180}$')) &&
+                         incoming().isActive is bool &&
+                         (incoming().isActive || incoming().status == 'DISABLED') &&
+                         (incoming().status != 'DISABLED' || !incoming().isActive) &&
+                         (incoming().status == existing().status ||
+                           (incoming().status in ['NEEDS_CONFIGURATION', 'UNVERIFIED', 'DISABLED'] &&
+                            incoming().lastVerifiedAtEpochMs == null &&
+                            incoming().verificationReference == null)) &&
+                         ((!incoming().diff(existing()).affectedKeys().hasAny(['providerCode', 'credentialReference', 'isActive'])) ||
+                           (incoming().status in ['NEEDS_CONFIGURATION', 'UNVERIFIED', 'DISABLED'] &&
+                            incoming().lastVerifiedAtEpochMs == null &&
+                            incoming().verificationReference == null)) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'providerCode', 'credentialReference', 'isActive', 'status',
+                           'lastVerifiedAtEpochMs', 'verificationReference', 'memberUids', 'updatedAt'
+                         ]);
+        allow delete: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(connectionId) &&
+                         hasPermission(businessId, 'MANAGE_SETTINGS');
+      }
+
       // Business-scoped invoice template library. Provider fiscal verification
       // data must never be fabricated by this template collection.
       match /invoice_templates/{templateId} {
