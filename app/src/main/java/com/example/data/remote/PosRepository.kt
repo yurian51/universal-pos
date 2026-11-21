@@ -40,6 +40,7 @@ import com.example.domain.model.StockMovement
 import com.example.domain.model.Supplier
 import com.example.domain.model.UserProfile
 import com.example.domain.model.Warehouse
+import com.example.domain.settings.InvoiceTemplateDefinition
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -496,6 +497,32 @@ class PosRepository(
         }
     }
 
+    fun observeInvoiceTemplates(businessId: String): Flow<List<InvoiceTemplateDefinition>> {
+        val uid = requireUserId()
+        val path = "businesses/$businessId/invoice_templates"
+        return safeCollectionFlow(path) {
+            db.collection("businesses").document(businessId).collection("invoice_templates")
+                .whereArrayContains("memberUids", uid)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.documents.mapNotNull { doc ->
+                        InvoiceTemplateDefinition(
+                            id = doc.id,
+                            businessId = businessId,
+                            name = doc.getString("name").orEmpty(),
+                            paperWidthMm = doc.getLong("paperWidthMm")?.toInt() ?: 80,
+                            showLogo = doc.getBoolean("showLogo") ?: true,
+                            showTaxBreakdown = doc.getBoolean("showTaxBreakdown") ?: true,
+                            showQrVerification = doc.getBoolean("showQrVerification") ?: false,
+                            footerText = doc.getString("footerText").orEmpty(),
+                            isDefault = doc.getBoolean("isDefault") ?: false,
+                            isActive = doc.getBoolean("isActive") ?: true
+                        ).validate().getOrNull()
+                    }.sortedWith(compareByDescending<InvoiceTemplateDefinition> { it.isDefault }.thenBy { it.name.lowercase() })
+                }
+        }
+    }
+
     fun observeMembers(businessId: String): Flow<List<BusinessMember>> {
         val uid = requireUserId()
         val path = "businesses/$businessId/members"
@@ -857,6 +884,113 @@ class PosRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, "businesses/${business.id}/branches")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveInvoiceTemplate(
+        business: Business,
+        template: InvoiceTemplateDefinition,
+        actorName: String = auth.currentUser?.displayName ?: "Unknown",
+        actorRole: String = PosRole.BUSINESS_OWNER.name
+    ): Result<String> {
+        return try {
+            val uid = requireUserId()
+            require(template.businessId == business.id) { "Template belongs to a different business." }
+            val validated = template.validate().getOrThrow()
+            val bizRef = db.collection("businesses").document(business.id)
+            val templatesRef = bizRef.collection("invoice_templates")
+            val templateRef = templatesRef.document(validated.id)
+            val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
+
+            db.runTransaction { tx ->
+                val existing = tx.get(templateRef)
+                if (validated.isDefault) {
+                    tx.get(templatesRef.whereEqualTo("isDefault", true))
+                        .documents.filter { it.id != validated.id }
+                        .forEach { tx.update(it.reference, "isDefault", false, "updatedAt", FieldValue.serverTimestamp()) }
+                } else if (existing.getBoolean("isDefault") == true) {
+                    val alternatives = tx.get(templatesRef.whereEqualTo("isActive", true))
+                        .documents.filter { it.id != validated.id }
+                    require(alternatives.isNotEmpty()) {
+                        "The only default invoice template cannot be unset. Create another active template first."
+                    }
+                    tx.update(alternatives.first().reference, "isDefault", true, "updatedAt", FieldValue.serverTimestamp())
+                }
+                tx.set(
+                    templateRef,
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "name" to validated.name.trim(),
+                        "paperWidthMm" to validated.paperWidthMm,
+                        "showLogo" to validated.showLogo,
+                        "showTaxBreakdown" to validated.showTaxBreakdown,
+                        "showQrVerification" to validated.showQrVerification,
+                        "footerText" to validated.footerText.trim(),
+                        "isDefault" to validated.isDefault,
+                        "isActive" to validated.isActive,
+                        "createdAt" to (existing.get("createdAt") ?: FieldValue.serverTimestamp()),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    auditRef,
+                    auditMap(
+                        business, uid, actorName, actorRole,
+                        "SAVE_INVOICE_TEMPLATE", "INVOICE_TEMPLATE", validated.id,
+                        "Saved invoice template ${validated.name}",
+                        ""
+                    )
+                )
+                validated.id
+            }.await().let { Result.success(it) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/invoice_templates")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteInvoiceTemplate(
+        business: Business,
+        templateId: String,
+        actorName: String = auth.currentUser?.displayName ?: "Unknown",
+        actorRole: String = PosRole.BUSINESS_OWNER.name
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val bizRef = db.collection("businesses").document(business.id)
+            val templatesRef = bizRef.collection("invoice_templates")
+            val templateRef = templatesRef.document(templateId)
+            val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
+            db.runTransaction { tx ->
+                val template = tx.get(templateRef)
+                require(template.exists() && template.getString("businessId") == business.id) {
+                    "Invoice template does not belong to this business."
+                }
+                require(template.getBoolean("isDefault") != true) {
+                    "Choose another default template before deleting this one."
+                }
+                tx.delete(templateRef)
+                tx.set(
+                    auditRef,
+                    auditMap(
+                        business, uid, actorName, actorRole,
+                        "DELETE_INVOICE_TEMPLATE", "INVOICE_TEMPLATE", templateId,
+                        "Deleted invoice template ${template.getString("name").orEmpty()}",
+                        ""
+                    )
+                )
+                Unit
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "businesses/${business.id}/invoice_templates/$templateId")
             Result.failure(e)
         }
     }
