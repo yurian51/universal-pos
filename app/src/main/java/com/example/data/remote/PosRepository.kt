@@ -1374,6 +1374,34 @@ class PosRepository(
                 tableName = tableName
             )
 
+            // Fast idempotency read prevents retrying an external payment adapter for an already committed sale.
+            val existingSale = saleRef.get().await()
+            if (existingSale.exists()) {
+                val storedFingerprint = existingSale.getString("requestFingerprint")
+                if (storedFingerprint.isNullOrBlank() || storedFingerprint != requestFingerprint) {
+                    return Result.failure(
+                        IllegalStateException(
+                            "Sale idempotency key was reused for a different checkout request. " +
+                                "Use a new key for a new sale or reconcile the existing receipt."
+                        )
+                    )
+                }
+                val existingStatus = existingSale.getString("status").orEmpty()
+                if (existingStatus !in setOf("COMPLETED", "PARTIALLY_REFUNDED", "REFUNDED")) {
+                    return Result.failure(
+                        IllegalStateException(
+                            "The existing sale is not in a completed state. Reconcile its payment before retrying."
+                        )
+                    )
+                }
+                return Result.success(
+                    SaleSubmissionResult.Synchronized(
+                        saleId = saleId,
+                        receiptNumber = existingSale.getString("receiptNumber") ?: receiptNumber
+                    )
+                )
+            }
+
             val paymentInitiations = payments.map { entry ->
                 PaymentGatewayRegistry.adapterFor(entry.method).initiatePayment(
                     saleId = saleId,
