@@ -1,6 +1,7 @@
 package com.example.data.remote
 
 import android.content.Context
+import androidx.room.withTransaction
 import com.example.R
 import com.example.data.local.CachedCustomerEntity
 import com.example.data.local.CachedProductEntity
@@ -1643,9 +1644,25 @@ class PosRepository(
         tableName: String,
         reason: String
     ): Result<SaleSubmissionResult> {
-        val dao = localDb?.offlineSaleQueueDao()
+        val database = localDb
             ?: return Result.failure(IllegalStateException("Offline database unavailable"))
-        val productDao = localDb.productCacheDao()
+        val dao = database.offlineSaleQueueDao()
+        val productDao = database.productCacheDao()
+
+        // Legacy local_room_ products have no tenant/branch identity. Do not sell them
+        // offline until they are migrated into the active business stock cache.
+        if (cartItems.any { it.productId.startsWith("local_room_") }) {
+            return Result.failure(
+                IllegalStateException(
+                    "This local-only product is not linked to the active business and branch. " +
+                        "Sync or assign it to the current inventory before offline checkout."
+                )
+            )
+        }
+
+        if (cartItems.any { it.qty <= 0L }) {
+            return Result.failure(IllegalArgumentException("Offline sale quantities must be greater than zero."))
+        }
 
         val itemsArr = JSONArray().apply {
             cartItems.forEach { ci ->
@@ -1672,88 +1689,106 @@ class PosRepository(
             }
         }
 
-        val hasUnverifiedExternalPayment = payments.any {
+        val requiresReconciliation = payments.any {
             it.method.isMobileMoney ||
                 it.method == PaymentMethod.BANK_TRANSFER ||
-                it.method == PaymentMethod.CARD
+                it.method == PaymentMethod.CARD ||
+                it.method == PaymentMethod.CUSTOMER_CREDIT
         }
         val localId = newDocId("loc")
-        dao.upsert(
-            OfflineSaleQueueEntity(
-                localId = localId,
-                businessId = business.id,
-                branchId = branchId,
-                receiptNumber = receiptNumber,
-                idempotencyKey = idempotencyKey,
-                transactionId = idempotencyKey,
-                terminalId = "POS-01",
-                localSequence = System.currentTimeMillis() % 1_000_000L,
-                payloadVersion = 2,
-                cashierUid = cashierUid,
-                cashierName = cashierName,
-                customerId = customer?.id ?: "",
-                customerName = customer?.name ?: "Walk-in Customer",
-                subtotalMinor = totals.subtotalMinor,
-                discountMinor = totals.totalDiscountMinor,
-                cartDiscountMinor = cartDiscountMinor,
-                cartDiscountPercent = cartDiscountPercent,
-                taxMinor = totals.taxMinor,
-                totalMinor = totals.totalMinor,
-                paidMinor = paidMinor,
-                balanceMinor = balanceMinor,
-                costOfGoodsMinor = totals.costOfGoodsMinor,
-                paymentSummary = payments.joinToString(" + ") { it.method.label },
-                itemsJson = itemsArr.toString(),
-                paymentsJson = payArr.toString(),
-                notes = notes.take(300),
-                prescriptionRef = prescriptionRef.take(120),
-                tableName = tableName.take(80),
-                syncStatus = OfflineSyncStates.QUEUED,
-                lastError = if (hasUnverifiedExternalPayment) {
-                    "Contains an external payment requiring provider or manual reconciliation"
-                } else {
-                    reason
-                }
-            )
-        )
-        enqueueAutomationOutbox(
-            event = PosDomainEvent(
-                eventType = AutomationEventTypes.SALE_QUEUED_OFFLINE,
-                organizationId = business.id,
-                branchId = branchId,
-                correlationId = "sale_offline_$idempotencyKey",
-                idempotencyKey = idempotencyKey,
-                entityType = "SALE",
-                entityId = localId,
-                minimalPayload = mapOf(
-                    "receiptNumber" to receiptNumber,
-                    "totalMinor" to totals.totalMinor.toString(),
-                    "taxMinor" to totals.taxMinor.toString(),
-                    "currencyCode" to business.currency,
-                    "offlineMode" to "true"
-                )
-            ),
-            webhookSlug = "upos-sale-queued-offline"
+        val queueEntry = OfflineSaleQueueEntity(
+            localId = localId,
+            businessId = business.id,
+            branchId = branchId,
+            receiptNumber = receiptNumber,
+            idempotencyKey = idempotencyKey,
+            transactionId = idempotencyKey,
+            terminalId = "POS-01",
+            localSequence = System.currentTimeMillis() % 1_000_000L,
+            payloadVersion = 2,
+            cashierUid = cashierUid,
+            cashierName = cashierName,
+            customerId = customer?.id ?: "",
+            customerName = customer?.name ?: "Walk-in Customer",
+            subtotalMinor = totals.subtotalMinor,
+            discountMinor = totals.totalDiscountMinor,
+            cartDiscountMinor = cartDiscountMinor,
+            cartDiscountPercent = cartDiscountPercent,
+            taxMinor = totals.taxMinor,
+            totalMinor = totals.totalMinor,
+            paidMinor = paidMinor,
+            balanceMinor = balanceMinor,
+            costOfGoodsMinor = totals.costOfGoodsMinor,
+            paymentSummary = payments.joinToString(" + ") { it.method.label },
+            itemsJson = itemsArr.toString(),
+            paymentsJson = payArr.toString(),
+            notes = notes.take(300),
+            prescriptionRef = prescriptionRef.take(120),
+            tableName = tableName.take(80),
+            syncStatus = OfflineSyncStates.QUEUED,
+            lastError = if (requiresReconciliation) {
+                "External payment or customer credit requires provider/manual reconciliation"
+            } else {
+                reason
+            }
         )
 
-        cartItems
-            .filterNot { it.productId.startsWith("local_room_") }
-            .forEach { item ->
-                productDao.decrementLocalStock(
-                    businessId = business.id,
-                    branchId = branchId,
-                    productId = item.productId,
-                    qty = item.qty
-                )
+        return try {
+            // Stock reservation and queue persistence are one local transaction.
+            // A missing cache row, wrong branch, quarantined item or insufficient stock
+            // rolls back the entire queue write.
+            database.withTransaction {
+                cartItems.forEach { item ->
+                    val updatedRows = productDao.decrementLocalStock(
+                        businessId = business.id,
+                        branchId = branchId,
+                        productId = item.productId,
+                        qty = item.qty
+                    )
+                    if (updatedRows != 1) {
+                        throw IllegalStateException(
+                            "Offline stock unavailable for ${item.name} in the active branch. " +
+                                "Refresh inventory or resolve quarantine/stock conflicts before checkout."
+                        )
+                    }
+                }
+                dao.upsert(queueEntry)
             }
 
-        return Result.success(
-            SaleSubmissionResult.QueuedOffline(
-                localId = localId,
-                receiptNumber = receiptNumber,
-                reason = reason
+            enqueueAutomationOutbox(
+                event = PosDomainEvent(
+                    eventType = AutomationEventTypes.SALE_QUEUED_OFFLINE,
+                    organizationId = business.id,
+                    branchId = branchId,
+                    correlationId = "sale_offline_$idempotencyKey",
+                    idempotencyKey = idempotencyKey,
+                    entityType = "OFFLINE_SALE_QUEUE",
+                    entityId = localId,
+                    minimalPayload = mapOf(
+                        "receiptNumber" to receiptNumber,
+                        "totalMinor" to totals.totalMinor.toString(),
+                        "taxMinor" to totals.taxMinor.toString(),
+                        "currencyCode" to business.currency,
+                        "paymentMethods" to payments.joinToString(",") { it.method.name },
+                        "requiresReconciliation" to requiresReconciliation.toString(),
+                        "offlineMode" to "true"
+                    )
+                ),
+                webhookSlug = "upos-sale-queued-offline"
             )
-        )
+
+            Result.success(
+                SaleSubmissionResult.QueuedOffline(
+                    localId = localId,
+                    receiptNumber = receiptNumber,
+                    reason = reason
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
     }
 
     suspend fun syncPendingOfflineSales(
