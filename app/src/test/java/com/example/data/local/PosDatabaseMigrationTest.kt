@@ -2,6 +2,7 @@ package com.example.data.local
 
 import android.content.Context
 import androidx.room.Room
+import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -219,6 +220,101 @@ class PosDatabaseMigrationTest {
 
         val businessB = dao.observeProducts("biz_b").first()
         assertEquals(20L, businessB.single().stockQty)
+    }
+
+    @Test
+    fun offlineQueueAndStockReservation_rollBackAsOneTransaction() = runBlocking {
+        val productDao = db.productCacheDao()
+        productDao.upsertAll(
+            listOf(
+                CachedProductEntity(
+                    id = "reserve_ok",
+                    businessId = "biz_atomic",
+                    branchId = "branch_atomic",
+                    name = "Stock Available",
+                    sku = "OK-1",
+                    barcode = "620000000010",
+                    category = "Test",
+                    brand = "",
+                    variantName = "",
+                    unit = "Pcs",
+                    purchasePriceMinor = 100L,
+                    sellingPriceMinor = 200L,
+                    wholesalePriceMinor = 150L,
+                    taxRateBps = 0L,
+                    stockQty = 10L,
+                    minStockLevel = 1L,
+                    batchNumber = "",
+                    expiryDateIso = "",
+                    isActive = true
+                ),
+                CachedProductEntity(
+                    id = "reserve_short",
+                    businessId = "biz_atomic",
+                    branchId = "branch_atomic",
+                    name = "Insufficient Stock",
+                    sku = "SHORT-1",
+                    barcode = "620000000011",
+                    category = "Test",
+                    brand = "",
+                    variantName = "",
+                    unit = "Pcs",
+                    purchasePriceMinor = 100L,
+                    sellingPriceMinor = 200L,
+                    wholesalePriceMinor = 150L,
+                    taxRateBps = 0L,
+                    stockQty = 1L,
+                    minStockLevel = 1L,
+                    batchNumber = "",
+                    expiryDateIso = "",
+                    isActive = true
+                )
+            )
+        )
+
+        val queueEntry = OfflineSaleQueueEntity(
+            localId = "atomic_queue_1",
+            businessId = "biz_atomic",
+            branchId = "branch_atomic",
+            receiptNumber = "RCP-ATOMIC-001",
+            idempotencyKey = "idem_atomic_001",
+            transactionId = "idem_atomic_001",
+            terminalId = "POS-01",
+            localSequence = 1L,
+            payloadVersion = 2,
+            cashierUid = "uid_atomic",
+            cashierName = "Cashier",
+            customerId = "",
+            customerName = "Walk-in",
+            subtotalMinor = 1000L,
+            discountMinor = 0L,
+            taxMinor = 0L,
+            totalMinor = 1000L,
+            paidMinor = 1000L,
+            balanceMinor = 0L,
+            costOfGoodsMinor = 500L,
+            paymentSummary = "CASH",
+            itemsJson = "[]",
+            paymentsJson = "[]",
+            syncStatus = OfflineSyncStates.QUEUED
+        )
+
+        try {
+            db.withTransaction {
+                val first = productDao.decrementLocalStock("biz_atomic", "branch_atomic", "reserve_ok", 3L)
+                check(first == 1) { "First stock reservation should succeed." }
+                val second = productDao.decrementLocalStock("biz_atomic", "branch_atomic", "reserve_short", 2L)
+                check(second == 1) { "Second stock reservation should fail and roll back." }
+                db.offlineSaleQueueDao().upsert(queueEntry)
+            }
+        } catch (_: IllegalStateException) {
+            // Expected: the second line cannot be reserved.
+        }
+
+        val remaining = productDao.observeProducts("biz_atomic").first()
+        assertEquals(10L, remaining.first { it.id == "reserve_ok" }.stockQty)
+        assertEquals(1L, remaining.first { it.id == "reserve_short" }.stockQty)
+        assertTrue(db.offlineSaleQueueDao().observeQueue("biz_atomic").first().isEmpty())
     }
 
     @Test
