@@ -83,7 +83,10 @@ object DeviceBackupRestoreManager {
         File(parent, "$DATABASE_NAME-journal").delete()
         if (rollback.exists()) check(rollback.delete()) { "Unable to clear old restore rollback file." }
         val hadDatabase = database.exists()
-        if (hadDatabase) check(database.renameTo(rollback)) { "Unable to preserve the current database before restore." }
+        if (hadDatabase) {
+            checkpointExistingDatabase(database)
+            check(database.renameTo(rollback)) { "Unable to preserve the current database before restore." }
+        }
 
         try {
             check(replacement.renameTo(database)) { "Unable to install the restored database." }
@@ -98,6 +101,20 @@ object DeviceBackupRestoreManager {
             throw error
         } finally {
             replacement.delete()
+        }
+    }
+
+
+    private fun checkpointExistingDatabase(file: File) {
+        val current = SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READWRITE)
+        try {
+            current.rawQuery("PRAGMA wal_checkpoint(FULL)", null).use { cursor ->
+                require(cursor.moveToFirst() && cursor.getInt(0) == 0) {
+                    "Current database is busy; restore cannot safely replace it yet."
+                }
+            }
+        } finally {
+            current.close()
         }
     }
 
