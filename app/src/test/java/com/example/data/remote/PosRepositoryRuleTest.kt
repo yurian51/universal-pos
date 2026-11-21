@@ -225,6 +225,13 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
             .get()
             .await()
         assertEquals(1, refundDocs.size())
+        val refundAudit = firestore.collection("businesses")
+            .document(business.id)
+            .collection("audit_logs")
+            .whereEqualTo("entityId", refundDocs.documents.single().id)
+            .get()
+            .await()
+        assertTrue(refundAudit.documents.any { it.getString("entityType") == "REFUND" })
 
         val restoredProducts = withTimeout(FLOW_TIMEOUT_MS) {
             repo.observeProducts(business.id).first { list ->
