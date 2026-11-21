@@ -1639,6 +1639,40 @@ class PosViewModel @AssistedInject constructor(
         }
     }
 
+    fun createWarehouse(branchId: String, name: String, location: String, makeDefault: Boolean) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_SETTINGS)) {
+            notify("Permission denied: MANAGE_SETTINGS required")
+            return
+        }
+        viewModelScope.launch {
+            repository.createWarehouse(biz, branchId, name, location, makeDefault)
+                .onSuccess { notify("Warehouse $name created") }
+                .onFailure { notify(it.message ?: "Failed to create warehouse") }
+        }
+    }
+
+    fun updateWarehouse(
+        warehouseId: String,
+        branchId: String,
+        name: String,
+        location: String,
+        makeDefault: Boolean
+    ) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_SETTINGS)) {
+            notify("Permission denied: MANAGE_SETTINGS required")
+            return
+        }
+        viewModelScope.launch {
+            repository.updateWarehouse(biz, warehouseId, branchId, name, location, makeDefault)
+                .onSuccess { notify("Warehouse $name updated") }
+                .onFailure { notify(it.message ?: "Failed to update warehouse") }
+        }
+    }
+
     fun switchBusiness(businessId: String) {
         if (businessId.isBlank() || businessId == localState.value.activeBusinessId) return
         activeBizIdFlow.value = businessId
