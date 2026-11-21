@@ -41,6 +41,8 @@ import com.example.domain.model.Supplier
 import com.example.domain.model.UserProfile
 import com.example.domain.model.Warehouse
 import com.example.domain.settings.InvoiceTemplateDefinition
+import com.example.domain.settings.IntegrationConnection
+import com.example.domain.settings.IntegrationStatus
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -523,6 +525,32 @@ class PosRepository(
         }
     }
 
+    fun observeIntegrationConnections(businessId: String): Flow<List<IntegrationConnection>> {
+        val uid = requireUserId()
+        val path = "businesses/$businessId/integration_connections"
+        return safeCollectionFlow(path) {
+            db.collection("businesses").document(businessId).collection("integration_connections")
+                .whereArrayContains("memberUids", uid)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.documents.mapNotNull { doc ->
+                        IntegrationConnection(
+                            id = doc.id,
+                            businessId = businessId,
+                            providerCode = doc.getString("providerCode").orEmpty(),
+                            credentialReference = doc.getString("credentialReference").orEmpty(),
+                            status = runCatching {
+                                IntegrationStatus.valueOf(doc.getString("status") ?: IntegrationStatus.NEEDS_CONFIGURATION.name)
+                            }.getOrDefault(IntegrationStatus.NEEDS_CONFIGURATION),
+                            lastVerifiedAtEpochMs = doc.getLong("lastVerifiedAtEpochMs"),
+                            verificationReference = doc.getString("verificationReference"),
+                            isActive = doc.getBoolean("isActive") ?: true
+                        ).validate().getOrNull()
+                    }.sortedBy { it.providerCode }
+                }
+        }
+    }
+
     fun observeMembers(businessId: String): Flow<List<BusinessMember>> {
         val uid = requireUserId()
         val path = "businesses/$businessId/members"
@@ -884,6 +912,107 @@ class PosRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, "businesses/${business.id}/branches")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveIntegrationConnection(
+        business: Business,
+        connection: IntegrationConnection,
+        actorName: String = auth.currentUser?.displayName ?: "Unknown",
+        actorRole: String = PosRole.BUSINESS_OWNER.name
+    ): Result<String> {
+        return try {
+            val uid = requireUserId()
+            require(connection.businessId == business.id) { "Integration belongs to a different business." }
+            val validated = connection.validate().getOrThrow()
+            val bizRef = db.collection("businesses").document(business.id)
+            val connectionsRef = bizRef.collection("integration_connections")
+            val connectionRef = connectionsRef.document(validated.id)
+            val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
+
+            db.runTransaction { tx ->
+                val existing = tx.get(connectionRef)
+                val previousCredentialReference = existing.getString("credentialReference").orEmpty()
+                val credentialChanged = existing.exists() && previousCredentialReference != validated.credentialReference
+                val status = when {
+                    !existing.exists() && validated.credentialReference.isBlank() -> IntegrationStatus.NEEDS_CONFIGURATION
+                    !existing.exists() -> IntegrationStatus.UNVERIFIED
+                    credentialChanged && validated.credentialReference.isBlank() -> IntegrationStatus.NEEDS_CONFIGURATION
+                    credentialChanged -> IntegrationStatus.UNVERIFIED
+                    else -> runCatching {
+                        IntegrationStatus.valueOf(existing.getString("status") ?: IntegrationStatus.NEEDS_CONFIGURATION.name)
+                    }.getOrDefault(IntegrationStatus.NEEDS_CONFIGURATION)
+                }
+                tx.set(
+                    connectionRef,
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "providerCode" to validated.providerCode,
+                        "credentialReference" to validated.credentialReference,
+                        "status" to status.name,
+                        "lastVerifiedAtEpochMs" to if (credentialChanged) null else existing.getLong("lastVerifiedAtEpochMs"),
+                        "verificationReference" to if (credentialChanged) null else existing.getString("verificationReference"),
+                        "isActive" to validated.isActive,
+                        "createdAt" to (existing.get("createdAt") ?: FieldValue.serverTimestamp()),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    auditRef,
+                    auditMap(
+                        business, uid, actorName, actorRole,
+                        "SAVE_INTEGRATION", "INTEGRATION", validated.id,
+                        "Saved integration configuration ${validated.providerCode}; credentials remain in the external vault",
+                        ""
+                    )
+                )
+                validated.id
+            }.await().let { Result.success(it) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/integration_connections")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteIntegrationConnection(
+        business: Business,
+        connectionId: String,
+        actorName: String = auth.currentUser?.displayName ?: "Unknown",
+        actorRole: String = PosRole.BUSINESS_OWNER.name
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val bizRef = db.collection("businesses").document(business.id)
+            val connectionsRef = bizRef.collection("integration_connections")
+            val connectionRef = connectionsRef.document(connectionId)
+            val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
+            db.runTransaction { tx ->
+                val connection = tx.get(connectionRef)
+                require(connection.exists() && connection.getString("businessId") == business.id) {
+                    "Integration does not belong to this business."
+                }
+                tx.delete(connectionRef)
+                tx.set(
+                    auditRef,
+                    auditMap(
+                        business, uid, actorName, actorRole,
+                        "DELETE_INTEGRATION", "INTEGRATION", connectionId,
+                        "Deleted integration ${connection.getString("providerCode").orEmpty()}",
+                        ""
+                    )
+                )
+                Unit
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "businesses/${business.id}/integration_connections/$connectionId")
             Result.failure(e)
         }
     }
