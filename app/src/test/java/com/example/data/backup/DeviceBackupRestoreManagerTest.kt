@@ -104,8 +104,7 @@ class DeviceBackupRestoreManagerTest {
                 "parked_carts",
                 "outbox_events",
                 "simulation_scenarios",
-                "products",
-                "room_master_table"
+                "products"
             ).forEach { table ->
                 db.execSQL("CREATE TABLE $table (id TEXT NOT NULL)")
             }
