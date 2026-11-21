@@ -219,6 +219,24 @@ data class AuditRecordView(
     val createdAtEpochMs: Long
 )
 
+data class AuditDateBounds(val fromEpochMs: Long?, val toEpochMs: Long?)
+
+fun parseAuditDateBounds(
+    fromDateIso: String,
+    toDateIso: String,
+    timezoneId: String
+): Result<AuditDateBounds> = runCatching {
+    val zone = java.time.ZoneId.of(timezoneId.ifBlank { "Africa/Dar_es_Salaam" })
+    val from = fromDateIso.takeIf { it.isNotBlank() }?.let {
+        java.time.LocalDate.parse(it).atStartOfDay(zone).toInstant().toEpochMilli()
+    }
+    val to = toDateIso.takeIf { it.isNotBlank() }?.let {
+        java.time.LocalDate.parse(it).plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() - 1L
+    }
+    require(from == null || to == null || from <= to) { "Audit start date must not be after the end date." }
+    AuditDateBounds(from, to)
+}
+
 data class AuditRecordFilter(
     val query: String = "",
     val action: String = "ALL",
