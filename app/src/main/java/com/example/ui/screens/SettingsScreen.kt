@@ -103,6 +103,8 @@ import com.example.domain.model.RolePermissionMatrix
 import com.example.domain.model.Warehouse
 import com.example.domain.settings.AuditRecordFilter
 import com.example.domain.settings.InvoiceTemplateDefinition
+import com.example.domain.settings.IntegrationConnection
+import com.example.domain.settings.IntegrationStatus
 import com.example.domain.settings.AuditRecordView
 import com.example.domain.settings.exportAuditRecordsCsv
 import com.example.domain.settings.filterAuditRecords
@@ -151,6 +153,9 @@ fun SettingsScreen(
     var showInvoiceTemplateDialog by remember { mutableStateOf(false) }
     var editingInvoiceTemplate by remember { mutableStateOf<InvoiceTemplateDefinition?>(null) }
     var templateToDelete by remember { mutableStateOf<InvoiceTemplateDefinition?>(null) }
+    var showIntegrationDialog by remember { mutableStateOf(false) }
+    var editingIntegration by remember { mutableStateOf<IntegrationConnection?>(null) }
+    var integrationToDelete by remember { mutableStateOf<IntegrationConnection?>(null) }
     var showCreateBusiness by remember { mutableStateOf(false) }
     var showStaffDialog by remember { mutableStateOf(false) }
     var editingStaff by remember { mutableStateOf<BusinessMember?>(null) }
@@ -225,7 +230,7 @@ fun SettingsScreen(
                 }
             }
         }
-        ScrollableTabRow(selectedTabIndex = selectedTab.coerceIn(0, 6), edgePadding = 0.dp) {
+        ScrollableTabRow(selectedTabIndex = selectedTab.coerceIn(0, 7), edgePadding = 0.dp) {
             Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Overview") })
             Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Business OS") })
             Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text(state.strings.branches) })
@@ -233,6 +238,7 @@ fun SettingsScreen(
             Tab(selected = selectedTab == 4, onClick = { selectedTab = 4 }, text = { Text("Audit Trail") })
             Tab(selected = selectedTab == 5, onClick = { selectedTab = 5 }, text = { Text("Security & Devices") })
             Tab(selected = selectedTab == 6, onClick = { selectedTab = 6 }, text = { Text("Invoice Templates") })
+            Tab(selected = selectedTab == 7, onClick = { selectedTab = 7 }, text = { Text("Integrations") })
         }
 
         when (selectedTab) {
@@ -575,6 +581,93 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = posColors.mutedText
                     )
+                }
+            }
+            7 -> {
+                Column(
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Integration Registry", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("Manage provider references without storing raw API secrets in Firestore.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                        }
+                        Button(
+                            enabled = state.activeBusiness != null && state.hasPermission(PosPermission.MANAGE_SETTINGS),
+                            onClick = { editingIntegration = null; showIntegrationDialog = true },
+                            modifier = Modifier.testTag("add_integration")
+                        ) { Text("Add Provider") }
+                    }
+                    if (state.integrationConnections.isEmpty()) {
+                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("No integrations configured", fontWeight = FontWeight.SemiBold)
+                                Text("Add a provider and save only its vault reference. Connection verification requires a server-side provider adapter.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                            }
+                        }
+                    }
+                    state.integrationConnections.forEach { connection ->
+                        val statusLabel = when (connection.status) {
+                            IntegrationStatus.CONNECTED -> "Connected • provider evidence recorded"
+                            IntegrationStatus.DEGRADED -> "Degraded • provider check failed"
+                            IntegrationStatus.UNVERIFIED -> "Unverified • awaiting provider check"
+                            IntegrationStatus.NEEDS_CONFIGURATION -> "Needs configuration"
+                            IntegrationStatus.DISABLED -> "Disabled"
+                        }
+                        val statusColor = when (connection.status) {
+                            IntegrationStatus.CONNECTED -> posColors.success
+                            IntegrationStatus.DEGRADED, IntegrationStatus.NEEDS_CONFIGURATION -> posColors.warning
+                            else -> posColors.mutedText
+                        }
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                        ) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(connection.providerCode.replace('_', ' '), fontWeight = FontWeight.SemiBold)
+                                        Text(statusLabel, style = MaterialTheme.typography.bodySmall, color = statusColor)
+                                    }
+                                    Text(if (connection.isActive) "ACTIVE" else "INACTIVE", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                }
+                                Text(
+                                    "Credential reference: ${connection.credentialReference.ifBlank { "Not configured" }}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = JetBrainsMonoFamily,
+                                    color = posColors.mutedText
+                                )
+                                connection.lastVerifiedAtEpochMs?.let { verifiedAt ->
+                                    Text(
+                                        "Last provider check: ${MoneyFormatter.formatEpochMillis(verifiedAt, state.activeBusiness?.timezone ?: "Africa/Dar_es_Salaam", state.activeBusiness?.dateFormat ?: "DD/MM/YYYY")}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = posColors.mutedText
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        enabled = state.hasPermission(PosPermission.MANAGE_SETTINGS),
+                                        onClick = { editingIntegration = connection; showIntegrationDialog = true }
+                                    ) { Icon(Icons.Filled.Edit, contentDescription = null); Text("Edit") }
+                                    OutlinedButton(
+                                        enabled = state.hasPermission(PosPermission.MANAGE_SETTINGS),
+                                        onClick = { integrationToDelete = connection }
+                                    ) { Icon(Icons.Filled.DeleteForever, contentDescription = null); Text("Remove") }
+                                }
+                            }
+                        }
+                    }
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Verification security", fontWeight = FontWeight.SemiBold)
+                            Text("The Android client cannot mark an integration CONNECTED. A trusted server-side adapter must test the provider using vault-held credentials and write a timestamp plus provider evidence reference. Until then, status stays UNVERIFIED or NEEDS_CONFIGURATION.", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                 }
             }
             else -> {
