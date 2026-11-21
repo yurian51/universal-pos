@@ -19,9 +19,12 @@ This work is staged as domain contracts first, then persistence/provider adapter
 - Existing sync state is device-local; a cross-device inventory requires a server-side registered-device/session collection and explicit revocation semantics.
 
 ## 4. Warehouse lifecycle and stock transfers
-- Transfers use a strict DRAFT → APPROVED → IN_TRANSIT → RECEIVED lifecycle, with REJECTED/CANCELLED terminal paths.
-- Source and destination must be distinct, same-tenant warehouses; quantity must be positive and available; final stock movements must be idempotent and atomic.
-- Existing code currently transfers between branches and records paired movements, but it does not yet implement warehouse-to-warehouse dispatch/receipt confirmation.
+- Branch creation now provisions its own default warehouse in the same Firestore transaction as the branch and audit event.
+- Settings supports business-scoped warehouse creation and editing, branch association display, location text, and default-warehouse selection.
+- Selecting a default warehouse atomically clears the previous default only inside the same branch. Creating another branch preserves defaults in existing branches.
+- The only default warehouse cannot be unset without another warehouse being available; moving a warehouse across branches is rejected so inventory cannot silently change ownership.
+- Firestore transactions validate that both warehouse and branch belong to the active business. Create/update operations emit audit events.
+- Full warehouse stock ledger, transfer request approval, dispatch, in-transit custody, receipt confirmation, discrepancy handling, and idempotent stock posting are still not implemented. Existing inter-branch transfer remains separate and must not be represented as warehouse dispatch/receipt.
 
 ## 5. Invoice template designer
 - Template validation supports 58mm, 80mm and A4; template records must be business-scoped and preview output must match the selected print renderer.
@@ -45,7 +48,8 @@ This work is staged as domain contracts first, then persistence/provider adapter
 - Date and quantity presentation settings are persisted with business configuration; Firestore rules validate and allowlist these fields.
 - Audit search/action filters and CSV export are exposed in Settings.
 - Unit tests have been added for the pure domain policies; execution is pending because the current GitHub Actions runs fail during workflow startup before jobs are created.
-- No scheduled worker, full cloud backup, full restore, cross-device device registry, warehouse dispatch/receive Firestore transaction, invoice template Firestore CRUD, live provider credential verification, or TRA production certification is claimed complete yet.
+- Warehouse create/edit and branch-default invariants are implemented in Firestore transactions and exposed in Settings; an emulator regression test was added for per-branch defaults and audit events. Warehouse dispatch/receive stock lifecycle remains incomplete.
+- No scheduled device backup worker, full cloud backup, full restore, cross-device device registry, warehouse dispatch/receive Firestore transaction, invoice template Firestore CRUD, live provider credential verification, or TRA production certification is claimed complete yet.
 
 ## TRA references
 - TRA EFD receipt API test portal: https://virtual.tra.go.tz/efdmsRctApi
