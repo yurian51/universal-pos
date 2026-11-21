@@ -1018,7 +1018,7 @@ private fun BusinessSettingsEditor(
         ) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Profit Protection Guardrail Thresholds", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = maxDiscPct, onValueChange = { maxDiscPct = it.filter { c -> c.isDigit() } }, label = { Text("Max Discount %") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = minMarginPct, onValueChange = { minMarginPct = it.filter { c -> c.isDigit() } }, label = { Text("Min Margin %") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = cashVarLimit, onValueChange = { cashVarLimit = it.filter { c -> c.isDigit() } }, label = { Text("Cash Var Limit") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
