@@ -1672,7 +1672,11 @@ class PosRepository(
             }
         }
 
-        val hasMobileMoney = payments.any { it.method.isMobileMoney }
+        val hasUnverifiedExternalPayment = payments.any {
+            it.method.isMobileMoney ||
+                it.method == PaymentMethod.BANK_TRANSFER ||
+                it.method == PaymentMethod.CARD
+        }
         val localId = newDocId("loc")
         dao.upsert(
             OfflineSaleQueueEntity(
@@ -1705,7 +1709,11 @@ class PosRepository(
                 prescriptionRef = prescriptionRef.take(120),
                 tableName = tableName.take(80),
                 syncStatus = OfflineSyncStates.QUEUED,
-                lastError = if (hasMobileMoney) "Contains offline mobile money requiring reconciliation" else reason
+                lastError = if (hasUnverifiedExternalPayment) {
+                    "Contains an external payment requiring provider or manual reconciliation"
+                } else {
+                    reason
+                }
             )
         )
         enqueueAutomationOutbox(
