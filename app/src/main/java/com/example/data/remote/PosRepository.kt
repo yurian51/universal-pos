@@ -61,8 +61,17 @@ import java.util.UUID
 import java.security.MessageDigest
 
 sealed interface SaleSubmissionResult {
-    data class Synchronized(val saleId: String, val receiptNumber: String) : SaleSubmissionResult
-    data class QueuedOffline(val localId: String, val receiptNumber: String, val reason: String) : SaleSubmissionResult
+    data class Synchronized(
+        val saleId: String,
+        val receiptNumber: String,
+        val isReplay: Boolean = false
+    ) : SaleSubmissionResult
+    data class QueuedOffline(
+        val localId: String,
+        val receiptNumber: String,
+        val reason: String,
+        val isReplay: Boolean = false
+    ) : SaleSubmissionResult
 }
 
 data class SyncRunSummary(
@@ -1401,7 +1410,8 @@ class PosRepository(
                 return Result.success(
                     SaleSubmissionResult.Synchronized(
                         saleId = saleId,
-                        receiptNumber = existingSale.getString("receiptNumber") ?: receiptNumber
+                        receiptNumber = existingSale.getString("receiptNumber") ?: receiptNumber,
+                        isReplay = true
                     )
                 )
             }
@@ -1426,7 +1436,7 @@ class PosRepository(
                     )
                 )
             }
-            val committedReceipt = db.runTransaction { tx ->
+            val committedResult = db.runTransaction { tx ->
                 // 0. Atomic idempotency check. A reused key with a different payload is rejected.
                 val existingSaleSnap = tx.get(saleRef)
                 if (existingSaleSnap.exists()) {
@@ -1437,7 +1447,7 @@ class PosRepository(
                                 "Use a new key for a new sale or reconcile the existing receipt."
                         )
                     }
-                    return@runTransaction existingSaleSnap.getString("receiptNumber") ?: receiptNumber
+                    return@runTransaction (existingSaleSnap.getString("receiptNumber") ?: receiptNumber) to true
                 }
 
                 // 1. Read & verify all cloud product stocks (local Room items are decremented locally)
@@ -1680,8 +1690,10 @@ class PosRepository(
                     )
                 )
 
-                receiptNumber
+                receiptNumber to false
             }.await()
+            val committedReceipt = committedResult.first
+            val wasReplay = committedResult.second
 
             enqueueAutomationOutbox(
                 event = PosDomainEvent(
@@ -1704,7 +1716,7 @@ class PosRepository(
                 webhookSlug = "upos-sale-completed"
             )
 
-            Result.success(SaleSubmissionResult.Synchronized(saleId, committedReceipt))
+            Result.success(SaleSubmissionResult.Synchronized(saleId, committedReceipt, isReplay = wasReplay))
         } catch (e: CancellationException) {
             throw e
         } catch (e: FirebaseFirestoreException) {
@@ -1928,7 +1940,8 @@ class PosRepository(
                 SaleSubmissionResult.QueuedOffline(
                     localId = persistedQueueEntry.localId,
                     receiptNumber = persistedQueueEntry.receiptNumber,
-                    reason = if (created) reason else persistedQueueEntry.lastError
+                    reason = if (created) reason else persistedQueueEntry.lastError,
+                    isReplay = !created
                 )
             )
         } catch (e: CancellationException) {
