@@ -512,12 +512,12 @@ service cloud.firestore {
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(warehouseId) &&
                          isValidWarehouse(incoming()) &&
-                         isBusinessOwner(businessId) &&
+                         hasPermission(businessId, 'MANAGE_SETTINGS') &&
                          hasBusinessTenantFields(incoming(), businessId);
         allow update: if isSignedIn() &&
                          isValidId(businessId) && isValidId(warehouseId) &&
                          isValidWarehouse(incoming()) &&
-                         isBusinessOwner(businessId) &&
+                         hasPermission(businessId, 'MANAGE_SETTINGS') &&
                          immutableTenantFields() &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['branchId', 'name', 'location', 'isDefault', 'memberUids', 'updatedAt']);
         allow delete: if isSignedIn() && isValidId(businessId) && isValidId(warehouseId) && isBusinessOwner(businessId);
