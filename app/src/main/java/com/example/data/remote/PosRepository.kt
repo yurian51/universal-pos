@@ -1798,9 +1798,14 @@ class PosRepository(
                 } else {
                     val msg = result.exceptionOrNull()?.message ?: "Conflict during sync"
                     val isConflict = msg.contains("Insufficient stock", ignoreCase = true)
-                    val nextStatus = if (isConflict) "RECONCILIATION_REQUIRED" else "FAILED"
+                    val paymentNeedsVerification =
+                        hasUnverifiedMobileMoney ||
+                            msg.contains("payment verification", ignoreCase = true) ||
+                            msg.contains("PENDING_VERIFICATION", ignoreCase = true)
+                    val requiresReconciliation = isConflict || paymentNeedsVerification
+                    val nextStatus = if (requiresReconciliation) "RECONCILIATION_REQUIRED" else "FAILED"
                     queueDao.updateSyncState(entry.localId, nextStatus, entry.retryCount + 1, msg)
-                    if (isConflict) reconciliation++ else failed++
+                    if (requiresReconciliation) reconciliation++ else failed++
                 }
             } catch (e: Exception) {
                 queueDao.updateSyncState(
