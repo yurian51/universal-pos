@@ -46,6 +46,15 @@ object DeviceBackupRestoreManager {
         pending
     }
 
+    fun stageLatestScheduledBackup(context: Context): Result<File> = runCatching {
+        val directory = File(context.filesDir, "device-operational-backups")
+        val latest = directory.listFiles { file ->
+            file.isFile && file.name.endsWith(".upos.enc")
+        }.orEmpty().maxByOrNull(File::lastModified)
+            ?: error("No scheduled device backup is available on this device.")
+        stageRestore(context, latest.readText(Charsets.UTF_8)).getOrThrow()
+    }
+
     /**
      * Must be called from Application.onCreate before any code opens Room.
      * Returns false when no restore is waiting.
