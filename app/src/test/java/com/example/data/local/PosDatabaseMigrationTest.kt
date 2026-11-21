@@ -93,6 +93,93 @@ class PosDatabaseMigrationTest {
     }
 
     @Test
+    fun cachedProductStockDecrement_isScopedToBusinessAndBranch() = runBlocking {
+        val dao = db.productCacheDao()
+        dao.upsertAll(
+            listOf(
+                CachedProductEntity(
+                    id = "prod_biz_a_branch_a",
+                    businessId = "biz_a",
+                    branchId = "branch_a",
+                    name = "Water 1L",
+                    sku = "WAT-1",
+                    barcode = "620000000001",
+                    category = "Beverages",
+                    brand = "",
+                    variantName = "",
+                    unit = "Bottle",
+                    purchasePriceMinor = 500L,
+                    sellingPriceMinor = 1000L,
+                    wholesalePriceMinor = 800L,
+                    taxRateBps = 1800L,
+                    stockQty = 10L,
+                    minStockLevel = 2L,
+                    batchNumber = "",
+                    expiryDateIso = "",
+                    isActive = true
+                ),
+                CachedProductEntity(
+                    id = "prod_biz_a_branch_b",
+                    businessId = "biz_a",
+                    branchId = "branch_b",
+                    name = "Water 1L",
+                    sku = "WAT-1",
+                    barcode = "620000000002",
+                    category = "Beverages",
+                    brand = "",
+                    variantName = "",
+                    unit = "Bottle",
+                    purchasePriceMinor = 500L,
+                    sellingPriceMinor = 1000L,
+                    wholesalePriceMinor = 800L,
+                    taxRateBps = 1800L,
+                    stockQty = 12L,
+                    minStockLevel = 2L,
+                    batchNumber = "",
+                    expiryDateIso = "",
+                    isActive = true
+                ),
+                CachedProductEntity(
+                    id = "prod_biz_b_branch_a",
+                    businessId = "biz_b",
+                    branchId = "branch_a",
+                    name = "Water 1L",
+                    sku = "WAT-1",
+                    barcode = "620000000003",
+                    category = "Beverages",
+                    brand = "",
+                    variantName = "",
+                    unit = "Bottle",
+                    purchasePriceMinor = 500L,
+                    sellingPriceMinor = 1000L,
+                    wholesalePriceMinor = 800L,
+                    taxRateBps = 1800L,
+                    stockQty = 20L,
+                    minStockLevel = 2L,
+                    batchNumber = "",
+                    expiryDateIso = "",
+                    isActive = true
+                )
+            )
+        )
+
+        val updatedRows = dao.decrementLocalStock(
+            businessId = "biz_a",
+            branchId = "branch_a",
+            productId = "prod_biz_a_branch_a",
+            qty = 3L
+        )
+        assertEquals(1, updatedRows)
+
+        val businessA = dao.observeProducts("biz_a").first()
+        assertEquals(7L, businessA.first { it.id == "prod_biz_a_branch_a" }.stockQty)
+        assertEquals(12L, businessA.first { it.id == "prod_biz_a_branch_b" }.stockQty)
+
+        val businessB = dao.observeProducts("biz_b").first()
+        assertEquals(20L, businessB.single().stockQty)
+    }
+
+    @Test
     fun simulationScenarioDao_savesAndObservesEstimatesLocally() = runBlocking {
         db.simulationScenarioDao().upsert(
             SimulationScenarioEntity(
