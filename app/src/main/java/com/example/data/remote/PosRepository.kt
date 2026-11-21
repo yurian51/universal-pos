@@ -866,7 +866,9 @@ class PosRepository(
         branchId: String,
         name: String,
         location: String,
-        makeDefault: Boolean = false
+        makeDefault: Boolean = false,
+        actorName: String = auth.currentUser?.displayName ?: "Owner",
+        actorRole: String = PosRole.BUSINESS_OWNER.name
     ): Result<String> {
         return try {
             val uid = requireUserId()
@@ -905,8 +907,7 @@ class PosRepository(
                 tx.set(
                     auditRef,
                     auditMap(
-                        business, uid, auth.currentUser?.displayName ?: "Owner",
-                        PosRole.BUSINESS_OWNER.name, "CREATE_WAREHOUSE", "WAREHOUSE",
+                        business, uid, actorName, actorRole, "CREATE_WAREHOUSE", "WAREHOUSE",
                         warehouseId, "Created warehouse ${name.trim()} in branch $branchId",
                         branchId
                     )
@@ -927,7 +928,9 @@ class PosRepository(
         branchId: String,
         name: String,
         location: String,
-        makeDefault: Boolean
+        makeDefault: Boolean,
+        actorName: String = auth.currentUser?.displayName ?: "Owner",
+        actorRole: String = PosRole.BUSINESS_OWNER.name
     ): Result<Unit> {
         return try {
             val uid = requireUserId()
@@ -978,8 +981,7 @@ class PosRepository(
                 tx.set(
                     auditRef,
                     auditMap(
-                        business, uid, auth.currentUser?.displayName ?: "Owner",
-                        PosRole.BUSINESS_OWNER.name, "UPDATE_WAREHOUSE", "WAREHOUSE",
+                        business, uid, actorName, actorRole, "UPDATE_WAREHOUSE", "WAREHOUSE",
                         warehouseId, "Updated warehouse ${name.trim()}",
                         branchId
                     )
