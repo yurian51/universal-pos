@@ -1,0 +1,126 @@
+package com.example.data.backup
+
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.util.Base64
+import com.example.data.security.AndroidKeystoreVault
+import org.json.JSONObject
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+
+/**
+ * Stages and installs a same-device encrypted Room database backup.
+ * Installation is deferred until the next process start so no live Room handle
+ * is replaced underneath ViewModels or repositories.
+ */
+object DeviceBackupRestoreManager {
+    private const val DATABASE_NAME = "universal_pos_offline.db"
+    private const val EXPECTED_SCHEMA_VERSION = 6
+    private const val DEVICE_SCOPE_ID = "DEVICE_LOCAL"
+    private const val PENDING_NAME = "pending-device-restore.db"
+    private const val ROLLBACK_NAME = "universal_pos_offline.pre-restore.db"
+
+    fun stageRestore(context: Context, encryptedEnvelope: String): Result<File> = runCatching {
+        val metadata = JSONObject(encryptedEnvelope)
+        require(metadata.optString("businessId") == DEVICE_SCOPE_ID) {
+            "This file is not a device operational backup."
+        }
+        val base64Payload = AndroidKeystoreVault.unsealBackupEnvelope(encryptedEnvelope).getOrThrow()
+        val bytes = Base64.decode(base64Payload, Base64.DEFAULT)
+        require(bytes.isNotEmpty()) { "Backup database is empty." }
+
+        val pending = File(context.filesDir, PENDING_NAME)
+        val temporary = File(context.filesDir, "$PENDING_NAME.tmp")
+        FileOutputStream(temporary).use { output ->
+            output.write(bytes)
+            output.fd.sync()
+        }
+        try {
+            validateDatabase(temporary)
+            if (pending.exists()) check(pending.delete()) { "Unable to replace the previous staged restore." }
+            check(temporary.renameTo(pending)) { "Unable to stage the validated restore file." }
+        } finally {
+            temporary.delete()
+        }
+        pending
+    }
+
+    /**
+     * Must be called from Application.onCreate before any code opens Room.
+     * Returns false when no restore is waiting.
+     */
+    fun installPendingRestore(context: Context): Boolean {
+        val pending = File(context.filesDir, PENDING_NAME)
+        if (!pending.isFile) return false
+        validateDatabase(pending)
+
+        val database = context.getDatabasePath(DATABASE_NAME)
+        val parent = database.parentFile ?: error("Database directory is unavailable.")
+        check(parent.isDirectory || parent.mkdirs()) { "Unable to access database directory." }
+        val replacement = File(parent, "$DATABASE_NAME.restore-tmp")
+        val rollback = File(parent, ROLLBACK_NAME)
+
+        FileInputStream(pending).use { input ->
+            FileOutputStream(replacement).use { output ->
+                input.copyTo(output)
+                output.fd.sync()
+            }
+        }
+        validateDatabase(replacement)
+
+        File(parent, "$DATABASE_NAME-wal").delete()
+        File(parent, "$DATABASE_NAME-shm").delete()
+        if (rollback.exists()) check(rollback.delete()) { "Unable to clear old restore rollback file." }
+        val hadDatabase = database.exists()
+        if (hadDatabase) check(database.renameTo(rollback)) { "Unable to preserve the current database before restore." }
+
+        try {
+            check(replacement.renameTo(database)) { "Unable to install the restored database." }
+            validateDatabase(database)
+            check(pending.delete()) { "Restore was installed but the staging file could not be removed." }
+            true
+        } catch (error: Exception) {
+            database.delete()
+            if (hadDatabase && rollback.exists()) {
+                check(rollback.renameTo(database)) { "Restore failed and the previous database could not be recovered." }
+            }
+            throw error
+        } finally {
+            replacement.delete()
+        }
+    }
+
+    private fun validateDatabase(file: File) {
+        require(file.isFile && file.length() > 0L) { "Backup database file is missing or empty." }
+        val database = SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
+        try {
+            database.rawQuery("PRAGMA integrity_check", null).use { cursor ->
+                require(cursor.moveToFirst() && cursor.getString(0) == "ok") {
+                    "SQLite integrity check failed."
+                }
+            }
+            database.rawQuery("PRAGMA user_version", null).use { cursor ->
+                require(cursor.moveToFirst() && cursor.getInt(0) == EXPECTED_SCHEMA_VERSION) {
+                    "Backup schema does not match this app version."
+                }
+            }
+            val requiredTables = setOf(
+                "cached_products", "cached_customers", "offline_sale_queue",
+                "parked_carts", "outbox_events", "simulation_scenarios", "products"
+            )
+            val actualTables = mutableSetOf<String>()
+            database.rawQuery(
+                "SELECT name FROM sqlite_master WHERE type = 'table'",
+                null
+            ).use { cursor ->
+                while (cursor.moveToNext()) actualTables += cursor.getString(0)
+            }
+            require(actualTables.containsAll(requiredTables)) {
+                "Backup is missing one or more required POS tables."
+            }
+        } finally {
+            database.close()
+        }
+    }
+}
