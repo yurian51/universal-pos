@@ -65,6 +65,33 @@ class DeviceBackupRestoreManagerTest {
     }
 
     @Test
+    fun recoversRollbackDatabaseWhenPreviousProcessDiedMidSwap() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        context.deleteDatabase(databaseName)
+        val database = context.getDatabasePath(databaseName)
+        createValidDatabase(database)
+        val rollback = File(database.parentFile, "universal_pos_offline.pre-restore.db")
+        rollback.delete()
+        assertTrue(database.renameTo(rollback))
+        assertFalse(database.exists())
+
+        assertFalse(DeviceBackupRestoreManager.installPendingRestore(context, null))
+        assertTrue(database.isFile)
+
+        val restored = SQLiteDatabase.openDatabase(database.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
+        try {
+            restored.rawQuery("PRAGMA integrity_check", null).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("ok", cursor.getString(0))
+            }
+        } finally {
+            restored.close()
+            context.deleteDatabase(databaseName)
+            rollback.delete()
+        }
+    }
+
+    @Test
     fun latestScheduledBackup_canBeStagedWithoutExportingItFirst() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val source = File(context.cacheDir, "scheduled-restore-source.db")
