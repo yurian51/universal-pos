@@ -524,6 +524,51 @@ service cloud.firestore {
         allow delete: if isSignedIn() && isValidId(businessId) && isValidId(warehouseId) && isBusinessOwner(businessId);
       }
 
+      // Business-scoped invoice template library. Provider fiscal verification
+      // data must never be fabricated by this template collection.
+      match /invoice_templates/{templateId} {
+        allow get: if isSignedIn() && isValidId(businessId) && isValidId(templateId) && isMemberOfDoc(existing());
+        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow create: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(templateId) &&
+                         hasPermission(businessId, 'MANAGE_SETTINGS') &&
+                         hasBusinessTenantFields(incoming(), businessId) &&
+                         incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 80 &&
+                         incoming().paperWidthMm is int &&
+                         incoming().paperWidthMm in [58, 80, 210] &&
+                         incoming().showLogo is bool &&
+                         incoming().showTaxBreakdown is bool &&
+                         incoming().showQrVerification is bool &&
+                         incoming().footerText is string && incoming().footerText.size() <= 500 &&
+                         incoming().isDefault is bool &&
+                         incoming().isActive is bool &&
+                         (!incoming().isDefault || incoming().isActive);
+        allow update: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(templateId) &&
+                         hasPermission(businessId, 'MANAGE_SETTINGS') &&
+                         immutableTenantFields() &&
+                         (isBusinessOwner(businessId) || incoming().memberUids == existing().memberUids) &&
+                         incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 80 &&
+                         incoming().paperWidthMm is int &&
+                         incoming().paperWidthMm in [58, 80, 210] &&
+                         incoming().showLogo is bool &&
+                         incoming().showTaxBreakdown is bool &&
+                         incoming().showQrVerification is bool &&
+                         incoming().footerText is string && incoming().footerText.size() <= 500 &&
+                         incoming().isDefault is bool &&
+                         incoming().isActive is bool &&
+                         (!incoming().isDefault || incoming().isActive) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'paperWidthMm', 'showLogo', 'showTaxBreakdown',
+                           'showQrVerification', 'footerText', 'isDefault', 'isActive',
+                           'memberUids', 'updatedAt'
+                         ]);
+        allow delete: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(templateId) &&
+                         hasPermission(businessId, 'MANAGE_SETTINGS') &&
+                         existing().isDefault != true;
+      }
+
       // Members / RBAC
       match /members/{memberId} {
         allow get: if isSignedIn() && isValidId(businessId) && isValidId(memberId) && ((resource == null || resource.data == null) ? isBusinessMember(businessId) : isMemberOfDoc(existing()));
