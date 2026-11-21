@@ -865,6 +865,63 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
     }
 
     @Test
+    fun integrationRegistry_keepsSecretsOutOfFirestoreAndRejectsClientForgedConnectedStatus() = runBlocking {
+        val email = "integration_admin_${UUID.randomUUID().toString().take(8)}@pos.co.tz"
+        signInTestUser(email)
+        val repo = PosRepository(firestore, localDb = null, auth = auth)
+        val profile = withTimeout(TIMEOUT_MS) {
+            repo.ensureWorkspaceBootstrapped("Integration Admin", email).getOrThrow()
+        }
+        val business = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeBusinesses().first { rows -> rows.any { it.id == profile.activeBusinessId } }
+        }.first { it.id == profile.activeBusinessId }
+        val connections = firestore.collection("businesses").document(business.id).collection("integration_connections")
+        val connection = com.example.domain.settings.IntegrationConnection(
+            id = "mpesa-daraja-main",
+            businessId = business.id,
+            providerCode = "MPESA_DARAJA",
+            credentialReference = "vault://payments/mpesa/main",
+            status = com.example.domain.settings.IntegrationStatus.UNVERIFIED
+        )
+
+        withTimeout(TIMEOUT_MS) { repo.saveIntegrationConnection(business, connection).getOrThrow() }
+        var saved = connections.document(connection.id).get().await()
+        assertEquals("UNVERIFIED", saved.getString("status"))
+        assertEquals("vault://payments/mpesa/main", saved.getString("credentialReference"))
+        assertFalse(saved.contains("consumerSecret"))
+        assertFalse(saved.contains("apiKey"))
+
+        val forgedConnected = runCatching {
+            connections.document(connection.id).update(
+                mapOf(
+                    "status" to "CONNECTED",
+                    "lastVerifiedAtEpochMs" to System.currentTimeMillis(),
+                    "verificationReference" to "client-forged"
+                )
+            ).await()
+        }
+        assertTrue(forgedConnected.isFailure)
+
+        withTimeout(TIMEOUT_MS) {
+            repo.saveIntegrationConnection(
+                business,
+                connection.copy(credentialReference = "vault://payments/mpesa/rotated")
+            ).getOrThrow()
+        }
+        saved = connections.document(connection.id).get().await()
+        assertEquals("UNVERIFIED", saved.getString("status"))
+        assertEquals(null, saved.get("lastVerifiedAtEpochMs"))
+        assertEquals(null, saved.getString("verificationReference"))
+
+        withTimeout(TIMEOUT_MS) {
+            repo.saveIntegrationConnection(business, connection.copy(isActive = false)).getOrThrow()
+        }
+        saved = connections.document(connection.id).get().await()
+        assertEquals("DISABLED", saved.getString("status"))
+        assertEquals(false, saved.getBoolean("isActive"))
+    }
+
+    @Test
     fun invoiceTemplates_persistTenantScopedDefaultsAndAuditLifecycle() = runBlocking {
         val email = "invoice_template_${UUID.randomUUID().toString().take(8)}@pos.co.tz"
         signInTestUser(email)
