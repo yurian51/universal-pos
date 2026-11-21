@@ -181,10 +181,17 @@ data class IntegrationConnection(
             (!verificationReference.isNullOrBlank() && (lastVerifiedAtEpochMs ?: 0L) > 0L)) {
             "CONNECTED requires provider evidence and a verification timestamp."
         }
+        require(isActive || status == IntegrationStatus.DISABLED) {
+            "An inactive integration must use DISABLED status."
+        }
+        require(!isActive || status != IntegrationStatus.DISABLED) {
+            "An active integration cannot use DISABLED status."
+        }
         this
     }
 
     fun recordVerification(success: Boolean, verifiedAtEpochMs: Long, evidenceReference: String?): Result<IntegrationConnection> = runCatching {
+        require(isActive) { "Inactive integrations cannot be verified." }
         require(verifiedAtEpochMs > 0L) { "Verification timestamp is required." }
         if (success) {
             require(!evidenceReference.isNullOrBlank()) { "A successful connection check requires provider evidence." }
