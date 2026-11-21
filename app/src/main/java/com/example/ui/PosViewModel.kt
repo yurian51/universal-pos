@@ -50,6 +50,7 @@ import com.example.domain.model.StockMovement
 import com.example.domain.model.Supplier
 import com.example.domain.model.UserProfile
 import com.example.domain.model.Warehouse
+import com.example.domain.settings.InvoiceTemplateDefinition
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -121,6 +122,7 @@ data class PosUiState(
     val branches: List<Branch> = emptyList(),
     val activeBranch: Branch? = null,
     val warehouses: List<Warehouse> = emptyList(),
+    val invoiceTemplates: List<InvoiceTemplateDefinition> = emptyList(),
     val members: List<BusinessMember> = emptyList(),
     val activeMember: BusinessMember? = null,
     val products: List<Product> = emptyList(),
@@ -173,6 +175,7 @@ private data class CoreBusinessData(
     val businesses: List<Business> = emptyList(),
     val branches: List<Branch> = emptyList(),
     val warehouses: List<Warehouse> = emptyList(),
+    val invoiceTemplates: List<InvoiceTemplateDefinition> = emptyList(),
     val members: List<BusinessMember> = emptyList(),
     val products: List<Product> = emptyList(),
     val cachedProducts: List<CachedProductEntity> = emptyList()
@@ -275,6 +278,7 @@ class PosViewModel @AssistedInject constructor(
                 safeRepoFlow(emptyList()) { repository.observeBusinesses() },
                 safeRepoFlow(emptyList()) { repository.observeBranches(bizId) },
                 safeRepoFlow(emptyList()) { repository.observeWarehouses(bizId) },
+                safeRepoFlow(emptyList()) { repository.observeInvoiceTemplates(bizId) },
                 safeRepoFlow(emptyList()) { repository.observeMembers(bizId) },
                 safeRepoFlow(emptyList()) { repository.observeProducts(bizId) },
                 repository.observeCachedProducts(bizId)
@@ -284,9 +288,10 @@ class PosViewModel @AssistedInject constructor(
                     businesses = values[0] as List<Business>,
                     branches = values[1] as List<Branch>,
                     warehouses = values[2] as List<Warehouse>,
-                    members = values[3] as List<BusinessMember>,
-                    products = values[4] as List<Product>,
-                    cachedProducts = values[5] as List<CachedProductEntity>
+                    invoiceTemplates = values[3] as List<InvoiceTemplateDefinition>,
+                    members = values[4] as List<BusinessMember>,
+                    products = values[5] as List<Product>,
+                    cachedProducts = values[6] as List<CachedProductEntity>
                 )
             }
         }
@@ -420,6 +425,7 @@ class PosViewModel @AssistedInject constructor(
             branches = core.branches,
             activeBranch = activeBranch,
             warehouses = core.warehouses,
+            invoiceTemplates = core.invoiceTemplates,
             members = core.members,
             activeMember = activeMember,
             products = effectiveProducts,
@@ -1636,6 +1642,42 @@ class PosViewModel @AssistedInject constructor(
             repository.createBranch(biz, name, code, address, phone, manager)
                 .onSuccess { notify("Branch $name created") }
                 .onFailure { notify(it.message ?: "Failed to create branch") }
+        }
+    }
+
+    fun saveInvoiceTemplate(template: InvoiceTemplateDefinition) {
+        val state = uiState.value
+        val business = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_SETTINGS)) {
+            notify("Permission denied: MANAGE_SETTINGS required")
+            return
+        }
+        viewModelScope.launch {
+            repository.saveInvoiceTemplate(
+                business = business,
+                template = template,
+                actorName = state.userProfile?.displayName ?: userDisplayName,
+                actorRole = state.activeMember?.role?.name ?: PosRole.BUSINESS_OWNER.name
+            ).onSuccess { notify("Invoice template saved") }
+                .onFailure { notify(it.message ?: "Failed to save invoice template") }
+        }
+    }
+
+    fun deleteInvoiceTemplate(templateId: String) {
+        val state = uiState.value
+        val business = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_SETTINGS)) {
+            notify("Permission denied: MANAGE_SETTINGS required")
+            return
+        }
+        viewModelScope.launch {
+            repository.deleteInvoiceTemplate(
+                business = business,
+                templateId = templateId,
+                actorName = state.userProfile?.displayName ?: userDisplayName,
+                actorRole = state.activeMember?.role?.name ?: PosRole.BUSINESS_OWNER.name
+            ).onSuccess { notify("Invoice template deleted") }
+                .onFailure { notify(it.message ?: "Failed to delete invoice template") }
         }
     }
 
