@@ -32,9 +32,7 @@ class DeviceOperationalBackupWorker(
         val snapshot = File(backupDirectory, "snapshot-${id}.db")
         val encryptedTemp = File(backupDirectory, "backup-${id}.tmp")
         return try {
-            check(AndroidKeystoreVault.isKeyHardwareBacked()) {
-                "Hardware-backed Android Keystore is unavailable; refusing an unprotected scheduled backup."
-            }
+            if (!AndroidKeystoreVault.isKeyHardwareBacked()) return Result.failure()
             check(backupDirectory.isDirectory || backupDirectory.mkdirs()) {
                 "Unable to create private backup directory."
             }
@@ -47,9 +45,7 @@ class DeviceOperationalBackupWorker(
                 privateStorageRoot = applicationContext.noBackupFilesDir
             )
 
-            check(snapshot.length() in 1..(128L * 1024L * 1024L)) {
-                "Local Room database exceeds the supported 128 MiB scheduled-backup limit."
-            }
+            if (snapshot.length() !in 1..(128L * 1024L * 1024L)) return Result.failure()
             val payloadBase64 = Base64.encodeToString(snapshot.readBytes(), Base64.NO_WRAP)
             val envelope = AndroidKeystoreVault.sealBackupEnvelope(
                 businessId = DEVICE_SCOPE_ID,
