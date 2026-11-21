@@ -97,6 +97,7 @@ import com.example.domain.settings.AuditRecordFilter
 import com.example.domain.settings.AuditRecordView
 import com.example.domain.settings.exportAuditRecordsCsv
 import com.example.domain.settings.filterAuditRecords
+import com.example.domain.settings.parseAuditDateBounds
 import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
 import com.example.ui.auth.reauthenticateWithGoogle
@@ -128,6 +129,9 @@ fun SettingsScreen(
     var settingsSearch by remember { mutableStateOf("") }
     var auditSearch by remember { mutableStateOf("") }
     var auditActionFilter by remember { mutableStateOf("ALL") }
+    var auditActorFilter by remember { mutableStateOf("") }
+    var auditFromDate by remember { mutableStateOf("") }
+    var auditToDate by remember { mutableStateOf("") }
     var showAddBranch by remember { mutableStateOf(false) }
     var showWarehouseDialog by remember { mutableStateOf(false) }
     var editingWarehouse by remember { mutableStateOf<Warehouse?>(null) }
@@ -141,7 +145,18 @@ fun SettingsScreen(
         if (uri != null) {
             val filtered = filterAuditRecords(
                 state.auditLogs.map { AuditRecordView(it.id, it.action, it.entityType, it.details, it.actorName, it.actorRole, it.createdAt?.toDate()?.time ?: 0L) },
-                AuditRecordFilter(query = auditSearch, action = auditActionFilter)
+                val bounds = parseAuditDateBounds(
+                    auditFromDate,
+                    auditToDate,
+                    state.activeBusiness?.timezone ?: "Africa/Dar_es_Salaam"
+                ).getOrNull()
+                AuditRecordFilter(
+                    query = auditSearch,
+                    action = auditActionFilter,
+                    actor = auditActorFilter,
+                    fromEpochMs = bounds?.fromEpochMs,
+                    toEpochMs = bounds?.toEpochMs
+                )
             )
             runCatching {
                 context.contentResolver.openOutputStream(uri)?.use { output ->
@@ -373,10 +388,27 @@ fun SettingsScreen(
                 }
             }
             4 -> {
-                val auditRecords = remember(state.auditLogs, auditSearch, auditActionFilter) {
+                val parsedAuditBounds = remember(auditFromDate, auditToDate, state.activeBusiness?.timezone) {
+                    parseAuditDateBounds(
+                        auditFromDate,
+                        auditToDate,
+                        state.activeBusiness?.timezone ?: "Africa/Dar_es_Salaam"
+                    )
+                }
+                val auditRecords = remember(
+                    state.auditLogs, auditSearch, auditActionFilter, auditActorFilter,
+                    parsedAuditBounds
+                ) {
+                    val bounds = parsedAuditBounds.getOrNull()
                     filterAuditRecords(
                         state.auditLogs.map { AuditRecordView(it.id, it.action, it.entityType, it.details, it.actorName, it.actorRole, it.createdAt?.toDate()?.time ?: 0L) },
-                        AuditRecordFilter(query = auditSearch, action = auditActionFilter)
+                        AuditRecordFilter(
+                            query = auditSearch,
+                            action = auditActionFilter,
+                            actor = auditActorFilter,
+                            fromEpochMs = bounds?.fromEpochMs,
+                            toEpochMs = bounds?.toEpochMs
+                        )
                     )
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -387,6 +419,32 @@ fun SettingsScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("audit_search")
                     )
+                    OutlinedTextField(
+                        value = auditActorFilter,
+                        onValueChange = { auditActorFilter = it },
+                        label = { Text("Filter by actor name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("audit_actor_filter")
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = auditFromDate,
+                            onValueChange = { auditFromDate = it },
+                            label = { Text("From (YYYY-MM-DD)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).testTag("audit_from_date")
+                        )
+                        OutlinedTextField(
+                            value = auditToDate,
+                            onValueChange = { auditToDate = it },
+                            label = { Text("To (YYYY-MM-DD)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).testTag("audit_to_date")
+                        )
+                    }
+                    parsedAuditBounds.exceptionOrNull()?.let { error ->
+                        Text(error.message ?: "Invalid audit date range", style = MaterialTheme.typography.labelSmall, color = posColors.danger)
+                    }
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("ALL", "CREATE", "UPDATE", "DELETE", "LOGIN", "STOCK").forEach { action ->
                             FilterChip(selected = auditActionFilter == action, onClick = { auditActionFilter = action }, label = { Text(action) })
