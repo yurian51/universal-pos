@@ -69,14 +69,22 @@ class DeviceBackupRestoreManagerTest {
         )
         val directory = File(context.noBackupFilesDir, "device-operational-backups")
         directory.mkdirs()
-        File(directory, "device-test.upos.enc").writeText(envelope)
+        val validOlder = File(directory, "device-older.upos.enc").apply {
+            writeText(envelope)
+            setLastModified(System.currentTimeMillis() - 10_000L)
+        }
+        val corruptNewest = File(directory, "device-newest.upos.enc").apply {
+            writeText("{corrupt")
+            setLastModified(System.currentTimeMillis() + 10_000L)
+        }
 
         val staged = DeviceBackupRestoreManager.stageLatestScheduledBackup(context).getOrThrow()
         assertTrue(staged.isFile)
         assertTrue(staged.length() > 0L)
 
         staged.delete()
-        File(directory, "device-test.upos.enc").delete()
+        validOlder.delete()
+        corruptNewest.delete()
         source.delete()
     }
 
