@@ -28,7 +28,7 @@ class DeviceOperationalBackupWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        val backupDirectory = File(applicationContext.filesDir, "device-operational-backups")
+        val backupDirectory = File(applicationContext.noBackupFilesDir, "device-operational-backups")
         val snapshot = File(backupDirectory, "snapshot-${id}.db")
         val encryptedTemp = File(backupDirectory, "backup-${id}.tmp")
         return try {
@@ -44,7 +44,7 @@ class DeviceOperationalBackupWorker(
             DatabaseSnapshotExporter.export(
                 database = database.openHelper.writableDatabase,
                 destination = snapshot,
-                privateStorageRoot = applicationContext.filesDir
+                privateStorageRoot = applicationContext.noBackupFilesDir
             )
 
             val payloadBase64 = Base64.encodeToString(snapshot.readBytes(), Base64.NO_WRAP)
