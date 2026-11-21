@@ -453,7 +453,7 @@ fun SettingsScreen(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("${auditRecords.size} of ${state.auditLogs.size} events", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                         OutlinedButton(
-                            enabled = auditRecords.isNotEmpty(),
+                            enabled = auditRecords.isNotEmpty() && parsedAuditBounds.isSuccess,
                             onClick = { auditExportLauncher.launch("universal_pos_audit_${System.currentTimeMillis()}.csv") },
                             modifier = Modifier.testTag("audit_export_csv")
                         ) { Text("Export CSV") }
