@@ -1710,7 +1710,7 @@ class PosRepository(
         )
         enqueueAutomationOutbox(
             event = PosDomainEvent(
-                eventType = AutomationEventTypes.SALE_COMPLETED,
+                eventType = AutomationEventTypes.SALE_QUEUED_OFFLINE,
                 organizationId = business.id,
                 branchId = branchId,
                 correlationId = "sale_offline_$idempotencyKey",
