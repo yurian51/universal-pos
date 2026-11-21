@@ -2140,29 +2140,87 @@ class PosRepository(
     ): Result<Unit> {
         return try {
             val uid = requireUserId()
-            if (newStatus == "CONFIRMED" && providerTxId.isNotBlank() && !PaymentGatewayRegistry.acceptCallbackOnce(providerTxId)) {
-                return Result.failure(IllegalStateException("Duplicate provider transaction ID $providerTxId rejected."))
+            val normalizedStatus = newStatus.trim().uppercase()
+            val allowedFinalStatuses = setOf("CONFIRMED", "FAILED", "CANCELLED")
+            if (normalizedStatus !in allowedFinalStatuses) {
+                throw IllegalArgumentException(
+                    "Unsupported reconciliation status '$newStatus'. Use CONFIRMED, FAILED or CANCELLED."
+                )
             }
+            val normalizedProviderTxId = providerTxId.trim().take(128)
+            if (normalizedStatus == "CONFIRMED" && normalizedProviderTxId.isBlank()) {
+                throw IllegalArgumentException("A provider transaction/reference ID is required to confirm payment.")
+            }
+
             val bizRef = db.collection("businesses").document(business.id)
-            val batch = db.batch()
-            batch.update(
-                bizRef.collection("payments").document(payment.id),
-                mapOf(
-                    "status" to newStatus,
-                    "providerTxId" to providerTxId.take(128),
-                    "updatedAt" to FieldValue.serverTimestamp()
+            val paymentRef = bizRef.collection("payments").document(payment.id)
+            val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
+
+            db.runTransaction { tx ->
+                val paymentSnap = tx.get(paymentRef)
+                if (!paymentSnap.exists()) {
+                    throw IllegalStateException("Payment ${payment.id} was not found.")
+                }
+                val storedBusinessId = paymentSnap.getString("businessId").orEmpty()
+                if (storedBusinessId != business.id || payment.businessId != business.id) {
+                    throw SecurityException("Payment does not belong to the active business.")
+                }
+
+                val currentStatus = paymentSnap.getString("status").orEmpty().uppercase()
+                val currentProviderTxId = paymentSnap.getString("providerTxId").orEmpty()
+
+                // Replaying the exact same confirmation is idempotent.
+                if (currentStatus == normalizedStatus &&
+                    currentProviderTxId == normalizedProviderTxId
+                ) {
+                    return@runTransaction false
+                }
+
+                val pendingStatuses = setOf(
+                    "PENDING",
+                    "PROCESSING",
+                    "PENDING_VERIFICATION",
+                    "RECONCILIATION_REQUIRED"
                 )
-            )
-            batch.set(
-                bizRef.collection("audit_logs").document(newDocId("aud")),
-                auditMap(
-                    business, uid, actorName, actorRole,
-                    "RECONCILE_PAYMENT", "PAYMENT", payment.id,
-                    "Payment ${payment.method} (${payment.receiptNumber}) -> $newStatus tx=$providerTxId",
-                    payment.branchId
+                if (currentStatus !in pendingStatuses) {
+                    throw IllegalStateException(
+                        "Payment cannot transition from $currentStatus to $normalizedStatus."
+                    )
+                }
+
+                if (normalizedProviderTxId.isNotBlank()) {
+                    val duplicateQuery = bizRef.collection("payments")
+                        .whereEqualTo("providerTxId", normalizedProviderTxId)
+                    val duplicateSnapshot = tx.get(duplicateQuery)
+                    val duplicate = duplicateSnapshot.documents.firstOrNull {
+                        it.id != payment.id
+                    }
+                    if (duplicate != null) {
+                        throw IllegalStateException(
+                            "Provider transaction ID is already linked to another payment."
+                        )
+                    }
+                }
+
+                tx.update(
+                    paymentRef,
+                    mapOf(
+                        "status" to normalizedStatus,
+                        "providerTxId" to normalizedProviderTxId,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            )
-            batch.commit().await()
+                tx.set(
+                    auditRef,
+                    auditMap(
+                        business, uid, actorName, actorRole,
+                        "RECONCILE_PAYMENT", "PAYMENT", payment.id,
+                        "Payment ${payment.method} (${payment.receiptNumber}) -> $normalizedStatus tx=$normalizedProviderTxId",
+                        payment.branchId
+                    )
+                )
+                true
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
