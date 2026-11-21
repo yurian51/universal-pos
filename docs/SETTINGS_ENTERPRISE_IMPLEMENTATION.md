@@ -4,11 +4,11 @@
 This work is staged as domain contracts first, then persistence/provider adapters, then UI integration and device/provider verification. A feature is not complete merely because a settings control exists.
 
 ## 1. Scheduled backup and restore
-- Added a WorkManager daily device-operational backup with a bounded retention count (1–30, default 7), battery/storage constraints, SQLite WAL checkpointing and a `VACUUM INTO` consistent snapshot. The snapshot is encrypted with AES-256-GCM using this device's Android Keystore key and retained in app-private storage.
+- Added a WorkManager daily device-operational backup with a bounded retention count (1–30, default 7), battery/storage constraints, bounded retries, and a 128 MiB snapshot cap. SQLite WAL checkpointing plus `VACUUM INTO` produces a consistent snapshot. Backups are encrypted with AES-256-GCM using a hardware-backed Android Keystore key and stored in `noBackupFilesDir` so Android Auto Backup cannot restore ciphertext without its device-bound key.
 - Settings exposes enable/stop controls and manual encrypted database export. Restore validates the authenticated envelope, SQLite integrity, required tables and exact Room schema version before staging; installation is deferred to the next app process start and preserves a rollback database.
 - These are **same-device Room operational backups**, not full business backups. Room contains local product/customer caches, offline sales, parked carts, outbox events and simulation scenarios; it does not contain the complete Firestore business ledger. Restore cannot decrypt on a replacement device because the Android Keystore key is device-bound.
 - Added a separate password-derived portable archive engine (PBKDF2-HMAC-SHA256 + AES-256-GCM) and unit tests for round-trip, wrong-password, tenant mismatch, schema mismatch and tamper rejection. Portable archive UI/import and a full cloud Firestore export/restore workflow are not yet wired.
-- `VACUUM INTO` requires SQLite 3.27.0 or newer; unsupported devices fail closed rather than copying a live database/WAL pair unsafely. An actual on-device backup/restore drill and automated execution of the new tests are still pending.
+- `VACUUM INTO` requires SQLite 3.27.0 or newer; unsupported devices fail closed rather than copying a live database/WAL pair unsafely. Automated tests were added for snapshot integrity, private-path enforcement, restore staging, latest scheduled restore and scope rejection, but have not yet been executed. An actual on-device restore drill remains pending.
 
 ## 2. Date and decimal precision
 - Business-scoped display settings are persisted on the Firestore business document: date format, quantity decimal places (0–4), decimal separator and grouping separator.
