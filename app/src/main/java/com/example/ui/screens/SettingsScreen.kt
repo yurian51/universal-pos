@@ -563,7 +563,7 @@ fun SettingsScreen(
                                         OutlinedButton(
                                             enabled = state.hasPermission(PosPermission.MANAGE_SETTINGS),
                                             onClick = { templateToDelete = template }
-                                        ) { Icon(Icons.Filled.Delete, contentDescription = null); Text("Delete") }
+                                        ) { Icon(Icons.Filled.DeleteForever, contentDescription = null); Text("Delete") }
                                     }
                                 }
                             }
@@ -656,6 +656,141 @@ fun SettingsScreen(
                 ) { Text(if (existing == null) "Create warehouse" else "Save changes") }
             },
             dismissButton = { TextButton(onClick = { showWarehouseDialog = false; editingWarehouse = null }) { Text("Cancel") } }
+        )
+    }
+
+    if (showInvoiceTemplateDialog) {
+        val existing = editingInvoiceTemplate
+        var name by remember(existing?.id) { mutableStateOf(existing?.name.orEmpty()) }
+        var paperWidth by remember(existing?.id) { mutableIntStateOf(existing?.paperWidthMm ?: 80) }
+        var showLogo by remember(existing?.id) { mutableStateOf(existing?.showLogo ?: true) }
+        var showTaxBreakdown by remember(existing?.id) { mutableStateOf(existing?.showTaxBreakdown ?: true) }
+        var showQrVerification by remember(existing?.id) { mutableStateOf(existing?.showQrVerification ?: false) }
+        var footerText by remember(existing?.id) { mutableStateOf(existing?.footerText ?: "Thank you for shopping with us.") }
+        var isDefault by remember(existing?.id) { mutableStateOf(existing?.isDefault ?: false) }
+        var isActive by remember(existing?.id) { mutableStateOf(existing?.isActive ?: true) }
+        AlertDialog(
+            onDismissRequest = { showInvoiceTemplateDialog = false; editingInvoiceTemplate = null },
+            title = { Text(if (existing == null) "Create Invoice Template" else "Edit Invoice Template") },
+            text = {
+                Column(
+                    Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text("Template name*") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text("Paper width", style = MaterialTheme.typography.labelMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(58, 80, 210).forEach { width ->
+                            FilterChip(
+                                selected = paperWidth == width,
+                                onClick = { paperWidth = width },
+                                label = { Text(if (width == 210) "A4" else "$width mm") }
+                            )
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = showLogo, onCheckedChange = { showLogo = it })
+                        Text("Show business logo")
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = showTaxBreakdown, onCheckedChange = { showTaxBreakdown = it })
+                        Text("Show tax breakdown")
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = showQrVerification, onCheckedChange = { showQrVerification = it })
+                        Text("Enable verified authority QR slot")
+                    }
+                    OutlinedTextField(
+                        value = footerText,
+                        onValueChange = { if (it.length <= 500) footerText = it },
+                        label = { Text("Footer text (max 500)") },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 2,
+                        maxLines = 4
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = isDefault, onCheckedChange = { isDefault = it })
+                        Text("Make this the default template")
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = isActive, onCheckedChange = { isActive = it })
+                        Text("Template is active")
+                    }
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("LAYOUT PREVIEW • SAMPLE ONLY", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold)
+                            if (showLogo) Text("[ Business logo ]", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                            Text(state.activeBusiness?.name ?: "Business name", fontWeight = FontWeight.Bold)
+                            Text(if (paperWidth == 210) "INVOICE" else "SALES RECEIPT", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            HorizontalDivider()
+                            Text("Item / Qty / Amount", style = MaterialTheme.typography.bodySmall)
+                            Text("Sample item     1     0.00", style = MaterialTheme.typography.bodySmall)
+                            if (showTaxBreakdown) Text("Tax breakdown: shown from verified sale totals", style = MaterialTheme.typography.labelSmall)
+                            if (showQrVerification) Text("Authority QR: only rendered with verified receipt evidence", style = MaterialTheme.typography.labelSmall)
+                            HorizontalDivider()
+                            Text(footerText.ifBlank { " " }, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    if (isDefault && !isActive) {
+                        Text("A default template must be active.", style = MaterialTheme.typography.labelSmall, color = posColors.danger)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = name.trim().isNotEmpty() && footerText.length <= 500 && (!isDefault || isActive) &&
+                        state.activeBusiness != null && state.hasPermission(PosPermission.MANAGE_SETTINGS),
+                    onClick = {
+                        val businessId = state.activeBusiness?.id ?: return@Button
+                        viewModel.saveInvoiceTemplate(
+                            InvoiceTemplateDefinition(
+                                id = existing?.id ?: java.util.UUID.randomUUID().toString(),
+                                businessId = businessId,
+                                name = name.trim(),
+                                paperWidthMm = paperWidth,
+                                showLogo = showLogo,
+                                showTaxBreakdown = showTaxBreakdown,
+                                showQrVerification = showQrVerification,
+                                footerText = footerText.trim(),
+                                isDefault = isDefault,
+                                isActive = isActive
+                            )
+                        )
+                        showInvoiceTemplateDialog = false
+                        editingInvoiceTemplate = null
+                    }
+                ) { Text(if (existing == null) "Create template" else "Save template") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showInvoiceTemplateDialog = false; editingInvoiceTemplate = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    templateToDelete?.let { template ->
+        AlertDialog(
+            onDismissRequest = { templateToDelete = null },
+            title = { Text("Delete invoice template?") },
+            text = { Text("Delete \"${template.name}\" from this business? This cannot be undone.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.deleteInvoiceTemplate(template.id)
+                        templateToDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { templateToDelete = null }) { Text("Cancel") } }
         )
     }
 
