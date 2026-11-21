@@ -4,6 +4,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.util.Base64
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.security.AndroidKeystoreVault
+import com.example.data.security.PortableBackupArchive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -85,6 +86,39 @@ class DeviceBackupRestoreManagerTest {
         staged.delete()
         validOlder.delete()
         corruptNewest.delete()
+        source.delete()
+    }
+
+    @Test
+    fun portablePasswordArchive_isAuthenticatedAndStaged() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val source = File(context.cacheDir, "portable-restore-source.db")
+        createValidDatabase(source)
+        val password = "Portable-Backup-2026!".toCharArray()
+        val archive = PortableBackupArchive.seal(
+            businessId = DeviceOperationalBackupWorker.DEVICE_SCOPE_ID,
+            schemaVersion = 6,
+            payload = source.readBytes(),
+            password = password
+        )
+
+        val staged = DeviceBackupRestoreManager.stagePortableRestore(
+            context,
+            archive,
+            password
+        ).getOrThrow()
+        assertTrue(staged.isFile)
+        assertTrue(staged.length() > 0L)
+
+        val wrongPassword = DeviceBackupRestoreManager.stagePortableRestore(
+            context,
+            archive,
+            "Wrong-Portable-Password!".toCharArray()
+        )
+        assertTrue(wrongPassword.isFailure)
+
+        staged.delete()
+        File(context.noBackupFilesDir, "pending-device-restore.db.tmp").delete()
         source.delete()
     }
 
