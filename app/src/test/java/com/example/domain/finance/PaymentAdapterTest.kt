@@ -48,6 +48,34 @@ class PaymentAdapterTest {
     }
 
     @Test
+    fun cardTerminal_isNotConfirmedWithoutTerminalIntegration() {
+        val result = DirectSettlementAdapter(PaymentMethod.CARD).initiatePayment(
+            saleId = "sale-card-001",
+            amountMinor = 30000L,
+            reference = "",
+            isOffline = false
+        )
+
+        assertEquals(PaymentTransactionStatus.PENDING, result.txStatus)
+        assertEquals("PENDING_VERIFICATION", result.status)
+        assertFalse(result.gatewayConfigured)
+    }
+
+    @Test
+    fun bankTransfer_requiresManualOrBankProviderReconciliation() {
+        val result = DirectSettlementAdapter(PaymentMethod.BANK_TRANSFER).initiatePayment(
+            saleId = "sale-bank-001",
+            amountMinor = 45000L,
+            reference = "",
+            isOffline = false
+        )
+
+        assertEquals(PaymentTransactionStatus.PENDING, result.txStatus)
+        assertEquals("PENDING_VERIFICATION", result.status)
+        assertFalse(result.gatewayConfigured)
+    }
+
+    @Test
     fun configuredMobileMoney_waitsForProviderCallback() {
         val result = MobileMoneyProviderAdapter(
             method = PaymentMethod.MPESA,
