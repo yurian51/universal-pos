@@ -1,6 +1,7 @@
 package com.example.data.backup
 
 import android.util.Base64
+import android.util.Log
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -38,6 +39,7 @@ class DeviceOperationalBackupWorker(
                 "Unable to create private backup directory."
             }
 
+            if (snapshot.exists()) check(snapshot.delete()) { "Unable to clear an interrupted snapshot attempt." }
             val database = AppDatabase.getInstance(applicationContext)
             DatabaseSnapshotExporter.export(
                 database = database.openHelper.writableDatabase,
@@ -61,7 +63,8 @@ class DeviceOperationalBackupWorker(
             pruneOldBackups(backupDirectory, inputData.getInt(KEY_RETENTION_COUNT, DEFAULT_RETENTION))
             Result.success()
         } catch (error: Exception) {
-            Result.retry()
+            Log.e("UniversalPOSBackup", "Scheduled device backup failed.", error)
+            if (runAttemptCount >= 4) Result.failure() else Result.retry()
         } finally {
             snapshot.delete()
             encryptedTemp.delete()
