@@ -4,6 +4,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.util.Base64
 import com.example.data.security.AndroidKeystoreVault
+import com.example.data.security.PortableBackupArchive
 import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
@@ -32,6 +33,30 @@ object DeviceBackupRestoreManager {
         require(bytes.isNotEmpty()) { "Backup database is empty." }
         require(bytes.size <= 128 * 1024 * 1024) { "Backup exceeds the supported 128 MiB restore limit." }
 
+        stageDatabaseBytes(context, bytes)
+    }
+
+    fun stagePortableRestore(
+        context: Context,
+        archive: ByteArray,
+        password: CharArray
+    ): Result<File> = runCatching {
+        require(archive.size in 1..(128 * 1024 * 1024 + 4096)) {
+            "Portable backup archive exceeds the supported size limit."
+        }
+        val restored = PortableBackupArchive.open(
+            archive = archive,
+            expectedBusinessId = DEVICE_SCOPE_ID,
+            supportedSchemaVersion = EXPECTED_SCHEMA_VERSION,
+            password = password
+        )
+        stageDatabaseBytes(context, restored.payload)
+    }
+
+    private fun stageDatabaseBytes(context: Context, bytes: ByteArray): File {
+        require(bytes.isNotEmpty() && bytes.size <= 128 * 1024 * 1024) {
+            "Backup database is empty or exceeds the supported 128 MiB limit."
+        }
         val pending = File(context.noBackupFilesDir, PENDING_NAME)
         val temporary = File(context.noBackupFilesDir, "$PENDING_NAME.tmp")
         FileOutputStream(temporary).use { output ->
@@ -45,7 +70,7 @@ object DeviceBackupRestoreManager {
         } finally {
             temporary.delete()
         }
-        pending
+        return pending
     }
 
     fun stageLatestScheduledBackup(context: Context): Result<File> = runCatching {
