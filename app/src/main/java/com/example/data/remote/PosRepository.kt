@@ -805,8 +805,7 @@ class PosRepository(
             val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
 
             db.runTransaction { tx ->
-                val currentDefaults = tx.get(warehousesRef.whereEqualTo("isDefault", true))
-                currentDefaults.documents.forEach { tx.update(it.reference, "isDefault", false) }
+                // A newly created branch has no warehouses yet; preserve defaults in other branches.
                 tx.set(
                     branchRef,
                     mapOf(
