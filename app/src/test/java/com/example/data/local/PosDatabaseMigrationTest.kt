@@ -61,9 +61,15 @@ class PosDatabaseMigrationTest {
             paymentSummary = "CASH",
             itemsJson = "[]",
             paymentsJson = "[]",
-            syncStatus = OfflineSyncStates.QUEUED
+            syncStatus = OfflineSyncStates.QUEUED,
+            requestFingerprint = "fingerprint_offline_001"
         )
         db.offlineSaleQueueDao().upsert(saleEntity)
+
+        val byIdempotency = db.offlineSaleQueueDao()
+            .findByIdempotencyKey("biz_1", "idem_off_001")
+        assertEquals("fingerprint_offline_001", byIdempotency?.requestFingerprint)
+        assertEquals(null, db.offlineSaleQueueDao().findByIdempotencyKey("other_biz", "idem_off_001"))
 
         val pending = db.offlineSaleQueueDao().getPendingItems("biz_1")
         assertEquals(1, pending.size)
