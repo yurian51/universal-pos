@@ -41,6 +41,17 @@ class DeviceBackupRestoreManagerTest {
         assertFalse(context.getDatabasePath(databaseName).exists())
         assertTrue(staged.isFile)
 
+        val validPackage = staged.readBytes()
+        val tamperedPackage = validPackage.copyOf().also {
+            it[it.lastIndex] = (it.last().toInt() xor 0x01).toByte()
+        }
+        staged.writeBytes(tamperedPackage)
+        assertThrows(IllegalArgumentException::class.java) {
+            DeviceBackupRestoreManager.installPendingRestore(context, "test-user-1")
+        }
+        assertFalse(context.getDatabasePath(databaseName).exists())
+        staged.writeBytes(validPackage)
+
         assertTrue(DeviceBackupRestoreManager.installPendingRestore(context, "test-user-1"))
         val installed = context.getDatabasePath(databaseName)
         assertTrue(installed.isFile)
