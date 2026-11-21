@@ -755,7 +755,7 @@ private fun BusinessSettingsEditor(
                 }.onFailure { error ->
                     statusText = "Portable backup export failed: ${error.message}"
                 }
-                password.fill('\\u0000')
+                password.fill('\u0000')
             }
         } else {
             portableBackupPassword = ""
@@ -795,7 +795,7 @@ private fun BusinessSettingsEditor(
                 }.onFailure { error ->
                     statusText = "Portable restore failed: ${error.message}"
                 }
-                password.fill('\\u0000')
+                password.fill('\u0000')
             }
         } else {
             portableBackupPassword = ""
