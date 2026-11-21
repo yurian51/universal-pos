@@ -121,16 +121,23 @@ object DeviceBackupRestoreManager {
      */
     fun installPendingRestore(context: Context, ownerUid: String?): Boolean {
         val pending = File(context.noBackupFilesDir, PENDING_NAME)
-        if (!pending.isFile) return false
-        require(!ownerUid.isNullOrBlank()) {
-            "Sign in to the account that owns this staged backup before restoring it."
-        }
-        val expectedOwnerScope = PortableBackupArchive.ownerScopeId(ownerUid)
         val database = context.getDatabasePath(DATABASE_NAME)
         val parent = database.parentFile ?: error("Database directory is unavailable.")
         check(parent.isDirectory || parent.mkdirs()) { "Unable to access database directory." }
         val replacement = File(parent, "$DATABASE_NAME.restore-tmp")
         val rollback = File(parent, ROLLBACK_NAME)
+
+        // Recover an interrupted prior install before attempting another restore.
+        if (!database.exists() && rollback.exists()) {
+            check(rollback.renameTo(database)) {
+                "The previous database could not be recovered after an interrupted restore."
+            }
+        }
+        if (!pending.isFile) return false
+        require(!ownerUid.isNullOrBlank()) {
+            "Sign in to the account that owns this staged backup before restoring it."
+        }
+        val expectedOwnerScope = PortableBackupArchive.ownerScopeId(ownerUid)
 
         try {
             DataInputStream(FileInputStream(pending)).use { input ->
