@@ -42,8 +42,9 @@ This work is staged as domain contracts first, then persistence/provider adapter
 
 ## Verified in this change
 - Domain validation contracts and unit tests cover settings precision, backup manifest business/integrity checks, sync health, warehouse transfer state transitions, invoice template validation, integration verification evidence, fiscalization evidence, and audit filtering/CSV escaping.
-- Date and quantity presentation settings are persisted with business configuration.
+- Date and quantity presentation settings are persisted with business configuration; Firestore rules validate and allowlist these fields.
 - Audit search/action filters and CSV export are exposed in Settings.
+- Unit tests have been added for the pure domain policies; execution is pending because the current GitHub Actions runs fail during workflow startup before jobs are created.
 - No scheduled worker, full cloud backup, full restore, cross-device device registry, warehouse dispatch/receive Firestore transaction, invoice template Firestore CRUD, live provider credential verification, or TRA production certification is claimed complete yet.
 
 ## TRA references
