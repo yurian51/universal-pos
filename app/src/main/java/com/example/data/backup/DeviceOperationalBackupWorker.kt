@@ -35,7 +35,7 @@ class DeviceOperationalBackupWorker(
         val encryptedTemp = File(backupDirectory, "backup-${id}.tmp")
         return try {
             if (!AndroidKeystoreVault.isKeyHardwareBacked()) return Result.failure()
-            val ownerUid = Firebase.auth.currentUser?.uid ?: return Result.failure()
+            val ownerUid = Firebase.auth.currentUser?.uid ?: return Result.success()
             check(backupDirectory.isDirectory || backupDirectory.mkdirs()) {
                 "Unable to create private backup directory."
             }
