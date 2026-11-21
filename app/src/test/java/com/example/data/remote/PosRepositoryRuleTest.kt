@@ -184,6 +184,7 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
         }
         assertEquals(17L, stockAfterRejectedPartialRefund.first { it.id == prodId }.stockQty)
 
+        val refundRequestKey = "refund_${UUID.randomUUID()}"
         withTimeout(TIMEOUT_MS) {
             repo.processRefundAtomic(
                 business = business,
@@ -193,9 +194,32 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
                 isExchange = false,
                 restoreInventory = true,
                 actorName = "Alice Mushi",
-                actorRole = "BUSINESS_OWNER"
+                actorRole = "BUSINESS_OWNER",
+                idempotencyKey = refundRequestKey
             ).getOrThrow()
         }
+
+        // Replaying the same refund request must not restore stock or post a second refund.
+        withTimeout(TIMEOUT_MS) {
+            repo.processRefundAtomic(
+                business = business,
+                sale = completedSale,
+                refundAmountMinor = completedSale.totalMinor,
+                reason = "Damaged seal",
+                isExchange = false,
+                restoreInventory = true,
+                actorName = "Alice Mushi",
+                actorRole = "BUSINESS_OWNER",
+                idempotencyKey = refundRequestKey
+            ).getOrThrow()
+        }
+        val refundDocs = firestore.collection("businesses")
+            .document(business.id)
+            .collection("refunds")
+            .whereEqualTo("saleId", completedSale.id)
+            .get()
+            .await()
+        assertEquals(1, refundDocs.size())
 
         val restoredProducts = withTimeout(FLOW_TIMEOUT_MS) {
             repo.observeProducts(business.id).first { list ->
