@@ -1312,6 +1312,10 @@ class PosRepository(
             return Result.failure(e)
         }
 
+        if (idempotencyKey.isBlank()) {
+            return Result.failure(IllegalArgumentException("Sale idempotency key is required."))
+        }
+
         if (cartItems.isEmpty()) {
             return Result.failure(IllegalArgumentException("Cart is empty."))
         }
