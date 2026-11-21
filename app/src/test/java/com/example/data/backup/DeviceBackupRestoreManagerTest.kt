@@ -3,6 +3,8 @@ package com.example.data.backup
 import android.database.sqlite.SQLiteDatabase
 import android.util.Base64
 import androidx.test.core.app.ApplicationProvider
+import androidx.room.Room
+import com.example.data.local.AppDatabase
 import com.example.data.security.AndroidKeystoreVault
 import com.example.data.security.PortableBackupArchive
 import org.junit.Assert.assertEquals
@@ -13,6 +15,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.File
+import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
 class DeviceBackupRestoreManagerTest {
@@ -23,7 +26,7 @@ class DeviceBackupRestoreManagerTest {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         context.deleteDatabase(databaseName)
         val source = File(context.cacheDir, "restore-source.db")
-        createValidDatabase(source)
+        createValidDatabase(context, source)
         val encoded = Base64.encodeToString(source.readBytes(), Base64.NO_WRAP)
         val envelope = AndroidKeystoreVault.sealBackupEnvelope(
             PortableBackupArchive.ownerScopeId("test-user-1"),
@@ -80,7 +83,7 @@ class DeviceBackupRestoreManagerTest {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         context.deleteDatabase(databaseName)
         val database = context.getDatabasePath(databaseName)
-        createValidDatabase(database)
+        createValidDatabase(context, database)
         val rollback = File(database.parentFile, "universal_pos_offline.pre-restore.db")
         rollback.delete()
         assertTrue(database.renameTo(rollback))
@@ -189,27 +192,27 @@ class DeviceBackupRestoreManagerTest {
         source.delete()
     }
 
-    private fun createValidDatabase(file: File) {
+    private fun createValidDatabase(context: android.content.Context, file: File) {
+        val fixtureName = "restore-fixture-${UUID.randomUUID()}.db"
+        val roomDatabase = Room.databaseBuilder(context, AppDatabase::class.java, fixtureName)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            roomDatabase.openHelper.writableDatabase
+        } finally {
+            roomDatabase.close()
+        }
+
+        val source = context.getDatabasePath(fixtureName)
         file.parentFile?.mkdirs()
         file.delete()
-        val db = SQLiteDatabase.openOrCreateDatabase(file, null)
+        source.copyTo(file, overwrite = true)
+        context.deleteDatabase(fixtureName)
+
+        val db = SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READWRITE)
         try {
-            listOf(
-                "cached_products",
-                "cached_customers",
-                "offline_sale_queue",
-                "parked_carts",
-                "outbox_events",
-                "simulation_scenarios",
-                "products"
-            ).forEach { table ->
-                db.execSQL("CREATE TABLE $table (id TEXT NOT NULL)")
-            }
-            db.execSQL("CREATE TABLE room_master_table (id INTEGER PRIMARY KEY, identity_hash TEXT)")
-            db.execSQL("INSERT INTO room_master_table(id, identity_hash) VALUES (42, 'test-room-hash')")
             db.execSQL("CREATE TABLE restore_probe (value TEXT NOT NULL)")
             db.execSQL("INSERT INTO restore_probe(value) VALUES ('restored')")
-            db.version = 6
         } finally {
             db.close()
         }
