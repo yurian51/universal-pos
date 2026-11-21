@@ -80,6 +80,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import com.example.data.backup.DeviceOperationalBackupScheduler
 import com.example.data.security.AndroidKeystoreVault
 import com.example.data.security.PosLocalPreferences
 import com.example.data.security.PosPreferencesStore
@@ -1166,7 +1167,7 @@ private fun SecurityPrinterBackupTab(
             runCatching {
                 context.contentResolver.openOutputStream(uri)?.use { it.write(sealed.toByteArray()) }
             }.onSuccess {
-                statusText = "Encrypted Keystore AES-256-GCM backup exported."
+                statusText = "Workspace summary exported. It contains counts only, not transaction or database records."
             }.onFailure { err ->
                 statusText = "Backup export failed: ${err.message}"
             }
@@ -1236,7 +1237,7 @@ private fun SecurityPrinterBackupTab(
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(Icons.Filled.Security, contentDescription = null, tint = posColors.success)
-                    Text("Android Keystore, Session & Encrypted Backup", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("Android Keystore, Session & Device Backup", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 }
                 Text(
                     text = AndroidKeystoreVault.getKeystoreStatusSummary(),
@@ -1259,9 +1260,23 @@ private fun SecurityPrinterBackupTab(
                     ) { Text("Rotate Session") }
                     Button(
                         onClick = {
-                            encryptedBackupLauncher.launch("universal_pos_encrypted_backup.json")
+                            runCatching { DeviceOperationalBackupScheduler.schedule(context, retentionCount = 7) }
+                                .onSuccess { statusText = "Daily encrypted device backup scheduled. Local Room data only; same-device restore scope." }
+                                .onFailure { statusText = "Could not schedule device backup: ${it.message}" }
                         }
-                    ) { Text("Encrypted Backup") }
+                    ) { Text("Enable Daily Backup") }
+                    OutlinedButton(
+                        onClick = {
+                            runCatching { DeviceOperationalBackupScheduler.cancel(context) }
+                                .onSuccess { statusText = "Scheduled device backup cancelled." }
+                                .onFailure { statusText = "Could not cancel backup: ${it.message}" }
+                        }
+                    ) { Text("Stop") }
+                    OutlinedButton(
+                        onClick = {
+                            encryptedBackupLauncher.launch("universal_pos_workspace_summary.json")
+                        }
+                    ) { Text("Export Summary") }
                 }
             }
         }
