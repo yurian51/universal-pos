@@ -57,6 +57,30 @@ class DeviceBackupRestoreManagerTest {
     }
 
     @Test
+    fun latestScheduledBackup_canBeStagedWithoutExportingItFirst() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val source = File(context.cacheDir, "scheduled-restore-source.db")
+        createValidDatabase(source)
+        val encoded = Base64.encodeToString(source.readBytes(), Base64.NO_WRAP)
+        val envelope = AndroidKeystoreVault.sealBackupEnvelope(
+            DeviceOperationalBackupWorker.DEVICE_SCOPE_ID,
+            "Scheduled device backup",
+            encoded
+        )
+        val directory = File(context.filesDir, "device-operational-backups")
+        directory.mkdirs()
+        File(directory, "device-test.upos.enc").writeText(envelope)
+
+        val staged = DeviceBackupRestoreManager.stageLatestScheduledBackup(context).getOrThrow()
+        assertTrue(staged.isFile)
+        assertTrue(staged.length() > 0L)
+
+        staged.delete()
+        File(directory, "device-test.upos.enc").delete()
+        source.delete()
+    }
+
+    @Test
     fun backupForAnotherScopeIsRejected() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val source = File(context.cacheDir, "wrong-scope.db")
