@@ -1134,6 +1134,54 @@ private fun SecurityPrinterBackupTab(
             }
         }
 
+        val pendingSyncCount = state.offlineQueue.count {
+            it.syncStatus in setOf("PENDING", "FAILED", "QUEUED", "FAILED_RETRYABLE", "UPLOADING")
+        }
+        val conflictSyncCount = state.offlineQueue.count {
+            it.syncStatus in setOf("CONFLICT", "CONFLICT_REQUIRES_REVIEW", "RECONCILIATION_REQUIRED")
+        }
+        Card(
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = cardBorder
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = posColors.accentBlue)
+                    Text("Current Device Sync", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                }
+                Text(
+                    if (state.isOfflineMode) "OFFLINE — operations remain on this device until connectivity returns."
+                    else "ONLINE — pending operations can be submitted for synchronization.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (state.isOfflineMode) posColors.warning else posColors.mutedText
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SettingsMetricCard("Pending", pendingSyncCount.toString(), "Local queue", Modifier.weight(1f))
+                    SettingsMetricCard("Conflicts", conflictSyncCount.toString(), "Needs review", Modifier.weight(1f))
+                }
+                Text(
+                    "Terminal: ${prefs.deviceSessionId.ifBlank { "Session not initialized" }}",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = JetBrainsMonoFamily,
+                    color = posColors.mutedText
+                )
+                OutlinedButton(
+                    enabled = !state.isOfflineMode && pendingSyncCount > 0,
+                    onClick = {
+                        viewModel.syncOfflineQueueNow()
+                        statusText = "Sync requested. Check the queue and reconciliation results before treating items as synchronized."
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("settings_sync_now")
+                ) { Text("Synchronize Pending Operations") }
+                Text(
+                    "This view reports this device's local queue only. Cross-device registration, revocation and server-side sync history are not connected yet.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = posColors.mutedText
+                )
+            }
+        }
+
         HybridBridgeDiagnosticsCard(
             queuedOfflineCount = state.offlineQueue.size
         )
