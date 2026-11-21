@@ -792,61 +792,194 @@ class PosRepository(
     ): Result<String> {
         return try {
             val uid = requireUserId()
+            require(business.id.isNotBlank()) { "Business context is required." }
+            require(name.trim().length in 2..100) { "Branch name must contain 2-100 characters." }
+            require(code.trim().length in 2..20) { "Branch code must contain 2-20 characters." }
             val branchId = newDocId("br")
             val whId = newDocId("wh")
             val bizRef = db.collection("businesses").document(business.id)
-            val batch = db.batch()
-            batch.set(
-                bizRef.collection("branches").document(branchId),
-                mapOf(
-                    "businessId" to business.id,
-                    "ownerId" to business.ownerId,
-                    "memberUids" to business.memberUids,
-                    "name" to name.take(100),
-                    "code" to code.take(20),
-                    "address" to address.take(240),
-                    "phone" to phone.take(40),
-                    "managerName" to managerName.take(100),
-                    "isMain" to false,
-                    "isActive" to true,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
+            val branchesRef = bizRef.collection("branches")
+            val warehousesRef = bizRef.collection("warehouses")
+            val branchRef = branchesRef.document(branchId)
+            val warehouseRef = warehousesRef.document(whId)
+            val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
+
+            db.runTransaction { tx ->
+                val currentDefaults = tx.get(warehousesRef.whereEqualTo("isDefault", true))
+                currentDefaults.documents.forEach { tx.update(it.reference, "isDefault", false) }
+                tx.set(
+                    branchRef,
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "name" to name.trim().take(100),
+                        "code" to code.trim().take(20),
+                        "address" to address.trim().take(240),
+                        "phone" to phone.trim().take(40),
+                        "managerName" to managerName.trim().take(100),
+                        "isMain" to false,
+                        "isActive" to true,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            )
-            batch.set(
-                bizRef.collection("warehouses").document(whId),
-                mapOf(
-                    "businessId" to business.id,
-                    "ownerId" to business.ownerId,
-                    "memberUids" to business.memberUids,
-                    "branchId" to branchId,
-                    "name" to "$name Warehouse",
-                    "location" to code.take(20),
-                    "isDefault" to true,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
+                tx.set(
+                    warehouseRef,
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "branchId" to branchId,
+                        "name" to "${name.trim().take(80)} Warehouse",
+                        "location" to code.trim().take(20),
+                        "isDefault" to true,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            )
-            batch.set(
-                bizRef.collection("audit_logs").document(newDocId("aud")),
-                auditMap(
-                    business = business,
-                    actorUid = uid,
-                    actorName = auth.currentUser?.displayName ?: "Owner",
-                    actorRole = PosRole.BUSINESS_OWNER.name,
-                    action = "CREATE_BRANCH",
-                    entityType = "BRANCH",
-                    entityId = branchId,
-                    details = "Created branch $name ($code)",
-                    branchId = branchId
+                tx.set(
+                    auditRef,
+                    auditMap(
+                        business = business,
+                        actorUid = uid,
+                        actorName = auth.currentUser?.displayName ?: "Owner",
+                        actorRole = PosRole.BUSINESS_OWNER.name,
+                        action = "CREATE_BRANCH",
+                        entityType = "BRANCH",
+                        entityId = branchId,
+                        details = "Created branch ${name.trim()} (${code.trim()}) and its default warehouse",
+                        branchId = branchId
+                    )
                 )
-            )
-            batch.commit().await()
-            Result.success(branchId)
+                branchId
+            }.await().let { createdBranchId -> Result.success(createdBranchId) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, "businesses/${business.id}/branches")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun createWarehouse(
+        business: Business,
+        branchId: String,
+        name: String,
+        location: String,
+        makeDefault: Boolean = false
+    ): Result<String> {
+        return try {
+            val uid = requireUserId()
+            require(business.id.isNotBlank() && branchId.isNotBlank()) { "Business and branch are required." }
+            require(name.trim().length in 2..100) { "Warehouse name must contain 2-100 characters." }
+            val bizRef = db.collection("businesses").document(business.id)
+            val branchRef = bizRef.collection("branches").document(branchId)
+            val warehousesRef = bizRef.collection("warehouses")
+            val warehouseId = newDocId("wh")
+            val warehouseRef = warehousesRef.document(warehouseId)
+            val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
+
+            db.runTransaction { tx ->
+                val branch = tx.get(branchRef)
+                require(branch.exists() && branch.getString("businessId") == business.id) {
+                    "Destination branch does not belong to this business."
+                }
+                if (makeDefault) {
+                    tx.get(warehousesRef.whereEqualTo("branchId", branchId).whereEqualTo("isDefault", true))
+                        .documents.forEach { tx.update(it.reference, "isDefault", false) }
+                }
+                tx.set(
+                    warehouseRef,
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "branchId" to branchId,
+                        "name" to name.trim().take(100),
+                        "location" to location.trim().take(200),
+                        "isDefault" to makeDefault,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    auditRef,
+                    auditMap(
+                        business, uid, auth.currentUser?.displayName ?: "Owner",
+                        PosRole.BUSINESS_OWNER.name, "CREATE_WAREHOUSE", "WAREHOUSE",
+                        warehouseId, "Created warehouse ${name.trim()} in branch $branchId",
+                        branchId
+                    )
+                )
+                warehouseId
+            }.await().let { Result.success(it) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "businesses/${business.id}/warehouses")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateWarehouse(
+        business: Business,
+        warehouseId: String,
+        branchId: String,
+        name: String,
+        location: String,
+        makeDefault: Boolean
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            require(warehouseId.isNotBlank() && branchId.isNotBlank()) { "Warehouse and branch are required." }
+            require(name.trim().length in 2..100) { "Warehouse name must contain 2-100 characters." }
+            val bizRef = db.collection("businesses").document(business.id)
+            val warehouseRef = bizRef.collection("warehouses").document(warehouseId)
+            val branchRef = bizRef.collection("branches").document(branchId)
+            val warehousesRef = bizRef.collection("warehouses")
+            val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
+
+            db.runTransaction { tx ->
+                val warehouse = tx.get(warehouseRef)
+                val branch = tx.get(branchRef)
+                require(warehouse.exists() && warehouse.getString("businessId") == business.id) {
+                    "Warehouse does not belong to this business."
+                }
+                require(branch.exists() && branch.getString("businessId") == business.id) {
+                    "Branch does not belong to this business."
+                }
+                if (makeDefault) {
+                    tx.get(warehousesRef.whereEqualTo("branchId", branchId).whereEqualTo("isDefault", true))
+                        .documents.filter { it.id != warehouseId }
+                        .forEach { tx.update(it.reference, "isDefault", false) }
+                }
+                tx.update(
+                    warehouseRef,
+                    mapOf(
+                        "branchId" to branchId,
+                        "name" to name.trim().take(100),
+                        "location" to location.trim().take(200),
+                        "isDefault" to makeDefault,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    auditRef,
+                    auditMap(
+                        business, uid, auth.currentUser?.displayName ?: "Owner",
+                        PosRole.BUSINESS_OWNER.name, "UPDATE_WAREHOUSE", "WAREHOUSE",
+                        warehouseId, "Updated warehouse ${name.trim()}",
+                        branchId
+                    )
+                )
+                Unit
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/warehouses/$warehouseId")
             Result.failure(e)
         }
     }
