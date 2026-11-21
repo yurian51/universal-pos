@@ -58,6 +58,7 @@ import kotlinx.coroutines.tasks.await
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
+import java.security.MessageDigest
 
 sealed interface SaleSubmissionResult {
     data class Synchronized(val saleId: String, val receiptNumber: String) : SaleSubmissionResult
@@ -97,6 +98,68 @@ class PosRepository(
 
     private fun sanitizeId(raw: String): String =
         raw.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120).ifBlank { UUID.randomUUID().toString() }
+
+    private fun saleRequestFingerprint(
+        businessId: String,
+        branchId: String,
+        cashierUid: String,
+        customer: Customer?,
+        cartItems: List<CartItem>,
+        totals: com.example.domain.finance.SaleTotals,
+        cartDiscountMinor: Long,
+        cartDiscountPercent: Int,
+        payments: List<SplitPaymentEntry>,
+        notes: String,
+        prescriptionRef: String,
+        tableName: String
+    ): String {
+        val canonical = JSONObject().apply {
+            put("businessId", businessId)
+            put("branchId", branchId)
+            put("cashierUid", cashierUid)
+            put("customerId", customer?.id.orEmpty())
+            put("cartDiscountMinor", cartDiscountMinor)
+            put("cartDiscountPercent", cartDiscountPercent)
+            put("subtotalMinor", totals.subtotalMinor)
+            put("discountMinor", totals.totalDiscountMinor)
+            put("taxMinor", totals.taxMinor)
+            put("totalMinor", totals.totalMinor)
+            put("costOfGoodsMinor", totals.costOfGoodsMinor)
+            put("items", JSONArray().apply {
+                cartItems.forEach { item ->
+                    put(
+                        JSONObject().apply {
+                            put("productId", item.productId)
+                            put("sku", item.sku)
+                            put("qty", item.qty)
+                            put("unitPriceMinor", item.unitPriceMinor)
+                            put("unitCostMinor", item.unitCostMinor)
+                            put("lineDiscountMinor", item.lineDiscountMinor)
+                            put("taxRateBps", item.taxRateBps)
+                            put("netLineMinor", item.netLineMinor)
+                        }
+                    )
+                }
+            })
+            put("payments", JSONArray().apply {
+                payments.forEach { payment ->
+                    put(
+                        JSONObject().apply {
+                            put("method", payment.method.name)
+                            put("amountMinor", payment.amountMinor)
+                            put("reference", payment.reference.trim())
+                        }
+                    )
+                }
+            })
+            put("notes", notes.take(300))
+            put("prescriptionRef", prescriptionRef.take(120))
+            put("tableName", tableName.take(80))
+        }.toString()
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(canonical.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    }
 
     private fun newDocId(prefix: String): String =
         "${prefix}_${UUID.randomUUID().toString().replace("-", "").take(16)}"
@@ -1295,6 +1358,22 @@ class PosRepository(
             val saleId = "sale_${sanitizeId(idempotencyKey)}"
             val saleRef = bizRef.collection("sales").document(saleId)
 
+            val paymentSummary = payments.joinToString(" + ") { it.method.label }
+            val requestFingerprint = saleRequestFingerprint(
+                businessId = business.id,
+                branchId = branchId,
+                cashierUid = uid,
+                customer = customer,
+                cartItems = cartItems,
+                totals = totals,
+                cartDiscountMinor = cartDiscountMinor,
+                cartDiscountPercent = cartDiscountPercent,
+                payments = payments,
+                notes = notes,
+                prescriptionRef = prescriptionRef,
+                tableName = tableName
+            )
+
             val paymentInitiations = payments.map { entry ->
                 PaymentGatewayRegistry.adapterFor(entry.method).initiatePayment(
                     saleId = saleId,
@@ -1315,12 +1394,17 @@ class PosRepository(
                     )
                 )
             }
-            val paymentSummary = payments.joinToString(" + ") { "${it.method.label}" }
-
             val committedReceipt = db.runTransaction { tx ->
-                // 0. Atomic idempotency check inside transaction (zero stale pre-scan)
+                // 0. Atomic idempotency check. A reused key with a different payload is rejected.
                 val existingSaleSnap = tx.get(saleRef)
                 if (existingSaleSnap.exists()) {
+                    val storedFingerprint = existingSaleSnap.getString("requestFingerprint")
+                    if (storedFingerprint.isNullOrBlank() || storedFingerprint != requestFingerprint) {
+                        throw IllegalStateException(
+                            "Sale idempotency key was reused for a different checkout request. " +
+                                "Use a new key for a new sale or reconcile the existing receipt."
+                        )
+                    }
                     return@runTransaction existingSaleSnap.getString("receiptNumber") ?: receiptNumber
                 }
 
@@ -1476,6 +1560,7 @@ class PosRepository(
                         "memberUids" to business.memberUids,
                         "receiptNumber" to receiptNumber,
                         "idempotencyKey" to idempotencyKey,
+                        "requestFingerprint" to requestFingerprint,
                         "branchId" to branchId,
                         "cashierUid" to uid,
                         "cashierName" to cashierName.take(100),
