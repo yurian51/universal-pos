@@ -4,6 +4,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.security.MessageDigest
 import java.security.SecureRandom
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
@@ -38,6 +39,14 @@ object PortableBackupArchive {
         val payload: ByteArray
     )
 
+    /** Stable pseudonymous account scope; the raw Firebase UID is never written to the archive. */
+    fun ownerScopeId(ownerUid: String): String {
+        require(ownerUid.isNotBlank()) { "An authenticated account is required for portable backups." }
+        val digest = MessageDigest.getInstance("SHA-256").digest(ownerUid.toByteArray(Charsets.UTF_8))
+        val hex = digest.joinToString("") { byte -> "%02x".format(byte) }
+        return "USER_SCOPE_$hex"
+    }
+
     fun seal(
         businessId: String,
         schemaVersion: Int,
@@ -48,7 +57,7 @@ object PortableBackupArchive {
         require(businessId.isNotBlank() && businessId.length <= MAX_BUSINESS_ID_CHARS)
         require(schemaVersion > 0)
         require(payload.isNotEmpty() && payload.size <= MAX_PAYLOAD_BYTES)
-        require(password.size >= 12) { "Backup password must contain at least 12 characters." }
+        require(password.size >= 12 && password.any { !it.isWhitespace() }) { "Backup password must contain at least 12 non-whitespace characters." }
         require(createdAtEpochMs > 0L)
 
         val salt = ByteArray(SALT_BYTES).also(SecureRandom()::nextBytes)
