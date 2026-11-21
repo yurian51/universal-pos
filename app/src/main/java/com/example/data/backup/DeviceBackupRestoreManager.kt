@@ -56,6 +56,7 @@ object DeviceBackupRestoreManager {
         stageDatabaseBytes(context, restored.payload, ownerScope)
     }
 
+    @Synchronized
     private fun stageDatabaseBytes(context: Context, bytes: ByteArray, ownerScope: String): File {
         require(bytes.isNotEmpty() && bytes.size <= 128 * 1024 * 1024) {
             "Backup database is empty or exceeds the supported 128 MiB limit."
@@ -119,6 +120,7 @@ object DeviceBackupRestoreManager {
      * Must be called from Application.onCreate before any code opens Room.
      * Returns false when no restore is waiting.
      */
+    @Synchronized
     fun installPendingRestore(context: Context, ownerUid: String?): Boolean {
         val pending = File(context.noBackupFilesDir, PENDING_NAME)
         val database = context.getDatabasePath(DATABASE_NAME)
