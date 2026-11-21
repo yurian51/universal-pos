@@ -84,6 +84,7 @@ import androidx.credentials.CredentialManager
 import com.example.data.backup.DatabaseSnapshotExporter
 import com.example.data.backup.DeviceBackupRestoreManager
 import com.example.data.backup.DeviceOperationalBackupScheduler
+import com.example.data.backup.DeviceBackupRestoreManager
 import com.example.data.backup.DeviceOperationalBackupWorker
 import com.example.data.local.AppDatabase
 import com.example.data.security.AndroidKeystoreVault
@@ -1326,6 +1327,20 @@ private fun SecurityPrinterBackupTab(
                             restoreBackupLauncher.launch(arrayOf("application/json", "application/octet-stream", "text/plain"))
                         }
                     ) { Text("Restore Backup") }
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                statusText = "Validating the latest scheduled device snapshot..."
+                                withContext(Dispatchers.IO) {
+                                    DeviceBackupRestoreManager.stageLatestScheduledBackup(context)
+                                }.onSuccess {
+                                    statusText = "Latest scheduled snapshot validated and staged. Close and reopen the app to apply it."
+                                }.onFailure { error ->
+                                    statusText = "Scheduled restore failed: ${error.message}"
+                                }
+                            }
+                        }
+                    ) { Text("Restore Latest Scheduled") }
                 }
             }
         }
