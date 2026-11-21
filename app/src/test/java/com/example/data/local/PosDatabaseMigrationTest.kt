@@ -324,6 +324,96 @@ class PosDatabaseMigrationTest {
     }
 
     @Test
+    fun offlineQueueDuplicateRequest_reusesEntryWithoutReservingStockTwice() = runBlocking {
+        val productDao = db.productCacheDao()
+        val queueDao = db.offlineSaleQueueDao()
+        productDao.upsertAll(
+            listOf(
+                CachedProductEntity(
+                    id = "offline_idem_product",
+                    businessId = "biz_idem",
+                    branchId = "branch_idem",
+                    name = "Notebook",
+                    sku = "NOTE-1",
+                    barcode = "620000000020",
+                    category = "Stationery",
+                    brand = "",
+                    variantName = "",
+                    unit = "Pcs",
+                    purchasePriceMinor = 100L,
+                    sellingPriceMinor = 200L,
+                    wholesalePriceMinor = 150L,
+                    taxRateBps = 0L,
+                    stockQty = 10L,
+                    minStockLevel = 1L,
+                    batchNumber = "",
+                    expiryDateIso = "",
+                    isActive = true
+                )
+            )
+        )
+        val entry = OfflineSaleQueueEntity(
+            localId = "offline_idem_entry",
+            businessId = "biz_idem",
+            branchId = "branch_idem",
+            receiptNumber = "RCP-IDEM-001",
+            idempotencyKey = "offline-idem-001",
+            transactionId = "offline-idem-001",
+            terminalId = "POS-01",
+            localSequence = 1L,
+            payloadVersion = 2,
+            cashierUid = "uid_idem",
+            cashierName = "Cashier",
+            customerId = "",
+            customerName = "Walk-in",
+            subtotalMinor = 1000L,
+            discountMinor = 0L,
+            taxMinor = 0L,
+            totalMinor = 1000L,
+            paidMinor = 1000L,
+            balanceMinor = 0L,
+            costOfGoodsMinor = 500L,
+            paymentSummary = "CASH",
+            itemsJson = "[]",
+            paymentsJson = "[]",
+            syncStatus = OfflineSyncStates.QUEUED,
+            requestFingerprint = "offline-fingerprint-001"
+        )
+
+        val first = db.withTransaction {
+            val existing = queueDao.findByIdempotencyKey("biz_idem", entry.idempotencyKey)
+            if (existing != null) {
+                existing
+            } else {
+                val updated = productDao.decrementLocalStock("biz_idem", "branch_idem", "offline_idem_product", 3L)
+                check(updated == 1)
+                queueDao.upsert(entry)
+                entry
+            }
+        }
+        val replay = db.withTransaction {
+            val existing = queueDao.findByIdempotencyKey("biz_idem", entry.idempotencyKey)
+                ?: error("Expected persisted offline request.")
+            check(existing.requestFingerprint == entry.requestFingerprint)
+            existing
+        }
+
+        assertEquals(first.localId, replay.localId)
+        assertEquals(7L, productDao.observeProducts("biz_idem").first().single().stockQty)
+        assertEquals(1, queueDao.observeQueue("biz_idem").first().size)
+
+        val mismatchedReplay = runCatching {
+            db.withTransaction {
+                val existing = queueDao.findByIdempotencyKey("biz_idem", entry.idempotencyKey)
+                    ?: error("Expected persisted offline request.")
+                check(existing.requestFingerprint == "different-payload")
+            }
+        }
+        assertTrue(mismatchedReplay.isFailure)
+        assertEquals(7L, productDao.observeProducts("biz_idem").first().single().stockQty)
+    }
+
+    @Test
     fun simulationScenarioDao_savesAndObservesEstimatesLocally() = runBlocking {
         db.simulationScenarioDao().upsert(
             SimulationScenarioEntity(
