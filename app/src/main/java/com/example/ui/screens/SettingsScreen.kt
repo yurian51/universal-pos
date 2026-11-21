@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.KeyguardManager
 import android.content.Context
 import android.os.Build
+import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -80,7 +82,13 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import com.example.data.backup.DatabaseSnapshotExporter
+import com.example.data.backup.DeviceBackupRestoreManager
+import com.example.data.backup.DeviceOperationalBackupScheduler
+import com.example.data.backup.DeviceOperationalBackupWorker
+import com.example.data.local.AppDatabase
 import com.example.data.security.AndroidKeystoreVault
+import com.example.data.security.PortableBackupArchive
 import com.example.data.security.PosLocalPreferences
 import com.example.data.security.PosPreferencesStore
 import com.example.domain.engines.BusinessDnaEngine
@@ -92,12 +100,22 @@ import com.example.domain.model.IndustryProfile
 import com.example.domain.model.PosPermission
 import com.example.domain.model.PosRole
 import com.example.domain.model.RolePermissionMatrix
+import com.example.domain.model.Warehouse
+import com.example.domain.settings.AuditRecordFilter
+import com.example.domain.settings.InvoiceTemplateDefinition
+import com.example.domain.settings.IntegrationConnection
+import com.example.domain.settings.IntegrationStatus
+import com.example.domain.settings.AuditRecordView
+import com.example.domain.settings.exportAuditRecordsCsv
+import com.example.domain.settings.filterAuditRecords
+import com.example.domain.settings.parseAuditDateBounds
 import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
 import com.example.ui.auth.reauthenticateWithGoogle
 import com.example.ui.auth.reauthenticateWithPassword
 import com.example.ui.auth.signOutUser
 import com.example.ui.components.BusinessLogoBadge
+import com.example.ui.components.PosPageHeader
 import com.example.ui.components.BusinessLogoUtils
 import com.example.ui.hardware.ThermalPrinterDevice
 import com.example.ui.hardware.ThermalPrinterManager
@@ -107,7 +125,11 @@ import com.example.ui.theme.LocalPosColors
 import com.google.firebase.Firebase
 import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.File
 import org.json.JSONObject
 
 @Composable
@@ -119,30 +141,188 @@ fun SettingsScreen(
     onOpenAbout: () -> Unit = {}
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
+    var settingsSearch by remember { mutableStateOf("") }
+    var auditSearch by remember { mutableStateOf("") }
+    var auditActionFilter by remember { mutableStateOf("ALL") }
+    var auditActorFilter by remember { mutableStateOf("") }
+    var auditFromDate by remember { mutableStateOf("") }
+    var auditToDate by remember { mutableStateOf("") }
     var showAddBranch by remember { mutableStateOf(false) }
+    var showWarehouseDialog by remember { mutableStateOf(false) }
+    var editingWarehouse by remember { mutableStateOf<Warehouse?>(null) }
+    var showInvoiceTemplateDialog by remember { mutableStateOf(false) }
+    var editingInvoiceTemplate by remember { mutableStateOf<InvoiceTemplateDefinition?>(null) }
+    var templateToDelete by remember { mutableStateOf<InvoiceTemplateDefinition?>(null) }
+    var showIntegrationDialog by remember { mutableStateOf(false) }
+    var editingIntegration by remember { mutableStateOf<IntegrationConnection?>(null) }
+    var integrationToDelete by remember { mutableStateOf<IntegrationConnection?>(null) }
     var showCreateBusiness by remember { mutableStateOf(false) }
     var showStaffDialog by remember { mutableStateOf(false) }
     var editingStaff by remember { mutableStateOf<BusinessMember?>(null) }
 
     val posColors = LocalPosColors.current
+    val context = LocalContext.current
+    val auditExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        if (uri != null) {
+            val bounds = parseAuditDateBounds(
+                auditFromDate,
+                auditToDate,
+                state.activeBusiness?.timezone ?: "Africa/Dar_es_Salaam"
+            ).getOrNull()
+            val filtered = filterAuditRecords(
+                state.auditLogs.map { AuditRecordView(it.id, it.action, it.entityType, it.details, it.actorName, it.actorRole, it.createdAt?.toDate()?.time ?: 0L, it.actorUid) },
+                AuditRecordFilter(
+                    query = auditSearch,
+                    action = auditActionFilter,
+                    actor = auditActorFilter,
+                    fromEpochMs = bounds?.fromEpochMs,
+                    toEpochMs = bounds?.toEpochMs
+                )
+            )
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { output ->
+                    output.write(exportAuditRecordsCsv(filtered).toByteArray(Charsets.UTF_8))
+                } ?: error("Unable to open selected destination")
+            }.onSuccess { viewModel.notify("Audit records exported") }
+             .onFailure { viewModel.notify("Audit export failed: ${it.message ?: "Unknown error"}") }
+        }
+    }
     val tz = state.activeBusiness?.timezone?.takeIf { it.isNotBlank() } ?: TimeZone.getDefault().id
 
     Column(modifier = Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("WORKSPACE", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold)
-            Text("Settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text("Business profile, team access, devices and security", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+            PosPageHeader(
+                title = state.strings.settings,
+                subtitle = if (state.language == "sw") "Wasifu wa biashara, timu, vifaa na usalama" else "Business profile, team access, devices and security"
+            )
         }
-        ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
-            Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Business") })
-            Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text(state.strings.branches) })
-            Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text(state.strings.employees) })
-            Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text(state.strings.auditLogs) })
-            Tab(selected = selectedTab == 4, onClick = { selectedTab = 4 }, text = { Text("Security & Printer") })
+        OutlinedTextField(
+            value = settingsSearch,
+            onValueChange = { settingsSearch = it },
+            modifier = Modifier.fillMaxWidth().testTag("settings_global_search"),
+            singleLine = true,
+            label = { Text(if (state.language == "sw") "Tafuta mipangilio" else "Search settings") },
+            placeholder = { Text("Business, tax, branches, staff, printer, backup...") }
+        )
+        if (settingsSearch.isNotBlank()) {
+            val matches = searchSettingsSections(settingsSearch).filter { it != SettingsSection.OVERVIEW }
+            if (matches.isEmpty()) {
+                Text(
+                    if (state.language == "sw") "Hakuna sehemu iliyopatikana." else "No matching settings sections.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = posColors.mutedText,
+                    modifier = Modifier.testTag("settings_search_empty")
+                )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    matches.forEach { section ->
+                        FilterChip(
+                            selected = selectedTab == section.tabIndex,
+                            onClick = { selectedTab = section.tabIndex },
+                            label = { Text(section.title) },
+                            modifier = Modifier.testTag("settings_search_result_${section.name.lowercase()}")
+                        )
+                    }
+                }
+            }
+        }
+        ScrollableTabRow(selectedTabIndex = selectedTab.coerceIn(0, 7), edgePadding = 0.dp) {
+            Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Overview") })
+            Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Business OS") })
+            Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text(state.strings.branches) })
+            Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("People & Access") })
+            Tab(selected = selectedTab == 4, onClick = { selectedTab = 4 }, text = { Text("Audit Trail") })
+            Tab(selected = selectedTab == 5, onClick = { selectedTab = 5 }, text = { Text("Security & Devices") })
+            Tab(selected = selectedTab == 6, onClick = { selectedTab = 6 }, text = { Text("Invoice Templates") })
+            Tab(selected = selectedTab == 7, onClick = { selectedTab = 7 }, text = { Text("Integrations") })
         }
 
         when (selectedTab) {
             0 -> {
+                Column(
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.62f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                    ) {
+                        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                "UNIVERSAL POS / CONTROL PLANE",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = posColors.accentBlue,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                if (state.language == "sw") "Kituo cha Udhibiti wa Biashara" else "Business Command Center",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                state.activeBusiness?.name ?: if (state.language == "sw") "Hakuna biashara iliyochaguliwa" else "No active business selected",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = posColors.mutedText
+                            )
+                            Text(
+                                if (state.language == "sw") "Dhibiti biashara, timu, matawi, vifaa na usalama kutoka sehemu moja." else "Manage your workspace, people, branches, devices and security from one control surface.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SettingsMetricCard("Businesses", state.businesses.size.toString(), "Loaded workspaces", Modifier.weight(1f))
+                        SettingsMetricCard("Branches", state.branches.size.toString(), "Current workspace", Modifier.weight(1f))
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SettingsMetricCard("Team members", state.members.size.toString(), "Workspace access", Modifier.weight(1f))
+                        SettingsMetricCard("Audit events", state.auditLogs.size.toString(), "Loaded activity records", Modifier.weight(1f))
+                    }
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Quick access", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text(
+                                "Open a real settings area. Counts above come from the currently loaded POS state; they are not simulated health scores.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = posColors.mutedText
+                            )
+                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(selected = false, onClick = { selectedTab = 1 }, label = { Text("Business profile & tax") }, modifier = Modifier.testTag("settings_quick_business"))
+                                FilterChip(selected = false, onClick = { selectedTab = 2 }, label = { Text("Branches & warehouses") }, modifier = Modifier.testTag("settings_quick_branches"))
+                                FilterChip(selected = false, onClick = { selectedTab = 3 }, label = { Text("Staff & permissions") }, modifier = Modifier.testTag("settings_quick_people"))
+                                FilterChip(selected = false, onClick = { selectedTab = 4 }, label = { Text("Audit trail") }, modifier = Modifier.testTag("settings_quick_audit"))
+                                FilterChip(selected = false, onClick = { selectedTab = 5 }, label = { Text("Security & devices") }, modifier = Modifier.testTag("settings_quick_security"))
+                            }
+                        }
+                    }
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Text("Workspace snapshot", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("Offline queue: ${state.offlineQueue.size} pending item(s)", style = MaterialTheme.typography.bodySmall)
+                            Text("Products: ${state.products.size} • Sales: ${state.sales.size} • Customers: ${state.customers.size}", style = MaterialTheme.typography.bodySmall)
+                            Text("Snapshot reflects data currently loaded on this device.", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                        }
+                    }
+                }
+            }
+            1 -> {
                 val biz = state.activeBusiness
                 if (biz != null) {
                     BusinessSettingsEditor(
@@ -155,18 +335,25 @@ fun SettingsScreen(
                     )
                 }
             }
-            1 -> {
+            2 -> {
                 val canManageSettings = state.hasPermission(PosPermission.MANAGE_SETTINGS)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Branches (${state.branches.size}) & Warehouses (${state.warehouses.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     if (canManageSettings) {
-                        Button(onClick = { showAddBranch = true }, modifier = Modifier.testTag("add_branch_button")) {
-                            Icon(Icons.Filled.Add, contentDescription = null)
-                            Text("Branch")
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(onClick = { editingWarehouse = null; showWarehouseDialog = true }, modifier = Modifier.testTag("add_warehouse_button")) {
+                                Icon(Icons.Filled.Add, contentDescription = null)
+                                Text("Warehouse")
+                            }
+                            Button(onClick = { showAddBranch = true }, modifier = Modifier.testTag("add_branch_button")) {
+                                Icon(Icons.Filled.Add, contentDescription = null)
+                                Text("Branch")
+                            }
                         }
                     }
                 }
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item { Text("BRANCH NETWORK", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold) }
                     items(state.branches, key = { it.id }) { br ->
                         Card(shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -175,9 +362,26 @@ fun SettingsScreen(
                             }
                         }
                     }
+                    item { Text("WAREHOUSE LOCATIONS", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold) }
+                    items(state.warehouses, key = { it.id }) { warehouse ->
+                        Card(shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                            Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(warehouse.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                    Text("${state.branches.firstOrNull { it.id == warehouse.branchId }?.name ?: "Branch unavailable"} • ${warehouse.location}", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                                    if (warehouse.isDefault) Text("DEFAULT WAREHOUSE", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold)
+                                }
+                                if (canManageSettings) {
+                                    IconButton(onClick = { editingWarehouse = warehouse; showWarehouseDialog = true }, modifier = Modifier.testTag("edit_warehouse_${warehouse.id}")) {
+                                        Icon(Icons.Filled.Edit, contentDescription = "Edit warehouse")
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
-            2 -> {
+            3 -> {
                 val canManageStaff = state.hasPermission(PosPermission.MANAGE_EMPLOYEES)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Staff & 14-Role RBAC (${state.members.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -206,18 +410,262 @@ fun SettingsScreen(
                     }
                 }
             }
-            3 -> {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(state.auditLogs, key = { it.id }) { log ->
-                        Card(shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("${log.action} • ${log.entityType}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                                    Text(MoneyFormatter.formatTimestamp(log.createdAt, tz), style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+            4 -> {
+                val parsedAuditBounds = remember(auditFromDate, auditToDate, state.activeBusiness?.timezone) {
+                    parseAuditDateBounds(
+                        auditFromDate,
+                        auditToDate,
+                        state.activeBusiness?.timezone ?: "Africa/Dar_es_Salaam"
+                    )
+                }
+                val auditRecords = remember(
+                    state.auditLogs, auditSearch, auditActionFilter, auditActorFilter,
+                    parsedAuditBounds
+                ) {
+                    val bounds = parsedAuditBounds.getOrNull()
+                    if (bounds == null && parsedAuditBounds.isFailure) {
+                        emptyList()
+                    } else {
+                        filterAuditRecords(
+                            state.auditLogs.map { AuditRecordView(it.id, it.action, it.entityType, it.details, it.actorName, it.actorRole, it.createdAt?.toDate()?.time ?: 0L, it.actorUid) },
+                            AuditRecordFilter(
+                                query = auditSearch,
+                                action = auditActionFilter,
+                                actor = auditActorFilter,
+                                fromEpochMs = bounds?.fromEpochMs,
+                                toEpochMs = bounds?.toEpochMs
+                            )
+                        )
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = auditSearch,
+                        onValueChange = { auditSearch = it },
+                        label = { Text("Search actor, action, entity or details") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("audit_search")
+                    )
+                    OutlinedTextField(
+                        value = auditActorFilter,
+                        onValueChange = { auditActorFilter = it },
+                        label = { Text("Filter by actor name or user ID") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("audit_actor_filter")
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = auditFromDate,
+                            onValueChange = { auditFromDate = it },
+                            label = { Text("From (YYYY-MM-DD)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).testTag("audit_from_date")
+                        )
+                        OutlinedTextField(
+                            value = auditToDate,
+                            onValueChange = { auditToDate = it },
+                            label = { Text("To (YYYY-MM-DD)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).testTag("audit_to_date")
+                        )
+                    }
+                    parsedAuditBounds.exceptionOrNull()?.let { error ->
+                        Text(error.message ?: "Invalid audit date range", style = MaterialTheme.typography.labelSmall, color = posColors.danger)
+                    }
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("ALL", "CREATE", "UPDATE", "DELETE", "LOGIN", "STOCK").forEach { action ->
+                            FilterChip(selected = auditActionFilter == action, onClick = { auditActionFilter = action }, label = { Text(action) })
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("${auditRecords.size} of ${state.auditLogs.size} events", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                        OutlinedButton(
+                            enabled = auditRecords.isNotEmpty() && parsedAuditBounds.isSuccess,
+                            onClick = { auditExportLauncher.launch("universal_pos_audit_${System.currentTimeMillis()}.csv") },
+                            modifier = Modifier.testTag("audit_export_csv")
+                        ) { Text("Export CSV") }
+                    }
+                    if (auditRecords.isEmpty()) {
+                        Text("No audit events match the current filters.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                    } else {
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(auditRecords, key = { it.id }) { log ->
+                                Card(shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text("${log.action} • ${log.entityType}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                            Text(MoneyFormatter.formatEpochMillis(log.createdAtEpochMs, tz, state.activeBusiness?.dateFormat ?: "DD/MM/YYYY"), style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                        }
+                                        Text(log.details, style = MaterialTheme.typography.bodySmall)
+                                        Text("Actor: ${log.actorName} (${log.actorRole})", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                    }
                                 }
-                                Text(log.details, style = MaterialTheme.typography.bodySmall)
-                                Text("Actor: ${log.actorName} (${log.actorRole})", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                             }
+                        }
+                    }
+                }
+            }
+            6 -> {
+                Column(
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Invoice & Receipt Templates", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("Business-scoped layouts for thermal printers and A4 invoices.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                        }
+                        Button(
+                            enabled = state.activeBusiness != null && state.hasPermission(PosPermission.MANAGE_SETTINGS),
+                            onClick = { editingInvoiceTemplate = null; showInvoiceTemplateDialog = true },
+                            modifier = Modifier.testTag("add_invoice_template")
+                        ) { Text("New Template") }
+                    }
+                    if (state.invoiceTemplates.isEmpty()) {
+                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("No invoice templates yet", fontWeight = FontWeight.SemiBold)
+                                Text("Create a 58mm, 80mm or A4 layout. Templates are stored in this business workspace.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                            }
+                        }
+                    }
+                    state.invoiceTemplates.forEach { template ->
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                        ) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(template.name, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            when (template.paperWidthMm) {
+                                                58 -> "58mm thermal"
+                                                80 -> "80mm thermal"
+                                                else -> "A4 paper"
+                                            } + if (template.isActive) " • Active" else " • Inactive",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = posColors.mutedText
+                                        )
+                                    }
+                                    if (template.isDefault) {
+                                        Text("DEFAULT", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                Text(
+                                    "Logo: ${if (template.showLogo) "On" else "Off"} • Tax: ${if (template.showTaxBreakdown) "On" else "Off"} • Authority QR: ${if (template.showQrVerification) "Enabled when verified" else "Off"}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = posColors.mutedText
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        enabled = state.hasPermission(PosPermission.MANAGE_SETTINGS),
+                                        onClick = { editingInvoiceTemplate = template; showInvoiceTemplateDialog = true }
+                                    ) { Icon(Icons.Filled.Edit, contentDescription = null); Text("Edit") }
+                                    if (!template.isDefault) {
+                                        OutlinedButton(
+                                            enabled = state.hasPermission(PosPermission.MANAGE_SETTINGS),
+                                            onClick = { templateToDelete = template }
+                                        ) { Icon(Icons.Filled.DeleteForever, contentDescription = null); Text("Delete") }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Text(
+                        "A template can enable an authority QR slot, but the live renderer must only print it when a verified authority receipt/reference exists. Preview content is illustrative, not a fiscal receipt.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = posColors.mutedText
+                    )
+                }
+            }
+            7 -> {
+                Column(
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Integration Registry", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("Manage provider references without storing raw API secrets in Firestore.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                        }
+                        Button(
+                            enabled = state.activeBusiness != null && state.hasPermission(PosPermission.MANAGE_SETTINGS),
+                            onClick = { editingIntegration = null; showIntegrationDialog = true },
+                            modifier = Modifier.testTag("add_integration")
+                        ) { Text("Add Provider") }
+                    }
+                    if (state.integrationConnections.isEmpty()) {
+                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("No integrations configured", fontWeight = FontWeight.SemiBold)
+                                Text("Add a provider and save only its vault reference. Connection verification requires a server-side provider adapter.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                            }
+                        }
+                    }
+                    state.integrationConnections.forEach { connection ->
+                        val statusLabel = when (connection.status) {
+                            IntegrationStatus.CONNECTED -> "Connected • provider evidence recorded"
+                            IntegrationStatus.DEGRADED -> "Degraded • provider check failed"
+                            IntegrationStatus.UNVERIFIED -> "Unverified • awaiting provider check"
+                            IntegrationStatus.NEEDS_CONFIGURATION -> "Needs configuration"
+                            IntegrationStatus.DISABLED -> "Disabled"
+                        }
+                        val statusColor = when (connection.status) {
+                            IntegrationStatus.CONNECTED -> posColors.success
+                            IntegrationStatus.DEGRADED, IntegrationStatus.NEEDS_CONFIGURATION -> posColors.warning
+                            else -> posColors.mutedText
+                        }
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                        ) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(connection.providerCode.replace('_', ' '), fontWeight = FontWeight.SemiBold)
+                                        Text(statusLabel, style = MaterialTheme.typography.bodySmall, color = statusColor)
+                                    }
+                                    Text(if (connection.isActive) "ACTIVE" else "INACTIVE", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                }
+                                Text(
+                                    "Credential reference: ${connection.credentialReference.ifBlank { "Not configured" }}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = JetBrainsMonoFamily,
+                                    color = posColors.mutedText
+                                )
+                                connection.lastVerifiedAtEpochMs?.let { verifiedAt ->
+                                    Text(
+                                        "Last provider check: ${MoneyFormatter.formatEpochMillis(verifiedAt, state.activeBusiness?.timezone ?: "Africa/Dar_es_Salaam", state.activeBusiness?.dateFormat ?: "DD/MM/YYYY")}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = posColors.mutedText
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        enabled = state.hasPermission(PosPermission.MANAGE_SETTINGS),
+                                        onClick = { editingIntegration = connection; showIntegrationDialog = true }
+                                    ) { Icon(Icons.Filled.Edit, contentDescription = null); Text("Edit") }
+                                    OutlinedButton(
+                                        enabled = state.hasPermission(PosPermission.MANAGE_SETTINGS),
+                                        onClick = { integrationToDelete = connection }
+                                    ) { Icon(Icons.Filled.DeleteForever, contentDescription = null); Text("Remove") }
+                                }
+                            }
+                        }
+                    }
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Verification security", fontWeight = FontWeight.SemiBold)
+                            Text("The Android client cannot mark an integration CONNECTED. A trusted server-side adapter must test the provider using vault-held credentials and write a timestamp plus provider evidence reference. Until then, status stays UNVERIFIED or NEEDS_CONFIGURATION.", style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
@@ -259,6 +707,292 @@ fun SettingsScreen(
                 }) { Text("Create") }
             },
             dismissButton = { TextButton(onClick = { showAddBranch = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (showWarehouseDialog) {
+        val existing = editingWarehouse
+        var name by remember(existing?.id) { mutableStateOf(existing?.name.orEmpty()) }
+        var location by remember(existing?.id) { mutableStateOf(existing?.location.orEmpty()) }
+        var branchId by remember(existing?.id) { mutableStateOf(existing?.branchId ?: state.branches.firstOrNull()?.id.orEmpty()) }
+        var makeDefault by remember(existing?.id) { mutableStateOf(existing?.isDefault ?: false) }
+        AlertDialog(
+            onDismissRequest = { showWarehouseDialog = false; editingWarehouse = null },
+            title = { Text(if (existing == null) "Create Warehouse" else "Edit Warehouse") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Warehouse name*") }, singleLine = true)
+                    OutlinedTextField(value = location, onValueChange = { location = it }, label = { Text("Location / zone") }, singleLine = true)
+                    Text("Branch", style = MaterialTheme.typography.labelMedium)
+                    state.branches.forEach { branch ->
+                        FilterChip(
+                            selected = branchId == branch.id,
+                            onClick = { branchId = branch.id },
+                            label = { Text("${branch.name} (${branch.code})") }
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = makeDefault, onCheckedChange = { makeDefault = it })
+                        Text("Default warehouse for this branch")
+                    }
+                    Text("Making this the default warehouse clears the previous default in the selected branch.", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = name.trim().length >= 2 && branchId.isNotBlank() && state.hasPermission(PosPermission.MANAGE_SETTINGS),
+                    onClick = {
+                        if (existing == null) viewModel.createWarehouse(branchId, name.trim(), location.trim(), makeDefault)
+                        else viewModel.updateWarehouse(existing.id, branchId, name.trim(), location.trim(), makeDefault)
+                        showWarehouseDialog = false
+                        editingWarehouse = null
+                    }
+                ) { Text(if (existing == null) "Create warehouse" else "Save changes") }
+            },
+            dismissButton = { TextButton(onClick = { showWarehouseDialog = false; editingWarehouse = null }) { Text("Cancel") } }
+        )
+    }
+
+    if (showInvoiceTemplateDialog) {
+        val existing = editingInvoiceTemplate
+        var name by remember(existing?.id) { mutableStateOf(existing?.name.orEmpty()) }
+        var paperWidth by remember(existing?.id) { mutableIntStateOf(existing?.paperWidthMm ?: 80) }
+        var showLogo by remember(existing?.id) { mutableStateOf(existing?.showLogo ?: true) }
+        var showTaxBreakdown by remember(existing?.id) { mutableStateOf(existing?.showTaxBreakdown ?: true) }
+        var showQrVerification by remember(existing?.id) { mutableStateOf(existing?.showQrVerification ?: false) }
+        var footerText by remember(existing?.id) { mutableStateOf(existing?.footerText ?: "Thank you for shopping with us.") }
+        var isDefault by remember(existing?.id) { mutableStateOf(existing?.isDefault ?: false) }
+        var isActive by remember(existing?.id) { mutableStateOf(existing?.isActive ?: true) }
+        AlertDialog(
+            onDismissRequest = { showInvoiceTemplateDialog = false; editingInvoiceTemplate = null },
+            title = { Text(if (existing == null) "Create Invoice Template" else "Edit Invoice Template") },
+            text = {
+                Column(
+                    Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text("Template name*") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text("Paper width", style = MaterialTheme.typography.labelMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(58, 80, 210).forEach { width ->
+                            FilterChip(
+                                selected = paperWidth == width,
+                                onClick = { paperWidth = width },
+                                label = { Text(if (width == 210) "A4" else "$width mm") }
+                            )
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = showLogo, onCheckedChange = { showLogo = it })
+                        Text("Show business logo")
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = showTaxBreakdown, onCheckedChange = { showTaxBreakdown = it })
+                        Text("Show tax breakdown")
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = showQrVerification, onCheckedChange = { showQrVerification = it })
+                        Text("Enable verified authority QR slot")
+                    }
+                    OutlinedTextField(
+                        value = footerText,
+                        onValueChange = { if (it.length <= 500) footerText = it },
+                        label = { Text("Footer text (max 500)") },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 2,
+                        maxLines = 4
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = isDefault, onCheckedChange = { isDefault = it })
+                        Text("Make this the default template")
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = isActive, onCheckedChange = { isActive = it })
+                        Text("Template is active")
+                    }
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("LAYOUT PREVIEW • SAMPLE ONLY", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold)
+                            if (showLogo) Text("[ Business logo ]", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                            Text(state.activeBusiness?.name ?: "Business name", fontWeight = FontWeight.Bold)
+                            Text(if (paperWidth == 210) "INVOICE" else "SALES RECEIPT", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            HorizontalDivider()
+                            Text("Item / Qty / Amount", style = MaterialTheme.typography.bodySmall)
+                            Text("Sample item     1     0.00", style = MaterialTheme.typography.bodySmall)
+                            if (showTaxBreakdown) Text("Tax breakdown: shown from verified sale totals", style = MaterialTheme.typography.labelSmall)
+                            if (showQrVerification) Text("Authority QR: only rendered with verified receipt evidence", style = MaterialTheme.typography.labelSmall)
+                            HorizontalDivider()
+                            Text(footerText.ifBlank { " " }, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    if (isDefault && !isActive) {
+                        Text("A default template must be active.", style = MaterialTheme.typography.labelSmall, color = posColors.danger)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = name.trim().isNotEmpty() && footerText.length <= 500 && (!isDefault || isActive) &&
+                        state.activeBusiness != null && state.hasPermission(PosPermission.MANAGE_SETTINGS),
+                    onClick = {
+                        val businessId = state.activeBusiness?.id ?: return@Button
+                        viewModel.saveInvoiceTemplate(
+                            InvoiceTemplateDefinition(
+                                id = existing?.id ?: java.util.UUID.randomUUID().toString(),
+                                businessId = businessId,
+                                name = name.trim(),
+                                paperWidthMm = paperWidth,
+                                showLogo = showLogo,
+                                showTaxBreakdown = showTaxBreakdown,
+                                showQrVerification = showQrVerification,
+                                footerText = footerText.trim(),
+                                isDefault = isDefault,
+                                isActive = isActive
+                            )
+                        )
+                        showInvoiceTemplateDialog = false
+                        editingInvoiceTemplate = null
+                    }
+                ) { Text(if (existing == null) "Create template" else "Save template") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showInvoiceTemplateDialog = false; editingInvoiceTemplate = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    templateToDelete?.let { template ->
+        AlertDialog(
+            onDismissRequest = { templateToDelete = null },
+            title = { Text("Delete invoice template?") },
+            text = { Text("Delete \"${template.name}\" from this business? This cannot be undone.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.deleteInvoiceTemplate(template.id)
+                        templateToDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { templateToDelete = null }) { Text("Cancel") } }
+        )
+    }
+
+    if (showIntegrationDialog) {
+        val existing = editingIntegration
+        val providerCodes = listOf(
+            "MPESA_DARAJA", "AIRTEL_MONEY", "MIXX_BY_YAS", "HALOPESA", "AZAMPESA",
+            "N8N", "SMTP", "WHATSAPP", "FIREBASE"
+        )
+        var providerCode by remember(existing?.id) { mutableStateOf(existing?.providerCode ?: "MPESA_DARAJA") }
+        var credentialReference by remember(existing?.id) { mutableStateOf(existing?.credentialReference.orEmpty()) }
+        var isActive by remember(existing?.id) { mutableStateOf(existing?.isActive ?: true) }
+        val validReference = credentialReference.isBlank() ||
+            credentialReference.startsWith("vault://") ||
+            credentialReference.startsWith("server-secret://")
+        AlertDialog(
+            onDismissRequest = { showIntegrationDialog = false; editingIntegration = null },
+            title = { Text(if (existing == null) "Add Integration" else "Edit Integration") },
+            text = {
+                Column(
+                    Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("Provider", style = MaterialTheme.typography.labelMedium)
+                    providerCodes.forEach { code ->
+                        FilterChip(
+                            selected = providerCode == code,
+                            onClick = { providerCode = code },
+                            label = { Text(code.replace('_', ' ')) }
+                        )
+                    }
+                    OutlinedTextField(
+                        value = credentialReference,
+                        onValueChange = { if (it.length <= 180) credentialReference = it.trim() },
+                        label = { Text("Vault reference (not the API secret)") },
+                        placeholder = { Text("vault://payments/mpesa/main") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        isError = !validReference
+                    )
+                    Text(
+                        "Raw API keys, passwords and certificates must never be pasted here or stored in Firestore. Save only a vault:// or server-secret:// reference.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = posColors.mutedText
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = isActive, onCheckedChange = { isActive = it })
+                        Text("Integration is active")
+                    }
+                    Text(
+                        "Current verification: ${existing?.status?.name ?: "NOT CONFIGURED"}. Saving a provider or credential change clears previous evidence and returns it to UNVERIFIED. Only a trusted server adapter may mark it CONNECTED.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = posColors.mutedText
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = validReference && state.activeBusiness != null &&
+                        state.hasPermission(PosPermission.MANAGE_SETTINGS),
+                    onClick = {
+                        val businessId = state.activeBusiness?.id ?: return@Button
+                        val nextStatus = when {
+                            !isActive -> IntegrationStatus.DISABLED
+                            existing == null && credentialReference.isBlank() -> IntegrationStatus.NEEDS_CONFIGURATION
+                            existing == null -> IntegrationStatus.UNVERIFIED
+                            existing.status == IntegrationStatus.DISABLED ->
+                                if (credentialReference.isBlank()) IntegrationStatus.NEEDS_CONFIGURATION else IntegrationStatus.UNVERIFIED
+                            else -> existing.status
+                        }
+                        viewModel.saveIntegrationConnection(
+                            IntegrationConnection(
+                                id = existing?.id ?: java.util.UUID.randomUUID().toString(),
+                                businessId = businessId,
+                                providerCode = providerCode,
+                                credentialReference = credentialReference,
+                                status = nextStatus,
+                                lastVerifiedAtEpochMs = existing?.lastVerifiedAtEpochMs,
+                                verificationReference = existing?.verificationReference,
+                                isActive = isActive
+                            )
+                        )
+                        showIntegrationDialog = false
+                        editingIntegration = null
+                    }
+                ) { Text(if (existing == null) "Add integration" else "Save integration") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showIntegrationDialog = false; editingIntegration = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    integrationToDelete?.let { connection ->
+        AlertDialog(
+            onDismissRequest = { integrationToDelete = null },
+            title = { Text("Remove integration?") },
+            text = { Text("Remove ${connection.providerCode} from this business registry? The external vault secret is not deleted.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.deleteIntegrationConnection(connection.id)
+                        integrationToDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text("Remove") }
+            },
+            dismissButton = { TextButton(onClick = { integrationToDelete = null }) { Text("Cancel") } }
         )
     }
 
@@ -318,6 +1052,27 @@ fun SettingsScreen(
     }
 }
 
+@Composable
+private fun SettingsMetricCard(
+    label: String,
+    value: String,
+    detail: String,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+    ) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Text(detail, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BusinessSettingsEditor(
@@ -337,6 +1092,10 @@ private fun BusinessSettingsEditor(
     var fxSummary by remember(biz.id) { mutableStateOf(biz.fxRatesSummary) }
     var fiscalPeriod by remember(biz.id) { mutableStateOf(biz.fiscalPeriodLabel) }
     var timezone by remember(biz.id) { mutableStateOf(biz.timezone) }
+    var dateFormat by remember(biz.id) { mutableStateOf(biz.dateFormat.ifBlank { "DD/MM/YYYY" }) }
+    var quantityPrecision by remember(biz.id) { mutableStateOf(biz.quantityDecimalPlaces.coerceIn(0L, 4L).toString()) }
+    var decimalSeparator by remember(biz.id) { mutableStateOf(biz.decimalSeparator.ifBlank { "." }) }
+    var groupingSeparator by remember(biz.id) { mutableStateOf(biz.groupingSeparator.ifBlank { "," }) }
     var taxPct by remember(biz.id) { mutableStateOf((biz.taxRateBps / 100.0).toString()) }
     var tin by remember(biz.id) { mutableStateOf(biz.tinNumber) }
     var vat by remember(biz.id) { mutableStateOf(biz.vatNumber) }
@@ -373,6 +1132,98 @@ private fun BusinessSettingsEditor(
     }
 
     val posColors = LocalPosColors.current
+
+    val portableExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val password = portableBackupPassword.toCharArray()
+                portableBackupPassword = ""
+                statusText = "Creating a portable password-protected database archive..."
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        val tempDirectory = File(context.cacheDir, "upos-portable-export")
+                        check(tempDirectory.isDirectory || tempDirectory.mkdirs())
+                        val snapshot = File.createTempFile("upos-portable-", ".db", tempDirectory)
+                        check(snapshot.delete()) { "Unable to prepare the portable snapshot destination." }
+                        try {
+                            DatabaseSnapshotExporter.export(
+                                database = AppDatabase.getInstance(context).openHelper.writableDatabase,
+                                destination = snapshot,
+                                privateStorageRoot = context.cacheDir
+                            )
+                            check(snapshot.length() in 1..(128L * 1024L * 1024L)) {
+                                "Database exceeds the supported 128 MiB portable backup limit."
+                            }
+                            val archive = PortableBackupArchive.seal(
+                                businessId = PortableBackupArchive.ownerScopeId(Firebase.auth.currentUser?.uid ?: error("Sign in before creating a portable backup.")),
+                                schemaVersion = 6,
+                                payload = snapshot.readBytes(),
+                                password = password
+                            )
+                            context.contentResolver.openOutputStream(uri)?.use {
+                                it.write(archive)
+                                it.flush()
+                            } ?: error("Unable to open the selected portable backup destination.")
+                        } finally {
+                            snapshot.delete()
+                        }
+                    }
+                }.onSuccess {
+                    statusText = "Portable backup exported. Keep the password safe; compatible devices can restore this archive."
+                }.onFailure { error ->
+                    statusText = "Portable backup export failed: ${error.message}"
+                }
+                password.fill('\u0000')
+            }
+        } else {
+            portableBackupPassword = ""
+        }
+    }
+
+    val portableRestoreLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val password = portableBackupPassword.toCharArray()
+                portableBackupPassword = ""
+                statusText = "Authenticating portable backup and validating database..."
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        val archive = context.contentResolver.openInputStream(uri)?.use { input ->
+                            val output = ByteArrayOutputStream()
+                            val buffer = ByteArray(8 * 1024)
+                            var totalBytes = 0
+                            while (true) {
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                totalBytes += count
+                                require(totalBytes <= 128 * 1024 * 1024 + 4096) {
+                                    "Portable backup exceeds the supported size limit."
+                                }
+                                output.write(buffer, 0, count)
+                            }
+                            require(totalBytes > 0) { "Portable backup file is empty." }
+                            output.toByteArray()
+                        } ?: error("Unable to read the selected portable backup.")
+                        val ownerUid = Firebase.auth.currentUser?.uid
+                            ?: error("Sign in to the same account that created this portable backup.")
+                        DeviceBackupRestoreManager.stagePortableRestore(context, archive, password, ownerUid).getOrThrow()
+                    }
+                }.onSuccess {
+                    statusText = "Portable backup authenticated and staged. Close and reopen Universal POS to apply it."
+                }.onFailure { error ->
+                    statusText = "Portable restore failed: ${error.message}"
+                }
+                password.fill('\u0000')
+            }
+        } else {
+            portableBackupPassword = ""
+        }
+    }
+
     val cardBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
 
     Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -499,6 +1350,50 @@ private fun BusinessSettingsEditor(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = timezone, onValueChange = { timezone = it }, label = { Text("Timezone") }, singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = taxPct, onValueChange = { taxPct = it }, label = { Text("VAT / Tax %") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
+                }
+                Text("Regional display & quantity precision", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Date format", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                        listOf("DD/MM/YYYY", "MM/DD/YYYY", "YYYY-MM-DD").forEach { format ->
+                            FilterChip(
+                                selected = dateFormat == format,
+                                onClick = { dateFormat = format },
+                                label = { Text(format) },
+                                modifier = Modifier.testTag("settings_date_format_${format.lowercase().replace('/', '_').replace('-', '_')}")
+                            )
+                        }
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Quantity decimal places", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            (0L..4L).forEach { precision ->
+                                FilterChip(
+                                    selected = quantityPrecision == precision.toString(),
+                                    onClick = { quantityPrecision = precision.toString() },
+                                    label = { Text(precision.toString()) }
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Decimal separator", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            listOf("." to "1.25", "," to "1,25").forEach { (value, label) ->
+                                FilterChip(selected = decimalSeparator == value, onClick = { decimalSeparator = value }, label = { Text(label) })
+                            }
+                        }
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text("Grouping separator", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            listOf("," to "1,000", " " to "1 000", "'" to "1'000").forEach { (value, label) ->
+                                FilterChip(selected = groupingSeparator == value, onClick = { groupingSeparator = value }, label = { Text(label) })
+                            }
+                        }
+                    }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = tin, onValueChange = { tin = it }, label = { Text("TIN Number") }, singleLine = true, modifier = Modifier.weight(1f))
@@ -637,7 +1532,7 @@ private fun BusinessSettingsEditor(
         ) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Profit Protection Guardrail Thresholds", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = maxDiscPct, onValueChange = { maxDiscPct = it.filter { c -> c.isDigit() } }, label = { Text("Max Discount %") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = minMarginPct, onValueChange = { minMarginPct = it.filter { c -> c.isDigit() } }, label = { Text("Min Margin %") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = cashVarLimit, onValueChange = { cashVarLimit = it.filter { c -> c.isDigit() } }, label = { Text("Cash Var Limit") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
@@ -681,6 +1576,10 @@ private fun BusinessSettingsEditor(
                         fxRatesSummary = fxSummary.trim(),
                         fiscalPeriodLabel = fiscalPeriod.trim().ifBlank { "FY2026" },
                         timezone = timezone.trim().ifBlank { TimeZone.getDefault().id },
+                        dateFormat = dateFormat,
+                        quantityDecimalPlaces = quantityPrecision.toLongOrNull()?.coerceIn(0L, 4L) ?: 2L,
+                        decimalSeparator = decimalSeparator,
+                        groupingSeparator = groupingSeparator,
                         taxRateBps = bps,
                         tinNumber = tin.trim(),
                         vatNumber = vat.trim(),
@@ -755,6 +1654,10 @@ private fun SecurityPrinterBackupTab(
     var discoveredPrinters by remember { mutableStateOf(ThermalPrinterManager.listAvailablePrinters(context)) }
     var statusText by remember { mutableStateOf<String?>(null) }
     var showDeleteAccountDialog by remember { mutableStateOf(false) }
+    var backupRetentionCount by remember { mutableIntStateOf(7) }
+    var showPortableBackupDialog by remember { mutableStateOf(false) }
+    var portableBackupMode by remember { mutableStateOf("EXPORT") }
+    var portableBackupPassword by remember { mutableStateOf("") }
 
     val btLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -771,28 +1674,71 @@ private fun SecurityPrinterBackupTab(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
         if (uri != null) {
-            val biz = state.activeBusiness
-            val snapshotJson = JSONObject().apply {
-                put("businessName", biz?.name ?: "Universal POS")
-                put("businessId", biz?.id ?: "")
-                put("currency", biz?.currency ?: "TZS")
-                put("productsCount", state.products.size)
-                put("salesCount", state.sales.size)
-                put("customersCount", state.customers.size)
-                put("expensesCount", state.expenses.size)
-                put("queuedOfflineSales", state.offlineQueue.size)
-            }.toString()
-            val sealed = AndroidKeystoreVault.sealBackupEnvelope(
-                businessId = biz?.id ?: "workspace",
-                businessName = biz?.name ?: AppBrand.APP_NAME,
-                jsonPayload = snapshotJson
-            )
-            runCatching {
-                context.contentResolver.openOutputStream(uri)?.use { it.write(sealed.toByteArray()) }
-            }.onSuccess {
-                statusText = "Encrypted Keystore AES-256-GCM backup exported."
-            }.onFailure { err ->
-                statusText = "Backup export failed: ${err.message}"
+            scope.launch {
+                statusText = "Creating an encrypted device database snapshot..."
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        check(AndroidKeystoreVault.isAndroidKeystoreKeyActive()) {
+                            "Persistent Android Keystore is unavailable; refusing an export encrypted with an ephemeral test key."
+                        }
+                        val tempDirectory = File(context.cacheDir, "upos-backup-export")
+                        check(tempDirectory.isDirectory || tempDirectory.mkdirs()) {
+                            "Unable to create private export staging directory."
+                        }
+                        val snapshot = File.createTempFile("upos-snapshot-", ".db", tempDirectory)
+                        check(snapshot.delete()) { "Unable to prepare the temporary snapshot destination." }
+                        try {
+                            check(AndroidKeystoreVault.isKeyHardwareBacked()) {
+                                "A hardware-backed Android Keystore is required for a recoverable device backup."
+                            }
+                            DatabaseSnapshotExporter.export(
+                                database = AppDatabase.getInstance(context).openHelper.writableDatabase,
+                                destination = snapshot,
+                                privateStorageRoot = context.cacheDir
+                            )
+                            check(snapshot.length() <= 128L * 1024L * 1024L) {
+                                "Device database exceeds the supported 128 MiB backup limit."
+                            }
+                            val payload = Base64.encodeToString(snapshot.readBytes(), Base64.NO_WRAP)
+                            val sealed = AndroidKeystoreVault.sealBackupEnvelope(
+                                businessId = PortableBackupArchive.ownerScopeId(Firebase.auth.currentUser?.uid ?: error("Sign in before exporting a device backup.")),
+                                businessName = "This device - local operational data",
+                                jsonPayload = payload
+                            )
+                            context.contentResolver.openOutputStream(uri)?.use {
+                                it.write(sealed.toByteArray(Charsets.UTF_8))
+                                it.flush()
+                            } ?: error("Unable to open the selected backup destination.")
+                        } finally {
+                            snapshot.delete()
+                        }
+                    }
+                }.onSuccess {
+                    statusText = "Encrypted local Room database backup exported. Device-bound; Firestore/cloud business records are not included."
+                }.onFailure { error ->
+                    statusText = "Device backup export failed: ${error.message}"
+                }
+            }
+        }
+    }
+
+    val restoreBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                statusText = "Validating backup integrity and database schema..."
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        val envelope = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                            ?: error("Unable to read the selected backup.")
+                        DeviceBackupRestoreManager.stageRestore(context, envelope, Firebase.auth.currentUser?.uid ?: error("Sign in to the account that created this backup.")).getOrThrow()
+                    }
+                }.onSuccess {
+                    statusText = "Backup validated and staged. Close and reopen Universal POS to apply it. Current data remains untouched until the next app start."
+                }.onFailure { error ->
+                    statusText = "Restore validation failed: ${error.message}"
+                }
             }
         }
     }
@@ -860,7 +1806,7 @@ private fun SecurityPrinterBackupTab(
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(Icons.Filled.Security, contentDescription = null, tint = posColors.success)
-                    Text("Android Keystore, Session & Encrypted Backup", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("Android Keystore, Session & Device Backup", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 }
                 Text(
                     text = AndroidKeystoreVault.getKeystoreStatusSummary(),
@@ -872,7 +1818,17 @@ private fun SecurityPrinterBackupTab(
                     style = MaterialTheme.typography.labelSmall,
                     color = posColors.mutedText
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Automatic backup retention", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(7, 14, 30).forEach { count ->
+                        FilterChip(
+                            selected = backupRetentionCount == count,
+                            onClick = { backupRetentionCount = count },
+                            label = { Text("$count snapshots") }
+                        )
+                    }
+                }
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = {
                             scope.launch {
@@ -883,10 +1839,105 @@ private fun SecurityPrinterBackupTab(
                     ) { Text("Rotate Session") }
                     Button(
                         onClick = {
-                            encryptedBackupLauncher.launch("universal_pos_encrypted_backup.json")
+                            runCatching { DeviceOperationalBackupScheduler.schedule(context, retentionCount = backupRetentionCount) }
+                                .onSuccess { statusText = "Daily encrypted device backup scheduled with $backupRetentionCount retained snapshots. Local Room data only; same-device restore scope." }
+                                .onFailure { statusText = "Could not schedule device backup: ${it.message}" }
                         }
-                    ) { Text("Encrypted Backup") }
+                    ) { Text("Enable Daily Backup") }
+                    OutlinedButton(
+                        onClick = {
+                            runCatching { DeviceOperationalBackupScheduler.cancel(context) }
+                                .onSuccess { statusText = "Scheduled device backup cancelled." }
+                                .onFailure { statusText = "Could not cancel backup: ${it.message}" }
+                        }
+                    ) { Text("Stop") }
+                    OutlinedButton(
+                        onClick = {
+                            encryptedBackupLauncher.launch("universal_pos_device_backup.json")
+                        }
+                    ) { Text("Export Backup") }
+                    OutlinedButton(
+                        onClick = {
+                            restoreBackupLauncher.launch(arrayOf("application/json", "application/octet-stream", "text/plain"))
+                        }
+                    ) { Text("Restore Backup") }
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                statusText = "Validating the latest scheduled device snapshot..."
+                                withContext(Dispatchers.IO) {
+                                    DeviceBackupRestoreManager.stageLatestScheduledBackup(context, Firebase.auth.currentUser?.uid ?: error("Sign in to the account that created this backup."))
+                                }.onSuccess {
+                                    statusText = "Latest scheduled snapshot validated and staged. Close and reopen the app to apply it."
+                                }.onFailure { error ->
+                                    statusText = "Scheduled restore failed: ${error.message}"
+                                }
+                            }
+                        }
+                    ) { Text("Restore Latest Scheduled") }
+                    OutlinedButton(
+                        onClick = {
+                            portableBackupMode = "EXPORT"
+                            portableBackupPassword = ""
+                            showPortableBackupDialog = true
+                        }
+                    ) { Text("Portable Export") }
+                    OutlinedButton(
+                        onClick = {
+                            portableBackupMode = "RESTORE"
+                            portableBackupPassword = ""
+                            showPortableBackupDialog = true
+                        }
+                    ) { Text("Portable Restore") }
                 }
+            }
+        }
+
+        val pendingSyncCount = state.offlineQueue.count {
+            it.syncStatus in setOf("PENDING", "FAILED", "QUEUED", "FAILED_RETRYABLE", "UPLOADING")
+        }
+        val conflictSyncCount = state.offlineQueue.count {
+            it.syncStatus in setOf("CONFLICT", "CONFLICT_REQUIRES_REVIEW", "RECONCILIATION_REQUIRED")
+        }
+        Card(
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = cardBorder
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = posColors.accentBlue)
+                    Text("Current Device Sync", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                }
+                Text(
+                    if (state.isOfflineMode) "OFFLINE — operations remain on this device until connectivity returns."
+                    else "ONLINE MODE SELECTED — network connectivity is checked when synchronization runs.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (state.isOfflineMode) posColors.warning else posColors.mutedText
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SettingsMetricCard("Pending", pendingSyncCount.toString(), "Local queue", Modifier.weight(1f))
+                    SettingsMetricCard("Conflicts", conflictSyncCount.toString(), "Needs review", Modifier.weight(1f))
+                }
+                Text(
+                    "Terminal: ${prefs.deviceSessionId.ifBlank { "Session not initialized" }}",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = JetBrainsMonoFamily,
+                    color = posColors.mutedText
+                )
+                OutlinedButton(
+                    enabled = !state.isOfflineMode && pendingSyncCount > 0,
+                    onClick = {
+                        viewModel.syncOfflineQueueNow()
+                        statusText = "Sync requested. Check the queue and reconciliation results before treating items as synchronized."
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("settings_sync_now")
+                ) { Text("Synchronize Pending Operations") }
+                Text(
+                    "This view reports this device's local queue only. Cross-device registration, revocation and server-side sync history are not connected yet.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = posColors.mutedText
+                )
             }
         }
 
@@ -945,6 +1996,49 @@ private fun SecurityPrinterBackupTab(
                 AltavoxAttributionFooter()
             }
         }
+    }
+
+    if (showPortableBackupDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showPortableBackupDialog = false
+                portableBackupPassword = ""
+            },
+            title = { Text(if (portableBackupMode == "EXPORT") "Create Portable Backup" else "Restore Portable Backup") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Use a password with at least 12 characters. The password is never stored and cannot be recovered if lost.")
+                    OutlinedTextField(
+                        value = portableBackupPassword,
+                        onValueChange = { portableBackupPassword = it.take(128) },
+                        label = { Text("Backup password") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth().testTag("portable_backup_password")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = portableBackupPassword.length >= 12,
+                    onClick = {
+                        showPortableBackupDialog = false
+                        if (portableBackupMode == "EXPORT") {
+                            portableExportLauncher.launch("universal_pos_portable_backup.upos")
+                        } else {
+                            portableRestoreLauncher.launch(arrayOf("application/octet-stream", "application/x-universal-pos-backup", "*/*"))
+                        }
+                    }
+                ) { Text(if (portableBackupMode == "EXPORT") "Create Archive" else "Choose Archive") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showPortableBackupDialog = false
+                    portableBackupPassword = ""
+                }) { Text("Cancel") }
+            }
+        )
     }
 
     if (showDeleteAccountDialog) {

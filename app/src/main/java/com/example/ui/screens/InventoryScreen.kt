@@ -74,6 +74,8 @@ import com.example.ui.PosViewModel
 import com.example.ui.export.ReceiptAndExportHelper
 import com.example.ui.hardware.BarcodeScannerDialog
 import com.example.ui.hardware.rememberCameraPermissionForScanner
+import com.example.ui.components.PosPageHeader
+import com.example.ui.components.PosStatusBadge
 import com.example.ui.screens.engines.QrMatrixCanvas
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalPosColors
@@ -105,6 +107,17 @@ fun InventoryScreen(
     val canManage = state.hasPermission(PosPermission.MANAGE_INVENTORY)
     val currency = state.activeBusiness?.currency ?: "TZS"
     val posColors = LocalPosColors.current
+    val quantityPrecision = (state.activeBusiness?.quantityDecimalPlaces ?: 0L).toInt().coerceIn(0, 4)
+    val quantityDecimalSeparator = state.activeBusiness?.decimalSeparator?.firstOrNull() ?: '.'
+    val quantityGroupingSeparator = state.activeBusiness?.groupingSeparator?.firstOrNull() ?: ','
+    val formatQuantity: (Long) -> String = { value ->
+        MoneyFormatter.formatQuantity(
+            java.math.BigDecimal.valueOf(value),
+            quantityPrecision,
+            quantityDecimalSeparator,
+            quantityGroupingSeparator
+        )
+    }
 
     val exportCsvLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/csv")
@@ -144,10 +157,12 @@ fun InventoryScreen(
         }
     ) { pad ->
         Column(modifier = Modifier.fillMaxSize().padding(pad).padding(18.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("OPERATIONS", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold)
-                Text("Inventory", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Text("Products, stock movements and branch availability", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                PosPageHeader(
+                    title = state.strings.inventory,
+                    subtitle = if (state.language == "sw") "${state.products.size} bidhaa • ${state.stockMovements.size} miamala ya stoo" else "${state.products.size} products • ${state.stockMovements.size} stock movements"
+                )
             }
             TabRow(selectedTabIndex = selectedTab) {
                 Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Products (${state.products.size})") })
@@ -218,17 +233,11 @@ fun InventoryScreen(
                                         Text(prod.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                                         Text("SKU: ${prod.sku} • ${prod.category} • ${prod.brand.ifBlank { "Standard" }}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                                     }
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = if (prod.stockQty <= 0) posColors.dangerContainer else if (prod.stockQty <= prod.minStockLevel) posColors.warningContainer else posColors.successContainer
-                                    ) {
-                                        Text(
-                                            text = "${prod.stockQty} ${prod.unit}",
-                                            color = if (prod.stockQty <= 0) posColors.danger else if (prod.stockQty <= prod.minStockLevel) posColors.warning else posColors.success,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                        )
-                                    }
+                                    PosStatusBadge(
+                                        label = "${formatQuantity(prod.stockQty)} ${prod.unit}",
+                                        foreground = if (prod.stockQty <= 0) posColors.danger else if (prod.stockQty <= prod.minStockLevel) posColors.warning else posColors.success,
+                                        container = if (prod.stockQty <= 0) posColors.dangerContainer else if (prod.stockQty <= prod.minStockLevel) posColors.warningContainer else posColors.successContainer
+                                    )
                                 }
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text("Buy: ${MoneyFormatter.format(prod.purchasePriceMinor, currency)} | Sell: ${MoneyFormatter.format(prod.sellingPriceMinor, currency)}", style = MaterialTheme.typography.bodySmall)
@@ -315,7 +324,7 @@ fun InventoryScreen(
                                     Text("${mov.reason} • By ${mov.performedByName}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                                 }
                                 Text(
-                                    text = "${if (mov.quantityDelta >= 0) "+" else ""}${mov.quantityDelta} (${mov.previousQty} -> ${mov.newQty})",
+                                    text = "${if (mov.quantityDelta >= 0) "+" else ""}${formatQuantity(mov.quantityDelta)} (${formatQuantity(mov.previousQty)} -> ${formatQuantity(mov.newQty)})",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = if (mov.quantityDelta >= 0) posColors.success else posColors.danger
                                 )
@@ -407,7 +416,7 @@ fun InventoryScreen(
             title = { Text("Transfer ${prod.name}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Available: ${prod.stockQty} ${prod.unit}", style = MaterialTheme.typography.bodySmall)
+                    Text("Available: ${formatQuantity(prod.stockQty)} ${prod.unit}", style = MaterialTheme.typography.bodySmall)
                     otherBranches.forEach { br ->
                         FilterChip(
                             selected = selectedBranchId == br.id,

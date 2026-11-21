@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.ui.components.PosPageHeader
 import com.example.domain.finance.MoneyFormatter
 import com.example.domain.model.PosPermission
 import com.example.domain.model.Product
@@ -57,6 +58,10 @@ fun OperationsHubScreen(
     val posColors = LocalPosColors.current
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        PosPageHeader(
+            title = if (posState.language == "sw") "Uendeshaji na Ugavi" else "Operations & Supply",
+            subtitle = if (posState.language == "sw") "Ujazaji upya, uhamishaji wa stoo na uzalishaji" else "Replenishment, stock rebalancing and production"
+        )
         TabRow(selectedTabIndex = selectedTab) {
             Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Auto-Replenishment (${engineState.replenishmentSuggestions.size})") })
             Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Rebalancing (${engineState.transferSuggestions.size})") })

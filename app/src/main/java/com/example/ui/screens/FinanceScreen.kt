@@ -47,6 +47,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.domain.finance.MoneyFormatter
+import com.example.ui.components.PosPageHeader
+import com.example.ui.components.PosStatusBadge
 import com.example.domain.finance.PosCalculator
 import com.example.domain.model.PaymentRecord
 import com.example.domain.model.PosPermission
@@ -80,10 +82,12 @@ fun FinanceScreen(
     val openSession = state.openCashSession
 
     Column(modifier = Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("BUSINESS CONTROL", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold)
-            Text("Finance", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text("Cash management, payments and financial records", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+            PosPageHeader(
+                title = state.strings.finance,
+                subtitle = if (state.language == "sw") "Usimamizi wa fedha, malipo na kumbukumbu za kifedha" else "Cash management, payments and financial records"
+            )
         }
         ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
             Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text(state.strings.cashDrawer) })
@@ -111,11 +115,13 @@ fun FinanceScreen(
                                     val expected = openSession.openingBalanceMinor + openSession.cashSalesMinor + openSession.cashInMinor - openSession.cashOutMinor
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                         Text("Active Drawer: ${openSession.terminalName}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                        Surface(color = posColors.successContainer, shape = RoundedCornerShape(8.dp)) {
-                                            Text("OPEN", color = posColors.success, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
-                                        }
+                                        PosStatusBadge(
+                                            label = "OPEN",
+                                            foreground = posColors.success,
+                                            container = posColors.successContainer
+                                        )
                                     }
-                                    Text("Cashier: ${openSession.cashierName} • Opened ${MoneyFormatter.formatTimestamp(openSession.createdAt, tz)}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                    Text("Cashier: ${openSession.cashierName} • Opened ${MoneyFormatter.formatTimestamp(openSession.createdAt, tz, state.activeBusiness?.dateFormat ?: "DD/MM/YYYY")}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                                     HorizontalDivider()
                                     FinanceLine("Opening Float", MoneyFormatter.format(openSession.openingBalanceMinor, currency))
                                     FinanceLine("Cash Sales", MoneyFormatter.format(openSession.cashSalesMinor, currency))
@@ -164,7 +170,7 @@ fun FinanceScreen(
                             Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(exp.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                    Text("${exp.category} • ${exp.paymentMethod} • ${MoneyFormatter.formatTimestamp(exp.createdAt, tz)}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                    Text("${exp.category} • ${exp.paymentMethod} • ${MoneyFormatter.formatTimestamp(exp.createdAt, tz, state.activeBusiness?.dateFormat ?: "DD/MM/YYYY")}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                                 }
                                 Text(MoneyFormatter.format(exp.amountMinor, currency), style = MaterialTheme.typography.titleSmall, color = posColors.danger, fontWeight = FontWeight.Bold)
                             }
@@ -315,7 +321,7 @@ fun FinanceScreen(
                                         )
                                     }
                                 }
-                                Text("${jrn.description} • ${MoneyFormatter.formatTimestamp(jrn.createdAt, tz)}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                Text("${jrn.description} • ${MoneyFormatter.formatTimestamp(jrn.createdAt, tz, state.activeBusiness?.dateFormat ?: "DD/MM/YYYY")}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                                 jrn.lines.forEach { line ->
                                     val code = line["accountCode"] as? String ?: ""
                                     val name = line["accountName"] as? String ?: ""

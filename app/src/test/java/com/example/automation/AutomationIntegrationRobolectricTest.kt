@@ -115,10 +115,10 @@ class AutomationIntegrationRobolectricTest {
     }
 
     @Test
-    fun `all 22 catalog workflow templates export valid n8n json and import cleanly`() = runTest {
+    fun `all 23 catalog workflow templates export valid n8n json and import cleanly`() = runTest {
         val all = N8nWorkflowTemplateCatalog.allTemplates
         assertTrue(all.size >= 20)
-        assertEquals(22, all.size)
+        assertEquals(23, all.size)
 
         transport.handler = { method, url, _, body ->
             when {
@@ -149,8 +149,19 @@ class AutomationIntegrationRobolectricTest {
             val imported = repo.importWorkflowJson(ownerOrgA, "org_a", spec.workflowJson)
             assertTrue("Template ${spec.code} failed import", imported.isSuccess)
         }
-        assertEquals(22, repo.getWorkflows("org_a").size)
-        assertEquals(22, repo.getVersions("org_a").size)
+        assertEquals(23, repo.getWorkflows("org_a").size)
+        assertEquals(23, repo.getVersions("org_a").size)
+    }
+
+    @Test
+    fun `offline queued sales use a dedicated non-completed workflow event`() {
+        val template = N8nWorkflowTemplateCatalog.allTemplates.first {
+            it.eventType == AutomationEventTypes.SALE_QUEUED_OFFLINE
+        }
+
+        assertTrue(template.workflowJson.contains("upos-sale-queued-offline"))
+        assertTrue(template.workflowJson.contains("sale.queued_offline"))
+        assertTrue(template.workflowJson.contains("reconciliationRequired"))
     }
 
     @Test
@@ -398,7 +409,7 @@ class AutomationIntegrationRobolectricTest {
         // Real data only: no fake execution numbers fabricated when n8n hasn't reported executions
         assertEquals(0, vm.uiState.value.analytics.totalExecutions)
         assertNotNull(vm.uiState.value.templates)
-        assertEquals(22, vm.uiState.value.templates.size)
+        assertEquals(23, vm.uiState.value.templates.size)
     }
 
     @Test

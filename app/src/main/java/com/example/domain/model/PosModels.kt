@@ -30,6 +30,10 @@ data class Business(
     val fxRatesSummary: String = "USD=2650;KES=20.5;EUR=2880",
     val fiscalPeriodLabel: String = "FY2026",
     val timezone: String = "Africa/Dar_es_Salaam",
+    val dateFormat: String = "DD/MM/YYYY",
+    val quantityDecimalPlaces: Long = 2L,
+    val decimalSeparator: String = ".",
+    val groupingSeparator: String = ",",
     val taxRateBps: Long = 1800L,
     val tinNumber: String = "",
     val vatNumber: String = "",
@@ -239,6 +243,7 @@ data class Sale(
     val memberUids: List<String> = emptyList(),
     val receiptNumber: String = "",
     val idempotencyKey: String = "",
+    val requestFingerprint: String = "",
     val branchId: String = "",
     val cashierUid: String = "",
     val cashierName: String = "",
@@ -297,6 +302,8 @@ data class RefundRecord(
     val reason: String = "",
     val amountMinor: Long = 0L,
     val isExchange: Boolean = false,
+    val restoreInventory: Boolean = false,
+    val idempotencyKey: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 

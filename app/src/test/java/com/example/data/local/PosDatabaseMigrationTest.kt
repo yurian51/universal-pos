@@ -2,6 +2,7 @@ package com.example.data.local
 
 import android.content.Context
 import androidx.room.Room
+import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -25,7 +26,7 @@ class PosDatabaseMigrationTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         db = Room.inMemoryDatabaseBuilder(context, PosDatabase::class.java)
             .allowMainThreadQueries()
-            .addMigrations(PosDatabase.MIGRATION_2_3, PosDatabase.MIGRATION_3_4, PosDatabase.MIGRATION_4_5)
+            .addMigrations(PosDatabase.MIGRATION_2_3, PosDatabase.MIGRATION_3_4, PosDatabase.MIGRATION_4_5, PosDatabase.MIGRATION_5_6)
             .build()
     }
 
@@ -60,9 +61,15 @@ class PosDatabaseMigrationTest {
             paymentSummary = "CASH",
             itemsJson = "[]",
             paymentsJson = "[]",
-            syncStatus = OfflineSyncStates.QUEUED
+            syncStatus = OfflineSyncStates.QUEUED,
+            requestFingerprint = "fingerprint_offline_001"
         )
         db.offlineSaleQueueDao().upsert(saleEntity)
+
+        val byIdempotency = db.offlineSaleQueueDao()
+            .findByIdempotencyKey("biz_1", "idem_off_001")
+        assertEquals("fingerprint_offline_001", byIdempotency?.requestFingerprint)
+        assertEquals(null, db.offlineSaleQueueDao().findByIdempotencyKey("other_biz", "idem_off_001"))
 
         val pending = db.offlineSaleQueueDao().getPendingItems("biz_1")
         assertEquals(1, pending.size)
@@ -90,6 +97,320 @@ class PosDatabaseMigrationTest {
         val outboxList = db.outboxEventDao().observeOutbox("biz_1").first()
         assertEquals(1, outboxList.size)
         assertEquals("SALE_QUEUED_OFFLINE", outboxList.first().eventType)
+    }
+
+    @Test
+    fun cachedProductStockDecrement_isScopedToBusinessAndBranch() = runBlocking {
+        val dao = db.productCacheDao()
+        dao.upsertAll(
+            listOf(
+                CachedProductEntity(
+                    id = "prod_biz_a_branch_a",
+                    businessId = "biz_a",
+                    branchId = "branch_a",
+                    name = "Water 1L",
+                    sku = "WAT-1",
+                    barcode = "620000000001",
+                    category = "Beverages",
+                    brand = "",
+                    variantName = "",
+                    unit = "Bottle",
+                    purchasePriceMinor = 500L,
+                    sellingPriceMinor = 1000L,
+                    wholesalePriceMinor = 800L,
+                    taxRateBps = 1800L,
+                    stockQty = 10L,
+                    minStockLevel = 2L,
+                    batchNumber = "",
+                    expiryDateIso = "",
+                    isActive = true
+                ),
+                CachedProductEntity(
+                    id = "prod_biz_a_branch_b",
+                    businessId = "biz_a",
+                    branchId = "branch_b",
+                    name = "Water 1L",
+                    sku = "WAT-1",
+                    barcode = "620000000002",
+                    category = "Beverages",
+                    brand = "",
+                    variantName = "",
+                    unit = "Bottle",
+                    purchasePriceMinor = 500L,
+                    sellingPriceMinor = 1000L,
+                    wholesalePriceMinor = 800L,
+                    taxRateBps = 1800L,
+                    stockQty = 12L,
+                    minStockLevel = 2L,
+                    batchNumber = "",
+                    expiryDateIso = "",
+                    isActive = true
+                ),
+                CachedProductEntity(
+                    id = "prod_biz_b_branch_a",
+                    businessId = "biz_b",
+                    branchId = "branch_a",
+                    name = "Water 1L",
+                    sku = "WAT-1",
+                    barcode = "620000000003",
+                    category = "Beverages",
+                    brand = "",
+                    variantName = "",
+                    unit = "Bottle",
+                    purchasePriceMinor = 500L,
+                    sellingPriceMinor = 1000L,
+                    wholesalePriceMinor = 800L,
+                    taxRateBps = 1800L,
+                    stockQty = 20L,
+                    minStockLevel = 2L,
+                    batchNumber = "",
+                    expiryDateIso = "",
+                    isActive = true
+                ),
+                CachedProductEntity(
+                    id = "prod_quarantined",
+                    businessId = "biz_a",
+                    branchId = "branch_a",
+                    name = "Recalled Juice",
+                    sku = "REC-01",
+                    barcode = "620000000004",
+                    category = "Beverages",
+                    brand = "",
+                    variantName = "",
+                    unit = "Bottle",
+                    purchasePriceMinor = 500L,
+                    sellingPriceMinor = 1000L,
+                    wholesalePriceMinor = 800L,
+                    taxRateBps = 1800L,
+                    stockQty = 5L,
+                    minStockLevel = 2L,
+                    batchNumber = "RECALL-1",
+                    expiryDateIso = "",
+                    isQuarantined = true,
+                    isActive = true
+                )
+            )
+        )
+
+        val updatedRows = dao.decrementLocalStock(
+            businessId = "biz_a",
+            branchId = "branch_a",
+            productId = "prod_biz_a_branch_a",
+            qty = 3L
+        )
+        assertEquals(1, updatedRows)
+
+        val businessA = dao.observeProducts("biz_a").first()
+        assertEquals(7L, businessA.first { it.id == "prod_biz_a_branch_a" }.stockQty)
+        assertEquals(12L, businessA.first { it.id == "prod_biz_a_branch_b" }.stockQty)
+
+        val insufficientStockRows = dao.decrementLocalStock(
+            businessId = "biz_a",
+            branchId = "branch_a",
+            productId = "prod_biz_a_branch_a",
+            qty = 8L
+        )
+        assertEquals(0, insufficientStockRows)
+        val afterInsufficientAttempt = dao.observeProducts("biz_a").first()
+        assertEquals(7L, afterInsufficientAttempt.first { it.id == "prod_biz_a_branch_a" }.stockQty)
+
+        val quarantinedRows = dao.decrementLocalStock(
+            businessId = "biz_a",
+            branchId = "branch_a",
+            productId = "prod_quarantined",
+            qty = 1L
+        )
+        assertEquals(0, quarantinedRows)
+        val quarantined = dao.observeProducts("biz_a").first().first { it.id == "prod_quarantined" }
+        assertEquals(5L, quarantined.stockQty)
+
+        val businessB = dao.observeProducts("biz_b").first()
+        assertEquals(20L, businessB.single().stockQty)
+    }
+
+    @Test
+    fun offlineQueueAndStockReservation_rollBackAsOneTransaction() = runBlocking {
+        val productDao = db.productCacheDao()
+        productDao.upsertAll(
+            listOf(
+                CachedProductEntity(
+                    id = "reserve_ok",
+                    businessId = "biz_atomic",
+                    branchId = "branch_atomic",
+                    name = "Stock Available",
+                    sku = "OK-1",
+                    barcode = "620000000010",
+                    category = "Test",
+                    brand = "",
+                    variantName = "",
+                    unit = "Pcs",
+                    purchasePriceMinor = 100L,
+                    sellingPriceMinor = 200L,
+                    wholesalePriceMinor = 150L,
+                    taxRateBps = 0L,
+                    stockQty = 10L,
+                    minStockLevel = 1L,
+                    batchNumber = "",
+                    expiryDateIso = "",
+                    isActive = true
+                ),
+                CachedProductEntity(
+                    id = "reserve_short",
+                    businessId = "biz_atomic",
+                    branchId = "branch_atomic",
+                    name = "Insufficient Stock",
+                    sku = "SHORT-1",
+                    barcode = "620000000011",
+                    category = "Test",
+                    brand = "",
+                    variantName = "",
+                    unit = "Pcs",
+                    purchasePriceMinor = 100L,
+                    sellingPriceMinor = 200L,
+                    wholesalePriceMinor = 150L,
+                    taxRateBps = 0L,
+                    stockQty = 1L,
+                    minStockLevel = 1L,
+                    batchNumber = "",
+                    expiryDateIso = "",
+                    isActive = true
+                )
+            )
+        )
+
+        val queueEntry = OfflineSaleQueueEntity(
+            localId = "atomic_queue_1",
+            businessId = "biz_atomic",
+            branchId = "branch_atomic",
+            receiptNumber = "RCP-ATOMIC-001",
+            idempotencyKey = "idem_atomic_001",
+            transactionId = "idem_atomic_001",
+            terminalId = "POS-01",
+            localSequence = 1L,
+            payloadVersion = 2,
+            cashierUid = "uid_atomic",
+            cashierName = "Cashier",
+            customerId = "",
+            customerName = "Walk-in",
+            subtotalMinor = 1000L,
+            discountMinor = 0L,
+            taxMinor = 0L,
+            totalMinor = 1000L,
+            paidMinor = 1000L,
+            balanceMinor = 0L,
+            costOfGoodsMinor = 500L,
+            paymentSummary = "CASH",
+            itemsJson = "[]",
+            paymentsJson = "[]",
+            syncStatus = OfflineSyncStates.QUEUED
+        )
+
+        try {
+            db.withTransaction {
+                val first = productDao.decrementLocalStock("biz_atomic", "branch_atomic", "reserve_ok", 3L)
+                check(first == 1) { "First stock reservation should succeed." }
+                val second = productDao.decrementLocalStock("biz_atomic", "branch_atomic", "reserve_short", 2L)
+                check(second == 1) { "Second stock reservation should fail and roll back." }
+                db.offlineSaleQueueDao().upsert(queueEntry)
+            }
+        } catch (_: IllegalStateException) {
+            // Expected: the second line cannot be reserved.
+        }
+
+        val remaining = productDao.observeProducts("biz_atomic").first()
+        assertEquals(10L, remaining.first { it.id == "reserve_ok" }.stockQty)
+        assertEquals(1L, remaining.first { it.id == "reserve_short" }.stockQty)
+        assertTrue(db.offlineSaleQueueDao().observeQueue("biz_atomic").first().isEmpty())
+    }
+
+    @Test
+    fun offlineQueueDuplicateRequest_reusesEntryWithoutReservingStockTwice() = runBlocking {
+        val productDao = db.productCacheDao()
+        val queueDao = db.offlineSaleQueueDao()
+        productDao.upsertAll(
+            listOf(
+                CachedProductEntity(
+                    id = "offline_idem_product",
+                    businessId = "biz_idem",
+                    branchId = "branch_idem",
+                    name = "Notebook",
+                    sku = "NOTE-1",
+                    barcode = "620000000020",
+                    category = "Stationery",
+                    brand = "",
+                    variantName = "",
+                    unit = "Pcs",
+                    purchasePriceMinor = 100L,
+                    sellingPriceMinor = 200L,
+                    wholesalePriceMinor = 150L,
+                    taxRateBps = 0L,
+                    stockQty = 10L,
+                    minStockLevel = 1L,
+                    batchNumber = "",
+                    expiryDateIso = "",
+                    isActive = true
+                )
+            )
+        )
+        val entry = OfflineSaleQueueEntity(
+            localId = "offline_idem_entry",
+            businessId = "biz_idem",
+            branchId = "branch_idem",
+            receiptNumber = "RCP-IDEM-001",
+            idempotencyKey = "offline-idem-001",
+            transactionId = "offline-idem-001",
+            terminalId = "POS-01",
+            localSequence = 1L,
+            payloadVersion = 2,
+            cashierUid = "uid_idem",
+            cashierName = "Cashier",
+            customerId = "",
+            customerName = "Walk-in",
+            subtotalMinor = 1000L,
+            discountMinor = 0L,
+            taxMinor = 0L,
+            totalMinor = 1000L,
+            paidMinor = 1000L,
+            balanceMinor = 0L,
+            costOfGoodsMinor = 500L,
+            paymentSummary = "CASH",
+            itemsJson = "[]",
+            paymentsJson = "[]",
+            syncStatus = OfflineSyncStates.QUEUED,
+            requestFingerprint = "offline-fingerprint-001"
+        )
+
+        val first = db.withTransaction {
+            val existing = queueDao.findByIdempotencyKey("biz_idem", entry.idempotencyKey)
+            if (existing != null) {
+                existing
+            } else {
+                val updated = productDao.decrementLocalStock("biz_idem", "branch_idem", "offline_idem_product", 3L)
+                check(updated == 1)
+                queueDao.upsert(entry)
+                entry
+            }
+        }
+        val replay = db.withTransaction {
+            val existing = queueDao.findByIdempotencyKey("biz_idem", entry.idempotencyKey)
+                ?: error("Expected persisted offline request.")
+            check(existing.requestFingerprint == entry.requestFingerprint)
+            existing
+        }
+
+        assertEquals(first.localId, replay.localId)
+        assertEquals(7L, productDao.observeProducts("biz_idem").first().single().stockQty)
+        assertEquals(1, queueDao.observeQueue("biz_idem").first().size)
+
+        val mismatchedReplay = runCatching {
+            db.withTransaction {
+                val existing = queueDao.findByIdempotencyKey("biz_idem", entry.idempotencyKey)
+                    ?: error("Expected persisted offline request.")
+                check(existing.requestFingerprint == "different-payload")
+            }
+        }
+        assertTrue(mismatchedReplay.isFailure)
+        assertEquals(7L, productDao.observeProducts("biz_idem").first().single().stockQty)
     }
 
     @Test

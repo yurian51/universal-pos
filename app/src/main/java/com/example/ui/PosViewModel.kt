@@ -50,6 +50,8 @@ import com.example.domain.model.StockMovement
 import com.example.domain.model.Supplier
 import com.example.domain.model.UserProfile
 import com.example.domain.model.Warehouse
+import com.example.domain.settings.InvoiceTemplateDefinition
+import com.example.domain.settings.IntegrationConnection
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -68,6 +70,9 @@ import java.text.SimpleDateFormat
 import java.time.ZoneId
 import java.util.Calendar
 import java.util.Date
+import java.util.UUID
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
@@ -118,6 +123,8 @@ data class PosUiState(
     val branches: List<Branch> = emptyList(),
     val activeBranch: Branch? = null,
     val warehouses: List<Warehouse> = emptyList(),
+    val invoiceTemplates: List<InvoiceTemplateDefinition> = emptyList(),
+    val integrationConnections: List<IntegrationConnection> = emptyList(),
     val members: List<BusinessMember> = emptyList(),
     val activeMember: BusinessMember? = null,
     val products: List<Product> = emptyList(),
@@ -170,6 +177,8 @@ private data class CoreBusinessData(
     val businesses: List<Business> = emptyList(),
     val branches: List<Branch> = emptyList(),
     val warehouses: List<Warehouse> = emptyList(),
+    val invoiceTemplates: List<InvoiceTemplateDefinition> = emptyList(),
+    val integrationConnections: List<IntegrationConnection> = emptyList(),
     val members: List<BusinessMember> = emptyList(),
     val products: List<Product> = emptyList(),
     val cachedProducts: List<CachedProductEntity> = emptyList()
@@ -221,6 +230,10 @@ class PosViewModel @AssistedInject constructor(
 
     private val localState = MutableStateFlow(PosLocalState())
     private val activeBizIdFlow = MutableStateFlow("")
+    private val activeRefundSaleIds = mutableSetOf<String>()
+    private val refundRequestKeys = mutableMapOf<String, String>()
+    private val activeCheckoutFingerprints = mutableSetOf<String>()
+    private val checkoutRequestKeys = mutableMapOf<String, String>()
 
     init {
         viewModelScope.launch {
@@ -268,6 +281,8 @@ class PosViewModel @AssistedInject constructor(
                 safeRepoFlow(emptyList()) { repository.observeBusinesses() },
                 safeRepoFlow(emptyList()) { repository.observeBranches(bizId) },
                 safeRepoFlow(emptyList()) { repository.observeWarehouses(bizId) },
+                safeRepoFlow(emptyList()) { repository.observeInvoiceTemplates(bizId) },
+                safeRepoFlow(emptyList()) { repository.observeIntegrationConnections(bizId) },
                 safeRepoFlow(emptyList()) { repository.observeMembers(bizId) },
                 safeRepoFlow(emptyList()) { repository.observeProducts(bizId) },
                 repository.observeCachedProducts(bizId)
@@ -277,9 +292,11 @@ class PosViewModel @AssistedInject constructor(
                     businesses = values[0] as List<Business>,
                     branches = values[1] as List<Branch>,
                     warehouses = values[2] as List<Warehouse>,
-                    members = values[3] as List<BusinessMember>,
-                    products = values[4] as List<Product>,
-                    cachedProducts = values[5] as List<CachedProductEntity>
+                    invoiceTemplates = values[3] as List<InvoiceTemplateDefinition>,
+                    integrationConnections = values[4] as List<IntegrationConnection>,
+                    members = values[5] as List<BusinessMember>,
+                    products = values[6] as List<Product>,
+                    cachedProducts = values[7] as List<CachedProductEntity>
                 )
             }
         }
@@ -413,6 +430,8 @@ class PosViewModel @AssistedInject constructor(
             branches = core.branches,
             activeBranch = activeBranch,
             warehouses = core.warehouses,
+            invoiceTemplates = core.invoiceTemplates,
+            integrationConnections = core.integrationConnections,
             members = core.members,
             activeMember = activeMember,
             products = effectiveProducts,
@@ -843,6 +862,61 @@ class PosViewModel @AssistedInject constructor(
         }
     }
 
+    private fun checkoutRequestFingerprint(
+        businessId: String,
+        branchId: String,
+        cashierUid: String,
+        customerId: String,
+        cartItems: List<CartItem>,
+        cartDiscountMinor: Long,
+        cartDiscountPercent: Int,
+        payments: List<SplitPaymentEntry>,
+        notes: String,
+        prescriptionRef: String,
+        tableName: String,
+        sourceQuotationId: String?,
+        cashSessionId: String?
+    ): String = JSONObject().apply {
+        put("businessId", businessId)
+        put("branchId", branchId)
+        put("cashierUid", cashierUid)
+        put("customerId", customerId)
+        put("cartDiscountMinor", cartDiscountMinor)
+        put("cartDiscountPercent", cartDiscountPercent)
+        put("sourceQuotationId", sourceQuotationId.orEmpty())
+        put("cashSessionId", cashSessionId.orEmpty())
+        put("items", JSONArray().apply {
+            cartItems.forEach { item ->
+                put(
+                    JSONObject().apply {
+                        put("productId", item.productId)
+                        put("sku", item.sku)
+                        put("qty", item.qty)
+                        put("unitPriceMinor", item.unitPriceMinor)
+                        put("unitCostMinor", item.unitCostMinor)
+                        put("lineDiscountMinor", item.lineDiscountMinor)
+                        put("taxRateBps", item.taxRateBps)
+                        put("netLineMinor", item.netLineMinor)
+                    }
+                )
+            }
+        })
+        put("payments", JSONArray().apply {
+            payments.forEach { payment ->
+                put(
+                    JSONObject().apply {
+                        put("method", payment.method.name)
+                        put("amountMinor", payment.amountMinor)
+                        put("reference", payment.reference.trim())
+                    }
+                )
+            }
+        })
+        put("notes", notes.take(300))
+        put("prescriptionRef", prescriptionRef.take(120))
+        put("tableName", tableName.take(80))
+    }.toString()
+
     fun submitSale(
         payments: List<SplitPaymentEntry>,
         notes: String = "",
@@ -869,89 +943,135 @@ class PosViewModel @AssistedInject constructor(
         }
         val actorName = state.activeMember?.displayName ?: userDisplayName
         val actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
-        val idempotencyKey = "idem_${UUID.randomUUID().toString().replace("-", "").take(16)}"
-
         val sourceQuoteId = localState.value.loadedQuotationId
+        val requestFingerprint = checkoutRequestFingerprint(
+            businessId = biz.id,
+            branchId = branch.id,
+            cashierUid = currentUserId,
+            customerId = state.selectedCustomer?.id.orEmpty(),
+            cartItems = state.cartItems,
+            cartDiscountMinor = state.cartDiscountMinor,
+            cartDiscountPercent = state.cartDiscountPercent,
+            payments = payments,
+            notes = notes,
+            prescriptionRef = prescriptionRef,
+            tableName = tableName,
+            sourceQuotationId = sourceQuoteId,
+            cashSessionId = state.openCashSession?.id
+        )
+        val idempotencyKey = checkoutRequestKeys.getOrPut(requestFingerprint) {
+            "idem_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        }
+        if (activeCheckoutFingerprints.isNotEmpty()) {
+            notify("Another checkout is already being processed. Wait for its result before starting another sale.")
+            return
+        }
+        activeCheckoutFingerprints.add(requestFingerprint)
 
         viewModelScope.launch {
-            val res = repository.completeSaleAtomic(
-                business = biz,
-                branchId = branch.id,
-                cashierName = actorName,
-                cashierRole = actorRole,
-                customer = state.selectedCustomer,
-                cartItems = state.cartItems,
-                cartDiscountMinor = state.cartDiscountMinor,
-                cartDiscountPercent = state.cartDiscountPercent,
-                payments = payments,
-                activeCashSessionId = state.openCashSession?.id,
-                idempotencyKey = idempotencyKey,
-                notes = notes,
-                isOfflineMode = state.isOfflineMode,
-                prescriptionRef = prescriptionRef,
-                tableName = tableName,
-                sourceQuotationId = sourceQuoteId
-            )
-            res.onSuccess { sub ->
-                state.cartItems.filter { it.productId.startsWith("local_room_") }.forEach { ci ->
-                    val roomId = ci.productId.removePrefix("local_room_").toIntOrNull()
-                    if (roomId != null) {
-                        productDao.decrementStock(roomId, ci.qty.toInt())
-                    }
-                }
-                val totals = state.cartTotals
-                val receiptSale = Sale(
-                    id = when (sub) {
-                        is SaleSubmissionResult.Synchronized -> sub.saleId
-                        is SaleSubmissionResult.QueuedOffline -> sub.localId
-                    },
-                    businessId = biz.id,
+            try {
+                val res = repository.completeSaleAtomic(
+                    business = biz,
                     branchId = branch.id,
-                    receiptNumber = when (sub) {
-                        is SaleSubmissionResult.Synchronized -> sub.receiptNumber
-                        is SaleSubmissionResult.QueuedOffline -> sub.receiptNumber
-                    },
-                    idempotencyKey = idempotencyKey,
-                    cashierUid = currentUserId,
                     cashierName = actorName,
-                    customerName = state.selectedCustomer?.name ?: "Walk-in Customer",
-                    status = "COMPLETED",
-                    subtotalMinor = totals.subtotalMinor,
-                    discountMinor = totals.totalDiscountMinor,
-                    taxMinor = totals.taxMinor,
-                    totalMinor = totals.totalMinor,
-                    paidMinor = payments.sumOf { it.amountMinor },
-                    balanceMinor = (payments.sumOf { it.amountMinor } - totals.totalMinor).coerceAtLeast(0L),
-                    paymentSummary = payments.joinToString(" + ") { it.method.label },
-                    syncStatus = if (sub is SaleSubmissionResult.Synchronized) "SYNCHRONIZED" else "PENDING",
+                    cashierRole = actorRole,
+                    customer = state.selectedCustomer,
+                    cartItems = state.cartItems,
+                    cartDiscountMinor = state.cartDiscountMinor,
+                    cartDiscountPercent = state.cartDiscountPercent,
+                    payments = payments,
+                    activeCashSessionId = state.openCashSession?.id,
+                    idempotencyKey = idempotencyKey,
+                    notes = notes,
+                    isOfflineMode = state.isOfflineMode,
                     prescriptionRef = prescriptionRef,
                     tableName = tableName,
-                    items = state.cartItems.map { ci ->
-                        mapOf(
-                            "productId" to ci.productId,
-                            "name" to ci.name,
-                            "qty" to ci.qty,
-                            "unitPriceMinor" to ci.unitPriceMinor,
-                            "netLineMinor" to ci.netLineMinor
-                        )
-                    }
+                    sourceQuotationId = sourceQuoteId
                 )
-                localState.update {
-                    it.copy(
-                        cartItems = emptyList(),
-                        selectedCustomer = null,
-                        cartDiscountMinor = 0L,
-                        cartDiscountPercent = 0,
-                        loadedQuotationId = null,
-                        lastCompletedSale = receiptSale,
-                        snackbarMessage = when (sub) {
-                            is SaleSubmissionResult.Synchronized -> "Sale ${sub.receiptNumber} completed & posted to ledger"
-                            is SaleSubmissionResult.QueuedOffline -> "Offline sale ${sub.receiptNumber} queued for sync"
+                res.onSuccess { sub ->
+                    checkoutRequestKeys.remove(requestFingerprint)
+                    val shouldApplyLegacyLocalStock = when (sub) {
+                        is SaleSubmissionResult.Synchronized -> !sub.isReplay
+                        is SaleSubmissionResult.QueuedOffline -> !sub.isReplay
+                    }
+                    if (shouldApplyLegacyLocalStock) {
+                        state.cartItems.filter { it.productId.startsWith("local_room_") }.forEach { item ->
+                            val roomId = item.productId.removePrefix("local_room_").toIntOrNull()
+                            if (roomId != null) {
+                                productDao.decrementStock(roomId, item.qty.toInt())
+                            }
+                        }
+                    }
+
+                    val totals = state.cartTotals
+                    val receiptSale = Sale(
+                        id = when (sub) {
+                            is SaleSubmissionResult.Synchronized -> sub.saleId
+                            is SaleSubmissionResult.QueuedOffline -> sub.localId
+                        },
+                        businessId = biz.id,
+                        branchId = branch.id,
+                        receiptNumber = when (sub) {
+                            is SaleSubmissionResult.Synchronized -> sub.receiptNumber
+                            is SaleSubmissionResult.QueuedOffline -> sub.receiptNumber
+                        },
+                        idempotencyKey = idempotencyKey,
+                        cashierUid = currentUserId,
+                        cashierName = actorName,
+                        customerName = state.selectedCustomer?.name ?: "Walk-in Customer",
+                        status = when (sub) {
+                            is SaleSubmissionResult.Synchronized -> "COMPLETED"
+                            is SaleSubmissionResult.QueuedOffline -> "QUEUED_OFFLINE"
+                        },
+                        subtotalMinor = totals.subtotalMinor,
+                        discountMinor = totals.totalDiscountMinor,
+                        taxMinor = totals.taxMinor,
+                        totalMinor = totals.totalMinor,
+                        paidMinor = payments.sumOf { it.amountMinor },
+                        balanceMinor = (payments.sumOf { it.amountMinor } - totals.totalMinor).coerceAtLeast(0L),
+                        paymentSummary = payments.joinToString(" + ") { it.method.label },
+                        syncStatus = when (sub) {
+                            is SaleSubmissionResult.Synchronized -> "SYNCHRONIZED"
+                            is SaleSubmissionResult.QueuedOffline -> "PENDING"
+                        },
+                        prescriptionRef = prescriptionRef,
+                        tableName = tableName,
+                        items = state.cartItems.map { item ->
+                            mapOf(
+                                "productId" to item.productId,
+                                "name" to item.name,
+                                "qty" to item.qty,
+                                "unitPriceMinor" to item.unitPriceMinor,
+                                "netLineMinor" to item.netLineMinor
+                            )
                         }
                     )
+                    localState.update { current ->
+                        val cartUnchanged =
+                            current.cartItems == state.cartItems &&
+                                current.selectedCustomer?.id == state.selectedCustomer?.id &&
+                                current.cartDiscountMinor == state.cartDiscountMinor &&
+                                current.cartDiscountPercent == state.cartDiscountPercent &&
+                                current.loadedQuotationId == sourceQuoteId
+                        current.copy(
+                            cartItems = if (cartUnchanged) emptyList() else current.cartItems,
+                            selectedCustomer = if (cartUnchanged) null else current.selectedCustomer,
+                            cartDiscountMinor = if (cartUnchanged) 0L else current.cartDiscountMinor,
+                            cartDiscountPercent = if (cartUnchanged) 0 else current.cartDiscountPercent,
+                            loadedQuotationId = if (cartUnchanged) null else current.loadedQuotationId,
+                            lastCompletedSale = receiptSale,
+                            snackbarMessage = when (sub) {
+                                is SaleSubmissionResult.Synchronized -> "Sale ${sub.receiptNumber} completed & posted to ledger"
+                                is SaleSubmissionResult.QueuedOffline -> "Offline sale ${sub.receiptNumber} queued for sync"
+                            }
+                        )
+                    }
+                }.onFailure { err ->
+                    // Keep the same key and cart so a retry cannot create a second sale.
+                    notify(err.message ?: "Checkout failed")
                 }
-            }.onFailure { err ->
-                notify(err.message ?: "Checkout failed")
+            } finally {
+                activeCheckoutFingerprints.remove(requestFingerprint)
             }
         }
     }
@@ -1084,21 +1204,45 @@ class PosViewModel @AssistedInject constructor(
             notify("Permission denied: PROCESS_REFUNDS required")
             return
         }
+
+        val requestFingerprint = listOf(
+            sale.id,
+            amountMinor.toString(),
+            reason.trim(),
+            isExchange.toString(),
+            restoreInventory.toString()
+        ).joinToString("|")
+        val requestIdempotencyKey = refundRequestKeys.getOrPut(requestFingerprint) {
+            UUID.randomUUID().toString()
+        }
+
+        if (!activeRefundSaleIds.add(sale.id)) {
+            notify("A refund for this sale is already being processed.")
+            return
+        }
+
         viewModelScope.launch {
-            repository.processRefundAtomic(
-                business = biz,
-                sale = sale,
-                refundAmountMinor = amountMinor,
-                reason = reason,
-                isExchange = isExchange,
-                restoreInventory = restoreInventory,
-                actorName = state.activeMember?.displayName ?: userDisplayName,
-                actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name,
-                activeCashSessionId = state.openCashSession?.id
-            ).onSuccess {
-                notify(if (isExchange) "Exchange processed" else "Refund processed")
-            }.onFailure {
-                notify(it.message ?: "Refund failed")
+            try {
+                repository.processRefundAtomic(
+                    business = biz,
+                    sale = sale,
+                    refundAmountMinor = amountMinor,
+                    reason = reason,
+                    isExchange = isExchange,
+                    restoreInventory = restoreInventory,
+                    actorName = state.activeMember?.displayName ?: userDisplayName,
+                    actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name,
+                    activeCashSessionId = state.openCashSession?.id,
+                    idempotencyKey = requestIdempotencyKey
+                ).onSuccess {
+                    refundRequestKeys.remove(requestFingerprint)
+                    notify(if (isExchange) "Exchange processed" else "Refund processed")
+                }.onFailure {
+                    // Keep the same request key so a retry after a lost response cannot duplicate a refund.
+                    notify(it.message ?: "Refund failed")
+                }
+            } finally {
+                activeRefundSaleIds.remove(sale.id)
             }
         }
     }
@@ -1504,6 +1648,127 @@ class PosViewModel @AssistedInject constructor(
             repository.createBranch(biz, name, code, address, phone, manager)
                 .onSuccess { notify("Branch $name created") }
                 .onFailure { notify(it.message ?: "Failed to create branch") }
+        }
+    }
+
+    fun saveIntegrationConnection(connection: IntegrationConnection) {
+        val state = uiState.value
+        val business = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_SETTINGS)) {
+            notify("Permission denied: MANAGE_SETTINGS required")
+            return
+        }
+        viewModelScope.launch {
+            repository.saveIntegrationConnection(
+                business = business,
+                connection = connection,
+                actorName = state.userProfile?.displayName ?: userDisplayName,
+                actorRole = state.activeMember?.role?.name ?: PosRole.BUSINESS_OWNER.name
+            ).onSuccess { notify("Integration configuration saved; provider verification is still required") }
+                .onFailure { notify(it.message ?: "Failed to save integration configuration") }
+        }
+    }
+
+    fun deleteIntegrationConnection(connectionId: String) {
+        val state = uiState.value
+        val business = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_SETTINGS)) {
+            notify("Permission denied: MANAGE_SETTINGS required")
+            return
+        }
+        viewModelScope.launch {
+            repository.deleteIntegrationConnection(
+                business = business,
+                connectionId = connectionId,
+                actorName = state.userProfile?.displayName ?: userDisplayName,
+                actorRole = state.activeMember?.role?.name ?: PosRole.BUSINESS_OWNER.name
+            ).onSuccess { notify("Integration removed") }
+                .onFailure { notify(it.message ?: "Failed to remove integration") }
+        }
+    }
+
+    fun saveInvoiceTemplate(template: InvoiceTemplateDefinition) {
+        val state = uiState.value
+        val business = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_SETTINGS)) {
+            notify("Permission denied: MANAGE_SETTINGS required")
+            return
+        }
+        viewModelScope.launch {
+            repository.saveInvoiceTemplate(
+                business = business,
+                template = template,
+                actorName = state.userProfile?.displayName ?: userDisplayName,
+                actorRole = state.activeMember?.role?.name ?: PosRole.BUSINESS_OWNER.name
+            ).onSuccess { notify("Invoice template saved") }
+                .onFailure { notify(it.message ?: "Failed to save invoice template") }
+        }
+    }
+
+    fun deleteInvoiceTemplate(templateId: String) {
+        val state = uiState.value
+        val business = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_SETTINGS)) {
+            notify("Permission denied: MANAGE_SETTINGS required")
+            return
+        }
+        viewModelScope.launch {
+            repository.deleteInvoiceTemplate(
+                business = business,
+                templateId = templateId,
+                actorName = state.userProfile?.displayName ?: userDisplayName,
+                actorRole = state.activeMember?.role?.name ?: PosRole.BUSINESS_OWNER.name
+            ).onSuccess { notify("Invoice template deleted") }
+                .onFailure { notify(it.message ?: "Failed to delete invoice template") }
+        }
+    }
+
+    fun createWarehouse(branchId: String, name: String, location: String, makeDefault: Boolean) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_SETTINGS)) {
+            notify("Permission denied: MANAGE_SETTINGS required")
+            return
+        }
+        viewModelScope.launch {
+            repository.createWarehouse(
+                business = biz,
+                branchId = branchId,
+                name = name,
+                location = location,
+                makeDefault = makeDefault,
+                actorName = state.userProfile?.displayName ?: auth.currentUser?.displayName ?: "Unknown",
+                actorRole = state.activeMember?.role?.name ?: PosRole.BUSINESS_OWNER.name
+            ).onSuccess { notify("Warehouse $name created") }
+                .onFailure { notify(it.message ?: "Failed to create warehouse") }
+        }
+    }
+
+    fun updateWarehouse(
+        warehouseId: String,
+        branchId: String,
+        name: String,
+        location: String,
+        makeDefault: Boolean
+    ) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_SETTINGS)) {
+            notify("Permission denied: MANAGE_SETTINGS required")
+            return
+        }
+        viewModelScope.launch {
+            repository.updateWarehouse(
+                business = biz,
+                warehouseId = warehouseId,
+                branchId = branchId,
+                name = name,
+                location = location,
+                makeDefault = makeDefault,
+                actorName = state.userProfile?.displayName ?: auth.currentUser?.displayName ?: "Unknown",
+                actorRole = state.activeMember?.role?.name ?: PosRole.BUSINESS_OWNER.name
+            ).onSuccess { notify("Warehouse $name updated") }
+                .onFailure { notify(it.message ?: "Failed to update warehouse") }
         }
     }
 

@@ -7,10 +7,13 @@ import com.example.domain.finance.PosCalculator
 import com.example.domain.finance.SplitPaymentEntry
 import com.example.domain.model.Customer
 import com.example.domain.model.Product
+import com.example.domain.model.Sale
+import com.example.domain.model.PaymentRecord
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.tasks.await
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -78,6 +81,35 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
             taxRateBps = savedProduct.taxRateBps
         )
         val totals = PosCalculator.calculateSaleTotals(listOf(cartItem))
+
+        // Unverified mobile-money initiation must not complete a sale or deduct stock.
+        val pendingPaymentResult = withTimeout(TIMEOUT_MS) {
+            repo.completeSaleAtomic(
+                business = business,
+                branchId = profile.activeBranchId,
+                cashierName = "Alice Mushi",
+                cashierRole = "BUSINESS_OWNER",
+                customer = null,
+                cartItems = listOf(cartItem),
+                cartDiscountMinor = 0L,
+                cartDiscountPercent = 0,
+                payments = listOf(SplitPaymentEntry(PaymentMethod.MPESA, totals.totalMinor)),
+                activeCashSessionId = null,
+                idempotencyKey = "pending_${UUID.randomUUID()}"
+            )
+        }
+        assertTrue(pendingPaymentResult.isFailure)
+        assertTrue(
+            pendingPaymentResult.exceptionOrNull()?.message.orEmpty()
+                .contains("verification", ignoreCase = true)
+        )
+        val stockAfterPendingPayment = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeProducts(business.id).first { list ->
+                list.firstOrNull { it.id == prodId }?.stockQty == 20L
+            }
+        }
+        assertEquals(20L, stockAfterPendingPayment.first { it.id == prodId }.stockQty)
+
         val idempotencyKey = "idem_${UUID.randomUUID()}"
 
         val saleRes = withTimeout(TIMEOUT_MS) {
@@ -114,6 +146,28 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
             ).getOrThrow()
         }
         assertTrue(dupRes is SaleSubmissionResult.Synchronized)
+        assertTrue((dupRes as SaleSubmissionResult.Synchronized).isReplay)
+
+        val changedCartItem = cartItem.copy(qty = cartItem.qty + 1L)
+        val changedTotals = PosCalculator.calculateSaleTotals(listOf(changedCartItem))
+        val mismatchedReplay = repo.completeSaleAtomic(
+            business = business,
+            branchId = profile.activeBranchId,
+            cashierName = "Alice Mushi",
+            cashierRole = "BUSINESS_OWNER",
+            customer = null,
+            cartItems = listOf(changedCartItem),
+            cartDiscountMinor = 0L,
+            cartDiscountPercent = 0,
+            payments = listOf(SplitPaymentEntry(PaymentMethod.CASH, changedTotals.totalMinor)),
+            activeCashSessionId = null,
+            idempotencyKey = idempotencyKey
+        )
+        assertTrue(mismatchedReplay.isFailure)
+        assertTrue(
+            mismatchedReplay.exceptionOrNull()?.message.orEmpty()
+                .contains("idempotency key was reused", ignoreCase = true)
+        )
 
         val updatedProducts = withTimeout(FLOW_TIMEOUT_MS) {
             repo.observeProducts(business.id).first { list ->
@@ -128,6 +182,32 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
         }
         val completedSale = sales.first { it.idempotencyKey == idempotencyKey }
 
+        // A partial monetary refund must not restore the entire original basket.
+        val partialRefundResult = withTimeout(TIMEOUT_MS) {
+            repo.processRefundAtomic(
+                business = business,
+                sale = completedSale,
+                refundAmountMinor = completedSale.totalMinor / 2L,
+                reason = "Partial return guard",
+                isExchange = false,
+                restoreInventory = true,
+                actorName = "Alice Mushi",
+                actorRole = "BUSINESS_OWNER"
+            )
+        }
+        assertTrue(partialRefundResult.isFailure)
+        assertTrue(
+            partialRefundResult.exceptionOrNull()?.message.orEmpty()
+                .contains("first full-sale refund", ignoreCase = true)
+        )
+        val stockAfterRejectedPartialRefund = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeProducts(business.id).first { list ->
+                list.any { it.id == prodId && it.stockQty == 17L }
+            }
+        }
+        assertEquals(17L, stockAfterRejectedPartialRefund.first { it.id == prodId }.stockQty)
+
+        val refundRequestKey = "refund_${UUID.randomUUID()}"
         withTimeout(TIMEOUT_MS) {
             repo.processRefundAtomic(
                 business = business,
@@ -137,9 +217,61 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
                 isExchange = false,
                 restoreInventory = true,
                 actorName = "Alice Mushi",
-                actorRole = "BUSINESS_OWNER"
+                actorRole = "BUSINESS_OWNER",
+                idempotencyKey = refundRequestKey
             ).getOrThrow()
         }
+
+        // Replaying the same refund request must not restore stock or post a second refund.
+        val alreadyRefundedSale = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeSales(business.id).first { list ->
+                list.firstOrNull { it.id == completedSale.id }?.status == "REFUNDED"
+            }
+        }.first { it.id == completedSale.id }
+        withTimeout(TIMEOUT_MS) {
+            repo.processRefundAtomic(
+                business = business,
+                sale = alreadyRefundedSale,
+                refundAmountMinor = completedSale.totalMinor,
+                reason = "Damaged seal",
+                isExchange = false,
+                restoreInventory = true,
+                actorName = "Alice Mushi",
+                actorRole = "BUSINESS_OWNER",
+                idempotencyKey = refundRequestKey
+            ).getOrThrow()
+        }
+        val mismatchedReplay = repo.processRefundAtomic(
+            business = business,
+            sale = alreadyRefundedSale,
+            refundAmountMinor = alreadyRefundedSale.totalMinor,
+            reason = "Damaged seal",
+            isExchange = false,
+            restoreInventory = false,
+            actorName = "Alice Mushi",
+            actorRole = "BUSINESS_OWNER",
+            idempotencyKey = refundRequestKey
+        )
+        assertTrue(mismatchedReplay.isFailure)
+        assertTrue(
+            mismatchedReplay.exceptionOrNull()?.message.orEmpty()
+                .contains("reused for a different request", ignoreCase = true)
+        )
+
+        val refundDocs = firestore.collection("businesses")
+            .document(business.id)
+            .collection("refunds")
+            .whereEqualTo("saleId", completedSale.id)
+            .get()
+            .await()
+        assertEquals(1, refundDocs.size())
+        val refundAudit = firestore.collection("businesses")
+            .document(business.id)
+            .collection("audit_logs")
+            .whereEqualTo("entityId", refundDocs.documents.single().id)
+            .get()
+            .await()
+        assertTrue(refundAudit.documents.any { it.getString("entityType") == "REFUND" })
 
         val restoredProducts = withTimeout(FLOW_TIMEOUT_MS) {
             repo.observeProducts(business.id).first { list ->
@@ -159,6 +291,232 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
         assertEquals(saleJournal.totalDebitMinor, saleJournal.totalCreditMinor)
         assertTrue(refundJournal.totalDebitMinor > 0L)
         assertEquals(refundJournal.totalDebitMinor, refundJournal.totalCreditMinor)
+    }
+
+    @Test
+    fun splitPaymentRefund_isRejectedUntilTenderAllocationIsSupported() = runBlocking {
+        val email = "split_refund_${UUID.randomUUID().toString().take(8)}@pos.co.tz"
+        signInTestUser(email)
+        val repo = PosRepository(firestore, localDb = null, auth = auth)
+        val profile = withTimeout(TIMEOUT_MS) {
+            repo.ensureWorkspaceBootstrapped("Refund Reconciler", email).getOrThrow()
+        }
+        val business = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeBusinesses().first { list -> list.any { it.id == profile.activeBusinessId } }
+        }.first { it.id == profile.activeBusinessId }
+
+        val sale = Sale(
+            id = "sale_split_refund_001",
+            businessId = business.id,
+            ownerId = business.ownerId,
+            branchId = profile.activeBranchId,
+            receiptNumber = "RCP-SPLIT-001",
+            totalMinor = 10000L,
+            paymentSummary = "Cash + M-Pesa"
+        )
+        firestore.collection("businesses")
+            .document(business.id)
+            .collection("sales")
+            .document(sale.id)
+            .set(
+                mapOf(
+                    "businessId" to sale.businessId,
+                    "ownerId" to sale.ownerId,
+                    "branchId" to sale.branchId,
+                    "receiptNumber" to sale.receiptNumber,
+                    "status" to "COMPLETED",
+                    "totalMinor" to sale.totalMinor,
+                    "taxMinor" to 0L,
+                    "costOfGoodsMinor" to 0L,
+                    "refundedMinor" to 0L,
+                    "paymentSummary" to sale.paymentSummary,
+                    "items" to emptyList<Map<String, Any>>()
+                )
+            ).await()
+
+        val result = repo.processRefundAtomic(
+            business = business,
+            sale = sale,
+            refundAmountMinor = 5000L,
+            reason = "Split tender return",
+            isExchange = false,
+            restoreInventory = false,
+            actorName = "Refund Reconciler",
+            actorRole = "BUSINESS_OWNER",
+            idempotencyKey = "split-refund-request-001"
+        )
+
+        assertTrue(result.isFailure)
+        assertTrue(
+            result.exceptionOrNull()?.message.orEmpty()
+                .contains("split-payment", ignoreCase = true)
+        )
+        val unchangedSale = firestore.collection("businesses")
+            .document(business.id)
+            .collection("sales")
+            .document(sale.id)
+            .get()
+            .await()
+        assertEquals(0L, unchangedSale.getLong("refundedMinor"))
+        assertTrue(
+            firestore.collection("businesses")
+                .document(business.id)
+                .collection("refunds")
+                .whereEqualTo("saleId", sale.id)
+                .get()
+                .await()
+                .isEmpty
+        )
+    }
+
+    @Test
+    fun paymentReconciliation_isIdempotent_andRejectsDuplicateProviderTransaction() = runBlocking {
+        val email = "payment_reconcile_${UUID.randomUUID().toString().take(8)}@pos.co.tz"
+        signInTestUser(email)
+        val repo = PosRepository(firestore, localDb = null, auth = auth)
+        val profile = withTimeout(TIMEOUT_MS) {
+            repo.ensureWorkspaceBootstrapped("Payment Reconciler", email).getOrThrow()
+        }
+        val business = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeBusinesses().first { list -> list.any { it.id == profile.activeBusinessId } }
+        }.first { it.id == profile.activeBusinessId }
+        val payments = firestore.collection("businesses")
+            .document(business.id)
+            .collection("payments")
+
+        val first = PaymentRecord(
+            id = "payment_reconcile_first",
+            businessId = business.id,
+            ownerId = business.ownerId,
+            saleId = "sale_reconcile_first",
+            receiptNumber = "RCP-RECON-001",
+            method = "MPESA",
+            amountMinor = 25000L,
+            status = "PENDING_VERIFICATION",
+            providerRef = "CUSTOMER-REF-001",
+            gatewayConfigured = false,
+            branchId = profile.activeBranchId
+        )
+        payments.document(first.id).set(
+            mapOf(
+                "businessId" to first.businessId,
+                "ownerId" to first.ownerId,
+                "saleId" to first.saleId,
+                "receiptNumber" to first.receiptNumber,
+                "method" to first.method,
+                "amountMinor" to first.amountMinor,
+                "status" to first.status,
+                "providerRef" to first.providerRef,
+                "providerTxId" to "",
+                "branchId" to first.branchId
+            )
+        ).await()
+
+        repo.verifyPaymentReconciliation(
+            business = business,
+            payment = first,
+            newStatus = "CONFIRMED",
+            providerTxId = "DAR-SETTLED-0001",
+            actorName = "Payment Reconciler",
+            actorRole = "BUSINESS_OWNER"
+        ).getOrThrow()
+
+        // A replay of the same provider callback must be a successful no-op.
+        repo.verifyPaymentReconciliation(
+            business = business,
+            payment = first,
+            newStatus = "CONFIRMED",
+            providerTxId = "DAR-SETTLED-0001",
+            actorName = "Payment Reconciler",
+            actorRole = "BUSINESS_OWNER"
+        ).getOrThrow()
+
+        val confirmed = payments.document(first.id).get().await()
+        assertEquals("CONFIRMED", confirmed.getString("status"))
+        assertEquals("DAR-SETTLED-0001", confirmed.getString("providerTxId"))
+
+        val second = PaymentRecord(
+            id = "payment_reconcile_second",
+            businessId = business.id,
+            ownerId = business.ownerId,
+            saleId = "sale_reconcile_second",
+            receiptNumber = "RCP-RECON-002",
+            method = "MPESA",
+            amountMinor = 15000L,
+            status = "PENDING_VERIFICATION",
+            providerRef = "CUSTOMER-REF-002",
+            gatewayConfigured = false,
+            branchId = profile.activeBranchId
+        )
+        payments.document(second.id).set(
+            mapOf(
+                "businessId" to second.businessId,
+                "ownerId" to second.ownerId,
+                "saleId" to second.saleId,
+                "receiptNumber" to second.receiptNumber,
+                "method" to second.method,
+                "amountMinor" to second.amountMinor,
+                "status" to second.status,
+                "providerRef" to second.providerRef,
+                "providerTxId" to "",
+                "branchId" to second.branchId
+            )
+        ).await()
+
+        val duplicate = repo.verifyPaymentReconciliation(
+            business = business,
+            payment = second,
+            newStatus = "CONFIRMED",
+            providerTxId = "DAR-SETTLED-0001",
+            actorName = "Payment Reconciler",
+            actorRole = "BUSINESS_OWNER"
+        )
+        assertTrue(duplicate.isFailure)
+        assertTrue(
+            duplicate.exceptionOrNull()?.message.orEmpty()
+                .contains("already linked", ignoreCase = true)
+        )
+        val stillPending = payments.document(second.id).get().await()
+        assertEquals("PENDING_VERIFICATION", stillPending.getString("status"))
+        assertEquals("", stillPending.getString("providerTxId"))
+
+        // Provider transaction IDs are unique within a provider namespace, not across providers.
+        val third = PaymentRecord(
+            id = "payment_reconcile_other_provider",
+            businessId = business.id,
+            ownerId = business.ownerId,
+            saleId = "sale_reconcile_other_provider",
+            receiptNumber = "RCP-RECON-003",
+            method = "AIRTEL_MONEY",
+            amountMinor = 15000L,
+            status = "PENDING_VERIFICATION",
+            providerRef = "CUSTOMER-REF-003",
+            gatewayConfigured = false,
+            branchId = profile.activeBranchId
+        )
+        payments.document(third.id).set(
+            mapOf(
+                "businessId" to third.businessId,
+                "ownerId" to third.ownerId,
+                "saleId" to third.saleId,
+                "receiptNumber" to third.receiptNumber,
+                "method" to third.method,
+                "amountMinor" to third.amountMinor,
+                "status" to third.status,
+                "providerRef" to third.providerRef,
+                "providerTxId" to "",
+                "branchId" to third.branchId
+            )
+        ).await()
+
+        repo.verifyPaymentReconciliation(
+            business = business,
+            payment = third,
+            newStatus = "CONFIRMED",
+            providerTxId = "DAR-SETTLED-0001",
+            actorName = "Payment Reconciler",
+            actorRole = "BUSINESS_OWNER"
+        ).getOrThrow()
     }
 
     @Test
@@ -505,4 +863,194 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
         const val TIMEOUT_MS = 8000L
         const val FLOW_TIMEOUT_MS = 5000L
     }
+
+    @Test
+    fun integrationRegistry_keepsSecretsOutOfFirestoreAndRejectsClientForgedConnectedStatus() = runBlocking {
+        val email = "integration_admin_${UUID.randomUUID().toString().take(8)}@pos.co.tz"
+        signInTestUser(email)
+        val repo = PosRepository(firestore, localDb = null, auth = auth)
+        val profile = withTimeout(TIMEOUT_MS) {
+            repo.ensureWorkspaceBootstrapped("Integration Admin", email).getOrThrow()
+        }
+        val business = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeBusinesses().first { rows -> rows.any { it.id == profile.activeBusinessId } }
+        }.first { it.id == profile.activeBusinessId }
+        val connections = firestore.collection("businesses").document(business.id).collection("integration_connections")
+        val connection = com.example.domain.settings.IntegrationConnection(
+            id = "mpesa-daraja-main",
+            businessId = business.id,
+            providerCode = "MPESA_DARAJA",
+            credentialReference = "vault://payments/mpesa/main",
+            status = com.example.domain.settings.IntegrationStatus.UNVERIFIED
+        )
+
+        withTimeout(TIMEOUT_MS) { repo.saveIntegrationConnection(business, connection).getOrThrow() }
+        var saved = connections.document(connection.id).get().await()
+        assertEquals("UNVERIFIED", saved.getString("status"))
+        assertEquals("vault://payments/mpesa/main", saved.getString("credentialReference"))
+        assertFalse(saved.contains("consumerSecret"))
+        assertFalse(saved.contains("apiKey"))
+
+        val forgedConnected = runCatching {
+            connections.document(connection.id).update(
+                mapOf(
+                    "status" to "CONNECTED",
+                    "lastVerifiedAtEpochMs" to System.currentTimeMillis(),
+                    "verificationReference" to "client-forged"
+                )
+            ).await()
+        }
+        assertTrue(forgedConnected.isFailure)
+
+        withTimeout(TIMEOUT_MS) {
+            repo.saveIntegrationConnection(
+                business,
+                connection.copy(credentialReference = "vault://payments/mpesa/rotated")
+            ).getOrThrow()
+        }
+        saved = connections.document(connection.id).get().await()
+        assertEquals("UNVERIFIED", saved.getString("status"))
+        assertEquals(null, saved.get("lastVerifiedAtEpochMs"))
+        assertEquals(null, saved.getString("verificationReference"))
+
+        withTimeout(TIMEOUT_MS) {
+            repo.saveIntegrationConnection(business, connection.copy(isActive = false, status = com.example.domain.settings.IntegrationStatus.DISABLED)).getOrThrow()
+        }
+        saved = connections.document(connection.id).get().await()
+        assertEquals("DISABLED", saved.getString("status"))
+        assertEquals(false, saved.getBoolean("isActive"))
+    }
+
+    @Test
+    fun invoiceTemplates_persistTenantScopedDefaultsAndAuditLifecycle() = runBlocking {
+        val email = "invoice_template_${UUID.randomUUID().toString().take(8)}@pos.co.tz"
+        signInTestUser(email)
+        val repo = PosRepository(firestore, localDb = null, auth = auth)
+        val profile = withTimeout(TIMEOUT_MS) {
+            repo.ensureWorkspaceBootstrapped("Invoice Admin", email).getOrThrow()
+        }
+        val business = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeBusinesses().first { rows -> rows.any { it.id == profile.activeBusinessId } }
+        }.first { it.id == profile.activeBusinessId }
+
+        val first = com.example.domain.settings.InvoiceTemplateDefinition(
+            id = "invoice-default-a",
+            businessId = business.id,
+            name = "A4 Office",
+            paperWidthMm = 210,
+            showLogo = true,
+            showTaxBreakdown = true,
+            showQrVerification = false,
+            footerText = "Thank you",
+            isDefault = true
+        )
+        val second = first.copy(
+            id = "invoice-thermal-b",
+            name = "Thermal 80mm",
+            paperWidthMm = 80,
+            showQrVerification = true
+        )
+
+        withTimeout(TIMEOUT_MS) { repo.saveInvoiceTemplate(business, first).getOrThrow() }
+        withTimeout(TIMEOUT_MS) { repo.saveInvoiceTemplate(business, second).getOrThrow() }
+
+        val templates = firestore.collection("businesses").document(business.id).collection("invoice_templates")
+        val defaultsAfterSecondSave = templates.whereEqualTo("isDefault", true).get().await()
+        assertEquals(1, defaultsAfterSecondSave.size())
+        assertEquals(second.id, defaultsAfterSecondSave.documents.single().id)
+
+        withTimeout(TIMEOUT_MS) {
+            repo.saveInvoiceTemplate(business, second.copy(isDefault = false)).getOrThrow()
+        }
+        val promotedDefault = templates.whereEqualTo("isDefault", true).get().await()
+        assertEquals(1, promotedDefault.size())
+        assertEquals(first.id, promotedDefault.documents.single().id)
+
+        withTimeout(TIMEOUT_MS) { repo.deleteInvoiceTemplate(business, second.id).getOrThrow() }
+        assertTrue(repo.deleteInvoiceTemplate(business, first.id).isFailure)
+
+        val audit = firestore.collection("businesses").document(business.id)
+            .collection("audit_logs")
+            .whereEqualTo("entityType", "INVOICE_TEMPLATE")
+            .get().await()
+        assertTrue(audit.documents.any { it.getString("action") == "SAVE_INVOICE_TEMPLATE" })
+        assertTrue(audit.documents.any { it.getString("action") == "DELETE_INVOICE_TEMPLATE" })
+    }
+
+    @Test
+    fun branchAndWarehouseProvisioning_preservesDefaultsPerBranchAndAuditsChanges() = runBlocking {
+        val email = "warehouse_admin_${UUID.randomUUID().toString().take(8)}@pos.co.tz"
+        signInTestUser(email)
+        val repo = PosRepository(firestore, localDb = null, auth = auth)
+        val profile = withTimeout(TIMEOUT_MS) {
+            repo.ensureWorkspaceBootstrapped("Warehouse Admin", email).getOrThrow()
+        }
+        val business = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeBusinesses().first { rows -> rows.any { it.id == profile.activeBusinessId } }
+        }.first { it.id == profile.activeBusinessId }
+        val warehouses = firestore.collection("businesses")
+            .document(business.id)
+            .collection("warehouses")
+
+        val initialMainWarehouse = warehouses
+            .whereEqualTo("branchId", profile.activeBranchId)
+            .whereEqualTo("isDefault", true)
+            .get().await()
+        assertEquals(1, initialMainWarehouse.size())
+
+        val secondBranchId = withTimeout(TIMEOUT_MS) {
+            repo.createBranch(business, "Arusha Outlet", "ARU-02", "Arusha", "+255700000002", "Manager").getOrThrow()
+        }
+        val secondBranchDefaults = warehouses
+            .whereEqualTo("branchId", secondBranchId)
+            .whereEqualTo("isDefault", true)
+            .get().await()
+        assertEquals(1, secondBranchDefaults.size())
+
+        // Creating another branch must not unset the existing HQ default warehouse.
+        val mainAfterBranchCreate = warehouses
+            .whereEqualTo("branchId", profile.activeBranchId)
+            .whereEqualTo("isDefault", true)
+            .get().await()
+        assertEquals(1, mainAfterBranchCreate.size())
+
+        val newMainWarehouseId = withTimeout(TIMEOUT_MS) {
+            repo.createWarehouse(
+                business = business,
+                branchId = profile.activeBranchId,
+                name = "High Value Store",
+                location = "Secure room",
+                makeDefault = true
+            ).getOrThrow()
+        }
+        val mainDefaultsAfterCreate = warehouses
+            .whereEqualTo("branchId", profile.activeBranchId)
+            .whereEqualTo("isDefault", true)
+            .get().await()
+        assertEquals(1, mainDefaultsAfterCreate.size())
+        assertEquals(newMainWarehouseId, mainDefaultsAfterCreate.documents.single().id)
+
+        withTimeout(TIMEOUT_MS) {
+            repo.updateWarehouse(
+                business = business,
+                warehouseId = newMainWarehouseId,
+                branchId = profile.activeBranchId,
+                name = "High Value Vault",
+                location = "Secure room A",
+                makeDefault = true
+            ).getOrThrow()
+        }
+        val updated = warehouses.document(newMainWarehouseId).get().await()
+        assertEquals("High Value Vault", updated.getString("name"))
+        assertEquals("Secure room A", updated.getString("location"))
+
+        val audit = firestore.collection("businesses")
+            .document(business.id)
+            .collection("audit_logs")
+            .whereEqualTo("entityId", newMainWarehouseId)
+            .get().await()
+        assertTrue(audit.documents.any { it.getString("action") == "CREATE_WAREHOUSE" })
+        assertTrue(audit.documents.any { it.getString("action") == "UPDATE_WAREHOUSE" })
+    }
+
 }

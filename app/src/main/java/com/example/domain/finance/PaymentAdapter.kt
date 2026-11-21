@@ -130,7 +130,11 @@ class MobileMoneyProviderAdapter(
 class DirectSettlementAdapter(
     override val method: PaymentMethod
 ) : PaymentProviderAdapter {
-    override val configStatus = GatewayConfigStatus.LOCAL_MANUAL
+    override val configStatus = if (method == PaymentMethod.CUSTOMER_CREDIT) {
+        GatewayConfigStatus.LOCAL_MANUAL
+    } else {
+        GatewayConfigStatus.NOT_CONFIGURED
+    }
 
     override fun initiatePayment(
         saleId: String,
@@ -139,23 +143,49 @@ class DirectSettlementAdapter(
         isOffline: Boolean
     ): PaymentInitiationResult {
         val ref = reference.ifBlank { "${method.name}-$saleId" }
-        val status = if (method == PaymentMethod.BANK_TRANSFER && isOffline) {
-            "RECONCILIATION_REQUIRED"
-        } else if (method == PaymentMethod.BANK_TRANSFER) {
-            "PENDING_VERIFICATION"
-        } else {
-            "CONFIRMED"
+        return when (method) {
+            PaymentMethod.BANK_TRANSFER,
+            PaymentMethod.CARD -> {
+                val offline = isOffline
+                PaymentInitiationResult(
+                    method = method,
+                    amountMinor = amountMinor,
+                    providerRef = ref,
+                    status = if (offline) "RECONCILIATION_REQUIRED" else "PENDING_VERIFICATION",
+                    txStatus = PaymentTransactionStatus.PENDING,
+                    gatewayConfigured = false,
+                    message = when (method) {
+                        PaymentMethod.BANK_TRANSFER ->
+                            "Bank transfer must be verified against a bank statement or provider callback."
+                        PaymentMethod.CARD ->
+                            "Card terminal integration is not configured. Confirm the terminal receipt before reconciliation."
+                        else -> "External settlement requires verification."
+                    }
+                )
+            }
+            PaymentMethod.CUSTOMER_CREDIT -> PaymentInitiationResult(
+                method = method,
+                amountMinor = amountMinor,
+                providerRef = ref,
+                status = if (isOffline) "RECONCILIATION_REQUIRED" else "CONFIRMED",
+                txStatus = if (isOffline) PaymentTransactionStatus.PENDING else PaymentTransactionStatus.SUCCESS,
+                gatewayConfigured = true,
+                message = if (isOffline) {
+                    "Customer credit requires online account-limit validation."
+                } else {
+                    "Customer credit recorded as an accounts-receivable obligation, not as cash received."
+                }
+            )
+            else -> PaymentInitiationResult(
+                method = method,
+                amountMinor = amountMinor,
+                providerRef = ref,
+                status = "PENDING_VERIFICATION",
+                txStatus = PaymentTransactionStatus.PENDING,
+                gatewayConfigured = false,
+                message = "This settlement method requires an explicit provider integration."
+            )
         }
-        val txStatus = if (status == "CONFIRMED") PaymentTransactionStatus.SUCCESS else PaymentTransactionStatus.PENDING
-        return PaymentInitiationResult(
-            method = method,
-            amountMinor = amountMinor,
-            providerRef = ref,
-            status = status,
-            txStatus = txStatus,
-            gatewayConfigured = true,
-            message = "Recorded via ${method.label}"
-        )
     }
 }
 

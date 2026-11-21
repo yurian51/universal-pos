@@ -38,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.ui.components.PosPageHeader
 import com.example.domain.finance.MoneyFormatter
 import com.example.domain.model.NotificationSeverity
 import com.example.ui.EngineUiState
@@ -79,24 +80,10 @@ fun IntelligenceScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(Icons.Filled.Insights, contentDescription = null, tint = posColors.accentBlue)
-                Column {
-                    Text(
-                        "Business Intelligence Engine",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        "Ledger-grounded analytics & Gemini BI Q&A (zero fabricated figures)",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = posColors.mutedText
-                    )
-                }
-            }
+            PosPageHeader(
+                title = if (posState.language == "sw") "Uchambuzi wa Biashara" else "Business Intelligence",
+                subtitle = if (posState.language == "sw") "Uchambuzi unaotegemea ledger na takwimu halisi" else "Ledger-grounded analytics and business intelligence"
+            )
         }
 
         // Core Financial KPI Grid

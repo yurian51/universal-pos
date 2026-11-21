@@ -50,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.domain.finance.MoneyFormatter
+import com.example.ui.components.PosPageHeader
 import com.example.domain.model.Sale
 import com.example.ui.DailyChartPoint
 import com.example.ui.PosUiState
@@ -77,34 +78,17 @@ fun DashboardScreen(
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "BUSINESS OVERVIEW",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = posColors.accentBlue,
+                    fontWeight = FontWeight.Bold
+                )
+                PosPageHeader(
+                    title = state.activeBusiness?.name ?: "Universal POS",
+                    subtitle = "${state.activeBranch?.name ?: "All branches"}  ·  ${state.activeBusiness?.timezone?.takeIf { it.isNotBlank() } ?: "Local business time"}"
                 ) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("BUSINESS OVERVIEW", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold)
-                        Text(
-                            state.activeBusiness?.name ?: "Universal POS",
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            "${state.activeBranch?.name ?: "All branches"}  ·  ${state.activeBusiness?.timezone?.takeIf { it.isNotBlank() } ?: "Local business time"}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = posColors.mutedText
-                        )
-                    }
-                    Button(onClick = onNavigateToPos, modifier = Modifier.testTag("dashboard_open_pos_button")) {
-                        Icon(Icons.Filled.PointOfSale, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(7.dp))
-                        Text(strings.pos)
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     FilledTonalButton(
                         onClick = onOpenQrScanner,
                         modifier = Modifier.testTag("dashboard_scan_qr_button")

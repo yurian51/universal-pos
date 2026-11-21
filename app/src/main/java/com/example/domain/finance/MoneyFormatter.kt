@@ -45,17 +45,52 @@ object MoneyFormatter {
         }
     }
 
-    fun formatTimestamp(timestamp: Timestamp?, timezoneId: String = "Africa/Dar_es_Salaam"): String {
+    fun formatQuantity(
+        quantity: java.math.BigDecimal,
+        decimalPlaces: Int = 0,
+        decimalSeparator: Char = '.',
+        groupingSeparator: Char = ','
+    ): String {
+        require(decimalPlaces in 0..4) { "Quantity precision must be between 0 and 4." }
+        require(decimalSeparator != groupingSeparator) { "Quantity separators must differ." }
+        require(decimalSeparator in setOf('.', ',')) { "Unsupported decimal separator." }
+        require(groupingSeparator in setOf('.', ',', ' ', '\'')) { "Unsupported grouping separator." }
+        val symbols = java.text.DecimalFormatSymbols(Locale.US).apply {
+            this.decimalSeparator = decimalSeparator
+            this.groupingSeparator = groupingSeparator
+        }
+        val pattern = "#,##0" + if (decimalPlaces == 0) "" else "." + "0".repeat(decimalPlaces)
+        return java.text.DecimalFormat(pattern, symbols).apply {
+            isGroupingUsed = true
+            roundingMode = java.math.RoundingMode.HALF_UP
+        }.format(quantity)
+    }
+
+    fun formatTimestamp(
+        timestamp: Timestamp?,
+        timezoneId: String = "Africa/Dar_es_Salaam",
+        dateFormat: String = "DD MMM YYYY"
+    ): String {
         val date = timestamp?.toDate() ?: Date()
-        return formatDate(date, timezoneId)
+        return formatDate(date, timezoneId, dateFormat)
     }
 
-    fun formatEpochMillis(epochMillis: Long, timezoneId: String = "Africa/Dar_es_Salaam"): String {
-        return formatDate(Date(epochMillis), timezoneId)
+    fun formatEpochMillis(
+        epochMillis: Long,
+        timezoneId: String = "Africa/Dar_es_Salaam",
+        dateFormat: String = "DD MMM YYYY"
+    ): String {
+        return formatDate(Date(epochMillis), timezoneId, dateFormat)
     }
 
-    private fun formatDate(date: Date, timezoneId: String): String {
-        val sdf = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.US)
+    private fun formatDate(date: Date, timezoneId: String, dateFormat: String): String {
+        val datePattern = when (dateFormat.uppercase(Locale.US)) {
+            "DD/MM/YYYY" -> "dd/MM/yyyy"
+            "MM/DD/YYYY" -> "MM/dd/yyyy"
+            "YYYY-MM-DD" -> "yyyy-MM-dd"
+            else -> "dd MMM yyyy"
+        }
+        val sdf = SimpleDateFormat("$datePattern, HH:mm", Locale.US)
         sdf.timeZone = TimeZone.getTimeZone(timezoneId.ifBlank { "Africa/Dar_es_Salaam" })
         return sdf.format(date)
     }

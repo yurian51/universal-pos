@@ -9,6 +9,7 @@ import java.util.UUID
 
 object AutomationEventTypes {
     const val SALE_COMPLETED = "sale.completed"
+    const val SALE_QUEUED_OFFLINE = "sale.queued_offline"
     const val INVOICE_GENERATED = "invoice.generated"
     const val RECEIPT_DELIVERED = "receipt.delivered"
     const val SHIFT_CLOSED = "shift.closed"
