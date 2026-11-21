@@ -1996,6 +1996,7 @@ class PosRepository(
                             existingRefund.getString("saleId") == sale.id &&
                             existingRefund.getLong("amountMinor") == refundAmountMinor &&
                             existingRefund.getBoolean("isExchange") == isExchange &&
+                            existingRefund.getBoolean("restoreInventory") == restoreInventory &&
                             existingRefund.getString("reason") == normalizedReason
                     if (!sameRequest) {
                         throw IllegalStateException("Refund idempotency key was reused for a different request.")
@@ -2086,6 +2087,7 @@ class PosRepository(
                         "reason" to normalizedReason,
                         "amountMinor" to refundAmountMinor,
                         "isExchange" to isExchange,
+                        "restoreInventory" to restoreInventory,
                         "idempotencyKey" to idempotencyKey,
                         "createdAt" to FieldValue.serverTimestamp()
                     )
