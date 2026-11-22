@@ -425,6 +425,8 @@ object VyaparInvoiceTemplateEngine {
             val price = (item["unitPriceMinor"] as? Number)?.toLong() ?: 0L
             val disc = (item["lineDiscountMinor"] as? Number)?.toLong() ?: 0L
             val taxRate = (item["taxRateBps"] as? Number)?.toLong() ?: business.taxRateBps
+            val taxKind = (item["taxCalculationType"] as? String)?.uppercase(Locale.US) ?: "PERCENTAGE"
+            val fixedTax = ((item["fixedTaxMinorPerUnit"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
             val net = lineNetMinor(item, qty, price, disc)
             val zebra = if (style == VyaparInvoiceTemplateStyle.MODERN_ACCENT && idx % 2 == 1) "background:#F8FAFC;" else ""
             val skuSub = if (sku.isNotBlank()) "<div style='font-size:10px;color:#64748B;'>SKU: $sku</div>" else ""
@@ -435,43 +437,50 @@ object VyaparInvoiceTemplateEngine {
               <td style="text-align:right;">$qty</td>
               <td style="text-align:right;">${MoneyFormatter.format(price, currency)}</td>
               <td style="text-align:right;">${if (disc > 0L) MoneyFormatter.format(disc, currency) else "-"}</td>
-              <td style="text-align:right;">${String.format(Locale.US, "%.1f%%", taxRate / 100.0)}</td>
+              <td style="text-align:right;">${if (taxKind == "FIXED_AMOUNT") "${MoneyFormatter.format(fixedTax, currency)}/unit" else String.format(Locale.US, "%.1f%%", taxRate / 100.0)}</td>
               <td style="text-align:right;font-weight:600;">${MoneyFormatter.format(net, currency)}</td>
             </tr>
             """.trimIndent()
         }.joinToString("")
 
-        // Tax slab aggregation
-        val slabMap = linkedMapOf<Long, Pair<Long, Long>>()
+        // Keep fixed-per-unit tax separate from percentage VAT slabs.
+        val slabMap = linkedMapOf<String, Pair<Long, Long>>()
         payload.items.forEach { item ->
-            val q = (item["qty"] as? Number)?.toLong() ?: 1L
-            val p = (item["unitPriceMinor"] as? Number)?.toLong() ?: 0L
-            val d = (item["lineDiscountMinor"] as? Number)?.toLong() ?: 0L
+            val q = ((item["qty"] as? Number)?.toLong() ?: 1L).coerceAtLeast(0L)
+            val p = ((item["unitPriceMinor"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+            val d = ((item["lineDiscountMinor"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
             val net = lineNetMinor(item, q, p, d)
-            val bps = (item["taxRateBps"] as? Number)?.toLong() ?: business.taxRateBps
-            val safeRate = bps.coerceAtLeast(0L)
-            val denominator = BigDecimal.valueOf(10_000L).add(BigDecimal.valueOf(if (business.taxInclusivePricing) safeRate else 0L))
-            val taxAmt = BigDecimal.valueOf(net)
-                .multiply(BigDecimal.valueOf(safeRate))
-                .divide(denominator, 0, RoundingMode.HALF_UP)
-                .toBigInteger()
-                .coerceIn(BigInteger.ZERO, BigInteger.valueOf(Long.MAX_VALUE))
-                .toLong()
-            val taxableValue = if (business.taxInclusivePricing) (net - taxAmt).coerceAtLeast(0L) else net
-            val cur = slabMap[safeRate] ?: (0L to 0L)
-            slabMap[safeRate] = safeAddMinor(cur.first, taxableValue) to safeAddMinor(cur.second, taxAmt)
+            val kind = (item["taxCalculationType"] as? String)?.uppercase(Locale.US) ?: "PERCENTAGE"
+            val label: String
+            val taxAmt: Long
+            if (kind == "FIXED_AMOUNT") {
+                val perUnit = ((item["fixedTaxMinorPerUnit"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+                taxAmt = BigInteger.valueOf(perUnit).multiply(BigInteger.valueOf(q))
+                    .min(BigInteger.valueOf(Long.MAX_VALUE)).toLong()
+                label = "Fixed ${MoneyFormatter.format(perUnit, currency)} / unit"
+            } else {
+                val rate = ((item["taxRateBps"] as? Number)?.toLong() ?: business.taxRateBps).coerceAtLeast(0L)
+                val denominator = BigDecimal.valueOf(10_000L).add(BigDecimal.valueOf(if (business.taxInclusivePricing) rate else 0L))
+                taxAmt = BigDecimal.valueOf(net).multiply(BigDecimal.valueOf(rate))
+                    .divide(denominator, 0, RoundingMode.HALF_UP)
+                    .toBigInteger().coerceIn(BigInteger.ZERO, BigInteger.valueOf(Long.MAX_VALUE)).toLong()
+                label = "VAT / Tax ${String.format(Locale.US, "%.1f%%", rate / 100.0)}"
+            }
+            val taxableValue = if (business.taxInclusivePricing) (net - taxAmt.coerceAtMost(net)).coerceAtLeast(0L) else net
+            val current = slabMap[label] ?: (0L to 0L)
+            slabMap[label] = safeAddMinor(current.first, taxableValue) to safeAddMinor(current.second, taxAmt)
         }
 
         val taxTableHtml = if (business.invoiceShowTaxTable && slabMap.isNotEmpty()) {
-            val slabRows = slabMap.entries.joinToString("") { (bps, pair) ->
-                "<tr><td>VAT / Tax ${String.format(Locale.US, "%.1f%%", bps / 100.0)}</td><td style='text-align:right;'>${MoneyFormatter.format(pair.first, currency)}</td><td style='text-align:right;'>${MoneyFormatter.format(pair.second, currency)}</td></tr>"
+            val slabRows = slabMap.entries.joinToString("") { (label, pair) ->
+                "<tr><td>${escapeHtml(label)}</td><td style='text-align:right;'>${MoneyFormatter.format(pair.first, currency)}</td><td style='text-align:right;'>${MoneyFormatter.format(pair.second, currency)}</td></tr>"
             }
             """
             <div style="margin-top:10px;">
               <div style="font-size:11px;font-weight:700;color:$accent;margin-bottom:4px;">TAX / VAT BREAKDOWN</div>
               <div style="font-size:10px;color:#475569;margin-bottom:4px;">Tax type: ${escapeHtml(taxRateSummary)} • Pricing: ${escapeHtml(if (business.taxInclusivePricing) "Inclusive (included in item prices)" else "Exclusive (added to item prices)")}</div>
               <table class="mini-tbl">
-                <tr><th>Rate Slab</th><th style='text-align:right;'>Taxable Value</th><th style='text-align:right;'>Tax Amount</th></tr>
+                <tr><th>Tax Method / Rate</th><th style='text-align:right;'>Taxable Value</th><th style='text-align:right;'>Tax Amount</th></tr>
                 $slabRows
               </table>
             </div>
