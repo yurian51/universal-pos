@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Business
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
@@ -336,7 +337,7 @@ fun SettingsScreen(
             trailingIcon = {
                 if (settingsSearch.isNotBlank()) {
                     IconButton(onClick = { settingsSearch = "" }, modifier = Modifier.testTag("settings_search_clear")) {
-                        Icon(Icons.Filled.DeleteOutline, contentDescription = if (state.language == "sw") "Futa utafutaji" else "Clear search")
+                        Icon(Icons.Filled.Close, contentDescription = if (state.language == "sw") "Futa utafutaji" else "Clear search")
                     }
                 }
             }
