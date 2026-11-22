@@ -5,7 +5,6 @@ import android.net.Uri
 import com.example.domain.model.AppBrand
 import java.io.ByteArrayOutputStream
 import java.io.File
-import android.util.Base64
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -240,7 +239,7 @@ object ExcelWorkbookExporter {
     private fun decodeLogoBytes(base64: String): Pair<String, ByteArray>? {
         if (base64.isBlank()) return null
         return runCatching {
-            val bytes = Base64.decode(base64, Base64.DEFAULT)
+            val bytes = java.util.Base64.getDecoder().decode(base64)
             require(bytes.isNotEmpty()) { "Business logo is empty" }
             val isJpeg = bytes.size >= 3 &&
                 bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()
