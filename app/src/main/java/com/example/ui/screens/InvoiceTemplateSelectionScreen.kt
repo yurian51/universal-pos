@@ -619,7 +619,7 @@ private fun TemplateWireframeCard(
             modifier = Modifier.padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Miniature visual wireframe distinguishing the 8 layouts
+            // Miniature visual wireframe for all registered invoice layouts
             Surface(
                 shape = RoundedCornerShape(6.dp),
                 color = Color.White,
@@ -1089,6 +1089,33 @@ private fun LiveInvoicePaperPreview(
                             VyaparInvoiceTemplateStyle.LANDSCAPE_PRO -> {
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Box(Modifier.fillMaxWidth().height(5.dp).background(accentColor))
+                                    PreviewHeaderRow(business, payload, onDark = false, accentColor = accentColor)
+                                }
+                            }
+                            VyaparInvoiceTemplateStyle.CORPORATE_CLASSIC -> {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Box(Modifier.fillMaxWidth().height(4.dp).background(accentColor))
+                                    PreviewHeaderRow(business, payload, onDark = false, accentColor = accentColor)
+                                    HorizontalDivider(color = Color(0xFFD7DFEA))
+                                }
+                            }
+                            VyaparInvoiceTemplateStyle.TEAL_WAVE -> {
+                                Surface(
+                                    color = Color(0xFFEAF6F5),
+                                    border = BorderStroke(1.dp, accentColor.copy(alpha = 0.35f)),
+                                    shape = RoundedCornerShape(6.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    PreviewHeaderRow(business, payload, onDark = false, accentColor = accentColor)
+                                }
+                            }
+                            VyaparInvoiceTemplateStyle.PREMIUM_GOLD -> {
+                                Surface(
+                                    color = Color(0xFFFFFBF2),
+                                    border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f)),
+                                    shape = RoundedCornerShape(3.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
                                     PreviewHeaderRow(business, payload, onDark = false, accentColor = accentColor)
                                 }
                             }
