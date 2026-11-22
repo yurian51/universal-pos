@@ -87,7 +87,75 @@ object TallyXmlExportEngine {
                     <STATICVARIABLES>
                       <SVCURRENTCOMPANY>${xmlEscape(companyName)}</SVCURRENTCOMPANY>
                       <SVCURRENTDATE></SVCURRENTDATE>
-                      <SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
+                      <SVEXPORTFORMAT>${'
+                      <CURRENCYNAME>${xmlEscape(currency)}</CURRENCYNAME>
+                    </STATICVARIABLES>
+                  </REQUESTDESC>
+                  <REQUESTDATA>
+                    ${vouchers.joinToString("\n")}
+                  </REQUESTDATA>
+                </IMPORTDATA>
+              </BODY>
+            </ENVELOPE>
+        """.trimIndent()
+        return TallyXmlExportResult(xml, vouchers.size, skipped.size, skipped)
+    }
+
+    private fun ledgerEntryXml(name: String, minor: Long, isDebit: Boolean): String {
+        val amount = BigDecimal.valueOf(minor, 2).setScale(2, RoundingMode.UNNECESSARY)
+        val signed = if (isDebit) amount.negate() else amount
+        val positive = if (isDebit) "Yes" else "No"
+        return """
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>${xmlEscape(name)}</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>$positive</ISDEEMEDPOSITIVE>
+              <AMOUNT>$signed</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+        """.trimIndent()
+    }
+
+    private fun xmlEscape(value: String): String = value
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("\"", "&quot;")
+        .replace("'", "&apos;")
+}
+}${'
+                      <CURRENCYNAME>${xmlEscape(currency)}</CURRENCYNAME>
+                    </STATICVARIABLES>
+                  </REQUESTDESC>
+                  <REQUESTDATA>
+                    ${vouchers.joinToString("\n")}
+                  </REQUESTDATA>
+                </IMPORTDATA>
+              </BODY>
+            </ENVELOPE>
+        """.trimIndent()
+        return TallyXmlExportResult(xml, vouchers.size, skipped.size, skipped)
+    }
+
+    private fun ledgerEntryXml(name: String, minor: Long, isDebit: Boolean): String {
+        val amount = BigDecimal.valueOf(minor, 2).setScale(2, RoundingMode.UNNECESSARY)
+        val signed = if (isDebit) amount.negate() else amount
+        val positive = if (isDebit) "Yes" else "No"
+        return """
+            <ALLLEDGERENTRIES.LIST>
+              <LEDGERNAME>${xmlEscape(name)}</LEDGERNAME>
+              <ISDEEMEDPOSITIVE>$positive</ISDEEMEDPOSITIVE>
+              <AMOUNT>$signed</AMOUNT>
+            </ALLLEDGERENTRIES.LIST>
+        """.trimIndent()
+    }
+
+    private fun xmlEscape(value: String): String = value
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("\"", "&quot;")
+        .replace("'", "&apos;")
+}
+}SysName:XML</SVEXPORTFORMAT>
                       <CURRENCYNAME>${xmlEscape(currency)}</CURRENCYNAME>
                     </STATICVARIABLES>
                   </REQUESTDESC>
