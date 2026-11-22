@@ -223,21 +223,118 @@ fun SettingsScreen(
     }
     val tz = state.activeBusiness?.timezone?.takeIf { it.isNotBlank() } ?: TimeZone.getDefault().id
 
-    Column(modifier = Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("WORKSPACE", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold)
-            PosPageHeader(
-                title = state.strings.settings,
-                subtitle = if (state.language == "sw") "Wasifu wa biashara, timu, vifaa na usalama" else "Business profile, team access, devices and security"
-            )
+    val settingsTabTitles = listOf(
+        "Overview",
+        "Business OS",
+        state.strings.branches,
+        "People & Access",
+        "Audit Trail",
+        "Security & Devices",
+        "Invoice Templates",
+        "Integrations"
+    )
+    val settingsTabDescriptions = listOf(
+        if (state.language == "sw") "Muhtasari wa biashara, timu na shughuli zako." else "A clear snapshot of your workspace and activity.",
+        if (state.language == "sw") "Wasifu, kodi, muonekano na mipangilio ya risiti." else "Business identity, tax, branding and receipt preferences.",
+        if (state.language == "sw") "Panga matawi na maeneo ya kuhifadhi bidhaa." else "Organize branches and warehouse locations.",
+        if (state.language == "sw") "Dhibiti watumiaji, majukumu na ruhusa." else "Manage team members, roles and permissions.",
+        if (state.language == "sw") "Fuatilia mabadiliko na matukio ya mfumo." else "Review important changes and workspace activity.",
+        if (state.language == "sw") "Linda akaunti na kagua vifaa vilivyounganishwa." else "Protect access and review connected device capabilities.",
+        if (state.language == "sw") "Sanidi muonekano wa ankara na nyaraka." else "Configure invoice layouts and document presentation.",
+        if (state.language == "sw") "Simamia miunganisho ya huduma za nje." else "Manage connections to external services."
+    )
+
+    Column(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.58f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f))
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        if (state.language == "sw") "WORKSPACE • USIMAMIZI" else "WORKSPACE • CONTROL CENTER",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = posColors.accentBlue,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                    ) {
+                        Text(
+                            if (state.language == "sw") "Mipangilio" else "Settings hub",
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                Text(
+                    state.strings.settings,
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    if (state.language == "sw") "Dhibiti biashara, timu, matawi, vifaa na usalama sehemu moja." else "Configure your business, people, branches, devices and security in one place.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                if (state.language == "sw") "BIASHARA INAYOTUMIKA" else "ACTIVE WORKSPACE",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = posColors.mutedText,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                state.activeBusiness?.name ?: if (state.language == "sw") "Hakuna biashara iliyochaguliwa" else "No business selected",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Text(
+                            "${state.businesses.size} ${if (state.language == "sw") "biashara" else "businesses"}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = posColors.accentBlue,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
         }
+
         OutlinedTextField(
             value = settingsSearch,
             onValueChange = { settingsSearch = it },
             modifier = Modifier.fillMaxWidth().testTag("settings_global_search"),
             singleLine = true,
             label = { Text(if (state.language == "sw") "Tafuta mipangilio" else "Search settings") },
-            placeholder = { Text("Business, tax, branches, staff, printer, backup...") }
+            placeholder = { Text(if (state.language == "sw") "Biashara, kodi, matawi, wafanyakazi, printa..." else "Business, tax, branches, staff, printer, backup...") }
         )
         if (settingsSearch.isNotBlank()) {
             val matches = searchSettingsSections(settingsSearch).filter { it != SettingsSection.OVERVIEW }
@@ -264,15 +361,32 @@ fun SettingsScreen(
                 }
             }
         }
-        ScrollableTabRow(selectedTabIndex = selectedTab.coerceIn(0, 7), edgePadding = 0.dp) {
-            Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Overview") })
-            Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Business OS") })
-            Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text(state.strings.branches) })
-            Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("People & Access") })
-            Tab(selected = selectedTab == 4, onClick = { selectedTab = 4 }, text = { Text("Audit Trail") })
-            Tab(selected = selectedTab == 5, onClick = { selectedTab = 5 }, text = { Text("Security & Devices") })
-            Tab(selected = selectedTab == 6, onClick = { selectedTab = 6 }, text = { Text("Invoice Templates") })
-            Tab(selected = selectedTab == 7, onClick = { selectedTab = 7 }, text = { Text("Integrations") })
+
+        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Text(
+                if (state.language == "sw") "MAENEO YA MIPANGILIO" else "SETTINGS AREAS",
+                style = MaterialTheme.typography.labelSmall,
+                color = posColors.mutedText,
+                fontWeight = FontWeight.Bold
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                settingsTabTitles.forEachIndexed { index, title ->
+                    FilterChip(
+                        selected = selectedTab == index,
+                        onClick = { selectedTab = index },
+                        label = { Text(title) },
+                        modifier = Modifier.testTag("settings_tab_${index}")
+                    )
+                }
+            }
+            Text(
+                settingsTabDescriptions[selectedTab.coerceIn(0, settingsTabDescriptions.lastIndex)],
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
 
         when (selectedTab) {
@@ -1111,12 +1225,22 @@ private fun SettingsMetricCard(
 ) {
     Card(
         modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.68f))
     ) {
-        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Column(
+            Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                value,
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
             Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
             Text(detail, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
