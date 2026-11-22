@@ -2199,7 +2199,7 @@ class PosRepository(
                         "paymentSummary" to paymentSummary.take(200),
                         "syncStatus" to "SYNCHRONIZED",
                         "items" to itemMaps,
-                        "notes" to input.notes,
+                        "notes" to notes.take(300),
                         "prescriptionRef" to prescriptionRef.take(120),
                         "tableName" to tableName.take(80),
                         "createdAt" to FieldValue.serverTimestamp(),
