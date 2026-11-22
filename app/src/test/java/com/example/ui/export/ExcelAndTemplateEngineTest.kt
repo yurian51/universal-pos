@@ -532,6 +532,25 @@ class ExcelAndTemplateEngineTest {
         assertTrue(inclusiveThermal.contains("Tax type: Percentage"))
         assertTrue(inclusiveThermal.contains("Tax included in item prices"))
         assertTrue(inclusiveThermal.contains("Subtotal (tax inclusive)"))
+
+        val fixedTaxHtml = VyaparInvoiceTemplateEngine.buildStyledHtml(
+            business = business.copy(taxInclusivePricing = false),
+            branch = null,
+            payload = payload.copy(
+                items = listOf(
+                    mapOf(
+                        "name" to "Fixed levy item",
+                        "qty" to 2L,
+                        "unitPriceMinor" to 10000L,
+                        "taxCalculationType" to "FIXED_AMOUNT",
+                        "fixedTaxMinorPerUnit" to 500L
+                    )
+                )
+            ),
+            overrideStyle = VyaparInvoiceTemplateStyle.CORPORATE_CLASSIC
+        )
+        assertTrue(fixedTaxHtml.contains("Fixed amount"))
+        assertTrue(fixedTaxHtml.contains("per unit"))
     }
 
     @Test
