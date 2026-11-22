@@ -111,8 +111,8 @@ fun InventoryScreen(
     var showSearchScanner by remember { mutableStateOf(false) }
     var showScanAndLoadScanner by remember { mutableStateOf(false) }
     var showStockCountDialog by remember { mutableStateOf(false) }
-    var pendingImportProducts by remember { mutableStateOf<List<Product>>(emptyList()) }
-    var importPreview by remember { mutableStateOf<ProductImportValidationResult?>(null) }
+    var pendingImportProducts by remember(state.activeBusiness?.id) { mutableStateOf<List<Product>>(emptyList()) }
+    var importPreview by remember(state.activeBusiness?.id) { mutableStateOf<ProductImportValidationResult?>(null) }
     var showBarcodeBatchDialog by remember { mutableStateOf(false) }
     var showBulkPriceDialog by remember { mutableStateOf(false) }
     var showBulkCategoryDialog by remember { mutableStateOf(false) }
