@@ -45,7 +45,10 @@ data class SaleTotals(
     val taxableAmountMinor: Long,
     val taxMinor: Long,
     val totalMinor: Long,
-    val costOfGoodsMinor: Long
+    val costOfGoodsMinor: Long,
+    val additionalChargeMinor: Long = 0L,
+    val additionalChargeLabel: String = "",
+    val roundOffMinor: Long = 0L
 )
 
 data class SplitPaymentEntry(
@@ -70,7 +73,10 @@ object PosCalculator {
         items: List<CartItem>,
         cartDiscountMinor: Long = 0L,
         cartDiscountPercent: Int = 0,
-        taxInclusivePricing: Boolean = false
+        taxInclusivePricing: Boolean = false,
+        additionalChargeMinor: Long = 0L,
+        additionalChargeLabel: String = "",
+        roundOffStep: Long = 0L
     ): SaleTotals {
         val grossSubtotal = items.sumOf { it.grossLineMinor }
         val lineDiscounts = items.sumOf { min(it.lineDiscountMinor, it.grossLineMinor) }
@@ -96,7 +102,7 @@ object PosCalculator {
 
         val taxableAmount: Long
         val taxMinor: Long
-        val totalMinor: Long
+        val baseTotalMinor: Long
 
         if (taxInclusivePricing) {
             var rawInclusiveTaxSum = BigDecimal.ZERO
@@ -116,7 +122,7 @@ object PosCalculator {
                 .toLong()
                 .coerceIn(0L, afterAllDiscounts)
             taxableAmount = max(0L, afterAllDiscounts - taxMinor)
-            totalMinor = afterAllDiscounts
+            baseTotalMinor = afterAllDiscounts
         } else {
             // Proportional tax across taxable items after cart-level discount using exact decimal ratio
             var rawExclusiveTaxSum = BigDecimal.ZERO
@@ -138,9 +144,18 @@ object PosCalculator {
                     .coerceAtLeast(0L)
             }
             taxableAmount = afterAllDiscounts
-            totalMinor = taxableAmount + taxMinor
+            baseTotalMinor = taxableAmount + taxMinor
         }
 
+        val safeExtra = max(0L, additionalChargeMinor)
+        val preRoundTotal = baseTotalMinor + safeExtra
+        val roundOffMinor = if (roundOffStep > 1L && preRoundTotal > 0L) {
+            val rounded = ((preRoundTotal + (roundOffStep / 2L)) / roundOffStep) * roundOffStep
+            rounded - preRoundTotal
+        } else {
+            0L
+        }
+        val finalTotalMinor = max(0L, preRoundTotal + roundOffMinor)
         val cogsMinor = items.sumOf { it.lineCostMinor }
 
         return SaleTotals(
@@ -150,8 +165,11 @@ object PosCalculator {
             totalDiscountMinor = lineDiscounts + cappedCartDiscount,
             taxableAmountMinor = taxableAmount,
             taxMinor = taxMinor,
-            totalMinor = totalMinor,
-            costOfGoodsMinor = cogsMinor
+            totalMinor = finalTotalMinor,
+            costOfGoodsMinor = cogsMinor,
+            additionalChargeMinor = safeExtra,
+            additionalChargeLabel = additionalChargeLabel.trim(),
+            roundOffMinor = roundOffMinor
         )
     }
 

@@ -22,7 +22,8 @@ enum class VyaparReportType(
     DAY_BOOK("Day Book", "Kitabu cha Siku", "Transaction"),
     SALE_SUMMARY("Sale Report", "Ripoti ya Mauzo", "Transaction"),
     PURCHASE_SUMMARY("Purchase Report", "Ripoti ya Manunuzi", "Transaction"),
-    RETURNS_CREDIT_DEBIT_NOTES("Credit & Debit Notes", "Noti za Mkopo & Deni", "Transaction"),
+    BILL_WISE_PROFIT("Bill-wise Profit", "Faida kwa Kila Risiti", "Transaction"),
+    DISCOUNT_SUMMARY("Discount & Promo Report", "Ripoti ya Punguzo", "Transaction"),
     PARTY_SUMMARY("All Parties (AR/AP)", "Pande Zote (Madeni)", "Party"),
     PARTY_STATEMENT("Party Running Ledger", "Leja ya Mteja/Msambazaji", "Party"),
     AGEING_REPORT("Receivable / Payable Ageing", "Umri wa Madeni (Ageing)", "Party"),
@@ -35,7 +36,10 @@ enum class VyaparReportType(
     LOW_STOCK("Low & Out of Stock", "Stoo Ndogo & Zilizokwisha", "Stock"),
     BATCH_EXPIRY("Batch & Expiry Report", "Bachi & Muda wa Kuisha", "Stock"),
     EXPENSE_CATEGORY("Expense by Category", "Matumizi kwa Kundi", "Finance"),
-    CASH_BANK_FLOW("Cash, Bank & Cheques", "Mtiririko wa Fedha & Benki", "Finance")
+    CASH_BANK_FLOW("Cash, Bank & Cheques", "Mtiririko wa Fedha & Benki", "Finance"),
+    BALANCE_SHEET("Balance Sheet", "Mizania ya Biashara", "Finance"),
+    CASH_FLOW("Cash Flow Statement", "Mzunguko wa Fedha", "Finance"),
+    LOAN_EMI_REPORT("Loan & EMI Summary", "Ripoti ya Mikopo & EMI", "Finance")
 }
 
 data class VyaparReportResult(
@@ -627,6 +631,168 @@ object VyaparReportBuilder {
                     rows = rows,
                     totalsRow = totals,
                     rightAlignedColumns = setOf(3),
+                    printableLines = rows.map { it.joinToString(" | ") }
+                )
+            }
+
+            VyaparReportType.BILL_WISE_PROFIT -> {
+                var sumNet = 0L; var sumCogs = 0L; var sumProfit = 0L
+                val rows = completedSales.map { s ->
+                    val netSale = (s.totalMinor - s.refundedMinor).coerceAtLeast(0L)
+                    val profit = netSale - s.costOfGoodsMinor
+                    val margin = if (netSale > 0L) (profit * 100.0 / netSale) else 0.0
+                    sumNet += netSale; sumCogs += s.costOfGoodsMinor; sumProfit += profit
+                    listOf(
+                        s.receiptNumber,
+                        MoneyFormatter.formatTimestamp(s.createdAt, tz, dateFmt),
+                        s.customerName.ifBlank { "Walk-in" },
+                        fmt(netSale),
+                        fmt(s.costOfGoodsMinor),
+                        fmt(profit),
+                        String.format(Locale.US, "%.1f%%", margin)
+                    )
+                }
+                val avgMargin = if (sumNet > 0L) (sumProfit * 100.0 / sumNet) else 0.0
+                val totals = listOf("TOTAL", "${completedSales.size} Bills", "", fmt(sumNet), fmt(sumCogs), fmt(sumProfit), String.format(Locale.US, "%.1f%%", avgMargin))
+                VyaparReportResult(
+                    type = type,
+                    title = if (isSwahili) type.titleSw else type.titleEn,
+                    subtitle = "Invoice-by-invoice revenue, COGS & profit margin",
+                    kpis = listOf("Net Sales" to fmt(sumNet), "Total COGS" to fmt(sumCogs), "Bill-wise Profit" to fmt(sumProfit)),
+                    headers = listOf("Invoice #", "Date", "Customer", "Net Sale", "COGS", "Profit", "Margin %"),
+                    rows = rows,
+                    totalsRow = totals,
+                    rightAlignedColumns = setOf(3, 4, 5, 6),
+                    printableLines = rows.take(40).map { it.joinToString(" | ") }
+                )
+            }
+
+            VyaparReportType.DISCOUNT_SUMMARY -> {
+                val discounted = completedSales.filter { it.discountMinor > 0L }
+                val totalDisc = discounted.sumOf { it.discountMinor }
+                val totalGross = discounted.sumOf { it.subtotalMinor }
+                val rows = discounted.map { s ->
+                    val pct = if (s.subtotalMinor > 0L) (s.discountMinor * 100.0 / s.subtotalMinor) else 0.0
+                    listOf(
+                        s.receiptNumber,
+                        MoneyFormatter.formatTimestamp(s.createdAt, tz, dateFmt),
+                        s.customerName.ifBlank { "Walk-in" },
+                        s.cashierName.ifBlank { "Staff" },
+                        fmt(s.subtotalMinor),
+                        fmt(s.discountMinor),
+                        String.format(Locale.US, "%.1f%%", pct)
+                    )
+                }
+                val totals = listOf("TOTAL", "${discounted.size} Discounted", "", "", fmt(totalGross), fmt(totalDisc), if (totalGross > 0L) String.format(Locale.US, "%.1f%%", totalDisc * 100.0 / totalGross) else "0.0%")
+                VyaparReportResult(
+                    type = type,
+                    title = if (isSwahili) type.titleSw else type.titleEn,
+                    subtitle = "Discounts granted per invoice & cashier oversight",
+                    kpis = listOf("Discounted Bills" to "${discounted.size}", "Total Discount Given" to fmt(totalDisc)),
+                    headers = listOf("Invoice #", "Date", "Customer", "Cashier", "Gross Bill", "Discount", "Rate %"),
+                    rows = rows,
+                    totalsRow = totals,
+                    rightAlignedColumns = setOf(4, 5, 6),
+                    printableLines = rows.take(40).map { it.joinToString(" | ") }
+                )
+            }
+
+            VyaparReportType.BALANCE_SHEET -> {
+                val cashInDrawer = state.openCashSession?.expectedClosingMinor ?: 0L
+                val bankBal = vyapar.bankAccounts.sumOf { it.balanceMinor }
+                val arTotal = state.customers.sumOf { it.outstandingBalanceMinor }
+                val inventoryVal = state.products.sumOf { it.stockQty * it.purchasePriceMinor }
+                val totalAssets = cashInDrawer + bankBal + arTotal + inventoryVal
+
+                val apTotal = state.suppliers.sumOf { it.outstandingBalanceMinor }
+                val taxPayable = completedSales.sumOf { it.taxMinor }
+                val loansOutstanding = vyapar.loanAccounts.sumOf { it.outstandingMinor }
+                val totalLiabilities = apTotal + taxPayable + loansOutstanding
+                val ownerEquity = totalAssets - totalLiabilities
+
+                val rows = listOf(
+                    listOf("ASSET", "Cash-in-Hand / Open Drawer", fmt(cashInDrawer)),
+                    listOf("ASSET", "Bank Accounts Balance (${vyapar.bankAccounts.size})", fmt(bankBal)),
+                    listOf("ASSET", "Accounts Receivable (Customers Due)", fmt(arTotal)),
+                    listOf("ASSET", "Closing Inventory (At Cost)", fmt(inventoryVal)),
+                    listOf("LIABILITY", "Accounts Payable (Suppliers Due)", fmt(apTotal)),
+                    listOf("LIABILITY", "Output VAT / Tax Obligations", fmt(taxPayable)),
+                    listOf("LIABILITY", "Loans Outstanding (${vyapar.loanAccounts.size})", fmt(loansOutstanding)),
+                    listOf("EQUITY", "Net Owner Capital & Retained Earnings", fmt(ownerEquity))
+                )
+                VyaparReportResult(
+                    type = type,
+                    title = if (isSwahili) type.titleSw else type.titleEn,
+                    subtitle = "Assets, Liabilities & Capital Equity snapshot",
+                    kpis = listOf("Total Assets" to fmt(totalAssets), "Total Liabilities" to fmt(totalLiabilities), "Net Worth / Equity" to fmt(ownerEquity)),
+                    headers = listOf("Section", "Schedule Line Item", "Balance"),
+                    rows = rows,
+                    totalsRow = listOf("BALANCED", "Total Assets vs Liab + Equity", "${fmt(totalAssets)} = ${fmt(totalLiabilities + ownerEquity)}"),
+                    rightAlignedColumns = setOf(2),
+                    printableLines = rows.map { it.joinToString(" | ") }
+                )
+            }
+
+            VyaparReportType.CASH_FLOW -> {
+                val cashSalesIn = completedSales.filter { !it.paymentSummary.contains("CREDIT", true) }.sumOf { it.paidMinor.coerceAtMost(it.totalMinor) }
+                val partyPayIn = vyapar.partyPayments.filter { it.direction == "IN" }.sumOf { it.amountMinor }
+                val otherIncIn = vyapar.otherIncomes.sumOf { it.amountMinor }
+                val totalInflow = cashSalesIn + partyPayIn + otherIncIn
+
+                val purchasesOut = state.purchases.sumOf { it.paidAmountMinor }
+                val partyPayOut = vyapar.partyPayments.filter { it.direction == "OUT" }.sumOf { it.amountMinor }
+                val expensesOut = state.expenses.sumOf { it.amountMinor }
+                val refundsOut = state.refunds.sumOf { it.amountMinor }
+                val totalOutflow = purchasesOut + partyPayOut + expensesOut + refundsOut
+                val netFlow = totalInflow - totalOutflow
+
+                val rows = listOf(
+                    listOf("INFLOW (+)", "Cash & Mobile Money Sales", fmt(cashSalesIn)),
+                    listOf("INFLOW (+)", "Payment-In Collections (Customers)", fmt(partyPayIn)),
+                    listOf("INFLOW (+)", "Other Non-Sales Income", fmt(otherIncIn)),
+                    listOf("OUTFLOW (-)", "Purchases Paid to Suppliers", fmt(purchasesOut)),
+                    listOf("OUTFLOW (-)", "Payment-Out (Supplier Settlements)", fmt(partyPayOut)),
+                    listOf("OUTFLOW (-)", "Operating Expenses", fmt(expensesOut)),
+                    listOf("OUTFLOW (-)", "Refunds & Credit Notes Paid", fmt(refundsOut))
+                )
+                VyaparReportResult(
+                    type = type,
+                    title = if (isSwahili) type.titleSw else type.titleEn,
+                    subtitle = "Operating cash inflows & outflows reconciliation",
+                    kpis = listOf("Cash Inflow" to fmt(totalInflow), "Cash Outflow" to fmt(totalOutflow), "Net Cash Flow" to fmt(netFlow)),
+                    headers = listOf("Direction", "Operating Activity", "Amount"),
+                    rows = rows,
+                    totalsRow = listOf("NET FLOW", if (netFlow >= 0) "Net Cash Surplus" else "Net Cash Deficit", fmt(netFlow)),
+                    rightAlignedColumns = setOf(2),
+                    printableLines = rows.map { it.joinToString(" | ") }
+                )
+            }
+
+            VyaparReportType.LOAN_EMI_REPORT -> {
+                val totalPrin = vyapar.loanAccounts.sumOf { it.principalMinor }
+                val totalOut = vyapar.loanAccounts.sumOf { it.outstandingMinor }
+                val totalEmi = vyapar.loanAccounts.filter { it.status == "ACTIVE" }.sumOf { it.emiMinor }
+                val rows = vyapar.loanAccounts.map { l ->
+                    listOf(
+                        l.accountName,
+                        l.lenderName,
+                        "${String.format(Locale.US, "%.2f", l.interestRateBps / 100.0)}%",
+                        fmt(l.principalMinor),
+                        fmt(l.emiMinor),
+                        fmt(l.outstandingMinor),
+                        l.status
+                    )
+                }
+                val totals = listOf("TOTAL", "${vyapar.loanAccounts.size} Loans", "", fmt(totalPrin), fmt(totalEmi), fmt(totalOut), "${vyapar.loanAccounts.count { it.status == "ACTIVE" }} Active")
+                VyaparReportResult(
+                    type = type,
+                    title = if (isSwahili) type.titleSw else type.titleEn,
+                    subtitle = "Business loan accounts, rates & monthly EMI obligations",
+                    kpis = listOf("Total Principal" to fmt(totalPrin), "Outstanding" to fmt(totalOut), "Monthly EMI" to fmt(totalEmi)),
+                    headers = listOf("Loan Account", "Lender", "Rate p.a.", "Principal", "EMI", "Outstanding", "Status"),
+                    rows = rows,
+                    totalsRow = totals,
+                    rightAlignedColumns = setOf(2, 3, 4, 5),
                     printableLines = rows.map { it.joinToString(" | ") }
                 )
             }
