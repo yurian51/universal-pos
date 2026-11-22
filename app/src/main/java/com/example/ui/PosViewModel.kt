@@ -23,6 +23,7 @@ import com.example.domain.engines.CommerceIdentityEngine
 import com.example.domain.engines.ScannedCodeKind
 import com.example.domain.engines.ScannedCodeParser
 import com.example.domain.finance.AccountingEngine
+import com.example.domain.finance.BulkPriceAdjustmentEngine
 import com.example.domain.finance.BalanceSheetSummary
 import com.example.domain.finance.CartItem
 import com.example.domain.finance.PosCalculator
@@ -1613,27 +1614,13 @@ class PosViewModel @AssistedInject constructor(
             return
         }
         viewModelScope.launch {
-            val multiplier = java.math.BigDecimal.ONE.add(
-                java.math.BigDecimal.valueOf(percentageChange).divide(java.math.BigDecimal.valueOf(100L))
-            )
             var updated = 0
             var failed = 0
             products.distinctBy { it.id }.filter { it.isActive }.forEach { product ->
-                fun adjusted(amount: Long): Long =
-                    java.math.BigDecimal.valueOf(amount.coerceAtLeast(0L))
-                        .multiply(multiplier)
-                        .setScale(0, java.math.RoundingMode.HALF_UP)
-                        .min(java.math.BigDecimal.valueOf(Long.MAX_VALUE))
-                        .longValueExact()
-                        .coerceAtLeast(0L)
-
+                val adjustedProduct = BulkPriceAdjustmentEngine.adjustProduct(product, percentageChange)
                 val result = repository.saveProduct(
                     business = biz,
-                    product = product.copy(
-                        sellingPriceMinor = adjusted(product.sellingPriceMinor),
-                        wholesalePriceMinor = adjusted(product.wholesalePriceMinor),
-                        mrpMinor = if (product.mrpMinor > 0L) adjusted(product.mrpMinor) else 0L
-                    ),
+                    product = adjustedProduct,
                     actorName = state.activeMember?.displayName ?: userDisplayName,
                     actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
                 )
