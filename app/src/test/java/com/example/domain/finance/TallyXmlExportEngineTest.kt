@@ -5,6 +5,8 @@ import com.google.firebase.Timestamp
 import org.junit.Assert.*
 import org.junit.Test
 import java.util.Date
+import java.io.ByteArrayInputStream
+import javax.xml.parsers.DocumentBuilderFactory
 
 class TallyXmlExportEngineTest {
     private fun entry(
@@ -31,6 +33,9 @@ class TallyXmlExportEngineTest {
         assertTrue(result.xml.contains("<NARRATION>Sale &amp; service &lt;local&gt;</NARRATION>"))
         assertTrue(result.xml.contains("<AMOUNT>-125.00</AMOUNT>"))
         assertTrue(result.xml.contains("<AMOUNT>125.00</AMOUNT>"))
+        assertTrue(result.xml.contains("<SVEXPORTFORMAT>$SysName:XML</SVEXPORTFORMAT>"))
+        val parser = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+        parser.parse(ByteArrayInputStream(result.xml.toByteArray(Charsets.UTF_8)))
     }
 
     @Test fun skipsUnbalancedAndUndatedEntries() {
