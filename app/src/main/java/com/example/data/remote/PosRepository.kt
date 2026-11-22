@@ -1539,6 +1539,44 @@ class PosRepository(
         }
     }
 
+    suspend fun restoreProductWithAudit(
+        business: Business,
+        product: Product,
+        actorName: String,
+        actorRole: String
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            require(product.id.isNotBlank()) { "Archived product ID is required." }
+            val bizRef = db.collection("businesses").document(business.id)
+            val productRef = bizRef.collection("products").document(product.id)
+            val batch = db.batch()
+            batch.update(
+                productRef,
+                mapOf(
+                    "isActive" to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.set(
+                bizRef.collection("audit_logs").document(newDocId("aud")),
+                auditMap(
+                    business, uid, actorName, actorRole,
+                    "RESTORE_PRODUCT", "PRODUCT", product.id,
+                    "Restored product ${product.name} (${product.sku}) from recycle bin",
+                    product.branchId
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/products/${product.id}")
+            Result.failure(e)
+        }
+    }
+
     suspend fun adjustStockAtomic(
         business: Business,
         productId: String,
