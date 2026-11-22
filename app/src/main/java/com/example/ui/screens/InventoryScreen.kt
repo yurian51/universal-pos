@@ -888,6 +888,8 @@ private fun ProductEditorDialog(
     var name by remember { mutableStateOf(seed?.name ?: "") }
     var sku by remember { mutableStateOf(seed?.sku?.takeIf { it.isNotBlank() } ?: "SKU-${(1000..9999).random()}") }
     var barcode by remember { mutableStateOf(seed?.barcode ?: "") }
+    var hsnCode by remember { mutableStateOf(seed?.hsnCode ?: "") }
+    var mrpPrice by remember { mutableStateOf(seed?.mrpMinor?.takeIf { it > 0L }?.toString() ?: "") }
     var category by remember { mutableStateOf(seed?.category?.takeIf { it.isNotBlank() } ?: "General") }
     var brand by remember { mutableStateOf(seed?.brand ?: "") }
     var unit by remember { mutableStateOf(seed?.unit?.takeIf { it.isNotBlank() } ?: "Pcs") }
@@ -958,6 +960,10 @@ private fun ProductEditorDialog(
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = hsnCode, onValueChange = { hsnCode = it.take(40) }, label = { Text("HSN / Item Code") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = mrpPrice, onValueChange = { mrpPrice = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } }, label = { Text("MRP ($currency)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Category") }, singleLine = true, modifier = Modifier.weight(1f))
@@ -1039,6 +1045,8 @@ private fun ProductEditorDialog(
                             name = name.trim(),
                             sku = sku.trim(),
                             barcode = barcode.trim(),
+                            hsnCode = hsnCode.trim(),
+                            mrpMinor = MoneyFormatter.parseInputToMinor(mrpPrice, currency).coerceAtLeast(0L),
                             category = category.trim().ifBlank { "General" },
                             brand = brand.trim(),
                             unit = unit.trim().ifBlank { "Pcs" },
