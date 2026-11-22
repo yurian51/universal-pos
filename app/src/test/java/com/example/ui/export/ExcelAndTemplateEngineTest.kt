@@ -252,6 +252,20 @@ class ExcelAndTemplateEngineTest {
             }
         }
 
+        // Thermal print CSS must request the actual roll width, not the browser's A4 default.
+        listOf(58L, 80L).forEach { rollWidth ->
+            val thermalHtml = VyaparInvoiceTemplateEngine.buildStyledHtml(
+                business = biz.copy(printerWidthMm = rollWidth),
+                branch = branch,
+                payload = payload,
+                overrideStyle = VyaparInvoiceTemplateStyle.THERMAL_80MM
+            )
+            assertTrue(
+                "Thermal print page must match ${rollWidth}mm roll",
+                thermalHtml.contains("@page { size: ${rollWidth}mm auto; margin: 2mm; }")
+            )
+        }
+
         val doc = SaleDocument(
             id = "doc_so_1",
             docNumber = "SO-2026-001",
