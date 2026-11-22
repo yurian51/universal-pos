@@ -1623,6 +1623,7 @@ class PosViewModel @AssistedInject constructor(
                     java.math.BigDecimal.valueOf(amount.coerceAtLeast(0L))
                         .multiply(multiplier)
                         .setScale(0, java.math.RoundingMode.HALF_UP)
+                        .min(java.math.BigDecimal.valueOf(Long.MAX_VALUE))
                         .longValueExact()
                         .coerceAtLeast(0L)
 
