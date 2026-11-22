@@ -314,10 +314,10 @@ fun InventoryScreen(
                 val units = remember(state.products) {
                     state.products.map { it.unit.trim() }.filter { it.isNotBlank() }.distinct().sorted()
                 }
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     listOf("ACTIVE", "ARCHIVED", "ALL").forEach { status ->
                         val count = when (status) {
