@@ -885,6 +885,7 @@ private fun ProductEditorDialog(
     var buyPrice by remember { mutableStateOf(seed?.purchasePriceMinor?.takeIf { it > 0L }?.toString() ?: "") }
     var sellPrice by remember { mutableStateOf(seed?.sellingPriceMinor?.takeIf { it > 0L }?.toString() ?: "") }
     var taxKind by remember { mutableStateOf(seed?.taxCalculationType?.takeIf { it == "FIXED_AMOUNT" } ?: "PERCENTAGE") }
+    var percentageTaxText by remember { mutableStateOf(String.format(java.util.Locale.US, "%.2f", (seed?.taxRateBps ?: defaultTaxBps).coerceAtLeast(0L) / 100.0)) }
     var fixedTaxText by remember { mutableStateOf(seed?.fixedTaxMinorPerUnit?.takeIf { it > 0L }?.let { MoneyFormatter.format(it, currency) } ?: "") }
     var wholesalePrice by remember { mutableStateOf(seed?.wholesalePriceMinor?.takeIf { it > 0L }?.toString() ?: "") }
     var stockQty by remember { mutableStateOf(seed?.stockQty?.toString() ?: "0") }
@@ -971,7 +972,15 @@ private fun ProductEditorDialog(
                         modifier = Modifier.fillMaxWidth()
                     )
                 } else {
-                    Text("Percentage tax uses the business default (${String.format(java.util.Locale.US, "%.1f%%", defaultTaxBps / 100.0)}).", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(
+                        value = percentageTaxText,
+                        onValueChange = { percentageTaxText = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } },
+                        label = { Text("Tax rate (%)") },
+                        supportingText = { Text("Enter 0 for tax-exempt products. Default: ${String.format(java.util.Locale.US, "%.1f%%", defaultTaxBps / 100.0)}.") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = wholesalePrice, onValueChange = { wholesalePrice = it }, label = { Text("Wholesale") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
@@ -1025,7 +1034,7 @@ private fun ProductEditorDialog(
                             purchasePriceMinor = buy,
                             sellingPriceMinor = sell,
                             wholesalePriceMinor = whole,
-                            taxRateBps = existing?.taxRateBps ?: defaultTaxBps,
+                            taxRateBps = if (taxKind == "PERCENTAGE") ((percentageTaxText.replace(',', '.').toDoubleOrNull() ?: (defaultTaxBps / 100.0)) * 100.0).toLong().coerceIn(0L, 5000L) else (existing?.taxRateBps ?: defaultTaxBps),
                             taxCalculationType = taxKind,
                             fixedTaxMinorPerUnit = if (taxKind == "FIXED_AMOUNT") MoneyFormatter.parseInputToMinor(fixedTaxText, currency).coerceAtLeast(0L) else 0L,
                             stockQty = existing?.stockQty ?: (stockQty.toLongOrNull() ?: 0L),
