@@ -467,6 +467,8 @@ fun SettingsScreen(
                                 FilterChip(selected = false, onClick = { selectedTab = 3 }, label = { Text(if (state.language == "sw") "Wafanyakazi na ruhusa" else "Staff & permissions") }, modifier = Modifier.testTag("settings_quick_people"))
                                 FilterChip(selected = false, onClick = { selectedTab = 4 }, label = { Text(if (state.language == "sw") "Rekodi za ukaguzi" else "Audit trail") }, modifier = Modifier.testTag("settings_quick_audit"))
                                 FilterChip(selected = false, onClick = { selectedTab = 5 }, label = { Text(if (state.language == "sw") "Usalama na vifaa" else "Security & devices") }, modifier = Modifier.testTag("settings_quick_security"))
+                                FilterChip(selected = false, onClick = { selectedTab = 6 }, label = { Text(if (state.language == "sw") "Templeti za ankara" else "Invoice templates") }, modifier = Modifier.testTag("settings_quick_templates"))
+                                FilterChip(selected = false, onClick = { selectedTab = 7 }, label = { Text(if (state.language == "sw") "Miunganisho" else "Integrations") }, modifier = Modifier.testTag("settings_quick_integrations"))
                             }
                         }
                     }
@@ -497,6 +499,21 @@ fun SettingsScreen(
                         onOpenCreateBusiness = { showCreateBusiness = true },
                         onSave = { viewModel.updateBusinessSettings(it) }
                     )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        SettingsEmptyState(
+                            title = if (state.language == "sw") "Hakuna biashara iliyochaguliwa" else "No active business workspace",
+                            description = if (state.language == "sw") "Tengeneza au chagua biashara ili kusanidi wasifu, kodi, nembo, risiti na moduli." else "Create or select a business to configure its profile, tax, logo, receipts and modules."
+                        )
+                        Button(
+                            onClick = { showCreateBusiness = true },
+                            modifier = Modifier.fillMaxWidth().testTag("settings_empty_create_business")
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (state.language == "sw") "Tengeneza biashara" else "Create business")
+                        }
+                    }
                 }
             }
             2 -> {
