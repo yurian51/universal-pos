@@ -423,7 +423,7 @@ object VyaparInvoiceTemplateEngine {
             val price = (item["unitPriceMinor"] as? Number)?.toLong() ?: 0L
             val disc = (item["lineDiscountMinor"] as? Number)?.toLong() ?: 0L
             val taxRate = (item["taxRateBps"] as? Number)?.toLong() ?: business.taxRateBps
-            val net = (item["netLineMinor"] as? Number)?.toLong() ?: max(0L, qty * price - disc)
+            val net = lineNetMinor(item, qty, price, disc)
             val zebra = if (style == VyaparInvoiceTemplateStyle.MODERN_ACCENT && idx % 2 == 1) "background:#F8FAFC;" else ""
             val skuSub = if (sku.isNotBlank()) "<div style='font-size:10px;color:#64748B;'>SKU: $sku</div>" else ""
             """
@@ -442,18 +442,19 @@ object VyaparInvoiceTemplateEngine {
         // Tax slab aggregation
         val slabMap = linkedMapOf<Long, Pair<Long, Long>>()
         payload.items.forEach { item ->
-            val net = (item["netLineMinor"] as? Number)?.toLong() ?: run {
-                val q = (item["qty"] as? Number)?.toLong() ?: 1L
-                val p = (item["unitPriceMinor"] as? Number)?.toLong() ?: 0L
-                q * p
-            }
+            val q = (item["qty"] as? Number)?.toLong() ?: 1L
+            val p = (item["unitPriceMinor"] as? Number)?.toLong() ?: 0L
+            val d = (item["lineDiscountMinor"] as? Number)?.toLong() ?: 0L
+            val net = lineNetMinor(item, q, p, d)
             val bps = (item["taxRateBps"] as? Number)?.toLong() ?: business.taxRateBps
             val taxAmt = BigDecimal.valueOf(net)
                 .multiply(BigDecimal.valueOf(bps))
                 .divide(BigDecimal.valueOf(10_000L), 0, RoundingMode.HALF_UP)
+                .toBigInteger()
+                .coerceIn(BigInteger.valueOf(Long.MIN_VALUE), BigInteger.valueOf(Long.MAX_VALUE))
                 .toLong()
             val cur = slabMap[bps] ?: (0L to 0L)
-            slabMap[bps] = (cur.first + net) to (cur.second + taxAmt)
+            slabMap[bps] = safeAddMinor(cur.first, net) to safeAddMinor(cur.second, taxAmt)
         }
 
         val taxTableHtml = if (business.invoiceShowTaxTable && slabMap.isNotEmpty()) {
@@ -667,7 +668,8 @@ object VyaparInvoiceTemplateEngine {
             val name = escapeHtml(item["name"] as? String ?: "Item")
             val qty = (item["qty"] as? Number)?.toLong() ?: 1L
             val price = (item["unitPriceMinor"] as? Number)?.toLong() ?: 0L
-            val net = (item["netLineMinor"] as? Number)?.toLong() ?: (qty * price)
+            val discount = (item["lineDiscountMinor"] as? Number)?.toLong() ?: 0L
+            val net = lineNetMinor(item, qty, price, discount)
             "<tr><td>$name</td><td style='text-align:right;'>$qty</td><td style='text-align:right;'>${MoneyFormatter.format(price, currency)}</td><td style='text-align:right;'>${MoneyFormatter.format(net, currency)}</td></tr>"
         }
         return """
@@ -1022,6 +1024,23 @@ object VyaparInvoiceTemplateEngine {
     private fun parseColorInt(hex: String): Int =
         runCatching { android.graphics.Color.parseColor(hex) }
             .getOrDefault(android.graphics.Color.rgb(29, 78, 216))
+
+    private fun lineNetMinor(item: Map<String, Any>, quantity: Long, unitPriceMinor: Long, discountMinor: Long): Long {
+        val explicit = (item["netLineMinor"] as? Number)?.toLong()
+        if (explicit != null) return explicit.coerceAtLeast(0L)
+        val calculated = BigInteger.valueOf(quantity)
+            .multiply(BigInteger.valueOf(unitPriceMinor))
+            .subtract(BigInteger.valueOf(discountMinor))
+            .max(BigInteger.ZERO)
+            .min(BigInteger.valueOf(Long.MAX_VALUE))
+        return calculated.toLong()
+    }
+
+    private fun safeAddMinor(left: Long, right: Long): Long =
+        BigInteger.valueOf(left)
+            .add(BigInteger.valueOf(right))
+            .coerceIn(BigInteger.valueOf(Long.MIN_VALUE), BigInteger.valueOf(Long.MAX_VALUE))
+            .toLong()
 
     private fun buildSafeLogoHtml(business: Business, thermal: Boolean): String {
         if (!business.showLogoOnReceipt) return ""
