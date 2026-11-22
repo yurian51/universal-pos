@@ -678,9 +678,9 @@ object VyaparInvoiceTemplateEngine {
             th, td { padding: 3px 2px; border-bottom: 1px dashed #CBD5E1; text-align: left; }
             .bold { font-weight: bold; font-size: 13px; }
             .qr-row { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 8px auto; padding: 5px; border: 1px solid #E2E8F0; border-radius: 5px; }
-            @page { size: $pageWidth auto; margin: 2mm; }
+            @page { margin: 2mm; }
             @media print {
-              html, body { width: $pageWidth; max-width: $pageWidth; margin: 0; padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+              html, body { width: calc($pageWidth - 4mm); max-width: calc($pageWidth - 4mm); margin: 0; padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
               table, tr, .qr-row, .totals, .balance { break-inside: avoid; page-break-inside: avoid; }
             }
             </style></head><body>
