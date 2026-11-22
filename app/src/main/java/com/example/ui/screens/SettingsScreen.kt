@@ -491,6 +491,7 @@ fun SettingsScreen(
                         biz = biz,
                         allBusinesses = state.businesses,
                         canManageSettings = state.hasPermission(PosPermission.MANAGE_SETTINGS),
+                        isSw = state.language == "sw",
                         onSwitchBusiness = { viewModel.switchBusiness(it) },
                         onOpenCreateBusiness = { showCreateBusiness = true },
                         onSave = { viewModel.updateBusinessSettings(it) }
@@ -1353,6 +1354,7 @@ private fun BusinessSettingsEditor(
     biz: Business,
     allBusinesses: List<Business>,
     canManageSettings: Boolean,
+    isSw: Boolean,
     onSwitchBusiness: (String) -> Unit,
     onOpenCreateBusiness: () -> Unit,
     onSave: (Business) -> Unit
@@ -1436,7 +1438,8 @@ private fun BusinessSettingsEditor(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
                 Text(
-                    "View-only access • You can review this business profile, but only a user with MANAGE_SETTINGS can change and save it.",
+                    if (isSw) "Ufikiaji wa kutazama pekee • Unaweza kukagua wasifu huu, lakini ni mtumiaji mwenye MANAGE_SETTINGS pekee anayeweza kuubadilisha na kuuhifadhi."
+                    else "View-only access • You can review this business profile, but only a user with MANAGE_SETTINGS can change and save it.",
                     modifier = Modifier.fillMaxWidth().padding(12.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSecondaryContainer
