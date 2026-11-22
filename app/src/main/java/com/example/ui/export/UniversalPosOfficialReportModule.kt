@@ -253,16 +253,18 @@ object UniversalPosOfficialReportModule {
     private fun minEpoch(values: List<Any>): Long? = values.mapNotNull { epochOf(it) }.minOrNull()
     private fun maxEpoch(values: List<Any>): Long? = values.mapNotNull { epochOf(it) }.maxOrNull()
 
-    private fun epochOf(value: Any): Long? = try {
-        val field = generateSequence(value.javaClass) { it.superclass }
-            .flatMap { it.declaredFields.asSequence() }
-            .firstOrNull { it.name == "createdAt" } ?: return null
-        field.isAccessible = true
-        val timestamp = field.get(value) ?: return null
-        val seconds = timestamp.javaClass.methods.firstOrNull { it.name == "getSeconds" && it.parameterCount == 0 }
-        (seconds?.invoke(timestamp) as? Number)?.toLong()?.times(1000L)
-    } catch (_: Exception) {
-        null
+    private fun epochOf(value: Any): Long? {
+        return try {
+            val field = generateSequence(value.javaClass) { it.superclass }
+                .flatMap { it.declaredFields.asSequence() }
+                .firstOrNull { it.name == "createdAt" } ?: return null
+            field.isAccessible = true
+            val timestamp = field.get(value) ?: return null
+            val seconds = timestamp.javaClass.methods.firstOrNull { it.name == "getSeconds" && it.parameterCount == 0 }
+            (seconds?.invoke(timestamp) as? Number)?.toLong()?.times(1000L)
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun sheet(
