@@ -451,6 +451,90 @@ class ExcelAndTemplateEngineTest {
     }
 
     @Test
+    fun invoiceTaxDisclosure_distinguishesInclusiveAndExclusivePercentageTax() {
+        val business = Business(
+            id = "biz_tax_mode",
+            name = "Tax Mode Test",
+            currency = "TZS",
+            taxRateBps = 1800L,
+            invoiceShowTaxTable = true
+        )
+        val payload = VyaparInvoiceRenderPayload(
+            docTitle = "TAX INVOICE",
+            docNumber = "INV-TAX-MODE",
+            status = "PAID",
+            dateText = "2026-11-22",
+            validUntilText = "",
+            deliveryAddress = "",
+            vehicleNumber = "",
+            cashierOrActor = "",
+            customerName = "Test Customer",
+            customerPhone = "",
+            customerOutstandingMinor = null,
+            paymentSummary = "CASH",
+            subtotalMinor = 11800L,
+            discountMinor = 0L,
+            taxMinor = 1800L,
+            totalMinor = 11800L,
+            paidMinor = 11800L,
+            balanceMinor = 0L,
+            items = listOf(
+                mapOf(
+                    "name" to "Inclusive item",
+                    "qty" to 1L,
+                    "unitPriceMinor" to 11800L,
+                    "taxRateBps" to 1800L,
+                    "netLineMinor" to 11800L
+                )
+            ),
+            notes = "",
+            qrPayload = "",
+            upiCode = "",
+            idempotencyRef = ""
+        )
+
+        val inclusiveHtml = VyaparInvoiceTemplateEngine.buildStyledHtml(
+            business = business.copy(taxInclusivePricing = true),
+            branch = null,
+            payload = payload,
+            overrideStyle = VyaparInvoiceTemplateStyle.CORPORATE_CLASSIC
+        )
+        assertTrue(inclusiveHtml.contains("Tax type: Percentage"))
+        assertTrue(inclusiveHtml.contains("Inclusive (included in item prices)"))
+        assertTrue(inclusiveHtml.contains("Subtotal (tax inclusive)"))
+        assertTrue(inclusiveHtml.contains("Tax / VAT (included)"))
+        assertTrue("Inclusive tax breakdown must extract 18% from 11,800 to 10,000 taxable value", inclusiveHtml.contains(MoneyFormatter.format(10_000L, "TZS")))
+        assertTrue(inclusiveHtml.contains("Percentage-based tax"))
+
+        val exclusiveHtml = VyaparInvoiceTemplateEngine.buildStyledHtml(
+            business = business.copy(taxInclusivePricing = false),
+            branch = null,
+            payload = payload.copy(
+                subtotalMinor = 10000L,
+                totalMinor = 11800L,
+                paidMinor = 11800L
+            ),
+            overrideStyle = VyaparInvoiceTemplateStyle.CORPORATE_CLASSIC
+        )
+        assertTrue(exclusiveHtml.contains("Exclusive (added to item prices)"))
+        assertTrue(exclusiveHtml.contains("Tax / VAT (added)"))
+        assertTrue(exclusiveHtml.contains("Tax type: Percentage"))
+
+        val inclusiveThermal = VyaparInvoiceTemplateEngine.buildStyledHtml(
+            business = business.copy(
+                taxInclusivePricing = true,
+                invoiceTemplateStyle = VyaparInvoiceTemplateStyle.THERMAL_80MM.code
+            ),
+            branch = null,
+            payload = payload,
+            overrideStyle = VyaparInvoiceTemplateStyle.THERMAL_80MM
+        )
+        assertTrue(inclusiveThermal.contains("Tax type: Percentage"))
+        assertTrue(inclusiveThermal.contains("Tax included in item prices"))
+        assertTrue(inclusiveThermal.contains("Subtotal (tax inclusive)"))
+    }
+
+    @Test
     fun otherIncomeJournal_isBalancedDoubleEntry() {
         val jrn = AccountingEngine.buildOtherIncomeJournal(
             incomeId = "inc_101",
