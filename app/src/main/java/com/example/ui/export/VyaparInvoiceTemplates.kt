@@ -221,8 +221,6 @@ object NumberToWordsConverter {
         val twenty = BigInteger.valueOf(20L)
         val hundred = BigInteger.valueOf(100L)
         val thousand = BigInteger.valueOf(1_000L)
-        val million = BigInteger.valueOf(1_000_000L)
-        val billion = BigInteger.valueOf(1_000_000_000L)
         if (n < twenty) return ones[n.toInt()]
         if (n < hundred) {
             val parts = n.divideAndRemainder(BigInteger.TEN)
@@ -235,11 +233,15 @@ object NumberToWordsConverter {
             return "${ones[parts[0].toInt()]} Hundred" +
                 if (parts[1] > BigInteger.ZERO) " ${convertLong(parts[1])}" else ""
         }
-        val (scale, label) = when {
-            n < million -> thousand to "Thousand"
-            n < billion -> million to "Million"
-            else -> billion to "Billion"
-        }
+        val scales = listOf(
+            BigInteger("1000000000000000000") to "Quintillion",
+            BigInteger("1000000000000000") to "Quadrillion",
+            BigInteger("1000000000000") to "Trillion",
+            BigInteger("1000000000") to "Billion",
+            BigInteger("1000000") to "Million",
+            thousand to "Thousand"
+        )
+        val (scale, label) = scales.first { n >= it.first }
         val parts = n.divideAndRemainder(scale)
         return "${convertLong(parts[0])} $label" +
             if (parts[1] > BigInteger.ZERO) " ${convertLong(parts[1])}" else ""
