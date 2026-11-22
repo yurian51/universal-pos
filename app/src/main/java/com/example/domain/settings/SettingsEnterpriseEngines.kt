@@ -159,6 +159,9 @@ data class InvoiceTemplateDefinition(
     companion object { const val A4_WIDTH_MM = 210 }
 }
 
+internal fun isSupportedTimeZoneId(value: String): Boolean =
+    value.isBlank() || java.util.TimeZone.getAvailableIDs().contains(value.trim())
+
 internal fun parseTaxRateBasisPoints(value: String): Result<Long> = runCatching {
     val normalized = value.trim()
     require(normalized.matches(Regex("\\d{1,2}(?:\\.\\d{1,2})?"))) {
