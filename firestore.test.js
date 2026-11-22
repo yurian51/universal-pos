@@ -752,6 +752,31 @@ test("Cashier cannot create chart accounts, record unauthorized expenses, or mut
   await assertFails(expRef.update({ amountMinor: 1000, updatedAt: nowTs() }));
   await assertFails(expRef.delete());
 
+  // Expense posting audit event is append-only and tenant-scoped.
+  const expenseAuditRef = aliceDb
+    .collection("businesses")
+    .doc("biz_1")
+    .collection("audit_logs")
+    .doc("audit_exp_power");
+  await assertSucceeds(
+    expenseAuditRef.set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID],
+      actorUid: ALICE_UID,
+      actorName: "Alice",
+      actorRole: "BUSINESS_OWNER",
+      action: "RECORD_EXPENSE",
+      entityType: "EXPENSE",
+      entityId: "exp_power",
+      details: "Recorded Utilities expense: TANESCO Electricity; amount=50000; method=CASH",
+      branchId: "br_1",
+      createdAt: nowTs(),
+    })
+  );
+  await assertFails(expenseAuditRef.update({ details: "Tampered expense audit" }));
+  await assertFails(expenseAuditRef.delete());
+
   // Non-owner Manager WITH PROCESS_REFUNDS succeeds in refunding a completed sale
   const MANAGER_UID = "user_manager";
   await testEnv.withSecurityRulesDisabled(async (context) => {
