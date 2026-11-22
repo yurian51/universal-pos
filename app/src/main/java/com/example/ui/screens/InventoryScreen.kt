@@ -192,7 +192,6 @@ fun InventoryScreen(
             val parsed = ExcelWorkbookEngine.parseProductsFromSpreadsheetBytes(bytes, branchId)
             if (parsed.isNotEmpty()) {
                 viewModel.importProducts(parsed)
-                viewModel.notify("Imported ${parsed.size} products")
             } else {
                 viewModel.notify("No valid rows found in Excel / CSV file")
             }
