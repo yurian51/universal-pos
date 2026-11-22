@@ -17,6 +17,8 @@ The Android Finance screen now presents the active drawer's opening float, cash 
 
 Cash-in/out still executes inside a Firestore transaction and re-reads the current session document. It validates the resulting movement against the shared engine before writing. Closing also re-reads the current document, requires status `OPEN`, calculates the final variance from server-side session values and writes the closed state plus `CLOSE_CASH_SESSION` audit event in the same transaction. A stale client cannot overwrite an already closed session.
 
+Opening a drawer commits the session and a cashier-attributed `OPEN_CASH_SESSION` audit event in one Firestore batch. Every cash-in and cash-out writes a cashier-attributed `CASH_IN` / `CASH_OUT` audit event in the same transaction as the balance update.
+
 Opening float is now rejected if negative rather than silently clamped to zero.
 
 ## Tests
