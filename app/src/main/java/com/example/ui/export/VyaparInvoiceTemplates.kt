@@ -370,6 +370,11 @@ object VyaparInvoiceTemplateEngine {
             VyaparInvoiceTemplateStyle.LANDSCAPE_PRO -> "980px"
             else -> "780px"
         }
+        val pageSize = when (style) {
+            VyaparInvoiceTemplateStyle.LANDSCAPE_PRO -> "A4 landscape"
+            VyaparInvoiceTemplateStyle.COMPACT_HALF_PAGE -> "A5 portrait"
+            else -> "A4 portrait"
+        }
         val outerBorderCss = when (style) {
             VyaparInvoiceTemplateStyle.TALLY_DOUBLE_BORDER -> "border: 4px double $accent; padding: 14px;"
             VyaparInvoiceTemplateStyle.CLASSIC_GST -> "border: 1.5px solid #334155; padding: 14px;"
@@ -551,7 +556,7 @@ object VyaparInvoiceTemplateEngine {
               .brand { margin-top: 10px; text-align: center; font-size: 9px; color: #64748B; }
               .items tr, .box, .totals-card, .footer-grid, .qr-wrap { break-inside: avoid; page-break-inside: avoid; }
               .items thead { display: table-header-group; }
-              @page { size: A4 portrait; margin: 10mm; }
+              @page { size: $pageSize; margin: 10mm; }
               @media screen and (max-width: 560px) {
                 body { padding: 4px; font-size: 11px; }
                 .grid-2, .split-bottom, .footer-grid { flex-direction: column; }
