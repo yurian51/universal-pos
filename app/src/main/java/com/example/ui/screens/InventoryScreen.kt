@@ -1,7 +1,12 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,6 +30,7 @@ import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FactCheck
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
@@ -57,6 +63,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,6 +75,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.data.security.PosLocalPreferences
+import com.example.data.security.PosPreferencesStore
+import com.example.nativebridge.services.InventoryAlertEvaluator
+import com.example.nativebridge.services.InventoryMonitorScheduler
+import kotlinx.coroutines.launch
 import com.example.domain.engines.CommerceIdentityEngine
 import com.example.domain.engines.ScannedCodeParser
 import com.example.domain.finance.MoneyFormatter
@@ -81,7 +93,7 @@ import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
 import com.example.ui.export.ExcelWorkbookEngine
 import com.example.ui.export.ReceiptAndExportHelper
-import com.example.ui.export.VyaparExportHelper
+import com.example.ui.export.UniversalReportExportHelper
 import com.example.ui.hardware.BarcodeScannerDialog
 import com.example.ui.hardware.rememberCameraPermissionForScanner
 import com.example.ui.components.PosPageHeader
@@ -94,9 +106,27 @@ import com.example.ui.theme.LocalPosColors
 @Composable
 fun InventoryScreen(
     state: PosUiState,
-    viewModel: PosViewModel
+    viewModel: PosViewModel,
+    prefs: PosLocalPreferences = PosLocalPreferences(),
+    prefsStore: PosPreferencesStore? = null
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val monitorScheduler = remember(context) { InventoryMonitorScheduler(context.applicationContext) }
+    var alertsEnabled by remember(prefs.lowStockNotificationsEnabled) {
+        mutableStateOf(prefs.lowStockNotificationsEnabled)
+    }
+    var customThresholdInput by remember(prefs.lowStockThresholdOverride) {
+        mutableStateOf(if (prefs.lowStockThresholdOverride > 0L) prefs.lowStockThresholdOverride.toString() else "")
+    }
+    var showMonitorConfig by remember { mutableStateOf(false) }
+    val requestNotifPerm = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) {
+            viewModel.notify("Allow Notifications in Android Settings for background low-stock alerts.")
+        }
+    }
     var selectedTab by remember { mutableIntStateOf(0) }
     var search by remember(state.activeBusiness?.id, state.activeBranch?.id) { mutableStateOf("") }
     var selectedCategory by remember(state.activeBusiness?.id, state.activeBranch?.id) { mutableStateOf("ALL") }
@@ -171,7 +201,7 @@ fun InventoryScreen(
     ) { uri ->
         if (uri != null) {
             val biz = state.activeBusiness ?: Business(name = "Universal POS")
-            VyaparExportHelper.writeDigitalCatalogPdfToUri(context, uri, biz, state.products)
+            UniversalReportExportHelper.writeDigitalCatalogPdfToUri(context, uri, biz, state.products)
                 .onSuccess { viewModel.notify("Price List Catalog PDF saved") }
                 .onFailure { viewModel.notify("Catalog PDF failed: ${it.message}") }
         }
@@ -187,7 +217,7 @@ fun InventoryScreen(
                 "SINGLE" -> listOfNotNull(singleStickerProduct ?: state.products.firstOrNull())
                 else -> state.products.filter { it.isActive }
             }.flatMap { p -> List(stickerCopies.coerceIn(1, 10)) { p } }
-            VyaparExportHelper.writeBarcodeLabelsPdfToUri(context, uri, biz, chosen)
+            UniversalReportExportHelper.writeBarcodeLabelsPdfToUri(context, uri, biz, chosen)
                 .onSuccess { viewModel.notify("Barcode Sticker Sheet PDF saved (${chosen.size} labels)") }
                 .onFailure { viewModel.notify("Sticker PDF failed: ${it.message}") }
         }
@@ -299,7 +329,7 @@ fun InventoryScreen(
                         onClick = { exportCatalogPdfLauncher.launch("universal_pos_price_catalog.pdf") },
                         modifier = Modifier.testTag("inventory_catalog_pdf_button")
                     ) {
-                        Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Price List PDF")
                     }
@@ -307,12 +337,15 @@ fun InventoryScreen(
                         onClick = { exportExcelLauncher.launch("universal_pos_products.xlsx") },
                         modifier = Modifier.testTag("inventory_export_xlsx_button")
                     ) {
-                        Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Excel (.xlsx)")
                     }
-                    OutlinedButton(onClick = { exportCsvLauncher.launch("universal_pos_products.csv") }) {
-                        Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                    OutlinedButton(
+                        onClick = { exportCsvLauncher.launch("universal_pos_products.csv") },
+                        modifier = Modifier.testTag("inventory_export_csv_button")
+                    ) {
+                        Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("CSV")
                     }
@@ -321,9 +354,139 @@ fun InventoryScreen(
                             onClick = { importSpreadsheetLauncher.launch(ExcelWorkbookEngine.SPREADSHEET_IMPORT_MIMES) },
                             modifier = Modifier.testTag("inventory_import_spreadsheet_button")
                         ) {
-                            Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("Import Excel/CSV")
+                        }
+                    }
+                    val overrideVal = customThresholdInput.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+                    val currentBreaches = remember(state.products, overrideVal) {
+                        InventoryAlertEvaluator.findThresholdBreaches(state.products, overrideVal)
+                    }
+                    OutlinedButton(
+                        onClick = { showMonitorConfig = !showMonitorConfig },
+                        modifier = Modifier.testTag("inventory_alerts_toggle_card_button")
+                    ) {
+                        Icon(Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            if (currentBreaches.isNotEmpty()) "Stock Alerts (${currentBreaches.size})" else "Stock Monitor"
+                        )
+                    }
+                }
+                if (showMonitorConfig) {
+                    val overrideVal = customThresholdInput.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+                    val currentBreaches = remember(state.products, overrideVal) {
+                        InventoryAlertEvaluator.findThresholdBreaches(state.products, overrideVal)
+                    }
+                    Card(
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
+                        border = BorderStroke(1.dp, posColors.border),
+                        modifier = Modifier.fillMaxWidth().testTag("inventory_monitor_card")
+                    ) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        "Background Firestore Stock Monitor",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        if (alertsEnabled) {
+                                            "Active every 15 min • ${currentBreaches.size} SKU(s) currently at/below threshold"
+                                        } else {
+                                            "Background alerts paused"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (currentBreaches.isNotEmpty() && alertsEnabled) posColors.warning else posColors.mutedText
+                                    )
+                                }
+                                Switch(
+                                    checked = alertsEnabled,
+                                    onCheckedChange = { checked ->
+                                        alertsEnabled = checked
+                                        val biz = state.activeBusiness
+                                        val parsedOverride = customThresholdInput.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+                                        scope.launch {
+                                            prefsStore?.setLowStockAlerts(checked, parsedOverride)
+                                        }
+                                        if (checked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                            val granted = ContextCompat.checkSelfPermission(
+                                                context,
+                                                Manifest.permission.POST_NOTIFICATIONS
+                                            ) == PackageManager.PERMISSION_GRANTED
+                                            if (!granted) {
+                                                requestNotifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                            }
+                                        }
+                                        if (biz != null) {
+                                            if (checked) {
+                                                monitorScheduler.schedulePeriodicMonitor(biz.id, biz.name, parsedOverride)
+                                            } else {
+                                                monitorScheduler.cancelMonitor(biz.id)
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("inventory_alerts_switch")
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedTextField(
+                                    value = customThresholdInput,
+                                    onValueChange = { raw ->
+                                        if (raw.all { it.isDigit() } && raw.length <= 6) {
+                                            customThresholdInput = raw
+                                        }
+                                    },
+                                    label = { Text("Override Threshold (blank = SKU min)") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f).testTag("inventory_threshold_override_input")
+                                )
+                                FilledTonalButton(
+                                    onClick = {
+                                        val parsedOverride = customThresholdInput.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+                                        val biz = state.activeBusiness
+                                        scope.launch {
+                                            prefsStore?.setLowStockAlerts(alertsEnabled, parsedOverride)
+                                        }
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                            val granted = ContextCompat.checkSelfPermission(
+                                                context,
+                                                Manifest.permission.POST_NOTIFICATIONS
+                                            ) == PackageManager.PERMISSION_GRANTED
+                                            if (!granted) {
+                                                requestNotifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                            }
+                                        }
+                                        if (biz != null) {
+                                            monitorScheduler.triggerImmediateCheck(biz.id, biz.name, parsedOverride)
+                                            val liveBreaches = InventoryAlertEvaluator.findThresholdBreaches(state.products, parsedOverride)
+                                            val msg = if (liveBreaches.isEmpty()) {
+                                                "Firestore stock check queued — all active SKUs are healthy."
+                                            } else {
+                                                "Firestore stock check triggered — ${liveBreaches.size} item(s) at/below threshold."
+                                            }
+                                            viewModel.notify(msg)
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("inventory_check_alerts_button")
+                                ) {
+                                    Icon(Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Check Now")
+                                }
+                            }
                         }
                     }
                 }
@@ -1079,7 +1242,7 @@ fun InventoryScreen(
             isSwahili = state.language == "sw",
             onDismiss = { showStockCountDialog = false },
             onSubmit = { lines, reason ->
-                viewModel.vyapar.performStockCount(lines, reason)
+                viewModel.suite.performStockCount(lines, reason)
                 showStockCountDialog = false
             }
         )

@@ -25,9 +25,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -62,7 +63,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.finance.MoneyFormatter
 import com.example.domain.model.PaymentRecord
 import com.example.domain.model.PosPermission
-import com.example.domain.reports.VyaparReportBuilder
+import com.example.domain.reports.UniversalReportBuilder
 import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
 import com.example.ui.components.HybridExportToolbar
@@ -82,7 +83,7 @@ fun FinanceScreen(
     viewModel: PosViewModel
 ) {
     val context = LocalContext.current
-    val vyaparState by viewModel.vyapar.state.collectAsStateWithLifecycle()
+    val suiteState by viewModel.suite.state.collectAsStateWithLifecycle()
     val posColors = LocalPosColors.current
     if (!state.hasPermission(PosPermission.ACCESS_FINANCIALS)) {
         Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
@@ -113,14 +114,14 @@ fun FinanceScreen(
     }
     val openSession = state.openCashSession
 
-    val plTable = remember(state, vyaparState, currency) {
-        VyaparReportBuilder.buildProfitAndLossStatementTable(state, vyaparState, currency)
+    val plTable = remember(state, suiteState, currency) {
+        UniversalReportBuilder.buildProfitAndLossStatementTable(state, suiteState, currency)
     }
     val trialBalanceTable = remember(state.trialBalance, currency) {
-        VyaparReportBuilder.buildTrialBalanceTable(state, currency)
+        UniversalReportBuilder.buildTrialBalanceTable(state, currency)
     }
     val generalLedgerTable = remember(state.journalEntries, selectedLedgerAccountCode, currency, tz, dateFormat) {
-        VyaparReportBuilder.buildGeneralLedgerTable(
+        UniversalReportBuilder.buildGeneralLedgerTable(
             journalEntries = state.journalEntries,
             selectedAccountCode = selectedLedgerAccountCode,
             currency = currency,
@@ -136,11 +137,11 @@ fun FinanceScreen(
         if (uri != null) {
             val sheets = ExcelWorkbookEngine.buildFinanceLedgerWorkbook(
                 business = state.activeBusiness,
-                banks = vyaparState.bankAccounts,
-                cheques = vyaparState.chequeEntries,
-                loans = vyaparState.loanAccounts,
+                banks = suiteState.bankAccounts,
+                cheques = suiteState.chequeEntries,
+                loans = suiteState.loanAccounts,
                 expenses = state.expenses,
-                otherIncomes = vyaparState.otherIncomes,
+                otherIncomes = suiteState.otherIncomes,
                 trialBalance = state.trialBalance
             )
             ExcelWorkbookEngine.writeWorkbookToUri(context, uri, sheets)
@@ -279,20 +280,36 @@ fun FinanceScreen(
                     onClick = { fullFinanceExcelLauncher.launch("universal_pos_finance_ledger.xlsx") },
                     modifier = Modifier.testTag("export_finance_workbook_xlsx")
                 ) {
-                    Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Excel (.xlsx)")
+                    Text("XLSX")
+                }
+                OutlinedButton(
+                    onClick = { csvLauncher.launch("universal_pos_finance_ledger.csv") },
+                    modifier = Modifier.testTag("export_finance_workbook_csv")
+                ) {
+                    Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("CSV")
+                }
+                OutlinedButton(
+                    onClick = { financialPacketPdfLauncher.launch("universal_pos_financial_statements.pdf") },
+                    modifier = Modifier.testTag("export_finance_workbook_pdf")
+                ) {
+                    Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("PDF")
                 }
             }
         }
         ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
             Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text(state.strings.cashDrawer) })
             Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("${state.strings.expenses} (${state.expenses.size})") })
-            Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Pay In/Out (${vyaparState.partyPayments.size})") })
-            Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("${state.strings.bankAndContra} (${vyaparState.bankAccounts.size})") })
-            Tab(selected = selectedTab == 4, onClick = { selectedTab = 4 }, text = { Text("${state.strings.cheques} (${vyaparState.chequeEntries.size})") })
-            Tab(selected = selectedTab == 5, onClick = { selectedTab = 5 }, text = { Text("${state.strings.otherIncome} (${vyaparState.otherIncomes.size})") })
-            Tab(selected = selectedTab == 6, onClick = { selectedTab = 6 }, text = { Text("Loans & EMIs (${vyaparState.loanAccounts.size})") })
+            Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Pay In/Out (${suiteState.partyPayments.size})") })
+            Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("${state.strings.bankAndContra} (${suiteState.bankAccounts.size})") })
+            Tab(selected = selectedTab == 4, onClick = { selectedTab = 4 }, text = { Text("${state.strings.cheques} (${suiteState.chequeEntries.size})") })
+            Tab(selected = selectedTab == 5, onClick = { selectedTab = 5 }, text = { Text("${state.strings.otherIncome} (${suiteState.otherIncomes.size})") })
+            Tab(selected = selectedTab == 6, onClick = { selectedTab = 6 }, text = { Text("Loans & EMIs (${suiteState.loanAccounts.size})") })
             Tab(selected = selectedTab == 7, onClick = { selectedTab = 7 }, text = { Text("Gateway (${state.payments.size})") })
             Tab(selected = selectedTab == 8, onClick = { selectedTab = 8 }, text = { Text("P&L & Tax") })
             Tab(selected = selectedTab == 9, onClick = { selectedTab = 9 }, text = { Text("Ledger (${state.journalEntries.size})") })
@@ -415,11 +432,11 @@ fun FinanceScreen(
                     }
                 }
             }
-            2 -> PartyPaymentsRegisterTab(state, vyaparState, currency, tz, viewModel)
-            3 -> BankAndContraTab(state, vyaparState, currency, viewModel)
-            4 -> ChequesRegisterTab(state, vyaparState, currency, viewModel)
-            5 -> OtherIncomeTab(state, vyaparState, currency, tz, viewModel)
-            6 -> LoansAndEmiTab(state, vyaparState, currency, viewModel)
+            2 -> PartyPaymentsRegisterTab(state, suiteState, currency, tz, viewModel)
+            3 -> BankAndContraTab(state, suiteState, currency, viewModel)
+            4 -> ChequesRegisterTab(state, suiteState, currency, viewModel)
+            5 -> OtherIncomeTab(state, suiteState, currency, tz, viewModel)
+            6 -> LoansAndEmiTab(state, suiteState, currency, viewModel)
             7 -> {
                 Surface(color = posColors.warningContainer, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
                     Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -512,7 +529,7 @@ fun FinanceScreen(
                                 if (isExportingPacket) {
                                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                                 } else {
-                                    Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
                                 }
                                 Spacer(Modifier.width(6.dp))
                                 Text("Firestore Full Workbook (.xlsx)")
@@ -611,7 +628,7 @@ fun FinanceScreen(
                                 if (isExportingPacket) {
                                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                                 } else {
-                                    Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
                                 }
                                 Spacer(Modifier.width(6.dp))
                                 Text("Firestore Full Workbook (.xlsx)")

@@ -64,7 +64,7 @@ import com.example.domain.finance.MoneyFormatter
 import com.example.domain.model.Customer
 import com.example.domain.model.PurchaseOrder
 import com.example.domain.model.Supplier
-import com.example.domain.reports.VyaparReportBuilder
+import com.example.domain.reports.UniversalReportBuilder
 import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
 import com.example.ui.components.PosPageHeader
@@ -78,7 +78,7 @@ fun CrmSupplyScreen(
     state: PosUiState,
     viewModel: PosViewModel
 ) {
-    val vyaparState by viewModel.vyapar.state.collectAsStateWithLifecycle()
+    val suiteState by viewModel.suite.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
     var search by remember { mutableStateOf("") }
@@ -109,11 +109,80 @@ fun CrmSupplyScreen(
                 business = state.activeBusiness,
                 customers = state.customers,
                 suppliers = state.suppliers,
-                vouchers = vyaparState.partyPayments
+                vouchers = suiteState.partyPayments
             )
             ExcelWorkbookEngine.writeWorkbookToUri(context, uri, sheets)
                 .onSuccess { viewModel.notify("Parties & vouchers exported (.xlsx)") }
                 .onFailure { viewModel.notify("Excel export failed: ${it.message}") }
+        }
+    }
+
+    val partiesCsvLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri != null) {
+            val (title, headers, rows) = when (selectedTab) {
+                1 -> Triple(
+                    "Suppliers Register",
+                    listOf("Name", "Phone", "Email", "Address", "Payable Minor"),
+                    state.suppliers.map { listOf(it.name, it.phone, it.email, it.address, it.outstandingBalanceMinor.toString()) }
+                )
+                2 -> Triple(
+                    "Purchase Orders",
+                    listOf("PO#", "Supplier", "Status", "Total Minor", "Paid Minor"),
+                    state.purchases.map { listOf(it.poNumber, it.supplierName, it.status, it.totalCostMinor.toString(), it.paidAmountMinor.toString()) }
+                )
+                else -> Triple(
+                    "Customers Register",
+                    listOf("Name", "Phone", "Email", "Price Tier", "Receivable Minor"),
+                    state.customers.map { listOf(it.name, it.phone, it.email, it.priceTier, it.outstandingBalanceMinor.toString()) }
+                )
+            }
+            val csv = ReceiptAndExportHelper.buildGenericCsv(title = title, headers = headers, rows = rows)
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { it.write(csv.toByteArray(Charsets.UTF_8)) }
+                    ?: error("Unable to open output stream")
+            }.onSuccess { viewModel.notify("$title exported (.csv)") }
+                .onFailure { viewModel.notify("CSV export failed: ${it.message}") }
+        }
+    }
+
+    val partiesPdfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        if (uri != null) {
+            val bizName = state.activeBusiness?.name ?: "Universal POS"
+            val bizMeta = "Currency: $currency"
+            val (title, headers, rows) = when (selectedTab) {
+                1 -> Triple(
+                    "Suppliers Ledger Summary",
+                    listOf("Supplier", "Phone", "Payable ($currency)"),
+                    state.suppliers.map { listOf(it.name, it.phone.ifBlank { "-" }, MoneyFormatter.format(it.outstandingBalanceMinor, currency)) }
+                )
+                2 -> Triple(
+                    "Purchase Orders Register",
+                    listOf("PO#", "Supplier", "Status", "Total ($currency)"),
+                    state.purchases.map { listOf(it.poNumber, it.supplierName, it.status, MoneyFormatter.format(it.totalCostMinor, currency)) }
+                )
+                else -> Triple(
+                    "Customers Receivable Summary",
+                    listOf("Customer", "Phone", "Receivable ($currency)"),
+                    state.customers.map { listOf(it.name, it.phone.ifBlank { "-" }, MoneyFormatter.format(it.outstandingBalanceMinor, currency)) }
+                )
+            }
+            ReceiptAndExportHelper.writeTabularReportPdfToUri(
+                context = context,
+                uri = uri,
+                businessName = bizName,
+                businessMeta = bizMeta,
+                title = title,
+                subtitle = "${rows.size} records",
+                kpis = listOf("Records" to rows.size.toString()),
+                headers = headers,
+                rows = rows,
+                rightAlignedColumns = setOf(headers.lastIndex)
+            ).onSuccess { viewModel.notify("$title exported (.pdf)") }
+                .onFailure { viewModel.notify("PDF export failed: ${it.message}") }
         }
     }
 
@@ -170,16 +239,32 @@ fun CrmSupplyScreen(
                     onClick = { partiesExcelLauncher.launch("universal_pos_parties_ledger.xlsx") },
                     modifier = Modifier.testTag("crm_export_xlsx_button")
                 ) {
-                    Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Excel")
+                    Text("XLSX")
+                }
+                OutlinedButton(
+                    onClick = { partiesCsvLauncher.launch("universal_pos_parties.csv") },
+                    modifier = Modifier.testTag("crm_export_csv_button")
+                ) {
+                    Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("CSV")
+                }
+                OutlinedButton(
+                    onClick = { partiesPdfLauncher.launch("universal_pos_parties.pdf") },
+                    modifier = Modifier.testTag("crm_export_pdf_button")
+                ) {
+                    Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("PDF")
                 }
                 if (selectedTab in 0..1) {
                     OutlinedButton(
                         onClick = { importPartiesLauncher.launch(ExcelWorkbookEngine.SPREADSHEET_IMPORT_MIMES) },
                         modifier = Modifier.testTag("crm_import_spreadsheet_button")
                     ) {
-                        Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Import")
                     }
@@ -223,7 +308,7 @@ fun CrmSupplyScreen(
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(filtered, key = { it.id }) { cust ->
                             val ageing = remember(cust, state.sales) {
-                                VyaparReportBuilder.computeCustomerAgeing(cust, state.sales)
+                                UniversalReportBuilder.computeCustomerAgeing(cust, state.sales)
                             }
                             Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -296,7 +381,7 @@ fun CrmSupplyScreen(
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(filtered, key = { it.id }) { sup ->
                             val ageing = remember(sup, state.purchases) {
-                                VyaparReportBuilder.computeSupplierAgeing(sup, state.purchases)
+                                UniversalReportBuilder.computeSupplierAgeing(sup, state.purchases)
                             }
                             Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -390,16 +475,16 @@ fun CrmSupplyScreen(
                                 }
                             }
                         }
-                        if (vyaparState.purchaseReturns.isNotEmpty()) {
+                        if (suiteState.purchaseReturns.isNotEmpty()) {
                             item {
                                 Text(
-                                    text = "${state.strings.debitNotes} (${vyaparState.purchaseReturns.size})",
+                                    text = "${state.strings.debitNotes} (${suiteState.purchaseReturns.size})",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(top = 8.dp)
                                 )
                             }
-                            items(vyaparState.purchaseReturns, key = { it.id }) { dn ->
+                            items(suiteState.purchaseReturns, key = { it.id }) { dn ->
                                 Card(shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth().padding(12.dp),
@@ -436,11 +521,11 @@ fun CrmSupplyScreen(
             partyName = cust.name,
             outstandingMinor = cust.outstandingBalanceMinor,
             currency = currency,
-            bankAccounts = vyaparState.bankAccounts,
+            bankAccounts = suiteState.bankAccounts,
             isSwahili = isSwahili,
             onDismiss = { creditPayTarget = null },
             onConfirm = { amt, method, bankId, ref, notes ->
-                viewModel.vyapar.recordPartyPayment(
+                viewModel.suite.recordPartyPayment(
                     direction = "IN",
                     partyType = "CUSTOMER",
                     partyId = cust.id,
@@ -462,11 +547,11 @@ fun CrmSupplyScreen(
             partyName = sup.name,
             outstandingMinor = sup.outstandingBalanceMinor,
             currency = currency,
-            bankAccounts = vyaparState.bankAccounts,
+            bankAccounts = suiteState.bankAccounts,
             isSwahili = isSwahili,
             onDismiss = { supplierPayTarget = null },
             onConfirm = { amt, method, bankId, ref, notes ->
-                viewModel.vyapar.recordPartyPayment(
+                viewModel.suite.recordPartyPayment(
                     direction = "OUT",
                     partyType = "SUPPLIER",
                     partyId = sup.id,
@@ -484,7 +569,7 @@ fun CrmSupplyScreen(
 
     statementTarget?.let { cust ->
         val custSales = state.sales.filter { it.customerId == cust.id }
-        val custPayments = vyaparState.partyPayments.filter { it.partyId == cust.id && it.direction == "IN" }
+        val custPayments = suiteState.partyPayments.filter { it.partyId == cust.id && it.direction == "IN" }
         AlertDialog(
             onDismissRequest = { statementTarget = null },
             title = { Text("Statement: ${cust.name}") },
@@ -537,8 +622,8 @@ fun CrmSupplyScreen(
         SupplierStatementDialog(
             supplier = sup,
             purchases = state.purchases,
-            partyPayments = vyaparState.partyPayments,
-            purchaseReturns = vyaparState.purchaseReturns,
+            partyPayments = suiteState.partyPayments,
+            purchaseReturns = suiteState.purchaseReturns,
             businessName = state.activeBusiness?.name ?: "Universal POS",
             currency = currency,
             tz = tz,
@@ -563,7 +648,7 @@ fun CrmSupplyScreen(
             isSwahili = isSwahili,
             onDismiss = { showPoDialog = false },
             onCreate = { sup, lines, paid, inv, notes, receiveNow ->
-                viewModel.vyapar.createMultiItemPurchase(sup, lines, paid, inv, notes, receiveNow)
+                viewModel.suite.createMultiItemPurchase(sup, lines, paid, inv, notes, receiveNow)
                 showPoDialog = false
             }
         )
@@ -578,7 +663,7 @@ fun CrmSupplyScreen(
             isSwahili = isSwahili,
             onDismiss = { returnPurchaseTarget = null },
             onSubmit = { sup, pid, pname, qty, unitCost, cashRefund, reason ->
-                viewModel.vyapar.createPurchaseReturn(
+                viewModel.suite.createPurchaseReturn(
                     purchaseId = po.id,
                     poNumber = po.poNumber,
                     supplier = sup,

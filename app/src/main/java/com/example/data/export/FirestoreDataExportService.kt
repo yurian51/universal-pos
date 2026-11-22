@@ -18,7 +18,7 @@ import com.example.domain.model.Sale
 import com.example.domain.model.StockMovement
 import com.example.domain.model.Supplier
 import com.example.ui.PosUiState
-import com.example.ui.VyaparUiState
+import com.example.ui.BusinessSuiteUiState
 import com.example.ui.export.ExportReportSelection
 import com.example.ui.export.FinancialStatementExportModule
 import com.example.ui.export.StoredTransactionsSnapshot
@@ -58,7 +58,7 @@ class FirestoreDataExportService @Inject constructor(
         businessId: String,
         branchFilterId: String? = null,
         fallbackState: PosUiState? = null,
-        fallbackVyapar: VyaparUiState? = null
+        fallbackSuite: BusinessSuiteUiState? = null
     ): Result<StoredTransactionsSnapshot> {
         val uid = auth.currentUser?.uid
         if (uid.isNullOrBlank()) {
@@ -122,7 +122,7 @@ class FirestoreDataExportService @Inject constructor(
                 return Result.failure(fsErr)
             }
             if (fallbackState?.activeBusiness != null) {
-                val vyapar = fallbackVyapar ?: VyaparUiState()
+                val suite = fallbackSuite ?: BusinessSuiteUiState()
                 Result.success(
                     StoredTransactionsSnapshot(
                         business = fallbackState.activeBusiness,
@@ -137,8 +137,8 @@ class FirestoreDataExportService @Inject constructor(
                         customers = fallbackState.customers,
                         suppliers = fallbackState.suppliers,
                         purchases = fallbackState.purchases,
-                        otherIncomes = vyapar.otherIncomes,
-                        bankAccounts = vyapar.bankAccounts,
+                        otherIncomes = suite.otherIncomes,
+                        bankAccounts = suite.bankAccounts,
                         cashSessions = fallbackState.cashSessions,
                         fetchedFromCloud = false
                     )
@@ -170,13 +170,13 @@ class FirestoreDataExportService @Inject constructor(
         branchFilterId: String? = null,
         selection: ExportReportSelection = ExportReportSelection.ALL,
         fallbackState: PosUiState? = null,
-        fallbackVyapar: VyaparUiState? = null
+        fallbackSuite: BusinessSuiteUiState? = null
     ): Result<FirestoreExportSummary> {
         val snapshot = fetchFirestoreSnapshot(
             businessId = businessId,
             branchFilterId = branchFilterId,
             fallbackState = fallbackState,
-            fallbackVyapar = fallbackVyapar
+            fallbackSuite = fallbackSuite
         ).getOrElse { return Result.failure(it) }
 
         val sheets = UniversalPosOfficialReportModule.buildAllSheets(snapshot, selection)
@@ -208,13 +208,13 @@ class FirestoreDataExportService @Inject constructor(
         branchFilterId: String? = null,
         selection: ExportReportSelection = ExportReportSelection.ALL,
         fallbackState: PosUiState? = null,
-        fallbackVyapar: VyaparUiState? = null
+        fallbackSuite: BusinessSuiteUiState? = null
     ): Result<FirestoreExportSummary> {
         val snapshot = fetchFirestoreSnapshot(
             businessId = businessId,
             branchFilterId = branchFilterId,
             fallbackState = fallbackState,
-            fallbackVyapar = fallbackVyapar
+            fallbackSuite = fallbackSuite
         ).getOrElse { return Result.failure(it) }
 
         val sections = FinancialStatementExportModule.buildFinancialSections(snapshot, selection)

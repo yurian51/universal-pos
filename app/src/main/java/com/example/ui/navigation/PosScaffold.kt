@@ -1,7 +1,13 @@
 package com.example.ui.navigation
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -195,12 +201,51 @@ fun PosAppScaffold(
     )
 
     val engineState by viewModel.engines.state.collectAsStateWithLifecycle()
-    val vyaparState by viewModel.vyapar.state.collectAsStateWithLifecycle()
+    val suiteState by viewModel.suite.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val posColors = LocalPosColors.current
+    val inventoryMonitorScheduler = remember(context) {
+        com.example.nativebridge.services.InventoryMonitorScheduler(context.applicationContext)
+    }
+    var askedNotifPerm by remember { mutableStateOf(false) }
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) {
+            viewModel.notify("Notification permission denied — low-stock alerts will still show inside Inventory.")
+        }
+    }
+
+    LaunchedEffect(
+        state.activeBusiness?.id,
+        state.activeBusiness?.name,
+        prefs.lowStockNotificationsEnabled,
+        prefs.lowStockThresholdOverride
+    ) {
+        val biz = state.activeBusiness ?: return@LaunchedEffect
+        if (prefs.lowStockNotificationsEnabled) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !askedNotifPerm) {
+                val granted = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!granted) {
+                    askedNotifPerm = true
+                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+            inventoryMonitorScheduler.schedulePeriodicMonitor(
+                businessId = biz.id,
+                businessName = biz.name,
+                thresholdOverride = prefs.lowStockThresholdOverride
+            )
+        } else {
+            inventoryMonitorScheduler.cancelMonitor(biz.id)
+        }
+    }
 
     if (activeDest != PosNavDestination.DASHBOARD) {
         BackHandler { activeDest = PosNavDestination.DASHBOARD }
@@ -563,7 +608,7 @@ fun PosAppScaffold(
                         when (activeDest) {
                             PosNavDestination.DASHBOARD -> DashboardScreen(
                                 state = state,
-                                vyaparState = vyaparState,
+                                suiteState = suiteState,
                                 hasInternet = hasInternet,
                                 onNavigateToPos = { activeDest = PosNavDestination.POS },
                                 onNavigateToInventory = { activeDest = PosNavDestination.INVENTORY },
@@ -583,18 +628,23 @@ fun PosAppScaffold(
                             )
                             PosNavDestination.DOCUMENTS -> SaleDocumentsScreen(
                                 state = state,
-                                vyaparState = vyaparState,
+                                suiteState = suiteState,
                                 viewModel = viewModel,
                                 onNavigateToPos = { activeDest = PosNavDestination.POS },
                                 onOpenInvoiceTemplates = { activeDest = PosNavDestination.INVOICE_TEMPLATES }
                             )
                             PosNavDestination.ONLINE_STORE -> OnlineStoreScreen(
                                 state = state,
-                                vyaparState = vyaparState,
+                                suiteState = suiteState,
                                 viewModel = viewModel,
                                 onNavigateToPos = { activeDest = PosNavDestination.POS }
                             )
-                            PosNavDestination.INVENTORY -> InventoryScreen(state = state, viewModel = viewModel)
+                            PosNavDestination.INVENTORY -> InventoryScreen(
+                                state = state,
+                                viewModel = viewModel,
+                                prefs = prefs,
+                                prefsStore = prefsStore
+                            )
                             PosNavDestination.OPERATIONS_HUB -> OperationsHubScreen(
                                 posState = state,
                                 engineState = engineState,
@@ -605,7 +655,7 @@ fun PosAppScaffold(
                             PosNavDestination.FINANCE -> FinanceScreen(state = state, viewModel = viewModel)
                             PosNavDestination.REPORTS -> ReportsScreen(
                                 state = state,
-                                vyaparState = vyaparState,
+                                suiteState = suiteState,
                                 onExportFirestoreWorkbook = { uri, selection, branchId, cb ->
                                     viewModel.exportFirestoreWorkbookToUri(context, uri, selection, branchId, cb)
                                 },
@@ -665,7 +715,7 @@ fun PosAppScaffold(
                             )
                             PosNavDestination.INVOICE_TEMPLATES -> InvoiceTemplateSelectionScreen(
                                 state = state,
-                                vyaparState = vyaparState,
+                                suiteState = suiteState,
                                 onSaveBusiness = { updated -> viewModel.updateBusinessSettings(updated) },
                                 onBack = { activeDest = PosNavDestination.SETTINGS }
                             )

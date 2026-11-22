@@ -57,7 +57,7 @@ import com.example.domain.model.Product
 import com.example.domain.model.StoreOrder
 import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
-import com.example.ui.VyaparUiState
+import com.example.ui.BusinessSuiteUiState
 import com.example.ui.components.PosPageHeader
 import com.example.ui.components.PosStatusBadge
 import com.example.ui.export.ReceiptAndExportHelper
@@ -67,7 +67,7 @@ import com.example.ui.theme.LocalPosColors
 @Composable
 fun OnlineStoreScreen(
     state: PosUiState,
-    vyaparState: VyaparUiState,
+    suiteState: BusinessSuiteUiState,
     viewModel: PosViewModel,
     onNavigateToPos: () -> Unit
 ) {
@@ -103,7 +103,7 @@ fun OnlineStoreScreen(
             }
         ) {
             PosStatusBadge(
-                label = "${vyaparState.storeOrders.count { it.status !in setOf("CONVERTED", "CANCELLED") }} open",
+                label = "${suiteState.storeOrders.count { it.status !in setOf("CONVERTED", "CANCELLED") }} open",
                 foreground = posColors.success,
                 container = posColors.successContainer
             )
@@ -167,7 +167,7 @@ fun OnlineStoreScreen(
             }
         }
 
-        if (vyaparState.storeOrders.isEmpty()) {
+        if (suiteState.storeOrders.isEmpty()) {
             Card(shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(24.dp),
@@ -186,7 +186,7 @@ fun OnlineStoreScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(bottom = 16.dp)
             ) {
-                items(vyaparState.storeOrders, key = { it.id }) { order ->
+                items(suiteState.storeOrders, key = { it.id }) { order ->
                     val (color, bg) = when (order.status) {
                         "CONVERTED", "DELIVERED" -> posColors.success to posColors.successContainer
                         "CANCELLED" -> posColors.danger to posColors.dangerContainer
@@ -216,16 +216,16 @@ fun OnlineStoreScreen(
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 when (order.status) {
-                                    "NEW" -> FilledTonalButton(onClick = { viewModel.vyapar.updateStoreOrderStatus(order.id, "CONFIRMED") }) {
+                                    "NEW" -> FilledTonalButton(onClick = { viewModel.suite.updateStoreOrderStatus(order.id, "CONFIRMED") }) {
                                         Text(if (isSw) "Thibitisha" else "Confirm")
                                     }
-                                    "CONFIRMED" -> FilledTonalButton(onClick = { viewModel.vyapar.updateStoreOrderStatus(order.id, "PACKED") }) {
+                                    "CONFIRMED" -> FilledTonalButton(onClick = { viewModel.suite.updateStoreOrderStatus(order.id, "PACKED") }) {
                                         Text(if (isSw) "Fungasha" else "Pack")
                                     }
-                                    "PACKED" -> FilledTonalButton(onClick = { viewModel.vyapar.updateStoreOrderStatus(order.id, "DISPATCHED") }) {
+                                    "PACKED" -> FilledTonalButton(onClick = { viewModel.suite.updateStoreOrderStatus(order.id, "DISPATCHED") }) {
                                         Text(if (isSw) "Tuma" else "Dispatch")
                                     }
-                                    "DISPATCHED" -> FilledTonalButton(onClick = { viewModel.vyapar.updateStoreOrderStatus(order.id, "DELIVERED") }) {
+                                    "DISPATCHED" -> FilledTonalButton(onClick = { viewModel.suite.updateStoreOrderStatus(order.id, "DELIVERED") }) {
                                         Text(if (isSw) "Imefika" else "Delivered")
                                     }
                                 }
@@ -265,7 +265,7 @@ fun OnlineStoreScreen(
             state = state,
             onDismiss = { showNewOrderDialog = false },
             onSave = { order ->
-                viewModel.vyapar.saveStoreOrder(order)
+                viewModel.suite.saveStoreOrder(order)
                 showNewOrderDialog = false
             }
         )

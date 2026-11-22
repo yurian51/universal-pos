@@ -23,7 +23,7 @@ import com.example.domain.model.PurchaseOrder
 import com.example.domain.model.Sale
 import com.example.domain.model.StockMovement
 import com.example.domain.model.Supplier
-import com.example.domain.reports.VyaparReportBuilder
+import com.example.domain.reports.UniversalReportBuilder
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.text.SimpleDateFormat
@@ -492,7 +492,7 @@ object FinancialStatementExportModule {
         dateFormat: String,
         sourceBadge: String
     ): FinancialStatementSection {
-        val table = VyaparReportBuilder.buildGeneralLedgerTable(
+        val table = UniversalReportBuilder.buildGeneralLedgerTable(
             journalEntries = journalEntries,
             selectedAccountCode = "ALL",
             currency = currency,

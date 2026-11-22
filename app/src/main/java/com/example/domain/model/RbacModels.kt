@@ -4,6 +4,8 @@ enum class PosRole(val label: String) {
     PLATFORM_SUPER_ADMIN("Platform Super Admin"),
     ORGANIZATION_OWNER("Organization Owner"),
     BUSINESS_OWNER("Business Owner"),
+    ADMIN("Admin"),
+    MANAGER("Manager"),
     GENERAL_MANAGER("General Manager"),
     BRANCH_MANAGER("Branch Manager"),
     ACCOUNTANT("Accountant"),
@@ -43,9 +45,13 @@ object RolePermissionMatrix {
     fun defaultPermissionsFor(role: PosRole): Set<PosPermission> = when (role) {
         PosRole.PLATFORM_SUPER_ADMIN,
         PosRole.ORGANIZATION_OWNER,
-        PosRole.BUSINESS_OWNER -> PosPermission.entries.toSet()
+        PosRole.BUSINESS_OWNER,
+        PosRole.ADMIN -> PosPermission.entries.toSet()
 
         PosRole.GENERAL_MANAGER -> PosPermission.entries.toSet() - PosPermission.MANAGE_SETTINGS
+
+        PosRole.MANAGER -> PosPermission.entries.toSet() -
+            setOf(PosPermission.MANAGE_SETTINGS, PosPermission.MANAGE_EMPLOYEES)
 
         PosRole.BRANCH_MANAGER -> setOf(
             PosPermission.VIEW_SALES,
@@ -134,6 +140,8 @@ object RolePermissionMatrix {
         return when (clean.uppercase().replace(' ', '_').replace('-', '_')) {
             "SUPER_ADMIN", "SUPER_ADMINISTRATOR", "ROOT_ADMIN" -> PosRole.PLATFORM_SUPER_ADMIN
             "OWNER" -> PosRole.BUSINESS_OWNER
+            "ADMIN", "ADMINISTRATOR", "STORE_ADMIN" -> PosRole.ADMIN
+            "MANAGER", "STORE_MANAGER" -> PosRole.MANAGER
             else -> null
         }
     }

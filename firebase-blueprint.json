@@ -16,6 +16,18 @@
       },
       "required": ["userId", "displayName", "language", "createdAt", "updatedAt"]
     },
+    "UserDirectoryEntry": {
+      "title": "UserDirectoryEntry",
+      "description": "Hash-keyed email lookup entry enabling owners/admins to assign RBAC roles to real user accounts without listing users.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "updatedAt"]
+    },
     "Business": {
       "title": "Business",
       "description": "Tenant business organization with country, currency, tax, and receipt configuration.",
@@ -92,7 +104,7 @@
         "userId": { "type": "string" },
         "displayName": { "type": "string" },
         "email": { "type": "string" },
-        "role": { "type": "string", "enum": ["PLATFORM_SUPER_ADMIN", "ORGANIZATION_OWNER", "BUSINESS_OWNER", "GENERAL_MANAGER", "BRANCH_MANAGER", "ACCOUNTANT", "FINANCE_MANAGER", "INVENTORY_MANAGER", "WAREHOUSE_MANAGER", "CASHIER", "SALESPERSON", "PROCUREMENT_OFFICER", "AUDITOR", "CUSTOMER_SUPPORT", "SUPER_ADMIN"] },
+        "role": { "type": "string", "enum": ["PLATFORM_SUPER_ADMIN", "ORGANIZATION_OWNER", "BUSINESS_OWNER", "ADMIN", "MANAGER", "GENERAL_MANAGER", "BRANCH_MANAGER", "ACCOUNTANT", "FINANCE_MANAGER", "INVENTORY_MANAGER", "WAREHOUSE_MANAGER", "CASHIER", "SALESPERSON", "PROCUREMENT_OFFICER", "AUDITOR", "CUSTOMER_SUPPORT", "SUPER_ADMIN"] },
         "branchId": { "type": "string" },
         "permissions": { "type": "array" },
         "isActive": { "type": "boolean" },
@@ -439,6 +451,10 @@
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "User profiles isolated per authenticated UID"
     },
+    "/user_directory/{emailHash}": {
+      "schema": { "$ref": "#/entities/UserDirectoryEntry" },
+      "description": "SHA-256 email hash directory for exact-match RBAC role assignment"
+    },
     "/businesses/{businessId}": {
       "schema": { "$ref": "#/entities/Business" },
       "description": "Business tenant root documents"
@@ -539,25 +555,25 @@
       "description": "Universal POS Marketplace integration configurations and sandbox logs"
     },
     "/businesses/{businessId}/sale_documents/{docId}": {
-      "description": "Vyapar Sales Documents: Sale Orders, Pro-forma Invoices, Delivery Challans, and Recurring Invoices"
+      "description": "Sales Documents: Sale Orders, Pro-forma Invoices, Delivery Challans, and Recurring Invoices"
     },
     "/businesses/{businessId}/party_payments/{paymentId}": {
-      "description": "Vyapar Party Payment-In (customer receipts) and Payment-Out (supplier payouts)"
+      "description": "Party Payment-In (customer receipts) and Payment-Out (supplier payouts)"
     },
     "/businesses/{businessId}/purchase_returns/{returnId}": {
-      "description": "Vyapar Purchase Returns and supplier Debit Notes"
+      "description": "Purchase Returns and supplier Debit Notes"
     },
     "/businesses/{businessId}/bank_accounts/{accountId}": {
-      "description": "Vyapar business bank accounts for deposits, withdrawals, and contra transfers"
+      "description": "Business bank accounts for deposits, withdrawals, and contra transfers"
     },
     "/businesses/{businessId}/cheque_entries/{chequeId}": {
-      "description": "Vyapar received and issued cheque clearing register"
+      "description": "Received and issued cheque clearing register"
     },
     "/businesses/{businessId}/other_incomes/{incomeId}": {
-      "description": "Vyapar non-POS other income entries"
+      "description": "Non-POS other income entries"
     },
     "/businesses/{businessId}/store_orders/{orderId}": {
-      "description": "Vyapar Online Store / Digital Catalogue orders and fulfilment pipeline"
+      "description": "Online Store / Digital Catalogue orders and fulfilment pipeline"
     }
   }
 }

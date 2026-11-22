@@ -164,7 +164,9 @@ data class PosLocalPreferences(
     val darkTheme: Boolean? = null,
     val preferredPrinterAddress: String = "",
     val preferredPrinterName: String = "",
-    val deviceSessionId: String = ""
+    val deviceSessionId: String = "",
+    val lowStockNotificationsEnabled: Boolean = true,
+    val lowStockThresholdOverride: Long = 0L
 )
 
 class PosPreferencesStore(private val context: Context) {
@@ -173,6 +175,8 @@ class PosPreferencesStore(private val context: Context) {
     private val keyPrinterAddr = stringPreferencesKey("printer_address")
     private val keyPrinterName = stringPreferencesKey("printer_name")
     private val keyDeviceSessionId = stringPreferencesKey("device_session_id")
+    private val keyLowStockNotifsEnabled = booleanPreferencesKey("low_stock_notifs_enabled")
+    private val keyLowStockThresholdOverride = androidx.datastore.preferences.core.longPreferencesKey("low_stock_threshold_override")
 
     val preferencesFlow: Flow<PosLocalPreferences> = context.posSettingsDataStore.data.map { prefs ->
         val hasOverride = prefs[keyHasThemeOverride] ?: false
@@ -180,8 +184,17 @@ class PosPreferencesStore(private val context: Context) {
             darkTheme = if (hasOverride) (prefs[keyDarkTheme] ?: false) else null,
             preferredPrinterAddress = prefs[keyPrinterAddr] ?: "",
             preferredPrinterName = prefs[keyPrinterName] ?: "",
-            deviceSessionId = prefs[keyDeviceSessionId] ?: ""
+            deviceSessionId = prefs[keyDeviceSessionId] ?: "",
+            lowStockNotificationsEnabled = prefs[keyLowStockNotifsEnabled] ?: true,
+            lowStockThresholdOverride = prefs[keyLowStockThresholdOverride] ?: 0L
         )
+    }
+
+    suspend fun setLowStockAlerts(enabled: Boolean, thresholdOverride: Long) {
+        context.posSettingsDataStore.edit { prefs ->
+            prefs[keyLowStockNotifsEnabled] = enabled
+            prefs[keyLowStockThresholdOverride] = thresholdOverride.coerceAtLeast(0L)
+        }
     }
 
     suspend fun setDarkTheme(enabled: Boolean) {

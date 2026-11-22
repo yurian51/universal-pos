@@ -174,18 +174,18 @@ object ReceiptAndExportHelper {
         branch: Branch?,
         sale: Sale,
         isA4Invoice: Boolean,
-        overrideStyle: VyaparInvoiceTemplateStyle? = null,
+        overrideStyle: UniversalInvoiceTemplateStyle? = null,
         customer: Customer? = null,
         bankAccounts: List<BankAccount> = emptyList()
     ) {
         val style = overrideStyle ?: if (isA4Invoice) {
-            VyaparInvoiceTemplateStyle.fromCode(business.invoiceTemplateStyle).let {
-                if (it == VyaparInvoiceTemplateStyle.THERMAL_80MM) VyaparInvoiceTemplateStyle.MODERN_ACCENT else it
+            UniversalInvoiceTemplateStyle.fromCode(business.invoiceTemplateStyle).let {
+                if (it == UniversalInvoiceTemplateStyle.THERMAL_80MM) UniversalInvoiceTemplateStyle.MODERN_ACCENT else it
             }
         } else null
         val html = if (style != null) {
-            val payload = VyaparInvoiceTemplateEngine.fromSale(business, sale, customer)
-            VyaparInvoiceTemplateEngine.buildStyledHtml(
+            val payload = UniversalInvoiceTemplateEngine.fromSale(business, sale, customer)
+            UniversalInvoiceTemplateEngine.buildStyledHtml(
                 business = business,
                 branch = branch,
                 payload = payload,
@@ -195,7 +195,7 @@ object ReceiptAndExportHelper {
         } else {
             buildReceiptHtml(business, branch, sale, isA4Invoice)
         }
-        val printAsA4 = if (style != null) style != VyaparInvoiceTemplateStyle.THERMAL_80MM else isA4Invoice
+        val printAsA4 = if (style != null) style != UniversalInvoiceTemplateStyle.THERMAL_80MM else isA4Invoice
         printHtmlDocument(context, "${business.name} - ${sale.receiptNumber}", html, printAsA4)
     }
 
@@ -227,14 +227,14 @@ object ReceiptAndExportHelper {
         business: Business,
         branch: Branch?,
         sale: Sale,
-        overrideStyle: VyaparInvoiceTemplateStyle? = null,
+        overrideStyle: UniversalInvoiceTemplateStyle? = null,
         customer: Customer? = null,
         bankAccounts: List<BankAccount> = emptyList()
     ): Result<Unit> {
-        val resolvedStyle = overrideStyle ?: VyaparInvoiceTemplateStyle.fromCode(business.invoiceTemplateStyle)
-        if (overrideStyle != null || resolvedStyle != VyaparInvoiceTemplateStyle.THERMAL_80MM) {
-            val payload = VyaparInvoiceTemplateEngine.fromSale(business, sale, customer)
-            return VyaparInvoiceTemplateEngine.writeStyledInvoicePdfToUri(
+        val resolvedStyle = overrideStyle ?: UniversalInvoiceTemplateStyle.fromCode(business.invoiceTemplateStyle)
+        if (overrideStyle != null || resolvedStyle != UniversalInvoiceTemplateStyle.THERMAL_80MM) {
+            val payload = UniversalInvoiceTemplateEngine.fromSale(business, sale, customer)
+            return UniversalInvoiceTemplateEngine.writeStyledInvoicePdfToUri(
                 context = context,
                 uri = uri,
                 business = business,

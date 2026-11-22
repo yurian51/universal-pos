@@ -1006,7 +1006,7 @@ test("Engine collections enforce tenant isolation, RBAC permissions, and immutab
   await assertFails(bobDb.collection("businesses").doc("biz_1").collection("integration_connections").doc("mpesa_daraja").get());
 });
 
-test("Vyapar collections enforce tenant isolation and role/schema invariants", async () => {
+test("Business suite collections enforce tenant isolation and role/schema invariants", async () => {
   await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
@@ -1130,7 +1130,7 @@ test("Vyapar collections enforce tenant isolation and role/schema invariants", a
     aliceDb.collection("businesses").doc("biz_1").collection("party_payments").doc("pp_1").update({ amountMinor: 1 })
   );
 
-  // Rival Bob cannot read or write any Vyapar collection
+  // Rival Bob cannot read or write any business suite collection
   await assertFails(bobDb.collection("businesses").doc("biz_1").collection("sale_documents").doc("doc_so_1").get());
   await assertFails(bobDb.collection("businesses").doc("biz_1").collection("bank_accounts").doc("bank_1").get());
   await assertFails(bobDb.collection("businesses").doc("biz_1").collection("store_orders").doc("so_web_1").get());
@@ -1264,5 +1264,145 @@ test("Owner can update invoice template settings and manage loan_accounts with s
   // Rival Bob cannot read or write loan_accounts
   await assertFails(
     bobDb.collection("businesses").doc("biz_1").collection("loan_accounts").doc("loan_1").get()
+  );
+});
+
+// 15. Full RBAC System: Admin, Manager, Cashier roles, user_directory lookup, anti-escalation, deactivation
+test("RBAC system supports Admin/Manager/Cashier assignment, user_directory lookup, deactivation, and blocks privilege escalation", async () => {
+  await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const cashierDb = testEnv.authenticatedContext(CASHIER_UID).firestore();
+  const ADMIN_UID = "admin_user_001";
+  const MGR_UID = "mgr_user_002";
+
+  // Privacy-safe user_directory exact-match get vs list ban
+  const fakeSha256 = "a".repeat(64);
+  const mgrDb = testEnv.authenticatedContext(MGR_UID).firestore();
+  await assertSucceeds(
+    mgrDb.collection("user_directory").doc(fakeSha256).set({
+      userId: MGR_UID,
+      displayName: "Neema Manager",
+      email: "neema@karibu.co.tz",
+      updatedAt: nowTs(),
+    })
+  );
+  // Spoofing another UID in user_directory is rejected
+  await assertFails(
+    cashierDb.collection("user_directory").doc("b".repeat(64)).set({
+      userId: ADMIN_UID,
+      displayName: "Spoof",
+      email: "spoof@karibu.co.tz",
+      updatedAt: nowTs(),
+    })
+  );
+  // Signed-in owner can get exact hash entry, never list directory
+  await assertSucceeds(aliceDb.collection("user_directory").doc(fakeSha256).get());
+  await assertFails(aliceDb.collection("user_directory").get());
+
+  // Owner assigns ADMIN and MANAGER roles
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc("biz_1").collection("members").doc(ADMIN_UID).set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID, ADMIN_UID],
+      userId: ADMIN_UID,
+      displayName: "Juma Admin",
+      email: "juma@karibu.co.tz",
+      role: "ADMIN",
+      branchId: "br_1",
+      permissions: ["VIEW_SALES", "CREATE_SALES", "MANAGE_EMPLOYEES", "MANAGE_SETTINGS", "VIEW_REPORTS"],
+      isActive: true,
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc("biz_1").update({
+      memberUids: [ALICE_UID, CASHIER_UID, ADMIN_UID],
+      updatedAt: nowTs(),
+    })
+  );
+
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  // Admin can assign MANAGER role to a staff member
+  await assertSucceeds(
+    adminDb.collection("businesses").doc("biz_1").collection("members").doc(MGR_UID).set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID, ADMIN_UID, MGR_UID],
+      userId: MGR_UID,
+      displayName: "Neema Manager",
+      email: "neema@karibu.co.tz",
+      role: "MANAGER",
+      branchId: "br_1",
+      permissions: ["VIEW_SALES", "CREATE_SALES", "MANAGE_INVENTORY", "VIEW_REPORTS", "PROCESS_REFUNDS"],
+      isActive: true,
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    })
+  );
+
+  // Admin CANNOT escalate anyone to BUSINESS_OWNER or ADMIN, nor delete Owner
+  await assertFails(
+    adminDb.collection("businesses").doc("biz_1").collection("members").doc("rogue_admin").set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID, ADMIN_UID],
+      userId: "rogue_admin",
+      displayName: "Rogue Admin",
+      email: "rogue@karibu.co.tz",
+      role: "ADMIN",
+      branchId: "br_1",
+      permissions: ["MANAGE_EMPLOYEES"],
+      isActive: true,
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    })
+  );
+  await assertFails(
+    adminDb.collection("businesses").doc("biz_1").collection("members").doc(ALICE_UID).delete()
+  );
+
+  // Owner deactivates Cashier and removes CASHIER_UID from business memberUids
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc("biz_1").collection("members").doc(CASHIER_UID).update({
+      isActive: false,
+      memberUids: [ALICE_UID, ADMIN_UID, MGR_UID],
+      updatedAt: nowTs(),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc("biz_1").update({
+      memberUids: [ALICE_UID, ADMIN_UID, MGR_UID],
+      updatedAt: nowTs(),
+    })
+  );
+
+  // Deactivated cashier cannot create sales anymore
+  await assertFails(
+    cashierDb.collection("businesses").doc("biz_1").collection("sales").doc("sale_after_deactivation").set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, ADMIN_UID, MGR_UID],
+      receiptNumber: "RCP-BLOCKED",
+      idempotencyKey: "idem_blocked",
+      branchId: "br_1",
+      cashierUid: CASHIER_UID,
+      cashierName: "Carol",
+      status: "COMPLETED",
+      subtotalMinor: 1000,
+      discountMinor: 0,
+      taxMinor: 0,
+      totalMinor: 1000,
+      paidMinor: 1000,
+      balanceMinor: 0,
+      refundedMinor: 0,
+      costOfGoodsMinor: 500,
+      paymentSummary: "CASH",
+      syncStatus: "SYNCHRONIZED",
+      items: [{ productId: "prod_1", name: "Item", qty: 1, unitPriceMinor: 1000 }],
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    })
   );
 });

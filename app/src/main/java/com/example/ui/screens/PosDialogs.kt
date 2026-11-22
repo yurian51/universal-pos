@@ -67,7 +67,7 @@ import com.example.domain.model.Sale
 import com.example.ui.components.BusinessLogoBadge
 import com.example.ui.components.BusinessLogoUtils
 import com.example.ui.export.ReceiptAndExportHelper
-import com.example.ui.export.VyaparInvoiceTemplateStyle
+import com.example.ui.export.UniversalInvoiceTemplateStyle
 import com.example.ui.export.NumberToWordsConverter
 import com.example.ui.hardware.ThermalPrinterManager
 import com.example.ui.screens.engines.QrMatrixCanvas
@@ -427,7 +427,7 @@ fun ReceiptPreviewDialog(
     }
     var hardwareStatus by remember { mutableStateOf<String?>(null) }
     var selectedTemplate by remember(biz.id, biz.invoiceTemplateStyle) {
-        mutableStateOf(VyaparInvoiceTemplateStyle.fromCode(biz.invoiceTemplateStyle))
+        mutableStateOf(UniversalInvoiceTemplateStyle.fromCode(biz.invoiceTemplateStyle))
     }
 
     val qrPayload = remember(biz, sale) {
@@ -454,7 +454,7 @@ fun ReceiptPreviewDialog(
                 sale = sale,
                 overrideStyle = selectedTemplate
             )
-            hardwareStatus = if (res.isSuccess) "Vyapar PDF invoice (${selectedTemplate.displayName}) saved." else "PDF save failed: ${res.exceptionOrNull()?.message}"
+            hardwareStatus = if (res.isSuccess) "PDF invoice (${selectedTemplate.displayName}) saved." else "PDF save failed: ${res.exceptionOrNull()?.message}"
         }
     }
 
@@ -590,7 +590,7 @@ fun ReceiptPreviewDialog(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    VyaparInvoiceTemplateStyle.entries.forEach { tpl ->
+                    UniversalInvoiceTemplateStyle.entries.forEach { tpl ->
                         FilterChip(
                             selected = selectedTemplate == tpl,
                             onClick = { selectedTemplate = tpl },
@@ -665,7 +665,7 @@ fun ReceiptPreviewDialog(
                         ReceiptAndExportHelper.printReceiptHtml(
                             context, biz, branch, sale,
                             isA4Invoice = false,
-                            overrideStyle = VyaparInvoiceTemplateStyle.THERMAL_80MM
+                            overrideStyle = UniversalInvoiceTemplateStyle.THERMAL_80MM
                         )
                     }
                 ) { Text("${biz.printerWidthMm}mm Print") }
@@ -674,12 +674,12 @@ fun ReceiptPreviewDialog(
                         ReceiptAndExportHelper.printReceiptHtml(
                             context, biz, branch, sale,
                             isA4Invoice = true,
-                            overrideStyle = if (selectedTemplate == VyaparInvoiceTemplateStyle.THERMAL_80MM) {
-                                VyaparInvoiceTemplateStyle.MODERN_ACCENT
+                            overrideStyle = if (selectedTemplate == UniversalInvoiceTemplateStyle.THERMAL_80MM) {
+                                UniversalInvoiceTemplateStyle.MODERN_ACCENT
                             } else selectedTemplate
                         )
                     }
-                ) { Text("Print Vyapar A4") }
+                ) { Text("Print A4 Invoice") }
             }
         },
         dismissButton = {

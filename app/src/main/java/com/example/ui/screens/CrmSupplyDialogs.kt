@@ -55,7 +55,7 @@ import com.example.domain.model.PurchaseOrder
 import com.example.domain.model.PurchaseReturn
 import com.example.domain.model.Sale
 import com.example.domain.model.Supplier
-import com.example.domain.reports.VyaparReportBuilder
+import com.example.domain.reports.UniversalReportBuilder
 import com.example.ui.export.ReceiptAndExportHelper
 import com.example.ui.theme.LocalPosColors
 
@@ -568,7 +568,7 @@ fun BulkPaymentRemindersDialog(
                     Text(if (isSwahili) "Hakuna wateja wenye madeni kwa sasa." else "No customers with outstanding receivable balances.")
                 } else {
                     debtors.forEach { cust ->
-                        val ageing = VyaparReportBuilder.computeCustomerAgeing(cust, sales)
+                        val ageing = UniversalReportBuilder.computeCustomerAgeing(cust, sales)
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant,

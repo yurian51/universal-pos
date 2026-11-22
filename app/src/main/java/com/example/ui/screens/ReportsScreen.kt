@@ -19,7 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -49,10 +49,10 @@ import com.example.domain.model.Business
 import com.example.domain.model.Customer
 import com.example.domain.model.PosPermission
 import com.example.domain.model.Supplier
-import com.example.domain.reports.VyaparReportBuilder
-import com.example.domain.reports.VyaparReportType
+import com.example.domain.reports.UniversalReportBuilder
+import com.example.domain.reports.BusinessReportType
 import com.example.ui.PosUiState
-import com.example.ui.VyaparUiState
+import com.example.ui.BusinessSuiteUiState
 import com.example.ui.components.HybridExportToolbar
 import com.example.ui.components.PosPageHeader
 import com.example.ui.components.ProfessionalLedgerTable
@@ -70,7 +70,7 @@ import java.util.Date
 @Composable
 fun ReportsScreen(
     state: PosUiState,
-    vyaparState: VyaparUiState = VyaparUiState(),
+    suiteState: BusinessSuiteUiState = BusinessSuiteUiState(),
     onExportFirestoreWorkbook: ((Uri, ExportReportSelection, String?, (Result<FirestoreExportSummary>) -> Unit) -> Unit)? = null,
     onExportFinancialStatementsPdf: ((Uri, ExportReportSelection, String?, (Result<FirestoreExportSummary>) -> Unit) -> Unit)? = null
 ) {
@@ -102,7 +102,7 @@ fun ReportsScreen(
     var branchFilter by remember { mutableStateOf("ALL") }
     var methodFilter by remember { mutableStateOf("ALL") }
     var selectedCategory by remember { mutableStateOf("All") }
-    var selectedReportType by remember { mutableStateOf(VyaparReportType.DAY_BOOK) }
+    var selectedReportType by remember { mutableStateOf(BusinessReportType.DAY_BOOK) }
     var selectedCustomer by remember { mutableStateOf<Customer?>(state.customers.firstOrNull()) }
     var selectedSupplier by remember { mutableStateOf<Supplier?>(null) }
     var exportScope by remember { mutableStateOf(ExportReportSelection.ALL) }
@@ -130,11 +130,11 @@ fun ReportsScreen(
         }
     }
 
-    val activeReport = remember(selectedReportType, state, vyaparState, filteredSales, selectedCustomer, selectedSupplier, isSwahili) {
-        VyaparReportBuilder.buildReport(
+    val activeReport = remember(selectedReportType, state, suiteState, filteredSales, selectedCustomer, selectedSupplier, isSwahili) {
+        UniversalReportBuilder.buildReport(
             type = selectedReportType,
             state = state,
-            vyapar = vyaparState,
+            suite = suiteState,
             filteredSales = filteredSales,
             selectedPartyCustomer = selectedCustomer,
             selectedPartySupplier = selectedSupplier,
@@ -142,8 +142,8 @@ fun ReportsScreen(
         )
     }
 
-    val plTable = remember(state, vyaparState, currency) {
-        VyaparReportBuilder.buildProfitAndLossStatementTable(state, vyaparState, currency)
+    val plTable = remember(state, suiteState, currency) {
+        UniversalReportBuilder.buildProfitAndLossStatementTable(state, suiteState, currency)
     }
 
     val excelLauncher = rememberLauncherForActivityResult(
@@ -252,8 +252,8 @@ fun ReportsScreen(
                     customers = state.customers,
                     suppliers = state.suppliers,
                     purchases = state.purchases,
-                    otherIncomes = vyaparState.otherIncomes,
-                    bankAccounts = vyaparState.bankAccounts,
+                    otherIncomes = suiteState.otherIncomes,
+                    bankAccounts = suiteState.bankAccounts,
                     cashSessions = state.cashSessions,
                     fetchedFromCloud = false
                 )
@@ -292,8 +292,8 @@ fun ReportsScreen(
                     customers = state.customers,
                     suppliers = state.suppliers,
                     purchases = state.purchases,
-                    otherIncomes = vyaparState.otherIncomes,
-                    bankAccounts = vyaparState.bankAccounts,
+                    otherIncomes = suiteState.otherIncomes,
+                    bankAccounts = suiteState.bankAccounts,
                     cashSessions = state.cashSessions,
                     fetchedFromCloud = false
                 )
@@ -305,7 +305,7 @@ fun ReportsScreen(
 
     val categories = remember { listOf("All", "Transaction", "Party", "Tax", "Stock", "Finance") }
     val reportChoices = remember(selectedCategory) {
-        VyaparReportType.entries.filter { selectedCategory == "All" || it.categoryEn == selectedCategory }
+        BusinessReportType.entries.filter { selectedCategory == "All" || it.categoryEn == selectedCategory }
     }
 
     val filteredExpenses = state.expenses.filter { branchFilter == "ALL" || it.branchId == branchFilter }
@@ -398,7 +398,7 @@ fun ReportsScreen(
                             if (isExportingFirestore) {
                                 CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                             } else {
-                                Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
                             }
                             Spacer(Modifier.width(6.dp))
                             Text("Firestore Excel (.xlsx)")
@@ -422,7 +422,7 @@ fun ReportsScreen(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    if (isSwahili) "Kundi la Ripoti (Vyapar)" else "Report Category",
+                    if (isSwahili) "Kundi la Ripoti" else "Report Category",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -448,7 +448,7 @@ fun ReportsScreen(
             }
         }
 
-        if (selectedReportType == VyaparReportType.PARTY_STATEMENT) {
+        if (selectedReportType == BusinessReportType.PARTY_STATEMENT) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(if (isSwahili) "Chagua Mteja au Msambazaji" else "Select Party", style = MaterialTheme.typography.labelMedium)

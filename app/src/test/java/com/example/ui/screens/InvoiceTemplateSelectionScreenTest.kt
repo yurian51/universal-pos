@@ -13,7 +13,7 @@ import com.example.domain.model.BusinessMember
 import com.example.domain.model.Sale
 import com.example.domain.model.UserProfile
 import com.example.ui.PosUiState
-import com.example.ui.export.VyaparInvoiceTemplateStyle
+import com.example.ui.export.UniversalInvoiceTemplateStyle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -85,7 +85,7 @@ class InvoiceTemplateSelectionScreenTest {
             ownerId = "owner_1",
             name = "Arusha Traders",
             currency = "TZS",
-            invoiceTemplateStyle = VyaparInvoiceTemplateStyle.MODERN_ACCENT.code,
+            invoiceTemplateStyle = UniversalInvoiceTemplateStyle.MODERN_ACCENT.code,
             invoiceAccentColorHex = "#1D4ED8",
             showLogoOnReceipt = true,
             showQrOnReceipt = true,
@@ -137,7 +137,7 @@ class InvoiceTemplateSelectionScreenTest {
         composeRule.waitForIdle()
 
         val saved = savedBusiness
-        assertEquals(VyaparInvoiceTemplateStyle.TALLY_DOUBLE_BORDER.code, saved?.invoiceTemplateStyle)
+        assertEquals(UniversalInvoiceTemplateStyle.TALLY_DOUBLE_BORDER.code, saved?.invoiceTemplateStyle)
         assertEquals("#047857", saved?.invoiceAccentColorHex)
         assertFalse(saved?.showLogoOnReceipt ?: true)
         assertTrue(saved?.showQrOnReceipt ?: false)

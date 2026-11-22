@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
@@ -120,11 +121,13 @@ import com.example.ui.PosViewModel
 import com.example.ui.auth.reauthenticateWithGoogle
 import com.example.ui.auth.reauthenticateWithPassword
 import com.example.ui.auth.signOutUser
+import com.example.domain.model.UserDirectoryEntry
 import com.example.ui.components.BusinessLogoBadge
 import com.example.ui.components.BusinessLogoUtils
+import com.example.ui.components.PosStatusBadge
 import com.example.ui.export.ExcelWorkbookEngine
-import com.example.ui.export.VYAPAR_ACCENT_PRESETS
-import com.example.ui.export.VyaparInvoiceTemplateStyle
+import com.example.ui.export.INVOICE_ACCENT_PRESETS
+import com.example.ui.export.UniversalInvoiceTemplateStyle
 import com.example.ui.hardware.ThermalPrinterDevice
 import com.example.ui.hardware.ThermalPrinterManager
 import com.example.ui.screens.engines.QrMatrixCanvas
@@ -168,6 +171,7 @@ fun SettingsScreen(
     var showCreateBusiness by remember { mutableStateOf(false) }
     var showStaffDialog by remember { mutableStateOf(false) }
     var editingStaff by remember { mutableStateOf<BusinessMember?>(null) }
+    var staffToDelete by remember { mutableStateOf<BusinessMember?>(null) }
 
     val posColors = LocalPosColors.current
     val context = LocalContext.current
@@ -590,10 +594,17 @@ fun SettingsScreen(
             }
             3 -> {
                 val canManageStaff = state.hasPermission(PosPermission.MANAGE_EMPLOYEES)
+                val ownerId = state.activeBusiness?.ownerId.orEmpty()
+                val currentUid = state.userProfile?.userId.orEmpty()
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(if (state.language == "sw") "Wafanyakazi na ruhusa" else "People & Access", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Text(if (state.language == "sw") "${state.members.size} watumiaji • mfumo wa majukumu 14" else "${state.members.size} team members • 14-role RBAC", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                        Text(
+                            if (state.language == "sw") "${state.members.size} watumiaji • Admin, Manager, Cashier & majukumu ${PosRole.entries.size}"
+                            else "${state.members.size} team members • Owner, Admin, Manager, Cashier & ${PosRole.entries.size}-role RBAC",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = posColors.mutedText
+                        )
                     }
                     if (!canManageStaff) {
                         Text(if (state.language == "sw") "Kutazama pekee" else "View only", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
@@ -601,7 +612,8 @@ fun SettingsScreen(
                     if (canManageStaff) {
                         Button(onClick = { editingStaff = null; showStaffDialog = true }, modifier = Modifier.testTag("add_staff_button")) {
                             Icon(Icons.Filled.Add, contentDescription = null)
-                            Text(if (state.language == "sw") "Mfanyakazi" else "Staff")
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (state.language == "sw") "Mfanyakazi" else "Assign Role")
                         }
                     }
                 }
@@ -610,20 +622,60 @@ fun SettingsScreen(
                         item {
                             SettingsEmptyState(
                                 title = if (state.language == "sw") "Hakuna mtumiaji aliyeongezwa" else "No team members yet",
-                                description = if (state.language == "sw") "Ongeza wafanyakazi na uwape majukumu pamoja na ruhusa zinazohitajika." else "Add team members and assign roles with only the permissions they need."
+                                description = if (state.language == "sw") "Ongeza wafanyakazi na uwape majukumu pamoja na ruhusa zinazohitajika." else "Add team members by email or UID and assign Admin, Manager, Cashier, or custom roles."
                             )
                         }
                     }
                     items(state.members, key = { it.id }) { m ->
-                        Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                        val parsedRole = RolePermissionMatrix.resolveRole(m.role)
+                        val roleLabel = parsedRole?.label ?: m.role
+                        val isOwner = m.userId == ownerId || parsedRole == PosRole.BUSINESS_OWNER
+                        val branchLabel = state.branches.firstOrNull { it.id == m.branchId }?.name ?: "All Branches"
+                        val permCount = RolePermissionMatrix.effectivePermissions(m).size
+                        val (roleFg, roleBg) = when (parsedRole) {
+                            PosRole.BUSINESS_OWNER, PosRole.ORGANIZATION_OWNER, PosRole.PLATFORM_SUPER_ADMIN, PosRole.ADMIN ->
+                                posColors.accentBlue to posColors.accentBlueContainer
+                            PosRole.MANAGER, PosRole.GENERAL_MANAGER, PosRole.BRANCH_MANAGER ->
+                                posColors.success to posColors.successContainer
+                            else ->
+                                MaterialTheme.colorScheme.secondary to MaterialTheme.colorScheme.secondaryContainer
+                        }
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            modifier = Modifier.testTag("staff_member_card_${m.userId}")
+                        ) {
                             Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text("${m.displayName} (${m.role})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                                    Text("${m.email} • Active: ${m.isActive} • ${m.permissions.size} permissions", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(m.displayName.ifBlank { m.userId }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                        PosStatusBadge(label = roleLabel, foreground = roleFg, container = roleBg)
+                                        if (!m.isActive) {
+                                            PosStatusBadge(label = "DISABLED", foreground = posColors.danger, container = posColors.dangerContainer)
+                                        }
+                                    }
+                                    Text(
+                                        "${m.email.ifBlank { m.userId }} • $branchLabel • $permCount permissions",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = posColors.mutedText
+                                    )
                                 }
                                 if (canManageStaff) {
-                                    IconButton(onClick = { editingStaff = m; showStaffDialog = true }) {
-                                        Icon(Icons.Filled.Edit, contentDescription = "Edit staff role")
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = { editingStaff = m; showStaffDialog = true },
+                                            modifier = Modifier.testTag("edit_staff_${m.userId}")
+                                        ) {
+                                            Icon(Icons.Filled.Edit, contentDescription = "Edit staff role")
+                                        }
+                                        if (!isOwner && m.userId != currentUid) {
+                                            IconButton(
+                                                onClick = { staffToDelete = m },
+                                                modifier = Modifier.testTag("delete_staff_${m.userId}")
+                                            ) {
+                                                Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove staff member", tint = posColors.danger)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -760,7 +812,7 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     state.activeBusiness?.let { biz ->
-                        VyaparInvoiceTemplateStudioCard(
+                        InvoiceTemplateStudioCard(
                             business = biz,
                             canManageSettings = state.hasPermission(PosPermission.MANAGE_SETTINGS),
                             isSw = state.language == "sw",
@@ -1289,11 +1341,40 @@ fun SettingsScreen(
     if (showStaffDialog) {
         StaffRoleDialog(
             existing = editingStaff,
+            ownerId = state.activeBusiness?.ownerId.orEmpty(),
             branches = state.branches,
+            onLookupEmail = { emailQuery, callback ->
+                viewModel.lookupUserByEmail(emailQuery, callback)
+            },
             onDismiss = { showStaffDialog = false },
             onSave = { uid, name, email, role, branchId, perms, active ->
                 viewModel.saveStaffMember(uid, name, email, role, branchId, perms, active)
                 showStaffDialog = false
+            }
+        )
+    }
+
+    staffToDelete?.let { member ->
+        AlertDialog(
+            onDismissRequest = { staffToDelete = null },
+            title = { Text("Remove staff member?") },
+            text = {
+                Text(
+                    "Remove \"${member.displayName.ifBlank { member.userId }}\" (${member.role}) from ${state.activeBusiness?.name ?: "this workspace"}? They will immediately lose Firestore access to this business."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.deleteStaffMember(member.userId)
+                        staffToDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("confirm_delete_staff_button")
+                ) { Text("Remove") }
+            },
+            dismissButton = {
+                TextButton(onClick = { staffToDelete = null }) { Text("Cancel") }
             }
         )
     }
@@ -1995,7 +2076,7 @@ private fun BusinessSettingsEditor(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun VyaparInvoiceTemplateStudioCard(
+private fun InvoiceTemplateStudioCard(
     business: Business,
     canManageSettings: Boolean,
     isSw: Boolean,
@@ -2004,7 +2085,7 @@ private fun VyaparInvoiceTemplateStudioCard(
 ) {
     val posColors = LocalPosColors.current
     var selectedStyle by remember(business.id, business.invoiceTemplateStyle) {
-        mutableStateOf(VyaparInvoiceTemplateStyle.fromCode(business.invoiceTemplateStyle))
+        mutableStateOf(UniversalInvoiceTemplateStyle.fromCode(business.invoiceTemplateStyle))
     }
     var accentHex by remember(business.id, business.invoiceAccentColorHex) {
         mutableStateOf(business.invoiceAccentColorHex.ifBlank { "#1D4ED8" })
@@ -2037,7 +2118,7 @@ private fun VyaparInvoiceTemplateStudioCard(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        if (isSw) "Studio ya Template za Ankara (Vyapar Themes)" else "Vyapar Invoice Template Studio",
+                        if (isSw) "Studio ya Template za Ankara" else "Invoice Template Studio",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
@@ -2058,7 +2139,7 @@ private fun VyaparInvoiceTemplateStudioCard(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                VyaparInvoiceTemplateStyle.entries.forEach { tpl ->
+                UniversalInvoiceTemplateStyle.entries.forEach { tpl ->
                     val isSelected = selectedStyle == tpl
                     val previewColor = runCatching {
                         androidx.compose.ui.graphics.Color(android.graphics.Color.parseColor(accentHex))
@@ -2068,7 +2149,7 @@ private fun VyaparInvoiceTemplateStudioCard(
                         shape = RoundedCornerShape(14.dp),
                         color = if (isSelected) previewColor.copy(alpha = 0.09f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
                         border = BorderStroke(if (isSelected) 2.dp else 1.dp, if (isSelected) previewColor else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                        modifier = Modifier.fillMaxWidth().testTag("vyapar_tpl_${tpl.code}")
+                        modifier = Modifier.fillMaxWidth().testTag("invoice_tpl_${tpl.code}")
                     ) {
                         Row(
                             Modifier.padding(12.dp),
@@ -2113,7 +2194,7 @@ private fun VyaparInvoiceTemplateStudioCard(
 
             Text("Theme Accent Color", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                VYAPAR_ACCENT_PRESETS.forEach { preset ->
+                INVOICE_ACCENT_PRESETS.forEach { preset ->
                     FilterChip(
                         selected = accentHex.equals(preset.hex, ignoreCase = true),
                         onClick = { accentHex = preset.hex },
@@ -2172,9 +2253,9 @@ private fun VyaparInvoiceTemplateStudioCard(
                         )
                     )
                 },
-                modifier = Modifier.fillMaxWidth().testTag("save_vyapar_invoice_template_btn")
+                modifier = Modifier.fillMaxWidth().testTag("save_invoice_template_button")
             ) {
-                Text(if (isSw) "Hifadhi Muundo wa Ankara (Vyapar Template)" else "Save Vyapar Invoice Template")
+                Text(if (isSw) "Hifadhi Muundo wa Ankara" else "Save Invoice Template")
             }
         }
     }
@@ -3045,16 +3126,24 @@ private fun HybridBridgeDiagnosticsCard(queuedOfflineCount: Int) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StaffRoleDialog(
     existing: BusinessMember?,
+    ownerId: String,
     branches: List<com.example.domain.model.Branch>,
+    onLookupEmail: (String, (Result<UserDirectoryEntry?>) -> Unit) -> Unit,
     onDismiss: () -> Unit,
     onSave: (String, String, String, PosRole, String, List<String>, Boolean) -> Unit
 ) {
-    var uid by remember { mutableStateOf(existing?.userId ?: "staff_${(100..999).random()}") }
+    val posColors = LocalPosColors.current
+    val isEditingOwner = existing != null && existing.userId == ownerId
+    var uid by remember { mutableStateOf(existing?.userId ?: "") }
     var name by remember { mutableStateOf(existing?.displayName ?: "") }
     var email by remember { mutableStateOf(existing?.email ?: "") }
+    var isLookingUp by remember { mutableStateOf(false) }
+    var lookupFeedback by remember { mutableStateOf<String?>(null) }
+    var lookupFound by remember { mutableStateOf(false) }
     var role by remember { mutableStateOf(RolePermissionMatrix.resolveRole(existing?.role) ?: PosRole.CASHIER) }
     var branchId by remember { mutableStateOf(existing?.branchId ?: (branches.firstOrNull()?.id ?: "")) }
     var selectedPerms by remember {
@@ -3067,38 +3156,159 @@ private fun StaffRoleDialog(
         )
     }
     var isActive by remember { mutableStateOf(existing?.isActive ?: true) }
+    val coreRoles = remember { listOf(PosRole.ADMIN, PosRole.MANAGER, PosRole.CASHIER) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (existing == null) "Add Staff Member" else "Edit Staff & Permissions") },
+        title = { Text(if (existing == null) "Assign Staff Role" else "Edit Staff & Permissions") },
         text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = uid, onValueChange = { uid = it }, enabled = existing == null, label = { Text("Firebase User UID*") }, singleLine = true)
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Full Name*") }, singleLine = true)
-                OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, singleLine = true)
-                Text("Role", style = MaterialTheme.typography.labelMedium)
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    PosRole.entries.forEach { r ->
+            Column(
+                modifier = Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = email,
+                        onValueChange = { email = it; lookupFeedback = null },
+                        label = { Text("Account Email") },
+                        placeholder = { Text("cashier@company.com") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("staff_email_input")
+                    )
+                    if (existing == null) {
+                        FilledTonalButton(
+                            enabled = email.contains("@") && !isLookingUp,
+                            onClick = {
+                                isLookingUp = true
+                                lookupFeedback = null
+                                onLookupEmail(email.trim()) { res ->
+                                    isLookingUp = false
+                                    res.onSuccess { entry ->
+                                        if (entry != null && entry.userId.isNotBlank()) {
+                                            uid = entry.userId
+                                            if (name.isBlank()) name = entry.displayName
+                                            if (email.isBlank()) email = entry.email
+                                            lookupFound = true
+                                            lookupFeedback = "Verified user ${entry.displayName} (${entry.userId.take(10)}...)"
+                                        } else {
+                                            lookupFound = false
+                                            lookupFeedback = "No signed-in user directory record yet. Paste their Firebase UID below."
+                                        }
+                                    }.onFailure { err ->
+                                        lookupFound = false
+                                        lookupFeedback = err.message ?: "Lookup failed"
+                                    }
+                                }
+                            },
+                            modifier = Modifier.testTag("staff_email_lookup_button")
+                        ) {
+                            if (isLookingUp) {
+                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Filled.Search, contentDescription = "Lookup account", modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Find")
+                            }
+                        }
+                    }
+                }
+                lookupFeedback?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (lookupFound) posColors.success else posColors.warning
+                    )
+                }
+                OutlinedTextField(
+                    value = uid,
+                    onValueChange = { uid = it },
+                    enabled = existing == null,
+                    label = { Text("Firebase User UID*") },
+                    placeholder = { Text("Auto-filled via Find or paste UID") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("staff_uid_input")
+                )
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Full Name*") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("staff_name_input")
+                )
+                Text("Primary Role", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    coreRoles.forEach { r ->
                         FilterChip(
                             selected = role == r,
+                            enabled = !isEditingOwner,
                             onClick = {
                                 role = r
                                 selectedPerms = RolePermissionMatrix.defaultPermissionsFor(r).map { it.name }.toSet()
                             },
-                            label = { Text(r.label) }
+                            label = { Text(r.label) },
+                            modifier = Modifier.testTag("role_chip_${r.name}")
                         )
                     }
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Account Active")
-                    Switch(checked = isActive, onCheckedChange = { isActive = it })
+                Text("All Workspace Roles", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    PosRole.entries.filterNot { it == PosRole.PLATFORM_SUPER_ADMIN || it == PosRole.ORGANIZATION_OWNER }.forEach { r ->
+                        FilterChip(
+                            selected = role == r,
+                            enabled = !isEditingOwner || r == PosRole.BUSINESS_OWNER,
+                            onClick = {
+                                role = r
+                                selectedPerms = RolePermissionMatrix.defaultPermissionsFor(r).map { it.name }.toSet()
+                            },
+                            label = { Text(r.label) },
+                            modifier = Modifier.testTag("all_role_chip_${r.name}")
+                        )
+                    }
                 }
-                Text("Granular Permissions", style = MaterialTheme.typography.labelMedium)
+                if (branches.isNotEmpty()) {
+                    Text("Assigned Branch", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(
+                            selected = branchId.isBlank(),
+                            onClick = { branchId = "" },
+                            label = { Text("All Branches") }
+                        )
+                        branches.forEach { br ->
+                            FilterChip(
+                                selected = branchId == br.id,
+                                onClick = { branchId = br.id },
+                                label = { Text(br.name) }
+                            )
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Account Active")
+                        if (isEditingOwner) {
+                            Text("Owner cannot be deactivated", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                        }
+                    }
+                    Switch(checked = isActive, enabled = !isEditingOwner, onCheckedChange = { isActive = it })
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Granular Permissions (${selectedPerms.size})", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                    TextButton(onClick = {
+                        selectedPerms = RolePermissionMatrix.defaultPermissionsFor(role).map { it.name }.toSet()
+                    }) {
+                        Text("Reset defaults")
+                    }
+                }
                 PosPermission.entries.forEach { perm ->
                     val checked = selectedPerms.contains(perm.name)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(
                             checked = checked,
+                            enabled = !isEditingOwner,
                             onCheckedChange = { c ->
                                 selectedPerms = if (c) selectedPerms + perm.name else selectedPerms - perm.name
                             }
@@ -3109,10 +3319,15 @@ private fun StaffRoleDialog(
             }
         },
         confirmButton = {
-            Button(enabled = uid.isNotBlank() && name.isNotBlank(), onClick = {
-                onSave(uid.trim(), name.trim(), email.trim(), role, branchId, selectedPerms.toList(), isActive)
-            }) { Text("Save") }
+            Button(
+                enabled = uid.isNotBlank() && name.isNotBlank(),
+                onClick = {
+                    onSave(uid.trim(), name.trim(), email.trim(), role, branchId, selectedPerms.toList(), isActive)
+                },
+                modifier = Modifier.testTag("save_staff_role_button")
+            ) { Text("Save Role") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }
+

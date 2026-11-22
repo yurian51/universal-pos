@@ -19,6 +19,15 @@ data class UserProfile(
 )
 
 @IgnoreExtraProperties
+data class UserDirectoryEntry(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val displayName: String = "",
+    val email: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@IgnoreExtraProperties
 data class Business(
     @DocumentId val id: String = "",
     val name: String = "",

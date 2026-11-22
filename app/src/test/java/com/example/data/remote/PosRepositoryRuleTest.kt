@@ -261,17 +261,21 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
         val refundDocs = firestore.collection("businesses")
             .document(business.id)
             .collection("refunds")
-            .whereEqualTo("saleId", completedSale.id)
+            .whereArrayContains("memberUids", business.ownerId)
             .get()
             .await()
-        assertEquals(1, refundDocs.size())
+            .documents
+            .filter { it.getString("saleId") == completedSale.id }
+        assertEquals(1, refundDocs.size)
         val refundAudit = firestore.collection("businesses")
             .document(business.id)
             .collection("audit_logs")
-            .whereEqualTo("entityId", refundDocs.documents.single().id)
+            .whereArrayContains("memberUids", business.ownerId)
             .get()
             .await()
-        assertTrue(refundAudit.documents.any { it.getString("entityType") == "REFUND" })
+            .documents
+            .filter { it.getString("entityId") == refundDocs.single().id }
+        assertTrue(refundAudit.any { it.getString("entityType") == "REFUND" })
 
         val restoredProducts = withTimeout(FLOW_TIMEOUT_MS) {
             repo.observeProducts(business.id).first { list ->
@@ -314,6 +318,7 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
             totalMinor = 10000L,
             paymentSummary = "Cash + M-Pesa"
         )
+        val nowTs = com.google.firebase.firestore.FieldValue.serverTimestamp()
         firestore.collection("businesses")
             .document(business.id)
             .collection("sales")
@@ -322,15 +327,33 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
                 mapOf(
                     "businessId" to sale.businessId,
                     "ownerId" to sale.ownerId,
+                    "memberUids" to listOf(sale.ownerId),
                     "branchId" to sale.branchId,
                     "receiptNumber" to sale.receiptNumber,
+                    "idempotencyKey" to "idem_split_refund_001",
+                    "cashierUid" to sale.ownerId,
                     "status" to "COMPLETED",
-                    "totalMinor" to sale.totalMinor,
+                    "subtotalMinor" to sale.totalMinor,
+                    "discountMinor" to 0L,
                     "taxMinor" to 0L,
+                    "totalMinor" to sale.totalMinor,
+                    "paidMinor" to sale.totalMinor,
+                    "balanceMinor" to 0L,
                     "costOfGoodsMinor" to 0L,
                     "refundedMinor" to 0L,
                     "paymentSummary" to sale.paymentSummary,
-                    "items" to emptyList<Map<String, Any>>()
+                    "syncStatus" to "SYNCHRONIZED",
+                    "items" to listOf(
+                        mapOf(
+                            "productId" to "prod_split_001",
+                            "name" to "Split Test Item",
+                            "qty" to 1L,
+                            "unitPriceMinor" to sale.totalMinor,
+                            "totalMinor" to sale.totalMinor
+                        )
+                    ),
+                    "createdAt" to nowTs,
+                    "updatedAt" to nowTs
                 )
             ).await()
 
@@ -362,10 +385,11 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
             firestore.collection("businesses")
                 .document(business.id)
                 .collection("refunds")
-                .whereEqualTo("saleId", sale.id)
+                .whereArrayContains("memberUids", business.ownerId)
                 .get()
                 .await()
-                .isEmpty
+                .documents
+                .none { it.getString("saleId") == sale.id }
         )
     }
 
@@ -397,10 +421,12 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
             gatewayConfigured = false,
             branchId = profile.activeBranchId
         )
+        val nowTs = com.google.firebase.firestore.FieldValue.serverTimestamp()
         payments.document(first.id).set(
             mapOf(
                 "businessId" to first.businessId,
                 "ownerId" to first.ownerId,
+                "memberUids" to listOf(first.ownerId),
                 "saleId" to first.saleId,
                 "receiptNumber" to first.receiptNumber,
                 "method" to first.method,
@@ -408,7 +434,12 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
                 "status" to first.status,
                 "providerRef" to first.providerRef,
                 "providerTxId" to "",
-                "branchId" to first.branchId
+                "gatewayConfigured" to first.gatewayConfigured,
+                "isOfflineRecorded" to false,
+                "branchId" to first.branchId,
+                "cashierUid" to first.ownerId,
+                "createdAt" to nowTs,
+                "updatedAt" to nowTs
             )
         ).await()
 
@@ -452,6 +483,7 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
             mapOf(
                 "businessId" to second.businessId,
                 "ownerId" to second.ownerId,
+                "memberUids" to listOf(second.ownerId),
                 "saleId" to second.saleId,
                 "receiptNumber" to second.receiptNumber,
                 "method" to second.method,
@@ -459,7 +491,12 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
                 "status" to second.status,
                 "providerRef" to second.providerRef,
                 "providerTxId" to "",
-                "branchId" to second.branchId
+                "gatewayConfigured" to second.gatewayConfigured,
+                "isOfflineRecorded" to false,
+                "branchId" to second.branchId,
+                "cashierUid" to second.ownerId,
+                "createdAt" to nowTs,
+                "updatedAt" to nowTs
             )
         ).await()
 
@@ -498,6 +535,7 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
             mapOf(
                 "businessId" to third.businessId,
                 "ownerId" to third.ownerId,
+                "memberUids" to listOf(third.ownerId),
                 "saleId" to third.saleId,
                 "receiptNumber" to third.receiptNumber,
                 "method" to third.method,
@@ -505,7 +543,12 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
                 "status" to third.status,
                 "providerRef" to third.providerRef,
                 "providerTxId" to "",
-                "branchId" to third.branchId
+                "gatewayConfigured" to third.gatewayConfigured,
+                "isOfflineRecorded" to false,
+                "branchId" to third.branchId,
+                "cashierUid" to third.ownerId,
+                "createdAt" to nowTs,
+                "updatedAt" to nowTs
             )
         ).await()
 
@@ -955,26 +998,29 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
         withTimeout(TIMEOUT_MS) { repo.saveInvoiceTemplate(business, second).getOrThrow() }
 
         val templates = firestore.collection("businesses").document(business.id).collection("invoice_templates")
-        val defaultsAfterSecondSave = templates.whereEqualTo("isDefault", true).get().await()
-        assertEquals(1, defaultsAfterSecondSave.size())
-        assertEquals(second.id, defaultsAfterSecondSave.documents.single().id)
+        val defaultsAfterSecondSave = templates.whereArrayContains("memberUids", business.ownerId).get().await().documents
+            .filter { it.getBoolean("isDefault") == true }
+        assertEquals(1, defaultsAfterSecondSave.size)
+        assertEquals(second.id, defaultsAfterSecondSave.single().id)
 
         withTimeout(TIMEOUT_MS) {
             repo.saveInvoiceTemplate(business, second.copy(isDefault = false)).getOrThrow()
         }
-        val promotedDefault = templates.whereEqualTo("isDefault", true).get().await()
-        assertEquals(1, promotedDefault.size())
-        assertEquals(first.id, promotedDefault.documents.single().id)
+        val promotedDefault = templates.whereArrayContains("memberUids", business.ownerId).get().await().documents
+            .filter { it.getBoolean("isDefault") == true }
+        assertEquals(1, promotedDefault.size)
+        assertEquals(first.id, promotedDefault.single().id)
 
         withTimeout(TIMEOUT_MS) { repo.deleteInvoiceTemplate(business, second.id).getOrThrow() }
         assertTrue(repo.deleteInvoiceTemplate(business, first.id).isFailure)
 
         val audit = firestore.collection("businesses").document(business.id)
             .collection("audit_logs")
-            .whereEqualTo("entityType", "INVOICE_TEMPLATE")
-            .get().await()
-        assertTrue(audit.documents.any { it.getString("action") == "SAVE_INVOICE_TEMPLATE" })
-        assertTrue(audit.documents.any { it.getString("action") == "DELETE_INVOICE_TEMPLATE" })
+            .whereArrayContains("memberUids", business.ownerId)
+            .get().await().documents
+            .filter { it.getString("entityType") == "INVOICE_TEMPLATE" }
+        assertTrue(audit.any { it.getString("action") == "SAVE_INVOICE_TEMPLATE" })
+        assertTrue(audit.any { it.getString("action") == "DELETE_INVOICE_TEMPLATE" })
     }
 
     @Test
@@ -993,26 +1039,26 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
             .collection("warehouses")
 
         val initialMainWarehouse = warehouses
-            .whereEqualTo("branchId", profile.activeBranchId)
-            .whereEqualTo("isDefault", true)
-            .get().await()
-        assertEquals(1, initialMainWarehouse.size())
+            .whereArrayContains("memberUids", business.ownerId)
+            .get().await().documents
+            .filter { it.getString("branchId") == profile.activeBranchId && it.getBoolean("isDefault") == true }
+        assertEquals(1, initialMainWarehouse.size)
 
         val secondBranchId = withTimeout(TIMEOUT_MS) {
             repo.createBranch(business, "Arusha Outlet", "ARU-02", "Arusha", "+255700000002", "Manager").getOrThrow()
         }
         val secondBranchDefaults = warehouses
-            .whereEqualTo("branchId", secondBranchId)
-            .whereEqualTo("isDefault", true)
-            .get().await()
-        assertEquals(1, secondBranchDefaults.size())
+            .whereArrayContains("memberUids", business.ownerId)
+            .get().await().documents
+            .filter { it.getString("branchId") == secondBranchId && it.getBoolean("isDefault") == true }
+        assertEquals(1, secondBranchDefaults.size)
 
         // Creating another branch must not unset the existing HQ default warehouse.
         val mainAfterBranchCreate = warehouses
-            .whereEqualTo("branchId", profile.activeBranchId)
-            .whereEqualTo("isDefault", true)
-            .get().await()
-        assertEquals(1, mainAfterBranchCreate.size())
+            .whereArrayContains("memberUids", business.ownerId)
+            .get().await().documents
+            .filter { it.getString("branchId") == profile.activeBranchId && it.getBoolean("isDefault") == true }
+        assertEquals(1, mainAfterBranchCreate.size)
 
         val newMainWarehouseId = withTimeout(TIMEOUT_MS) {
             repo.createWarehouse(
@@ -1024,11 +1070,11 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
             ).getOrThrow()
         }
         val mainDefaultsAfterCreate = warehouses
-            .whereEqualTo("branchId", profile.activeBranchId)
-            .whereEqualTo("isDefault", true)
-            .get().await()
-        assertEquals(1, mainDefaultsAfterCreate.size())
-        assertEquals(newMainWarehouseId, mainDefaultsAfterCreate.documents.single().id)
+            .whereArrayContains("memberUids", business.ownerId)
+            .get().await().documents
+            .filter { it.getString("branchId") == profile.activeBranchId && it.getBoolean("isDefault") == true }
+        assertEquals(1, mainDefaultsAfterCreate.size)
+        assertEquals(newMainWarehouseId, mainDefaultsAfterCreate.single().id)
 
         withTimeout(TIMEOUT_MS) {
             repo.updateWarehouse(
@@ -1047,10 +1093,11 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
         val audit = firestore.collection("businesses")
             .document(business.id)
             .collection("audit_logs")
-            .whereEqualTo("entityId", newMainWarehouseId)
-            .get().await()
-        assertTrue(audit.documents.any { it.getString("action") == "CREATE_WAREHOUSE" })
-        assertTrue(audit.documents.any { it.getString("action") == "UPDATE_WAREHOUSE" })
+            .whereArrayContains("memberUids", business.ownerId)
+            .get().await().documents
+            .filter { it.getString("entityId") == newMainWarehouseId }
+        assertTrue(audit.any { it.getString("action") == "CREATE_WAREHOUSE" })
+        assertTrue(audit.any { it.getString("action") == "UPDATE_WAREHOUSE" })
     }
 
 }

@@ -130,8 +130,8 @@ class FirestoreDataExportServiceTest {
         assertTrue(xlsxEntries.getValue("xl/workbook.xml").contains("Sales Report"))
         assertTrue(xlsxEntries.getValue("xl/workbook.xml").contains("Inventory Report"))
         assertTrue(xlsxEntries.getValue("xl/workbook.xml").contains("General Ledger"))
-        assertTrue(xlsxEntries.getValue("xl/worksheets/sheet5.xml").contains("RCP-901"))
-        assertTrue(xlsxEntries.getValue("xl/worksheets/sheet6.xml").contains("RIC-5K"))
+        assertTrue(xlsxEntries.getValue("xl/worksheets/sheet4.xml").contains("RCP-901"))
+        assertTrue(xlsxEntries.getValue("xl/worksheets/sheet5.xml").contains("RIC-5K"))
 
         val pdfBytes = FirestoreDataExportService.convertSnapshotToFinancialPdfBytes(snapshot, ExportReportSelection.FINANCIAL_STATEMENTS)
         val outFile = File(context.cacheDir, "test_statements.pdf")

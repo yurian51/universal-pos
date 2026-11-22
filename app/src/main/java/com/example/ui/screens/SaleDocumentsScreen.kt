@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ShoppingBag
+import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -75,18 +76,18 @@ import com.example.domain.model.Sale
 import com.example.domain.model.SaleDocument
 import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
-import com.example.ui.VyaparUiState
+import com.example.ui.BusinessSuiteUiState
 import com.example.ui.components.PosPageHeader
 import com.example.ui.components.PosStatusBadge
 import com.example.ui.export.ExcelWorkbookEngine
 import com.example.ui.export.ReceiptAndExportHelper
-import com.example.ui.export.VyaparExportHelper
+import com.example.ui.export.UniversalReportExportHelper
 import com.example.ui.theme.LocalPosColors
 
 @Composable
 fun SaleDocumentsScreen(
     state: PosUiState,
-    vyaparState: VyaparUiState,
+    suiteState: BusinessSuiteUiState,
     viewModel: PosViewModel,
     onNavigateToPos: () -> Unit,
     onOpenInvoiceTemplates: () -> Unit = {}
@@ -110,13 +111,56 @@ fun SaleDocumentsScreen(
             val sheets = ExcelWorkbookEngine.buildBillingDocsWorkbook(
                 business = state.activeBusiness,
                 sales = state.sales,
-                docs = vyaparState.saleDocuments,
+                docs = suiteState.saleDocuments,
                 refunds = state.refunds,
                 returnedPos = returnedPos
             )
             ExcelWorkbookEngine.writeWorkbookToUri(context, uri, sheets)
                 .onSuccess { viewModel.notify("Billing & Sale Documents exported (.xlsx)") }
                 .onFailure { viewModel.notify("Excel export failed: ${it.message}") }
+        }
+    }
+
+    val docsCsvLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri != null) {
+            val rows = suiteState.saleDocuments.map {
+                listOf(it.docNumber, it.docType, it.customerName, it.status, it.totalMinor.toString(), it.dueDateIso)
+            }
+            val csv = ReceiptAndExportHelper.buildGenericCsv(
+                title = "Sales Documents & Billing",
+                headers = listOf("Doc#", "Type", "Customer", "Status", "Total Minor", "Due Date"),
+                rows = rows
+            )
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { it.write(csv.toByteArray(Charsets.UTF_8)) }
+                    ?: error("Unable to open output stream")
+            }.onSuccess { viewModel.notify("Sale documents exported (.csv)") }
+                .onFailure { viewModel.notify("CSV export failed: ${it.message}") }
+        }
+    }
+
+    val docsPdfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        if (uri != null) {
+            val rows = suiteState.saleDocuments.map {
+                listOf(it.docNumber, it.docType, it.customerName, it.status, MoneyFormatter.format(it.totalMinor, currency))
+            }
+            ReceiptAndExportHelper.writeTabularReportPdfToUri(
+                context = context,
+                uri = uri,
+                businessName = state.activeBusiness?.name ?: "Universal POS",
+                businessMeta = "Currency: $currency",
+                title = "Sales Documents & Billing Register",
+                subtitle = "${rows.size} documents",
+                kpis = listOf("Documents" to rows.size.toString()),
+                headers = listOf("Doc#", "Type", "Customer", "Status", "Amount ($currency)"),
+                rows = rows,
+                rightAlignedColumns = setOf(4)
+            ).onSuccess { viewModel.notify("Sale documents exported (.pdf)") }
+                .onFailure { viewModel.notify("PDF export failed: ${it.message}") }
         }
     }
 
@@ -154,12 +198,28 @@ fun SaleDocumentsScreen(
                 onClick = { docsExcelLauncher.launch("universal_pos_billing_docs.xlsx") },
                 modifier = Modifier.testTag("sale_docs_export_xlsx_button")
             ) {
-                Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("Excel")
+                Text("XLSX")
+            }
+            OutlinedButton(
+                onClick = { docsCsvLauncher.launch("universal_pos_billing_docs.csv") },
+                modifier = Modifier.testTag("sale_docs_export_csv_button")
+            ) {
+                Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("CSV")
+            }
+            OutlinedButton(
+                onClick = { docsPdfLauncher.launch("universal_pos_billing_docs.pdf") },
+                modifier = Modifier.testTag("sale_docs_export_pdf_button")
+            ) {
+                Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("PDF")
             }
             PosStatusBadge(
-                label = "${vyaparState.saleDocuments.size + state.quotations.size} docs",
+                label = "${suiteState.saleDocuments.size + state.quotations.size} docs",
                 foreground = posColors.accentBlue,
                 container = posColors.accentBlueContainer
             )
@@ -225,7 +285,7 @@ fun SaleDocumentsScreen(
                                 3 -> "RECURRING_INVOICE"
                                 else -> "SALE_ORDER"
                             }
-                            viewModel.vyapar.saveSaleDocument(
+                            viewModel.suite.saveSaleDocument(
                                 SaleDocument(
                                     docType = type,
                                     branchId = state.activeBranch?.id.orEmpty(),
@@ -281,7 +341,7 @@ fun SaleDocumentsScreen(
                     2 -> "DELIVERY_CHALLAN"
                     else -> "RECURRING_INVOICE"
                 }
-                val docs = vyaparState.saleDocuments.filter { it.docType == targetType }
+                val docs = suiteState.saleDocuments.filter { it.docType == targetType }
                 if (docs.isEmpty()) {
                     EmptyDocsCard(
                         icon = when (targetType) {
@@ -306,10 +366,10 @@ fun SaleDocumentsScreen(
                                     onNavigateToPos()
                                 },
                                 onMarkDelivered = {
-                                    viewModel.vyapar.updateSaleDocumentStatus(doc.id, "DELIVERED")
+                                    viewModel.suite.updateSaleDocumentStatus(doc.id, "DELIVERED")
                                 },
                                 onCancel = {
-                                    viewModel.vyapar.updateSaleDocumentStatus(doc.id, "CANCELLED")
+                                    viewModel.suite.updateSaleDocumentStatus(doc.id, "CANCELLED")
                                 },
                                 onShare = {
                                     val biz = state.activeBusiness ?: return@SaleDocumentCard
@@ -323,17 +383,17 @@ fun SaleDocumentsScreen(
                                 onPrint = {
                                     val biz = state.activeBusiness ?: return@SaleDocumentCard
                                     val customer = state.customers.firstOrNull { it.id == doc.customerId }
-                                    VyaparExportHelper.printSaleDocumentHtml(
+                                    UniversalReportExportHelper.printSaleDocumentHtml(
                                         context = context,
                                         business = biz,
                                         branch = state.activeBranch,
                                         document = doc,
                                         customer = customer,
-                                        bankAccounts = vyaparState.bankAccounts
+                                        bankAccounts = suiteState.bankAccounts
                                     )
                                 },
                                 onNextCycle = {
-                                    viewModel.vyapar.saveSaleDocument(
+                                    viewModel.suite.saveSaleDocument(
                                         doc.copy(
                                             id = "",
                                             docNumber = "",
@@ -349,7 +409,7 @@ fun SaleDocumentsScreen(
             }
 
             1 -> {
-                val proformas = vyaparState.saleDocuments.filter { it.docType == "PROFORMA" }
+                val proformas = suiteState.saleDocuments.filter { it.docType == "PROFORMA" }
                 val quotations = state.quotations
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -373,7 +433,7 @@ fun SaleDocumentsScreen(
                                     onNavigateToPos()
                                 },
                                 onMarkDelivered = {},
-                                onCancel = { viewModel.vyapar.updateSaleDocumentStatus(doc.id, "CANCELLED") },
+                                onCancel = { viewModel.suite.updateSaleDocumentStatus(doc.id, "CANCELLED") },
                                 onShare = {
                                     val biz = state.activeBusiness ?: return@SaleDocumentCard
                                     ReceiptAndExportHelper.shareWhatsAppOrReminder(
@@ -386,13 +446,13 @@ fun SaleDocumentsScreen(
                                 onPrint = {
                                     val biz = state.activeBusiness ?: return@SaleDocumentCard
                                     val customer = state.customers.firstOrNull { it.id == doc.customerId }
-                                    VyaparExportHelper.printSaleDocumentHtml(
+                                    UniversalReportExportHelper.printSaleDocumentHtml(
                                         context = context,
                                         business = biz,
                                         branch = state.activeBranch,
                                         document = doc,
                                         customer = customer,
-                                        bankAccounts = vyaparState.bankAccounts
+                                        bankAccounts = suiteState.bankAccounts
                                     )
                                 }
                             )
@@ -504,7 +564,7 @@ fun SaleDocumentsScreen(
             state = state,
             onDismiss = { createDocType = null },
             onSave = { doc ->
-                viewModel.vyapar.saveSaleDocument(doc)
+                viewModel.suite.saveSaleDocument(doc)
                 createDocType = null
             }
         )

@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -33,6 +36,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -42,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -50,8 +55,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,15 +72,16 @@ import com.example.domain.finance.MoneyFormatter
 import com.example.domain.model.Sale
 import com.example.ui.DailyChartPoint
 import com.example.ui.PosUiState
-import com.example.ui.VyaparUiState
+import com.example.ui.BusinessSuiteUiState
 import com.example.ui.theme.LocalPosColors
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DashboardScreen(
     state: PosUiState,
-    vyaparState: VyaparUiState = VyaparUiState(),
+    suiteState: BusinessSuiteUiState = BusinessSuiteUiState(),
     hasInternet: Boolean = false,
     onNavigateToPos: () -> Unit,
     onNavigateToInventory: () -> Unit,
@@ -180,8 +193,8 @@ fun DashboardScreen(
         item {
             val receivablesDue = state.customers.sumOf { it.outstandingBalanceMinor }
             val payablesDue = state.suppliers.sumOf { it.outstandingBalanceMinor }
-            val pendingCheques = vyaparState.chequeEntries.count { it.status == "PENDING" }
-            val pendingOrders = vyaparState.storeOrders.count { it.status in setOf("NEW", "CONFIRMED", "PACKING") }
+            val pendingCheques = suiteState.chequeEntries.count { it.status == "PENDING" }
+            val pendingOrders = suiteState.storeOrders.count { it.status in setOf("NEW", "CONFIRMED", "PACKING") }
             val isSw = state.language == "sw"
             Card(
                 modifier = Modifier.fillMaxWidth().testTag("dashboard_business_pulse_card"),
@@ -243,21 +256,12 @@ fun DashboardScreen(
         }
 
         item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = androidx.compose.foundation.BorderStroke(1.dp, posColors.border)
-            ) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SectionHeading("Sales activity", "Recorded sales and gross profit · last 7 days")
-                    SalesTrendBarChart(metrics.sevenDayTrend, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary)
-                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        LegendDot(MaterialTheme.colorScheme.primary, "Sales")
-                        LegendDot(MaterialTheme.colorScheme.secondary, "Gross profit")
-                    }
-                }
-            }
+            DailySalesTrend30DayCard(
+                thirtyDayPoints = metrics.thirtyDayTrend.ifEmpty { metrics.sevenDayTrend },
+                sevenDayPoints = metrics.sevenDayTrend,
+                currency = currency,
+                isSw = state.language == "sw"
+            )
         }
 
         item {
@@ -437,30 +441,345 @@ private fun LegendDot(color: Color, label: String) {
     }
 }
 
+private enum class TrendMetricMode(val labelEn: String, val labelSw: String) {
+    REVENUE("Revenue", "Mapato"),
+    PROFIT("Gross Profit", "Faida Ghafi"),
+    ORDERS("Orders", "Oda")
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SalesTrendBarChart(points: List<DailyChartPoint>, salesColor: Color, profitColor: Color) {
-    if (points.isEmpty()) {
-        Box(Modifier.fillMaxWidth().height(128.dp), contentAlignment = Alignment.Center) {
-            Text("No recorded chart data yet", style = MaterialTheme.typography.bodySmall, color = LocalPosColors.current.mutedText)
-        }
-        return
+private fun DailySalesTrend30DayCard(
+    thirtyDayPoints: List<DailyChartPoint>,
+    sevenDayPoints: List<DailyChartPoint>,
+    currency: String,
+    isSw: Boolean
+) {
+    val posColors = LocalPosColors.current
+    var windowDays by remember { mutableIntStateOf(30) }
+    var metricMode by remember { mutableStateOf(TrendMetricMode.REVENUE) }
+    val activePoints = remember(windowDays, thirtyDayPoints, sevenDayPoints) {
+        if (windowDays == 7 && sevenDayPoints.isNotEmpty()) sevenDayPoints else thirtyDayPoints
     }
-    val maxVal = max(1L, points.maxOf { max(it.salesMinor, it.profitMinor) })
-    Column {
-        Canvas(Modifier.fillMaxWidth().height(132.dp)) {
-            val groupWidth = size.width / points.size.toFloat()
-            val barWidth = (groupWidth * 0.25f).coerceAtLeast(7f)
-            points.forEachIndexed { index, point ->
-                val centerX = index * groupWidth + groupWidth / 2f
-                val salesHeight = (point.salesMinor.toFloat() / maxVal.toFloat()) * (size.height - 12f)
-                val profitHeight = (point.profitMinor.coerceAtLeast(0L).toFloat() / maxVal.toFloat()) * (size.height - 12f)
-                drawRoundRect(salesColor, Offset(centerX - barWidth - 2f, size.height - salesHeight), Size(barWidth, salesHeight.coerceAtLeast(3f)), CornerRadius(5f, 5f))
-                drawRoundRect(profitColor, Offset(centerX + 2f, size.height - profitHeight), Size(barWidth, profitHeight.coerceAtLeast(3f)), CornerRadius(5f, 5f))
+    var selectedIdx by remember(activePoints.size, windowDays) {
+        mutableStateOf(activePoints.lastIndex.takeIf { it >= 0 })
+    }
+
+    val valueFor: (DailyChartPoint) -> Long = { pt ->
+        when (metricMode) {
+            TrendMetricMode.REVENUE -> pt.salesMinor
+            TrendMetricMode.PROFIT -> pt.profitMinor.coerceAtLeast(0L)
+            TrendMetricMode.ORDERS -> pt.txCount.toLong()
+        }
+    }
+
+    val totalVal = remember(activePoints, metricMode) { activePoints.sumOf(valueFor) }
+    val avgVal = remember(totalVal, activePoints.size) {
+        if (activePoints.isEmpty()) 0L else totalVal / activePoints.size
+    }
+    val peakPoint = remember(activePoints, metricMode) { activePoints.maxByOrNull(valueFor) }
+    val growthPct = remember(activePoints, metricMode) {
+        if (activePoints.size < 4) null else {
+            val mid = activePoints.size / 2
+            val firstHalf = activePoints.take(mid).sumOf(valueFor)
+            val secondHalf = activePoints.drop(mid).sumOf(valueFor)
+            if (firstHalf <= 0L) {
+                if (secondHalf > 0L) 100.0 else 0.0
+            } else {
+                ((secondHalf - firstHalf).toDouble() / firstHalf.toDouble()) * 100.0
             }
         }
-        Spacer(Modifier.height(5.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
-            points.forEach { Text(it.label, style = MaterialTheme.typography.labelSmall, color = LocalPosColors.current.mutedText) }
+    }
+
+    fun formatMetric(v: Long): String = when (metricMode) {
+        TrendMetricMode.ORDERS -> "$v"
+        TrendMetricMode.REVENUE, TrendMetricMode.PROFIT -> MoneyFormatter.format(v, currency)
+    }
+
+    val primaryColor = when (metricMode) {
+        TrendMetricMode.REVENUE -> MaterialTheme.colorScheme.primary
+        TrendMetricMode.PROFIT -> posColors.success
+        TrendMetricMode.ORDERS -> posColors.accentBlue
+    }
+    val avgLineColor = MaterialTheme.colorScheme.tertiary
+    val gridColor = posColors.border
+
+    Card(
+        modifier = Modifier.fillMaxWidth().testTag("dashboard_30d_trend_card"),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, posColors.border)
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SectionHeading(
+                    title = if (isSw) "Mwenendo wa Mauzo (${windowDays}d)" else "Daily Sales Trend (${windowDays}d)",
+                    subtitle = if (isSw) "Mapato ya kila siku na wastani wa siku 7" else "Daily revenue pattern & 7-day moving average"
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(
+                        selected = windowDays == 30,
+                        onClick = { windowDays = 30 },
+                        label = { Text("30D") },
+                        modifier = Modifier.testTag("trend_window_30d")
+                    )
+                    FilterChip(
+                        selected = windowDays == 7,
+                        onClick = { windowDays = 7 },
+                        label = { Text("7D") },
+                        modifier = Modifier.testTag("trend_window_7d")
+                    )
+                }
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                TrendMetricMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = metricMode == mode,
+                        onClick = { metricMode = mode },
+                        label = { Text(if (isSw) mode.labelSw else mode.labelEn) },
+                        modifier = Modifier.testTag("trend_metric_${mode.name.lowercase()}")
+                    )
+                }
+            }
+
+            // 30d / 7d summary KPIs
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val cols = if (maxWidth >= 560.dp) 4 else 2
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    maxItemsInEachRow = cols
+                ) {
+                    TrendMiniKpi(
+                        label = "${windowDays}d Total",
+                        value = formatMetric(totalVal),
+                        modifier = Modifier.weight(1f)
+                    )
+                    TrendMiniKpi(
+                        label = "Daily Avg",
+                        value = formatMetric(avgVal),
+                        modifier = Modifier.weight(1f)
+                    )
+                    TrendMiniKpi(
+                        label = "Peak (${peakPoint?.label ?: "-"})",
+                        value = formatMetric(peakPoint?.let(valueFor) ?: 0L),
+                        modifier = Modifier.weight(1f)
+                    )
+                    val growthText = when {
+                        growthPct == null -> "—"
+                        growthPct >= 0 -> "+${growthPct.roundToInt()}%"
+                        else -> "${growthPct.roundToInt()}%"
+                    }
+                    TrendMiniKpi(
+                        label = if (windowDays == 30) "15d Momentum" else "Mid-Week Trend",
+                        value = growthText,
+                        valueColor = if ((growthPct ?: 0.0) >= 0.0) posColors.success else posColors.danger,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            // Interactive Canvas: daily bars + 7-day moving average smooth line
+            if (activePoints.isEmpty()) {
+                Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
+                    Text(
+                        if (isSw) "Hakuna data ya mauzo bado" else "No recorded sales activity for this window",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = posColors.mutedText
+                    )
+                }
+            } else {
+                val selectedPoint = selectedIdx?.let { activePoints.getOrNull(it) } ?: activePoints.lastOrNull()
+                selectedPoint?.let { sp ->
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        modifier = Modifier.fillMaxWidth().testTag("dashboard_30d_selected_day_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = sp.fullDateLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "${MoneyFormatter.format(sp.salesMinor, currency)} • Profit ${MoneyFormatter.format(sp.profitMinor, currency)} • ${sp.txCount} orders",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = posColors.accentBlue,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                val values = activePoints.map(valueFor)
+                val movingAvg = remember(values) {
+                    values.indices.map { i ->
+                        val start = (i - 6).coerceAtLeast(0)
+                        val slice = values.subList(start, i + 1)
+                        slice.average().toFloat()
+                    }
+                }
+                val maxVal = max(1L, values.maxOrNull() ?: 1L).toFloat()
+
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(176.dp)
+                        .testTag("dashboard_30d_canvas")
+                        .pointerInput(activePoints.size) {
+                            detectTapGestures { offset ->
+                                if (activePoints.isNotEmpty() && size.width > 0) {
+                                    val idx = ((offset.x / size.width.toFloat()) * activePoints.size)
+                                        .toInt()
+                                        .coerceIn(0, activePoints.lastIndex)
+                                    selectedIdx = idx
+                                }
+                            }
+                        }
+                        .pointerInput(activePoints.size) {
+                            detectDragGestures { change, _ ->
+                                change.consume()
+                                if (activePoints.isNotEmpty() && size.width > 0) {
+                                    val idx = ((change.position.x / size.width.toFloat()) * activePoints.size)
+                                        .toInt()
+                                        .coerceIn(0, activePoints.lastIndex)
+                                    selectedIdx = idx
+                                }
+                            }
+                        }
+                ) {
+                    val topPad = 14f
+                    val bottomPad = 8f
+                    val plotH = (size.height - topPad - bottomPad).coerceAtLeast(24f)
+                    val baseY = size.height - bottomPad
+                    val groupW = size.width / activePoints.size.toFloat()
+                    val barW = (groupW * 0.56f).coerceIn(3f, 22f)
+
+                    // Subtle horizontal dashed gridlines
+                    val dash = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+                    listOf(0.25f, 0.5f, 0.75f, 1.0f).forEach { frac ->
+                        val y = baseY - plotH * frac
+                        drawLine(
+                            color = gridColor,
+                            start = Offset(0f, y),
+                            end = Offset(size.width, y),
+                            strokeWidth = 1f,
+                            pathEffect = dash
+                        )
+                    }
+
+                    // Daily bars
+                    values.forEachIndexed { idx, v ->
+                        val centerX = idx * groupW + groupW / 2f
+                        val barH = ((v.toFloat() / maxVal) * plotH).coerceAtLeast(if (v > 0) 4f else 2f)
+                        val isSelected = idx == selectedIdx
+                        drawRoundRect(
+                            color = if (isSelected) primaryColor else primaryColor.copy(alpha = 0.42f),
+                            topLeft = Offset(centerX - barW / 2f, baseY - barH),
+                            size = Size(barW, barH),
+                            cornerRadius = CornerRadius(4f, 4f)
+                        )
+                    }
+
+                    // 7-day moving average smooth curve + gradient fill
+                    if (movingAvg.size >= 2) {
+                        val linePath = Path()
+                        val areaPath = Path()
+                        val pts = movingAvg.mapIndexed { idx, avg ->
+                            val x = idx * groupW + groupW / 2f
+                            val y = baseY - (avg / maxVal) * plotH
+                            Offset(x, y)
+                        }
+                        linePath.moveTo(pts.first().x, pts.first().y)
+                        areaPath.moveTo(pts.first().x, baseY)
+                        areaPath.lineTo(pts.first().x, pts.first().y)
+
+                        for (i in 0 until pts.lastIndex) {
+                            val p0 = pts[i]
+                            val p1 = pts[i + 1]
+                            val midX = (p0.x + p1.x) / 2f
+                            linePath.cubicTo(midX, p0.y, midX, p1.y, p1.x, p1.y)
+                            areaPath.cubicTo(midX, p0.y, midX, p1.y, p1.x, p1.y)
+                        }
+                        areaPath.lineTo(pts.last().x, baseY)
+                        areaPath.close()
+
+                        drawPath(
+                            path = areaPath,
+                            brush = Brush.verticalGradient(
+                                colors = listOf(avgLineColor.copy(alpha = 0.22f), Color.Transparent),
+                                startY = topPad,
+                                endY = baseY
+                            )
+                        )
+                        drawPath(
+                            path = linePath,
+                            color = avgLineColor,
+                            style = Stroke(width = 3.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        )
+                    }
+                }
+
+                // Sparse X-axis labels
+                val labelIndices = remember(activePoints.size) {
+                    if (activePoints.size <= 7) {
+                        activePoints.indices.toList()
+                    } else {
+                        val step = (activePoints.size - 1) / 4f
+                        (0..4).map { (it * step).roundToInt().coerceIn(0, activePoints.lastIndex) }.distinct()
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    labelIndices.forEach { idx ->
+                        Text(
+                            text = activePoints[idx].label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = posColors.mutedText
+                        )
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    LegendDot(primaryColor.copy(alpha = 0.75f), "Daily ${if (isSw) metricMode.labelSw else metricMode.labelEn}")
+                    LegendDot(avgLineColor, "7d Moving Avg")
+                }
+            }
         }
     }
 }
+
+@Composable
+private fun TrendMiniKpi(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    valueColor: Color = MaterialTheme.colorScheme.onSurface
+) {
+    val posColors = LocalPosColors.current
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+    ) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(label, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(value, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = valueColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+

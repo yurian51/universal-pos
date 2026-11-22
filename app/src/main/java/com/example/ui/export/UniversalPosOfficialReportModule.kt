@@ -263,10 +263,10 @@ object UniversalPosOfficialReportModule {
         }
     }
 
-    private fun branchScoped(values: List<Any>, branchId: String?, allowBlankBranch: Boolean = false): List<Any> {
+    private fun <T : Any> branchScoped(values: List<T>, branchId: String?, allowBlankBranch: Boolean = false): List<T> {
         if (branchId.isNullOrBlank()) return values
         return values.filter { value ->
-            val field = generateSequence(value.javaClass) { it.superclass }
+            val field = generateSequence<Class<*>>(value.javaClass) { it.superclass }
                 .flatMap { it.declaredFields.asSequence() }
                 .firstOrNull { it.name == "branchId" }
             if (field == null) true else {

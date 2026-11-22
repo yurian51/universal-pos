@@ -59,6 +59,7 @@ import com.example.domain.model.SaleDocument
 import com.example.domain.model.StockMovement
 import com.example.domain.model.StoreOrder
 import com.example.domain.model.Supplier
+import com.example.domain.model.UserDirectoryEntry
 import com.example.domain.model.UserProfile
 import com.example.domain.model.Warehouse
 import com.example.domain.settings.InvoiceTemplateDefinition
@@ -89,9 +90,66 @@ import org.json.JSONObject
 import java.util.Locale
 import java.util.TimeZone
 
-data class DailyChartPoint(val label: String, val salesMinor: Long, val profitMinor: Long)
+data class DailyChartPoint(
+    val label: String,
+    val salesMinor: Long,
+    val profitMinor: Long,
+    val txCount: Int = 0,
+    val fullDateLabel: String = label
+)
 data class BranchMetric(val branchId: String, val branchName: String, val salesMinor: Long, val txCount: Int)
 data class TopProductMetric(val name: String, val qtySold: Long, val revenueMinor: Long)
+
+object DashboardTrendCalculator {
+    private val VALID_STATUSES = setOf("COMPLETED", "PARTIALLY_REFUNDED", "REFUNDED")
+
+    fun buildDailyTrend(
+        sales: List<Sale>,
+        days: Int,
+        tz: TimeZone,
+        nowMillis: Long = System.currentTimeMillis()
+    ): List<DailyChartPoint> {
+        val safeDays = days.coerceIn(1, 90)
+        val keyFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = tz }
+        val shortFmt = SimpleDateFormat("dd/MM", Locale.US).apply { timeZone = tz }
+        val fullFmt = SimpleDateFormat("EEE, dd MMM", Locale.US).apply { timeZone = tz }
+
+        data class Bucket(val shortLabel: String, val fullLabel: String, var sales: Long = 0L, var profit: Long = 0L, var count: Int = 0)
+        val buckets = linkedMapOf<String, Bucket>()
+        for (offset in (safeDays - 1) downTo 0) {
+            val cal = Calendar.getInstance(tz).apply {
+                timeInMillis = nowMillis
+                add(Calendar.DAY_OF_YEAR, -offset)
+            }
+            val dt = cal.time
+            buckets[keyFmt.format(dt)] = Bucket(
+                shortLabel = shortFmt.format(dt),
+                fullLabel = fullFmt.format(dt)
+            )
+        }
+
+        for (sale in sales) {
+            if (sale.status !in VALID_STATUSES) continue
+            val saleDate = sale.createdAt?.toDate() ?: continue
+            val bucket = buckets[keyFmt.format(saleDate)] ?: continue
+            val netSale = (sale.totalMinor - sale.refundedMinor).coerceAtLeast(0L)
+            val profitGain = PosCalculator.grossProfit(sale.totalMinor, sale.costOfGoodsMinor, sale.refundedMinor)
+            bucket.sales += netSale
+            bucket.profit += profitGain
+            bucket.count += 1
+        }
+
+        return buckets.values.map { b ->
+            DailyChartPoint(
+                label = b.shortLabel,
+                salesMinor = b.sales,
+                profitMinor = b.profit,
+                txCount = b.count,
+                fullDateLabel = b.fullLabel
+            )
+        }
+    }
+}
 
 data class DashboardMetrics(
     val todaySalesMinor: Long = 0L,
@@ -105,7 +163,8 @@ data class DashboardMetrics(
     val outOfStockProducts: List<Product> = emptyList(),
     val topProducts: List<TopProductMetric> = emptyList(),
     val branchPerformance: List<BranchMetric> = emptyList(),
-    val sevenDayTrend: List<DailyChartPoint> = emptyList()
+    val sevenDayTrend: List<DailyChartPoint> = emptyList(),
+    val thirtyDayTrend: List<DailyChartPoint> = emptyList()
 )
 
 data class PosLocalState(
@@ -503,7 +562,7 @@ class PosViewModel @AssistedInject constructor(
         notifyFn = { notify(it) }
     )
 
-    val vyapar = VyaparViewModelDelegate(
+    val suite = BusinessSuiteViewModelDelegate(
         scope = viewModelScope,
         repository = repository,
         activeBizIdFlow = activeBizIdFlow,
@@ -536,7 +595,7 @@ class PosViewModel @AssistedInject constructor(
                     branchFilterId = branchFilterId,
                     selection = selection,
                     fallbackState = current,
-                    fallbackVyapar = vyapar.state.value
+                    fallbackSuite = suite.state.value
                 )
             }
             result.onSuccess { summary ->
@@ -571,7 +630,7 @@ class PosViewModel @AssistedInject constructor(
                     branchFilterId = branchFilterId,
                     selection = selection,
                     fallbackState = current,
-                    fallbackVyapar = vyapar.state.value
+                    fallbackSuite = suite.state.value
                 )
             }
             result.onSuccess { summary ->
@@ -2273,6 +2332,16 @@ class PosViewModel @AssistedInject constructor(
         }
     }
 
+    fun lookupUserByEmail(
+        email: String,
+        onResult: (Result<UserDirectoryEntry?>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = repository.lookupUserByEmail(email)
+            onResult(res)
+        }
+    }
+
     fun saveStaffMember(
         staffUid: String,
         name: String,
@@ -2292,6 +2361,20 @@ class PosViewModel @AssistedInject constructor(
             repository.saveStaffMember(biz, staffUid, name, email, role, branchId, permissions, isActive)
                 .onSuccess { notify("Staff role saved") }
                 .onFailure { notify(it.message ?: "Failed to save staff") }
+        }
+    }
+
+    fun deleteStaffMember(staffUid: String) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_EMPLOYEES)) {
+            notify("Permission denied: MANAGE_EMPLOYEES required")
+            return
+        }
+        viewModelScope.launch {
+            repository.deleteStaffMember(biz, staffUid)
+                .onSuccess { notify("Staff member removed from workspace") }
+                .onFailure { notify(it.message ?: "Failed to remove staff member") }
         }
     }
 
@@ -2327,12 +2410,6 @@ class PosViewModel @AssistedInject constructor(
         var totalRefunded = 0L
         var totalCogs = 0L
 
-        val dayFmt = SimpleDateFormat("dd/MM", Locale.US).apply { timeZone = tz }
-        val dayBuckets = (6 downTo 0).map { offset ->
-            val cal = Calendar.getInstance(tz).apply { add(Calendar.DAY_OF_YEAR, -offset) }
-            dayFmt.format(cal.time) to (0L to 0L)
-        }.toMap().toMutableMap()
-
         val productAgg = mutableMapOf<String, Pair<Long, Long>>()
         val branchAgg = mutableMapOf<String, Pair<Long, Int>>()
 
@@ -2351,12 +2428,6 @@ class PosViewModel @AssistedInject constructor(
                 }
                 if (saleCal.get(Calendar.YEAR) == todayYear && saleCal.get(Calendar.MONTH) == todayMonth) {
                     monthSales += netSale
-                }
-
-                val dayKey = dayFmt.format(saleDate)
-                dayBuckets[dayKey]?.let { (s, p) ->
-                    val pGain = PosCalculator.grossProfit(sale.totalMinor, sale.costOfGoodsMinor, sale.refundedMinor)
-                    dayBuckets[dayKey] = (s + netSale) to (p + pGain)
                 }
             }
 
@@ -2391,7 +2462,13 @@ class PosViewModel @AssistedInject constructor(
             BranchMetric(br.id, br.name, agg.first, agg.second)
         }
 
-        val trend = dayBuckets.entries.map { DailyChartPoint(it.key, it.value.first, it.value.second) }
+        val thirtyDayTrend = DashboardTrendCalculator.buildDailyTrend(
+            sales = validSales,
+            days = 30,
+            tz = tz,
+            nowMillis = nowCal.timeInMillis
+        )
+        val trend = thirtyDayTrend.takeLast(7)
 
         return DashboardMetrics(
             todaySalesMinor = todaySales,
@@ -2405,7 +2482,8 @@ class PosViewModel @AssistedInject constructor(
             outOfStockProducts = outOfStock,
             topProducts = topProducts,
             branchPerformance = branchPerf,
-            sevenDayTrend = trend
+            sevenDayTrend = trend,
+            thirtyDayTrend = thirtyDayTrend
         )
     }
 

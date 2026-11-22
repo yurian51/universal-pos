@@ -42,6 +42,7 @@ import com.example.domain.model.RolePermissionMatrix
 import com.example.domain.model.Sale
 import com.example.domain.model.StockMovement
 import com.example.domain.model.Supplier
+import com.example.domain.model.UserDirectoryEntry
 import com.example.domain.model.UserProfile
 import com.example.domain.model.Warehouse
 import com.example.domain.settings.InvoiceTemplateDefinition
@@ -108,8 +109,8 @@ class PosRepository(
         EngineRepository(db = db, localDb = localDb, auth = auth)
     }
 
-    val vyaparRepo: VyaparRepository by lazy {
-        VyaparRepository(db = db, auth = auth)
+    val suiteRepo: BusinessSuiteRepository by lazy {
+        BusinessSuiteRepository(db = db, auth = auth)
     }
 
     private fun requireUserId(): String =
@@ -261,6 +262,7 @@ class PosRepository(
                 DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
             )
             if (existingUser != null && existingUser.activeBusinessId.isNotBlank()) {
+                upsertUserDirectoryEntry(uid, existingUser.displayName.ifBlank { displayName }, email.ifBlank { existingUser.email })
                 return Result.success(existingUser)
             }
 
@@ -428,6 +430,7 @@ class PosRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             userRef.set(profilePayload).await()
+            upsertUserDirectoryEntry(uid, displayName.ifBlank { "Store User" }, email)
             val refreshed = userRef.get().await().toObject(
                 UserProfile::class.java,
                 DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
@@ -445,6 +448,50 @@ class PosRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, "users")
+            Result.failure(e)
+        }
+    }
+
+    private fun sha256Hex(raw: String): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(raw.toByteArray(Charsets.UTF_8))
+            .joinToString("") { b -> "%02x".format(b.toInt() and 0xff) }
+
+    private suspend fun upsertUserDirectoryEntry(uid: String, displayName: String, email: String) {
+        val normalizedEmail = email.trim().lowercase()
+        if (normalizedEmail.isBlank() || !normalizedEmail.contains("@")) return
+        val emailHash = sha256Hex(normalizedEmail)
+        runCatching {
+            db.collection("user_directory").document(emailHash).set(
+                mapOf(
+                    "userId" to uid,
+                    "displayName" to displayName.ifBlank { "Store User" }.take(100),
+                    "email" to normalizedEmail.take(150),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+    }
+
+    suspend fun lookupUserByEmail(email: String): Result<UserDirectoryEntry?> {
+        return try {
+            requireUserId()
+            val normalizedEmail = email.trim().lowercase()
+            if (normalizedEmail.isBlank() || !normalizedEmail.contains("@")) {
+                return Result.failure(IllegalArgumentException("Enter a valid email address."))
+            }
+            val emailHash = sha256Hex(normalizedEmail)
+            val snap = db.collection("user_directory").document(emailHash).get().await()
+            val entry = if (snap.exists()) {
+                snap.toObject(UserDirectoryEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            } else {
+                null
+            }
+            Result.success(entry)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, "user_directory")
             Result.failure(e)
         }
     }
@@ -1059,17 +1106,22 @@ class PosRepository(
             val templateRef = templatesRef.document(validated.id)
             val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
 
+            val allMemberTemplates = templatesRef
+                .whereArrayContains("memberUids", uid)
+                .get()
+                .await()
+                .documents
             val currentDefaultRefs = if (validated.isDefault) {
-                templatesRef.whereEqualTo("isDefault", true).get().await().documents
+                allMemberTemplates
+                    .filter { it.getBoolean("isDefault") == true && it.id != validated.id }
                     .map { it.reference }
-                    .filter { it.id != validated.id }
             } else {
                 emptyList()
             }
             val activeTemplateRefs = if (!validated.isDefault) {
-                templatesRef.whereEqualTo("isActive", true).get().await().documents
+                allMemberTemplates
+                    .filter { it.getBoolean("isActive") == true && it.id != validated.id }
                     .map { it.reference }
-                    .filter { it.id != validated.id }
             } else {
                 emptyList()
             }
@@ -1199,8 +1251,10 @@ class PosRepository(
             val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
 
             val existingDefaultWarehouseRefs = if (makeDefault) {
-                warehousesRef.whereEqualTo("branchId", branchId).whereEqualTo("isDefault", true)
-                    .get().await().documents.map { it.reference }
+                warehousesRef.whereArrayContains("memberUids", uid)
+                    .get().await().documents
+                    .filter { it.getString("branchId") == branchId && it.getBoolean("isDefault") == true }
+                    .map { it.reference }
             } else {
                 emptyList()
             }
@@ -1272,10 +1326,10 @@ class PosRepository(
             val warehousesRef = bizRef.collection("warehouses")
             val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
 
-            val peerWarehouseRefs = warehousesRef.whereEqualTo("branchId", branchId)
+            val peerWarehouseRefs = warehousesRef.whereArrayContains("memberUids", uid)
                 .get().await().documents
+                .filter { it.getString("branchId") == branchId && it.id != warehouseId }
                 .map { it.reference }
-                .filter { it.id != warehouseId }
 
             db.runTransaction { tx ->
                 val warehouse = tx.get(warehouseRef)
@@ -2024,7 +2078,7 @@ class PosRepository(
                 }
                 val sessionSnap = sessionRef?.let { tx.get(it) }
 
-                // 3b. Read linked quotation / Vyapar sale document / online store order if converting
+                // 3b. Read linked quotation / sale document / online store order if converting
                 val quoteRef = sourceQuotationId?.takeIf { it.isNotBlank() }?.let {
                     bizRef.collection("sales").document(it)
                 }
@@ -2774,6 +2828,11 @@ class PosRepository(
                         "Refund is blocked because the original sale payment method is missing."
                     )
                 }
+                if (recordedPaymentMethods.size > 1) {
+                    throw IllegalArgumentException(
+                        "Refund is blocked for split-payment sales until tender allocation is supported."
+                    )
+                }
                 if (!PosCalculator.isRefundValid(refundAmountMinor, totalMinor, alreadyRefunded)) {
                     throw IllegalStateException("Refund exceeds refundable amount.")
                 }
@@ -3088,12 +3147,12 @@ class PosRepository(
 
             val candidateDuplicateRefs = if (normalizedProviderTxId.isNotBlank()) {
                 bizRef.collection("payments")
-                    .whereEqualTo("providerTxId", normalizedProviderTxId)
+                    .whereArrayContains("memberUids", uid)
                     .get()
                     .await()
                     .documents
+                    .filter { it.id != payment.id && it.getString("providerTxId") == normalizedProviderTxId }
                     .map { it.reference }
-                    .filter { it.id != payment.id }
             } else {
                 emptyList()
             }
@@ -3933,6 +3992,9 @@ class PosRepository(
         return try {
             val uid = requireUserId()
             val cleanStaffUid = sanitizeId(memberUserId.ifBlank { newDocId("staff") })
+            if (cleanStaffUid == business.ownerId && (role != PosRole.BUSINESS_OWNER || !isActive)) {
+                return Result.failure(IllegalArgumentException("Workspace owner cannot be demoted or deactivated."))
+            }
             val bizRef = db.collection("businesses").document(business.id)
             val memberRef = bizRef.collection("members").document(cleanStaffUid)
             val existingSnap = bizRef.collection("members")
@@ -3942,14 +4004,18 @@ class PosRepository(
                 .documents
                 .firstOrNull { it.id == cleanStaffUid }
 
-            val updatedMembersList = if (business.memberUids.contains(cleanStaffUid)) {
-                business.memberUids
-            } else if (business.memberUids.size < 50) {
-                business.memberUids + cleanStaffUid
-            } else {
-                business.memberUids
+            val updatedMembersList = when {
+                !isActive && cleanStaffUid != business.ownerId ->
+                    business.memberUids.filterNot { it == cleanStaffUid }
+                business.memberUids.contains(cleanStaffUid) ->
+                    business.memberUids
+                business.memberUids.size < 50 ->
+                    business.memberUids + cleanStaffUid
+                else ->
+                    business.memberUids
             }
 
+            val actorRole = if (uid == business.ownerId) PosRole.BUSINESS_OWNER.name else PosRole.ADMIN.name
             val batch = db.batch()
             if (updatedMembersList != business.memberUids) {
                 batch.update(
@@ -3996,46 +4062,16 @@ class PosRepository(
             batch.set(
                 bizRef.collection("audit_logs").document(newDocId("aud")),
                 auditMap(
-                    business, uid, auth.currentUser?.displayName ?: "Owner", PosRole.BUSINESS_OWNER.name,
+                    business, uid, auth.currentUser?.displayName ?: "Owner", actorRole,
                     "UPDATE_STAFF_ROLE", "MEMBER", cleanStaffUid,
-                    "Assigned role ${role.label} to $displayName",
+                    "Assigned role ${role.label} (active=$isActive) to $displayName",
                     branchId
                 )
             )
             batch.commit().await()
 
-            // Propagate updated memberUids to mutable tenant collections so newly added staff can observe workspace data
             if (updatedMembersList != business.memberUids) {
-                val mutableCollections = listOf(
-                    "branches", "warehouses", "members", "products",
-                    "customers", "suppliers", "accounts", "tables"
-                )
-                val refsToUpdate = mutableListOf<com.google.firebase.firestore.DocumentReference>()
-                for (col in mutableCollections) {
-                    val docs = bizRef.collection(col)
-                        .whereArrayContains("memberUids", uid)
-                        .get()
-                        .await()
-                        .documents
-                    docs.forEach { d ->
-                        if (d.reference != memberRef) {
-                            refsToUpdate.add(d.reference)
-                        }
-                    }
-                }
-                refsToUpdate.chunked(400).forEach { chunk ->
-                    val propBatch = db.batch()
-                    chunk.forEach { ref ->
-                        propBatch.update(
-                            ref,
-                            mapOf(
-                                "memberUids" to updatedMembersList,
-                                "updatedAt" to FieldValue.serverTimestamp()
-                            )
-                        )
-                    }
-                    propBatch.commit().await()
-                }
+                propagateMemberUids(bizRef, uid, updatedMembersList, skipRef = memberRef)
             }
 
             Result.success(Unit)
@@ -4044,6 +4080,95 @@ class PosRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/members")
             Result.failure(e)
+        }
+    }
+
+    suspend fun deleteStaffMember(
+        business: Business,
+        memberUserId: String
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val cleanStaffUid = sanitizeId(memberUserId)
+            if (cleanStaffUid == business.ownerId) {
+                return Result.failure(IllegalArgumentException("Cannot remove workspace owner."))
+            }
+            val bizRef = db.collection("businesses").document(business.id)
+            val memberRef = bizRef.collection("members").document(cleanStaffUid)
+            val updatedMembersList = business.memberUids.filterNot { it == cleanStaffUid }
+            val actorRole = if (uid == business.ownerId) PosRole.BUSINESS_OWNER.name else PosRole.ADMIN.name
+
+            val batch = db.batch()
+            batch.delete(memberRef)
+            if (updatedMembersList != business.memberUids) {
+                batch.update(
+                    bizRef,
+                    mapOf(
+                        "memberUids" to updatedMembersList,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.set(
+                bizRef.collection("audit_logs").document(newDocId("aud")),
+                auditMap(
+                    business, uid, auth.currentUser?.displayName ?: "Owner", actorRole,
+                    "DELETE_STAFF_ROLE", "MEMBER", cleanStaffUid,
+                    "Removed staff member $cleanStaffUid from workspace",
+                    ""
+                )
+            )
+            batch.commit().await()
+
+            if (updatedMembersList != business.memberUids) {
+                propagateMemberUids(bizRef, uid, updatedMembersList, skipRef = memberRef)
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "businesses/${business.id}/members/$memberUserId")
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun propagateMemberUids(
+        bizRef: com.google.firebase.firestore.DocumentReference,
+        callerUid: String,
+        updatedMembersList: List<String>,
+        skipRef: com.google.firebase.firestore.DocumentReference? = null
+    ) {
+        val mutableCollections = listOf(
+            "branches", "warehouses", "members", "products",
+            "customers", "suppliers", "accounts", "tables",
+            "sale_documents", "bank_accounts", "cheque_entries",
+            "store_orders", "loan_accounts"
+        )
+        val refsToUpdate = mutableListOf<com.google.firebase.firestore.DocumentReference>()
+        for (col in mutableCollections) {
+            val docs = bizRef.collection(col)
+                .whereArrayContains("memberUids", callerUid)
+                .get()
+                .await()
+                .documents
+            docs.forEach { d ->
+                if (d.reference != skipRef) {
+                    refsToUpdate.add(d.reference)
+                }
+            }
+        }
+        refsToUpdate.chunked(400).forEach { chunk ->
+            val propBatch = db.batch()
+            chunk.forEach { ref ->
+                propBatch.update(
+                    ref,
+                    mapOf(
+                        "memberUids" to updatedMembersList,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            propBatch.commit().await()
         }
     }
 
@@ -4311,7 +4436,11 @@ class PosRepository(
                 val bizRef = db.collection("businesses").document(bizId)
                 for (sub in ownerDeletableSubcollections) {
                     runCatching {
-                        val subDocs = bizRef.collection(sub).get().await().documents
+                        val subDocs = bizRef.collection(sub)
+                            .whereArrayContains("memberUids", uid)
+                            .get()
+                            .await()
+                            .documents
                         subDocs.chunked(400).forEach { chunk ->
                             val batch = db.batch()
                             chunk.forEach { batch.delete(it.reference) }
@@ -4330,10 +4459,11 @@ class PosRepository(
                 }
                 runCatching {
                     val memberDocs = bizRef.collection("members")
-                        .whereEqualTo("userId", uid)
+                        .whereArrayContains("memberUids", uid)
                         .get()
                         .await()
                         .documents
+                        .filter { it.getString("userId") == uid }
                     memberDocs.forEach { it.reference.delete().await() }
                 }
             }
