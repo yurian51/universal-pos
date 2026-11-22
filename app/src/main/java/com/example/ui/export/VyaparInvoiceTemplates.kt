@@ -352,7 +352,7 @@ object VyaparInvoiceTemplateEngine {
             taxMinor = doc.taxMinor,
             totalMinor = doc.totalMinor,
             paidMinor = doc.advancePaidMinor,
-            balanceMinor = (doc.totalMinor - doc.advancePaidMinor).coerceAtLeast(0L),
+            balanceMinor = remainingBalanceMinor(doc.totalMinor, doc.advancePaidMinor),
             items = doc.items,
             notes = doc.notes,
             qrPayload = "UPOS|DOC|${doc.docNumber}|${doc.totalMinor}|${business.currency}",
@@ -1035,6 +1035,13 @@ object VyaparInvoiceTemplateEngine {
             .min(BigInteger.valueOf(Long.MAX_VALUE))
         return calculated.toLong()
     }
+
+    private fun remainingBalanceMinor(totalMinor: Long, paidMinor: Long): Long =
+        BigInteger.valueOf(totalMinor)
+            .subtract(BigInteger.valueOf(paidMinor))
+            .max(BigInteger.ZERO)
+            .min(BigInteger.valueOf(Long.MAX_VALUE))
+            .toLong()
 
     private fun safeAddMinor(left: Long, right: Long): Long =
         BigInteger.valueOf(left)
