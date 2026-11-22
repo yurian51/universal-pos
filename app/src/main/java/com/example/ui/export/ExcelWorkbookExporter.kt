@@ -267,7 +267,7 @@ object ExcelWorkbookExporter {
 <xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
   <xdr:twoCellAnchor editAs="oneCell">
     <xdr:from><xdr:col>$startColumn</xdr:col><xdr:colOff>25000</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>25000</xdr:rowOff></xdr:from>
-    <xdr:to><xdr:col>${startColumn + 1}</xdr:col><xdr:colOff>90000</xdr:colOff><xdr:row>3</xdr:row><xdr:rowOff>90000</xdr:rowOff></xdr:to>
+    <xdr:to><xdr:col>${startColumn + 1}</xdr:col><xdr:colOff>90000</xdr:colOff><xdr:row>2</xdr:row><xdr:rowOff>90000</xdr:rowOff></xdr:to>
     <xdr:pic>
       <xdr:nvPicPr><xdr:cNvPr id="1" name="Business Logo" descr="Business logo"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>
       <xdr:blipFill><a:blip r:embed="rId1" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>
