@@ -1592,6 +1592,56 @@ class PosViewModel @AssistedInject constructor(
         }
     }
 
+    /**
+     * Applies a percentage price adjustment to a reviewed set of active products.
+     * A positive percentage increases prices; a negative percentage reduces them.
+     * Each product is persisted through the normal audited repository path.
+     */
+    fun bulkAdjustProductPrices(products: List<Product>, percentageChange: Double) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
+            notify("Permission denied: MANAGE_INVENTORY required")
+            return
+        }
+        if (products.isEmpty()) {
+            notify("Select at least one active product")
+            return
+        }
+        if (!percentageChange.isFinite() || percentageChange !in -99.0..500.0) {
+            notify("Price adjustment must be between -99% and +500%")
+            return
+        }
+        viewModelScope.launch {
+            val multiplier = java.math.BigDecimal.ONE.add(
+                java.math.BigDecimal.valueOf(percentageChange).divide(java.math.BigDecimal.valueOf(100L))
+            )
+            var updated = 0
+            var failed = 0
+            products.distinctBy { it.id }.filter { it.isActive }.forEach { product ->
+                fun adjusted(amount: Long): Long =
+                    java.math.BigDecimal.valueOf(amount.coerceAtLeast(0L))
+                        .multiply(multiplier)
+                        .setScale(0, java.math.RoundingMode.HALF_UP)
+                        .longValueExact()
+                        .coerceAtLeast(0L)
+
+                val result = repository.saveProduct(
+                    business = biz,
+                    product = product.copy(
+                        sellingPriceMinor = adjusted(product.sellingPriceMinor),
+                        wholesalePriceMinor = adjusted(product.wholesalePriceMinor),
+                        mrpMinor = if (product.mrpMinor > 0L) adjusted(product.mrpMinor) else 0L
+                    ),
+                    actorName = state.activeMember?.displayName ?: userDisplayName,
+                    actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+                )
+                if (result.isSuccess) updated++ else failed++
+            }
+            notify("Bulk price update: $updated updated, $failed failed")
+        }
+    }
+
     fun importProducts(products: List<Product>) {
         val state = uiState.value
         val biz = state.activeBusiness ?: return
