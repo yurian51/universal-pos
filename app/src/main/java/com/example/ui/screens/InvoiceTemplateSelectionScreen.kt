@@ -268,9 +268,9 @@ fun InvoiceTemplateSelectionScreen(
                     )
                     Text(
                         text = if (isSw) {
-                            "Chagua kati ya mitindo 8 ya Kitaalamu, Rahisi na Klasiki"
+                            "Chagua kati ya miundo 13 ya Kitaalamu, Rahisi na Klasiki"
                         } else {
-                            "Switch cleanly across 8 Professional, Minimal & Classic layouts"
+                            "Choose from 13 professional, minimal and classic invoice layouts"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = posColors.mutedText,
@@ -720,6 +720,21 @@ private fun TemplateWireframeCard(
                             }
                         }
                     }
+                    else -> {
+                        Column(Modifier.fillMaxSize().padding(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Box(
+                                Modifier.fillMaxWidth().height(
+                                    if (style == VyaparInvoiceTemplateStyle.PREMIUM_GRADIENT ||
+                                        style == VyaparInvoiceTemplateStyle.EXECUTIVE_DARK) 20.dp else 7.dp
+                                ).background(effectiveAccent, RoundedCornerShape(3.dp))
+                            )
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Box(Modifier.weight(1f).height(12.dp).background(effectiveAccent.copy(alpha = 0.08f), RoundedCornerShape(2.dp)))
+                                Box(Modifier.weight(1f).height(12.dp).background(Color(0xFFF1F5F9), RoundedCornerShape(2.dp)))
+                            }
+                            WireframeLines(accent = effectiveAccent, zebra = style == VyaparInvoiceTemplateStyle.TEAL_WAVE)
+                        }
+                    }
                 }
             }
 
@@ -1053,7 +1068,9 @@ private fun LiveInvoicePaperPreview(
                     } else {
                         // Styled Header by template family
                         when (style) {
-                            VyaparInvoiceTemplateStyle.MODERN_ACCENT -> {
+                            VyaparInvoiceTemplateStyle.MODERN_ACCENT,
+                            VyaparInvoiceTemplateStyle.PREMIUM_GRADIENT,
+                            VyaparInvoiceTemplateStyle.EXECUTIVE_DARK -> {
                                 Surface(
                                     color = accentColor,
                                     shape = RoundedCornerShape(6.dp),
