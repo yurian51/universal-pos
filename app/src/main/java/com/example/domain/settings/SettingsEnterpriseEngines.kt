@@ -174,13 +174,14 @@ internal fun resolveIntegrationStatusAfterEdit(
     if (!isActive) return IntegrationStatus.DISABLED
     if (credentialReference.isBlank()) return IntegrationStatus.NEEDS_CONFIGURATION
 
-    val configurationChanged = existing == null ||
-        existing.providerCode != providerCode ||
-        existing.credentialReference != credentialReference ||
-        !existing.isActive
+    val current = existing ?: return IntegrationStatus.UNVERIFIED
+    val configurationChanged =
+        current.providerCode != providerCode ||
+            current.credentialReference != credentialReference ||
+            !current.isActive
 
     return if (configurationChanged) IntegrationStatus.UNVERIFIED
-    else existing.status
+    else current.status
 }
 
 data class IntegrationConnection(
