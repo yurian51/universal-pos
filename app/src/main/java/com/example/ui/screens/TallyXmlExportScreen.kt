@@ -32,6 +32,7 @@ fun TallyXmlExportScreen(state: PosUiState) {
     val context = LocalContext.current
     var pendingXml by remember { mutableStateOf<String?>(null) }
     var exportResult by remember { mutableStateOf<TallyXmlExportResult?>(null) }
+    var saveMessage by remember { mutableStateOf<String?>(null) }
     val canExport = state.hasPermission(PosPermission.ACCESS_FINANCIALS) ||
         state.hasPermission(PosPermission.MANAGE_ACCOUNTING)
 
@@ -48,13 +49,9 @@ fun TallyXmlExportScreen(state: PosUiState) {
                         output.write(xml.toByteArray(Charsets.UTF_8))
                     } ?: throw IllegalStateException("Could not open destination file")
                 }.onSuccess {
-                    exportResult = exportResult?.copy(
-                        skippedReasons = exportResult!!.skippedReasons + "XML file saved successfully."
-                    )
+                    saveMessage = "XML file saved successfully."
                 }.onFailure { error ->
-                    exportResult = exportResult?.copy(
-                        skippedReasons = exportResult!!.skippedReasons + "Save failed: ${error.message}"
-                    )
+                    saveMessage = "Save failed: " + error.message
                 }
             }
         }
@@ -90,6 +87,7 @@ fun TallyXmlExportScreen(state: PosUiState) {
                             timeZoneId = state.activeBusiness?.timezone ?: "Africa/Dar_es_Salaam"
                         )
                         exportResult = result
+                        saveMessage = null
                         pendingXml = result.xml
                         if (result.exportedCount > 0) {
                             saveLauncher.launch("universal_pos_tally_journals.xml")
@@ -110,6 +108,9 @@ fun TallyXmlExportScreen(state: PosUiState) {
                     Text(if (state.language == "sw") "Muhtasari wa export" else "Export summary", style = MaterialTheme.typography.titleMedium)
                     Text("Exported vouchers: ${result.exportedCount}")
                     Text("Skipped journals: ${result.skippedCount}")
+                    saveMessage?.let { message ->
+                        Text(message, color = if (message.startsWith("Save failed")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+                    }
                     result.skippedReasons.forEach { reason ->
                         Text("• " + reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                     }
