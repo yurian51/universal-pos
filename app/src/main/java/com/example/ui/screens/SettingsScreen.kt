@@ -223,15 +223,11 @@ fun SettingsScreen(
     }
     val tz = state.activeBusiness?.timezone?.takeIf { it.isNotBlank() } ?: TimeZone.getDefault().id
 
-    val settingsTabTitles = listOf(
-        "Overview",
-        "Business OS",
-        state.strings.branches,
-        "People & Access",
-        "Audit Trail",
-        "Security & Devices",
-        "Invoice Templates",
-        "Integrations"
+    val settingsTabTitles = if (state.language == "sw") listOf(
+        "Muhtasari", "Biashara", "Matawi", "Watumiaji", "Ukaguzi", "Usalama", "Ankara", "Miunganisho"
+    ) else listOf(
+        "Overview", "Business OS", state.strings.branches, "People & Access",
+        "Audit Trail", "Security & Devices", "Invoice Templates", "Integrations"
     )
     val settingsTabDescriptions = listOf(
         if (state.language == "sw") "Muhtasari wa biashara, timu na shughuli zako." else "A clear snapshot of your workspace and activity.",
@@ -334,7 +330,14 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxWidth().testTag("settings_global_search"),
             singleLine = true,
             label = { Text(if (state.language == "sw") "Tafuta mipangilio" else "Search settings") },
-            placeholder = { Text(if (state.language == "sw") "Biashara, kodi, matawi, wafanyakazi, printa..." else "Business, tax, branches, staff, printer, backup...") }
+            placeholder = { Text(if (state.language == "sw") "Biashara, kodi, matawi, wafanyakazi, printa..." else "Business, tax, branches, staff, printer, backup...") },
+            trailingIcon = {
+                if (settingsSearch.isNotBlank()) {
+                    IconButton(onClick = { settingsSearch = "" }, modifier = Modifier.testTag("settings_search_clear")) {
+                        Icon(Icons.Filled.DeleteOutline, contentDescription = if (state.language == "sw") "Futa utafutaji" else "Clear search")
+                    }
+                }
+            }
         )
         if (settingsSearch.isNotBlank()) {
             val matches = searchSettingsSections(settingsSearch).filter { it != SettingsSection.OVERVIEW }
@@ -486,7 +489,10 @@ fun SettingsScreen(
             2 -> {
                 val canManageSettings = state.hasPermission(PosPermission.MANAGE_SETTINGS)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Branches (${state.branches.size}) & Warehouses (${state.warehouses.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(if (state.language == "sw") "Matawi na maghala" else "Branches & Warehouses", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text("${state.branches.size} branches • ${state.warehouses.size} warehouses", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                    }
                     if (canManageSettings) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             OutlinedButton(onClick = { editingWarehouse = null; showWarehouseDialog = true }, modifier = Modifier.testTag("add_warehouse_button")) {
@@ -501,7 +507,13 @@ fun SettingsScreen(
                     }
                 }
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item { Text("BRANCH NETWORK", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold) }
+                    item {
+                        if (state.branches.isEmpty()) SettingsEmptyState(
+                            title = if (state.language == "sw") "Hakuna tawi bado" else "No branches yet",
+                            description = if (state.language == "sw") "Ongeza tawi la kwanza ili kupanga shughuli za biashara kwa maeneo." else "Create your first branch to organize business operations by location."
+                        )
+                    }
+                    item { Text(if (state.language == "sw") "MTANDAO WA MATAWI" else "BRANCH NETWORK", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold) }
                     items(state.branches, key = { it.id }) { br ->
                         Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -510,7 +522,13 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    item { Text("WAREHOUSE LOCATIONS", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold) }
+                    item {
+                        if (state.warehouses.isEmpty()) SettingsEmptyState(
+                            title = if (state.language == "sw") "Hakuna ghala bado" else "No warehouses yet",
+                            description = if (state.language == "sw") "Tengeneza ghala na uliunganishe na tawi husika." else "Add a warehouse and assign it to the appropriate branch."
+                        )
+                    }
+                    item { Text(if (state.language == "sw") "MAENEO YA MAGHALA" else "WAREHOUSE LOCATIONS", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold) }
                     items(state.warehouses, key = { it.id }) { warehouse ->
                         Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                             Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
@@ -532,7 +550,10 @@ fun SettingsScreen(
             3 -> {
                 val canManageStaff = state.hasPermission(PosPermission.MANAGE_EMPLOYEES)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Staff & 14-Role RBAC (${state.members.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(if (state.language == "sw") "Wafanyakazi na ruhusa" else "People & Access", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text("${state.members.size} team members • 14-role RBAC", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                    }
                     if (canManageStaff) {
                         Button(onClick = { editingStaff = null; showStaffDialog = true }, modifier = Modifier.testTag("add_staff_button")) {
                             Icon(Icons.Filled.Add, contentDescription = null)
@@ -541,6 +562,14 @@ fun SettingsScreen(
                     }
                 }
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (state.members.isEmpty()) {
+                        item {
+                            SettingsEmptyState(
+                                title = if (state.language == "sw") "Hakuna mtumiaji aliyeongezwa" else "No team members yet",
+                                description = if (state.language == "sw") "Ongeza wafanyakazi na uwape majukumu pamoja na ruhusa zinazohitajika." else "Add team members and assign roles with only the permissions they need."
+                            )
+                        }
+                    }
                     items(state.members, key = { it.id }) { m ->
                         Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                             Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -587,6 +616,8 @@ fun SettingsScreen(
                     }
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (state.language == "sw") "Rekodi za ukaguzi" else "Audit activity", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(if (state.language == "sw") "Tafuta na chuja matukio ya watumiaji, mabadiliko na shughuli za mfumo." else "Search and filter user actions, changes and system activity.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
                     OutlinedTextField(
                         value = auditSearch,
                         onValueChange = { auditSearch = it },
@@ -641,7 +672,10 @@ fun SettingsScreen(
                         }
                     }
                     if (auditRecords.isEmpty()) {
-                        Text("No audit events match the current filters.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                        SettingsEmptyState(
+                            title = if (state.language == "sw") "Hakuna rekodi zinazolingana" else "No matching audit events",
+                            description = if (state.language == "sw") "Badilisha vichujio au futa utafutaji ili kuona rekodi nyingine." else "Adjust the filters or clear the search to see other activity."
+                        )
                     } else {
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(auditRecords, key = { it.id }) { log ->
@@ -692,8 +726,8 @@ fun SettingsScreen(
                     if (state.invoiceTemplates.isEmpty()) {
                         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("No invoice templates yet", fontWeight = FontWeight.SemiBold)
-                                Text("Create a 58mm, 80mm or A4 layout. Templates are stored in this business workspace.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                                Text(if (state.language == "sw") "Bado hakuna templeti za ankara" else "No invoice templates yet", fontWeight = FontWeight.SemiBold)
+                                Text(if (state.language == "sw") "Tengeneza mpangilio wa 58mm, 80mm au A4. Templeti zitahifadhiwa kwenye biashara hii." else "Create a 58mm, 80mm or A4 layout. Templates are stored in this business workspace.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
                             }
                         }
                     }
@@ -770,8 +804,8 @@ fun SettingsScreen(
                     if (state.integrationConnections.isEmpty()) {
                         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("No integrations configured", fontWeight = FontWeight.SemiBold)
-                                Text("Add a provider and save only its vault reference. Connection verification requires a server-side provider adapter.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                                Text(if (state.language == "sw") "Hakuna miunganisho iliyosanidiwa" else "No integrations configured", fontWeight = FontWeight.SemiBold)
+                                Text(if (state.language == "sw") "Ongeza mtoa huduma na hifadhi rejea ya siri kwenye vault pekee. Uthibitishaji wa muunganisho unahitaji huduma salama ya upande wa seva." else "Add a provider and save only its vault reference. Connection verification requires a server-side provider adapter.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
                             }
                         }
                     }
@@ -1217,6 +1251,28 @@ fun SettingsScreen(
 }
 
 @Composable
+private fun SettingsEmptyState(
+    title: String,
+    description: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
 private fun SettingsMetricCard(
     label: String,
     value: String,
@@ -1322,13 +1378,27 @@ private fun BusinessSettingsEditor(
     val cardBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
 
     Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (!canManageSettings) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Text(
+                    "View-only access • You can review this business profile, but only a user with MANAGE_SETTINGS can change and save it.",
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+            }
+        }
         // Multi-Business Workspaces Card
         Card(
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             border = cardBorder
         ) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         BusinessLogoBadge(
@@ -1342,7 +1412,7 @@ private fun BusinessSettingsEditor(
                             Text("Active: ${biz.name}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                         }
                     }
-                    OutlinedButton(onClick = onOpenCreateBusiness, modifier = Modifier.testTag("settings_create_business_button")) {
+                    OutlinedButton(enabled = canManageSettings, onClick = onOpenCreateBusiness, modifier = Modifier.testTag("settings_create_business_button")) {
                         Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("New")
@@ -1443,18 +1513,25 @@ private fun BusinessSettingsEditor(
         ) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Registered Business Profile", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Business Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    enabled = canManageSettings,value = name, onValueChange = { name = it }, label = { Text("Business Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = country, onValueChange = { country = it }, label = { Text("Country") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = currency, onValueChange = { currency = it.uppercase() }, label = { Text("Base Currency (TZS/USD)") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(
+                    enabled = canManageSettings,value = country, onValueChange = { country = it }, label = { Text("Country") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(
+                    enabled = canManageSettings,value = currency, onValueChange = { currency = it.uppercase() }, label = { Text("Base Currency (TZS/USD)") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = fxSummary, onValueChange = { fxSummary = it }, label = { Text("FX Rates (e.g. USD=2650)") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = fiscalPeriod, onValueChange = { fiscalPeriod = it }, label = { Text("Fiscal Period") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(
+                    enabled = canManageSettings,value = fxSummary, onValueChange = { fxSummary = it }, label = { Text("FX Rates (e.g. USD=2650)") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(
+                    enabled = canManageSettings,value = fiscalPeriod, onValueChange = { fiscalPeriod = it }, label = { Text("Fiscal Period") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = timezone, onValueChange = { timezone = it }, label = { Text("Timezone") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = taxPct, onValueChange = { taxPct = it }, label = { Text("VAT / Tax %") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(
+                    enabled = canManageSettings,value = timezone, onValueChange = { timezone = it }, label = { Text("Timezone") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(
+                    enabled = canManageSettings,value = taxPct, onValueChange = { taxPct = it }, label = { Text("VAT / Tax %") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
                 }
                 Text("Regional display & quantity precision", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1462,6 +1539,7 @@ private fun BusinessSettingsEditor(
                         Text("Date format", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                         listOf("DD/MM/YYYY", "MM/DD/YYYY", "YYYY-MM-DD").forEach { format ->
                             FilterChip(
+                            enabled = canManageSettings,
                                 selected = dateFormat == format,
                                 onClick = { dateFormat = format },
                                 label = { Text(format) },
@@ -1474,6 +1552,7 @@ private fun BusinessSettingsEditor(
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             (0L..4L).forEach { precision ->
                                 FilterChip(
+                            enabled = canManageSettings,
                                     selected = quantityPrecision == precision.toString(),
                                     onClick = { quantityPrecision = precision.toString() },
                                     label = { Text(precision.toString()) }
@@ -1487,7 +1566,8 @@ private fun BusinessSettingsEditor(
                         Text("Decimal separator", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             listOf("." to "1.25", "," to "1,25").forEach { (value, label) ->
-                                FilterChip(selected = decimalSeparator == value, onClick = { decimalSeparator = value }, label = { Text(label) })
+                                FilterChip(
+                            enabled = canManageSettings,selected = decimalSeparator == value, onClick = { decimalSeparator = value }, label = { Text(label) })
                             }
                         }
                     }
@@ -1495,18 +1575,23 @@ private fun BusinessSettingsEditor(
                         Text("Grouping separator", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             listOf("," to "1,000", " " to "1 000", "'" to "1'000").forEach { (value, label) ->
-                                FilterChip(selected = groupingSeparator == value, onClick = { groupingSeparator = value }, label = { Text(label) })
+                                FilterChip(
+                            enabled = canManageSettings,selected = groupingSeparator == value, onClick = { groupingSeparator = value }, label = { Text(label) })
                             }
                         }
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = tin, onValueChange = { tin = it }, label = { Text("TIN Number") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = vat, onValueChange = { vat = it }, label = { Text("VAT / VRN") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(
+                    enabled = canManageSettings,value = tin, onValueChange = { tin = it }, label = { Text("TIN Number") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(
+                    enabled = canManageSettings,value = vat, onValueChange = { vat = it }, label = { Text("VAT / VRN") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Address") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(
+                    enabled = canManageSettings,value = address, onValueChange = { address = it }, label = { Text("Address") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(
+                    enabled = canManageSettings,value = phone, onValueChange = { phone = it }, label = { Text("Phone") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
             }
         }
@@ -1523,6 +1608,7 @@ private fun BusinessSettingsEditor(
                     Text("Receipt Template & Compact QR Layout", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 }
                 OutlinedTextField(
+                    enabled = canManageSettings,
                     value = headerNote,
                     onValueChange = { headerNote = it },
                     label = { Text("Receipt Header / Tagline (optional)") },
@@ -1530,6 +1616,7 @@ private fun BusinessSettingsEditor(
                     modifier = Modifier.fillMaxWidth().testTag("receipt_header_note_input")
                 )
                 OutlinedTextField(
+                    enabled = canManageSettings,
                     value = footer,
                     onValueChange = { footer = it },
                     label = { Text("Receipt Footer Message") },
@@ -1538,11 +1625,11 @@ private fun BusinessSettingsEditor(
                 )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Show small business logo on receipts", style = MaterialTheme.typography.bodySmall)
-                    Switch(checked = showLogoOnReceipt, onCheckedChange = { showLogoOnReceipt = it }, modifier = Modifier.testTag("toggle_logo_on_receipt"))
+                    Switch(enabled = canManageSettings, checked = showLogoOnReceipt, onCheckedChange = { showLogoOnReceipt = it }, modifier = Modifier.testTag("toggle_logo_on_receipt"))
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Include compact QR verification badge", style = MaterialTheme.typography.bodySmall)
-                    Switch(checked = showQrOnReceipt, onCheckedChange = { showQrOnReceipt = it }, modifier = Modifier.testTag("toggle_qr_on_receipt"))
+                    Switch(enabled = canManageSettings, checked = showQrOnReceipt, onCheckedChange = { showQrOnReceipt = it }, modifier = Modifier.testTag("toggle_qr_on_receipt"))
                 }
                 if (showQrOnReceipt) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1550,6 +1637,7 @@ private fun BusinessSettingsEditor(
                         Text("QR Scale:", style = MaterialTheme.typography.labelMedium)
                         listOf("SMALL" to "Small", "COMPACT" to "Compact", "STANDARD" to "Standard").forEach { (code, label) ->
                             FilterChip(
+                            enabled = canManageSettings,
                                 selected = receiptQrSize.equals(code, ignoreCase = true),
                                 onClick = { receiptQrSize = code },
                                 label = { Text(label) },
@@ -1560,8 +1648,10 @@ private fun BusinessSettingsEditor(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Thermal Paper:", style = MaterialTheme.typography.labelMedium)
-                    FilterChip(selected = widthMm == 58L, onClick = { widthMm = 58L }, label = { Text("58mm") })
-                    FilterChip(selected = widthMm == 80L, onClick = { widthMm = 80L }, label = { Text("80mm") })
+                    FilterChip(
+                            enabled = canManageSettings,selected = widthMm == 58L, onClick = { widthMm = 58L }, label = { Text("58mm") })
+                    FilterChip(
+                            enabled = canManageSettings,selected = widthMm == 80L, onClick = { widthMm = 80L }, label = { Text("80mm") })
                 }
 
                 // Live compact receipt badge preview
@@ -1614,6 +1704,7 @@ private fun BusinessSettingsEditor(
                     IndustryProfile.entries.forEach { prof ->
                         val selected = activeProfiles.contains(prof)
                         FilterChip(
+                            enabled = canManageSettings,
                             selected = selected,
                             onClick = {
                                 val next = if (selected && activeProfiles.size > 1) activeProfiles - prof else activeProfiles + prof
@@ -1638,9 +1729,12 @@ private fun BusinessSettingsEditor(
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Profit Protection Guardrail Thresholds", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = maxDiscPct, onValueChange = { maxDiscPct = it.filter { c -> c.isDigit() } }, label = { Text("Max Discount %") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = minMarginPct, onValueChange = { minMarginPct = it.filter { c -> c.isDigit() } }, label = { Text("Min Margin %") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = cashVarLimit, onValueChange = { cashVarLimit = it.filter { c -> c.isDigit() } }, label = { Text("Cash Var Limit") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(
+                    enabled = canManageSettings,value = maxDiscPct, onValueChange = { maxDiscPct = it.filter { c -> c.isDigit() } }, label = { Text("Max Discount %") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(
+                    enabled = canManageSettings,value = minMarginPct, onValueChange = { minMarginPct = it.filter { c -> c.isDigit() } }, label = { Text("Min Margin %") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(
+                    enabled = canManageSettings,value = cashVarLimit, onValueChange = { cashVarLimit = it.filter { c -> c.isDigit() } }, label = { Text("Cash Var Limit") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
                 }
             }
         }
@@ -1654,15 +1748,15 @@ private fun BusinessSettingsEditor(
                 Text("Configurable Industry Modules", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Restaurant & Hospitality (Tables & KDS)", style = MaterialTheme.typography.bodySmall)
-                    Switch(checked = enableRestaurant, onCheckedChange = { enableRestaurant = it }, modifier = Modifier.testTag("toggle_restaurant_module"))
+                    Switch(enabled = canManageSettings, checked = enableRestaurant, onCheckedChange = { enableRestaurant = it }, modifier = Modifier.testTag("toggle_restaurant_module"))
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Pharmacy & Medical (Rx, FEFO, Quarantine)", style = MaterialTheme.typography.bodySmall)
-                    Switch(checked = enablePharmacy, onCheckedChange = { enablePharmacy = it }, modifier = Modifier.testTag("toggle_pharmacy_module"))
+                    Switch(enabled = canManageSettings, checked = enablePharmacy, onCheckedChange = { enablePharmacy = it }, modifier = Modifier.testTag("toggle_pharmacy_module"))
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Tax-Inclusive Catalog Pricing", style = MaterialTheme.typography.bodySmall)
-                    Switch(checked = taxInclusive, onCheckedChange = { taxInclusive = it })
+                    Switch(enabled = canManageSettings, checked = taxInclusive, onCheckedChange = { taxInclusive = it })
                 }
             }
         }
