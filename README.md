@@ -109,3 +109,5 @@ Workflow: [`.github/workflows/android-release.yml`](.github/workflows/android-re
 - Detailed behavior and scope boundaries: [docs/IMPORT_VERIFICATION_AND_TALLY_EXPORT.md](docs/IMPORT_VERIFICATION_AND_TALLY_EXPORT.md).
 - Cash Drawer reconciliation now uses overflow-safe integer arithmetic, validates cash movements, previews shortage/overage before close and commits the close plus audit event transactionally.
 - Detailed behavior and boundaries: [docs/CASH_DRAWER_RECONCILIATION.md](docs/CASH_DRAWER_RECONCILIATION.md).
+- Expense posting now validates and normalizes input, writes the expense and double-entry journal atomically, and appends a cashier-attributed immutable audit event in the same Firestore transaction.
+- Detailed behavior and boundaries: [docs/EXPENSE_POSTING_CONTROLS.md](docs/EXPENSE_POSTING_CONTROLS.md).
