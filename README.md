@@ -3,7 +3,7 @@
 **Developed by Altavox Tech**  
 Website: [https://altavox.space](https://altavox.space)
 
-**Universal POS** (`space.altavox.universalpos`) is a multi-tenant, offline-first Android Point of Sale and Business Operating Platform engineered with **Kotlin + Jetpack Compose (Material 3)**, **Hilt DI**, **Room SQLite v7 (`AppDatabase`)**, **WorkManager**, **Android Keystore AES-256-GCM**, **DataStore**, **CameraX + ML Kit Barcode Scanning**, **Bluetooth SPP / USB ESC-POS Thermal Printing**, **OkHttp n8n Automation**, and **Firebase Authentication + Cloud Firestore + Firebase AI Logic**, configured initially for **Tanzania & East Africa** (`TZS`, 18% VAT, Swahili `sw` + English `en`, and Tanzania Mobile Money rails).
+**Universal POS** (`space.altavox.universalpos`) is a multi-tenant, offline-first Android Point of Sale and Business Operating Platform engineered with **Kotlin + Jetpack Compose (Material 3)**, **Hilt DI**, **Room SQLite v8 (`AppDatabase`)**, **WorkManager**, **Android Keystore AES-256-GCM**, **DataStore**, **CameraX + ML Kit Barcode Scanning**, **Bluetooth SPP / USB ESC-POS Thermal Printing**, **OkHttp n8n Automation**, and **Firebase Authentication + Cloud Firestore + Firebase AI Logic**, configured initially for **Tanzania & East Africa** (`TZS`, 18% VAT, Swahili `sw` + English `en`, and Tanzania Mobile Money rails).
 
 ---
 
@@ -35,8 +35,8 @@ Website: [https://altavox.space](https://altavox.space)
    - Real-time Chart of Accounts posting balanced immutable `JournalEntry` records enforcing **`TOTAL DEBITS == TOTAL CREDITS`** in both Kotlin (`AccountingEngine`) and `firestore.rules`.
    - Live **Trial Balance**, **Balance Sheet (`Assets = Liabilities + Retained Earnings`)**, Cash Drawer Reconciliation, and **P&L**.
    - Country fiscalization readiness (`TraFiscalEngine`) supporting Tanzania TRA VFD, Kenya KRA eTIMS, Uganda URA eFRIS, and International VAT with deterministic SHA-256 digests and honest `NOT_CONFIGURED` / `PENDING_SUBMISSION` status gating.
-4. **Offline-First Room v7, n8n Automation Outbox & 10 Innovation Engines**:
-   - Room SQLite v7 (`AppDatabase`, `MIGRATION_2_3`..`MIGRATION_4_5`, `ProductDao`, `EventDao`) offline queueing with idempotency keys (`offline_sale_queue`, `outbox_events`, `local_events`, `simulation_scenarios`), WorkManager `BackgroundSyncService`, and interactive **Retry** / **Acknowledge & Clear** recovery controls inside `SyncAndOutboxDialog`.
+4. **Offline-First Room v8, n8n Automation Outbox & 10 Innovation Engines**:
+   - Room SQLite v8 (`AppDatabase`, `MIGRATION_2_3`..`MIGRATION_4_5`, `ProductDao`, `EventDao`) offline queueing with idempotency keys (`offline_sale_queue`, `outbox_events`, `local_events`, `simulation_scenarios`), WorkManager `BackgroundSyncService`, and interactive **Retry** / **Acknowledge & Clear** recovery controls inside `SyncAndOutboxDialog`.
    - Secure OkHttp **`N8nClientManager`** + transactional **`LocalEventBus`** + **Automation Center** (22 workflow templates, JSON import/export, webhook & credential management).
    - 10 domain & AI engines: Business Intelligence (with grounded **AI Daily Brief**), Digital Twin, Profit Protection, Business DNA & Manufacturing BOM, Voice Commerce (Swahili/English), Commerce Identity QR & Warranties, Autonomous Replenishment, Command Center Chat (grounded `@PosBot` via `AiOrchestrator` with deterministic fallback), Business Health Score, and Marketplace Integration Catalog.
 5. **14-Role Enterprise RBAC**:
@@ -89,7 +89,7 @@ Workflow: [`.github/workflows/android-release.yml`](.github/workflows/android-re
 
 ## Project Structure
 - `app/src/main/java/com/example/domain/` — `AppBrand`, models, RBAC matrix, `PosCalculator`, `MoneyFormatter`, `AccountingEngine`, `CurrencyExchangeEngine`, `TraFiscalEngine`, `PaymentGatewayRegistry`, `AiOrchestrator`, and 10 engines
-- `app/src/main/java/com/example/data/` — Room v7 `AppDatabase` (`ProductDao`, `EventDao`, `ProductRepository`, `BackgroundSyncService`), `AndroidKeystoreVault` + `PosPreferencesStore`, `PosRepository`, `EngineRepository`
+- `app/src/main/java/com/example/data/` — Room v8 `AppDatabase` (`ProductDao`, `EventDao`, `ProductRepository`, `BackgroundSyncService`), `AndroidKeystoreVault` + `PosPreferencesStore`, `PosRepository`, `EngineRepository`
 - `app/src/main/java/com/example/automation/` — `LocalEventBus`, `N8nClientManager` (OkHttp), n8n models & catalog templates
 - `app/src/main/java/com/example/ui/` — Splash, Auth, `PosViewModel`, `EngineViewModelDelegate`, M3 themes, `PosScaffold`, `ThermalPrinterManager`, `BarcodeScannerDialog`, `ReceiptAndExportHelper`, Settings/About/Engine screens
 - `.github/workflows/android-release.yml` & `build_release.sh` — CI/CD and release build/checksum scripts
