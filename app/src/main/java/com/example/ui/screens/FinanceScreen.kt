@@ -313,7 +313,16 @@ fun FinanceScreen(
                                         Text("Open Cash Drawer")
                                     }
                                 } else {
-                                    val expected = openSession.openingBalanceMinor + openSession.cashSalesMinor + openSession.cashInMinor - openSession.cashOutMinor
+                                    val expectedResult = runCatching {
+                                        com.example.domain.finance.CashDrawerReconciliationEngine.calculate(
+                                            openSession.openingBalanceMinor,
+                                            openSession.cashSalesMinor,
+                                            openSession.cashInMinor,
+                                            openSession.cashOutMinor,
+                                            0L
+                                        )
+                                    }
+                                    val expected = expectedResult.getOrNull()?.expectedClosingMinor
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                         Text("Active Drawer: ${openSession.terminalName}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                         PosStatusBadge(
@@ -328,11 +337,19 @@ fun FinanceScreen(
                                     FinanceLine("Cash Sales", MoneyFormatter.format(openSession.cashSalesMinor, currency))
                                     FinanceLine("Cash In", MoneyFormatter.format(openSession.cashInMinor, currency))
                                     FinanceLine("Cash Out", "-${MoneyFormatter.format(openSession.cashOutMinor, currency)}")
-                                    FinanceLine("Expected Drawer Balance", MoneyFormatter.format(expected, currency), bold = true)
+                                    if (expected != null) {
+                                        FinanceLine("Expected Drawer Balance", MoneyFormatter.format(expected, currency), bold = true)
+                                    } else {
+                                        Text(
+                                            expectedResult.exceptionOrNull()?.message ?: "Cash movement data needs review.",
+                                            color = MaterialTheme.colorScheme.error,
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        OutlinedButton(onClick = { cashInOutMode = true }) { Text("Cash In") }
-                                        OutlinedButton(onClick = { cashInOutMode = false }) { Text("Cash Out") }
-                                        Button(onClick = { showCloseDrawer = true }) { Text("Close & Reconcile") }
+                                        OutlinedButton(enabled = expected != null, onClick = { cashInOutMode = true }) { Text("Cash In") }
+                                        OutlinedButton(enabled = expected != null, onClick = { cashInOutMode = false }) { Text("Cash Out") }
+                                        Button(enabled = expected != null, onClick = { showCloseDrawer = true }) { Text("Close & Reconcile") }
                                     }
                                 }
                             }
