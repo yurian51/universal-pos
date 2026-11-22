@@ -14,6 +14,11 @@ class SettingsSectionSearchTest {
     }
 
     @Test
+    fun overviewSearchRoutesToCommandCenter() {
+        assertEquals(listOf(SettingsSection.OVERVIEW), searchSettingsSections("muhtasari"))
+    }
+
+    @Test
     fun taxSearchRoutesToBusinessSettings() {
         assertEquals(
             listOf(SettingsSection.BUSINESS),
