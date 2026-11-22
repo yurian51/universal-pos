@@ -227,7 +227,67 @@ test("Rival user cannot query or read another business's products or sales", asy
   );
 });
 
-// 5. Privilege escalation guard on members
+// 5. Product tax, HSN and MRP configuration validation
+test("Owner can create and update a product with fixed tax, HSN code and MRP", async () => {
+  await seedBusiness();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const productRef = aliceDb
+    .collection("businesses")
+    .doc("biz_1")
+    .collection("products")
+    .doc("fixed_tax_product");
+
+  await assertSucceeds(productRef.set({
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID],
+    branchId: "branch_main",
+    warehouseId: "",
+    name: "Beverage with fixed levy",
+    sku: "FIX-500",
+    barcode: "620000000500",
+    hsnCode: "2202.10",
+    mrpMinor: 12000,
+    category: "Beverages",
+    brand: "Karibu",
+    variantName: "",
+    size: "",
+    color: "",
+    weightOrMeasure: "",
+    unit: "Bottle",
+    purchasePriceMinor: 4000,
+    sellingPriceMinor: 10000,
+    wholesalePriceMinor: 8000,
+    taxRateBps: 1800,
+    taxCalculationType: "FIXED_AMOUNT",
+    fixedTaxMinorPerUnit: 500,
+    stockQty: 8,
+    minStockLevel: 2,
+    damagedQty: 0,
+    expiredQty: 0,
+    batchNumber: "",
+    serialNumber: "",
+    warrantyMonths: 0,
+    expiryDateIso: "",
+    requiresPrescription: false,
+    manufacturer: "",
+    registrationRef: "",
+    isQuarantined: false,
+    isActive: true,
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+
+  await assertSucceeds(productRef.update({
+    hsnCode: "2202.90",
+    mrpMinor: 12500,
+    taxCalculationType: "PERCENTAGE",
+    fixedTaxMinorPerUnit: 0,
+    updatedAt: nowTs(),
+  }));
+});
+
+// 6. Privilege escalation guard on members
 test("Non-owner staff cannot self-assign or escalate role in members collection", async () => {
   await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
   const cashierDb = testEnv.authenticatedContext(CASHIER_UID).firestore();
@@ -253,7 +313,7 @@ test("Non-owner staff cannot self-assign or escalate role in members collection"
   );
 });
 
-// 6. Financial Integrity: Completed sales cannot be deleted or tampered with, only refunded by authorized role
+// 7. Financial Integrity: Completed sales cannot be deleted or tampered with, only refunded by authorized role
 test("Completed sale cannot be deleted or edited arbitrarily, and refund requires PROCESS_REFUNDS permission", async () => {
   await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
@@ -337,7 +397,7 @@ test("Completed sale cannot be deleted or edited arbitrarily, and refund require
   );
 });
 
-// 7. Immutable ledger collections (audit_logs, stock_movements, refunds)
+// 8. Immutable ledger collections (audit_logs, stock_movements, refunds)
 test("Audit logs and stock movements are append-only and reject updates/deletes", async () => {
   await seedBusiness("biz_1", [ALICE_UID]);
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
@@ -367,7 +427,7 @@ test("Audit logs and stock movements are append-only and reject updates/deletes"
   await assertFails(logRef.delete());
 });
 
-// 8. Negative stock & ID poisoning guards
+// 9. Negative stock & ID poisoning guards
 test("Negative stock and oversized invalid document IDs are rejected", async () => {
   await seedBusiness("biz_1", [ALICE_UID]);
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
@@ -420,7 +480,7 @@ test("Negative stock and oversized invalid document IDs are rejected", async () 
   );
 });
 
-// 9. Workspace bootstrap (business created first, then branch + warehouse + member + audit_log)
+// 10. Workspace bootstrap (business created first, then branch + warehouse + member + audit_log)
 test("Workspace owner can bootstrap business, branch, warehouse, member, and audit_log", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bizRef = aliceDb.collection("businesses").doc("biz_boot_1");
@@ -462,7 +522,7 @@ test("Workspace owner can bootstrap business, branch, warehouse, member, and aud
   await assertSucceeds(bizRef.collection("sales").doc("non_existent_sale").get());
 });
 
-// 10. Double-Entry General Ledger invariants & immutability
+// 11. Double-Entry General Ledger invariants & immutability
 test("Balanced journal entries succeed and are immutable; unbalanced journal entries fail", async () => {
   await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
@@ -526,7 +586,7 @@ test("Balanced journal entries succeed and are immutable; unbalanced journal ent
   );
 });
 
-// 11. Enterprise roles, restaurant dining tables, and quotation -> completed sale workflow
+// 12. Enterprise roles, restaurant dining tables, and quotation -> completed sale workflow
 test("Enterprise RBAC roles, dining tables, and quotation conversion pass rules", async () => {
   await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
@@ -619,7 +679,7 @@ test("Enterprise RBAC roles, dining tables, and quotation conversion pass rules"
   );
 });
 
-// 12. Server-side RBAC enforcement & expense immutability
+// 13. Server-side RBAC enforcement & expense immutability
 test("Cashier cannot create chart accounts, record unauthorized expenses, or mutate posted expenses", async () => {
   await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
@@ -692,6 +752,31 @@ test("Cashier cannot create chart accounts, record unauthorized expenses, or mut
   await assertFails(expRef.update({ amountMinor: 1000, updatedAt: nowTs() }));
   await assertFails(expRef.delete());
 
+  // Expense posting audit event is append-only and tenant-scoped.
+  const expenseAuditRef = aliceDb
+    .collection("businesses")
+    .doc("biz_1")
+    .collection("audit_logs")
+    .doc("audit_exp_power");
+  await assertSucceeds(
+    expenseAuditRef.set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID],
+      actorUid: ALICE_UID,
+      actorName: "Alice",
+      actorRole: "BUSINESS_OWNER",
+      action: "RECORD_EXPENSE",
+      entityType: "EXPENSE",
+      entityId: "exp_power",
+      details: "Recorded Utilities expense: TANESCO Electricity; amount=50000; method=CASH",
+      branchId: "br_1",
+      createdAt: nowTs(),
+    })
+  );
+  await assertFails(expenseAuditRef.update({ details: "Tampered expense audit" }));
+  await assertFails(expenseAuditRef.delete());
+
   // Non-owner Manager WITH PROCESS_REFUNDS succeeds in refunding a completed sale
   const MANAGER_UID = "user_manager";
   await testEnv.withSecurityRulesDisabled(async (context) => {
@@ -748,7 +833,7 @@ test("Cashier cannot create chart accounts, record unauthorized expenses, or mut
   );
 });
 
-// 13. Innovation Engine collections: tenant isolation, RBAC gating & immutability
+// 14. Innovation Engine collections: tenant isolation, RBAC gating & immutability
 test("Engine collections enforce tenant isolation, RBAC permissions, and immutable audit logs", async () => {
   await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
@@ -1051,7 +1136,7 @@ test("Vyapar collections enforce tenant isolation and role/schema invariants", a
   await assertFails(bobDb.collection("businesses").doc("biz_1").collection("store_orders").doc("so_web_1").get());
 });
 
-// 14. Invoice template settings & Loan accounts
+// 15. Invoice template settings & Loan accounts
 test("Owner can update invoice template settings and manage loan_accounts with strict guards", async () => {
   await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();

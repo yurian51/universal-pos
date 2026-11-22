@@ -226,6 +226,8 @@ service cloud.firestore {
              data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
              data.sku is string && data.sku.size() >= 1 && data.sku.size() <= 64 &&
              optStr(data, 'barcode', 64) &&
+             optStr(data, 'hsnCode', 40) &&
+             (!('mrpMinor' in data) || (data.mrpMinor is int && data.mrpMinor >= 0)) &&
              data.category is string && data.category.size() >= 1 && data.category.size() <= 80 &&
              optStr(data, 'brand', 80) &&
              optStr(data, 'variantName', 80) &&
@@ -237,6 +239,8 @@ service cloud.firestore {
              data.sellingPriceMinor is int && data.sellingPriceMinor >= 0 &&
              data.wholesalePriceMinor is int && data.wholesalePriceMinor >= 0 &&
              data.taxRateBps is int && data.taxRateBps >= 0 && data.taxRateBps <= 5000 &&
+             (!('taxCalculationType' in data) || data.taxCalculationType in ['PERCENTAGE', 'FIXED_AMOUNT']) &&
+             (!('fixedTaxMinorPerUnit' in data) || (data.fixedTaxMinorPerUnit is int && data.fixedTaxMinorPerUnit >= 0)) &&
              data.stockQty is int && data.stockQty >= 0 &&
              data.minStockLevel is int && data.minStockLevel >= 0 &&
              (!('damagedQty' in data) || (data.damagedQty is int && data.damagedQty >= 0)) &&
@@ -808,7 +812,7 @@ service cloud.firestore {
                             hasAnyPermission(businessId, ['MANAGE_INVENTORY', 'PROCESS_REFUNDS'])) ||
                            (incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
                             isBusinessOwner(businessId)) ||
-                           (incoming().diff(existing()).affectedKeys().hasOnly(['branchId', 'warehouseId', 'name', 'sku', 'barcode', 'category', 'brand', 'variantName', 'size', 'color', 'weightOrMeasure', 'unit', 'purchasePriceMinor', 'sellingPriceMinor', 'wholesalePriceMinor', 'taxRateBps', 'stockQty', 'minStockLevel', 'damagedQty', 'expiredQty', 'batchNumber', 'serialNumber', 'warrantyMonths', 'expiryDateIso', 'requiresPrescription', 'manufacturer', 'registrationRef', 'isQuarantined', 'isActive', 'memberUids', 'updatedAt']) &&
+                           (incoming().diff(existing()).affectedKeys().hasOnly(['branchId', 'warehouseId', 'name', 'sku', 'barcode', 'category', 'brand', 'variantName', 'size', 'color', 'weightOrMeasure', 'unit', 'purchasePriceMinor', 'sellingPriceMinor', 'wholesalePriceMinor', 'taxRateBps', 'taxCalculationType', 'fixedTaxMinorPerUnit', 'hsnCode', 'mrpMinor', 'stockQty', 'minStockLevel', 'damagedQty', 'expiredQty', 'batchNumber', 'serialNumber', 'warrantyMonths', 'expiryDateIso', 'requiresPrescription', 'manufacturer', 'registrationRef', 'isQuarantined', 'isActive', 'memberUids', 'updatedAt']) &&
                             hasPermission(businessId, 'MANAGE_INVENTORY'))
                          );
         allow delete: if isSignedIn() && isValidId(businessId) && isValidId(productId) && isBusinessOwner(businessId);

@@ -17,6 +17,7 @@ import com.example.domain.model.Customer
 import com.example.domain.model.Sale
 import com.example.domain.model.SaleDocument
 import java.math.BigDecimal
+import java.math.BigInteger
 import java.math.RoundingMode
 import java.util.Locale
 import kotlin.math.max
@@ -107,6 +108,51 @@ enum class VyaparInvoiceTemplateStyle(
         paperLabel = "A4 / PDF",
         defaultAccentHex = "#047857",
         category = InvoiceTemplateCategory.CLASSIC
+    ),
+    CORPORATE_CLASSIC(
+        code = "CORPORATE_CLASSIC",
+        displayName = "Corporate Classic",
+        swahiliName = "Korporate Klasiki",
+        description = "Refined business header, balanced party panels and a clear financial summary",
+        paperLabel = "A4 / PDF",
+        defaultAccentHex = "#173B73",
+        category = InvoiceTemplateCategory.PROFESSIONAL
+    ),
+    PREMIUM_GRADIENT(
+        code = "PREMIUM_GRADIENT",
+        displayName = "Premium Gradient",
+        swahiliName = "Gradient ya Premium",
+        description = "Bold branded masthead with high-contrast document identity",
+        paperLabel = "A4 / PDF",
+        defaultAccentHex = "#6D3CC8",
+        category = InvoiceTemplateCategory.PROFESSIONAL
+    ),
+    EXECUTIVE_DARK(
+        code = "EXECUTIVE_DARK",
+        displayName = "Executive Dark",
+        swahiliName = "Executive Nyeusi",
+        description = "Dark executive masthead with precise, high-contrast invoice sections",
+        paperLabel = "A4 / PDF",
+        defaultAccentHex = "#172033",
+        category = InvoiceTemplateCategory.PROFESSIONAL
+    ),
+    TEAL_WAVE(
+        code = "TEAL_WAVE",
+        displayName = "Modern Teal",
+        swahiliName = "Teal ya Kisasa",
+        description = "Contemporary teal identity with clean information hierarchy",
+        paperLabel = "A4 / PDF",
+        defaultAccentHex = "#087F8C",
+        category = InvoiceTemplateCategory.PROFESSIONAL
+    ),
+    PREMIUM_GOLD(
+        code = "PREMIUM_GOLD",
+        displayName = "Premium Gold",
+        swahiliName = "Dhahabu ya Premium",
+        description = "Luxury-inspired gold accents with restrained corporate typography",
+        paperLabel = "A4 / PDF",
+        defaultAccentHex = "#A66B16",
+        category = InvoiceTemplateCategory.PROFESSIONAL
     );
 
     companion object {
@@ -123,7 +169,15 @@ val VYAPAR_ACCENT_PRESETS = listOf(
     InvoiceAccentColorPreset("#B91C1C", "Crimson"),
     InvoiceAccentColorPreset("#4338CA", "Indigo"),
     InvoiceAccentColorPreset("#0F172A", "Obsidian"),
-    InvoiceAccentColorPreset("#B45309", "Amber")
+    InvoiceAccentColorPreset("#B45309", "Amber"),
+    InvoiceAccentColorPreset("#173B73", "Corporate Navy"),
+    InvoiceAccentColorPreset("#6D3CC8", "Royal Violet"),
+    InvoiceAccentColorPreset("#087F8C", "Modern Teal"),
+    InvoiceAccentColorPreset("#A66B16", "Premium Gold"),
+    InvoiceAccentColorPreset("#BE185D", "Rose"),
+    InvoiceAccentColorPreset("#0E7490", "Ocean"),
+    InvoiceAccentColorPreset("#4D7C0F", "Olive"),
+    InvoiceAccentColorPreset("#475569", "Slate")
 )
 
 object NumberToWordsConverter {
@@ -137,10 +191,12 @@ object NumberToWordsConverter {
     )
 
     fun toCurrencyWords(amountMinor: Long, currency: String): String {
-        val absVal = kotlin.math.abs(amountMinor)
+        // BigInteger is required because abs(Long.MIN_VALUE) cannot be represented as a Long.
+        val absolute = BigInteger.valueOf(amountMinor).abs()
         val isTwoDec = MoneyFormatter.isTwoDecimalCurrency(currency)
-        val whole = if (isTwoDec) absVal / 100L else absVal
-        val frac = if (isTwoDec) absVal % 100L else 0L
+        val divisor = if (isTwoDec) BigInteger.valueOf(100L) else BigInteger.ONE
+        val parts = absolute.divideAndRemainder(divisor)
+        val wholeWords = convertLong(parts[0])
         val unitLabel = when (currency.uppercase(Locale.US)) {
             "TZS" -> "Tanzanian Shillings"
             "KES" -> "Kenyan Shillings"
@@ -152,36 +208,43 @@ object NumberToWordsConverter {
             "INR" -> "Rupees"
             else -> currency.uppercase(Locale.US)
         }
-        val wholeWords = if (whole == 0L) "Zero" else convertLong(whole)
         val prefix = if (amountMinor < 0L) "Minus " else ""
-        return if (frac > 0L) {
-            "$prefix$wholeWords $unitLabel and ${convertLong(frac)} Cents Only"
+        val fraction = parts[1].toLong()
+        return if (fraction > 0L) {
+            "$prefix$wholeWords $unitLabel and ${convertLong(BigInteger.valueOf(fraction))} Cents Only"
         } else {
             "$prefix$wholeWords $unitLabel Only"
         }
     }
 
-    private fun convertLong(n: Long): String {
-        if (n < 20) return ones[n.toInt()]
-        if (n < 100) {
-            val t = tens[(n / 10).toInt()]
-            val r = (n % 10).toInt()
+    private fun convertLong(n: BigInteger): String {
+        val twenty = BigInteger.valueOf(20L)
+        val hundred = BigInteger.valueOf(100L)
+        val thousand = BigInteger.valueOf(1_000L)
+        if (n < twenty) return ones[n.toInt()]
+        if (n < hundred) {
+            val parts = n.divideAndRemainder(BigInteger.TEN)
+            val t = tens[parts[0].toInt()]
+            val r = parts[1].toInt()
             return if (r == 0) t else "$t ${ones[r]}"
         }
-        if (n < 1_000) {
-            val rem = n % 100
-            return "${ones[(n / 100).toInt()]} Hundred" + if (rem > 0) " ${convertLong(rem)}" else ""
+        if (n < thousand) {
+            val parts = n.divideAndRemainder(hundred)
+            return "${ones[parts[0].toInt()]} Hundred" +
+                if (parts[1] > BigInteger.ZERO) " ${convertLong(parts[1])}" else ""
         }
-        if (n < 1_000_000) {
-            val rem = n % 1_000
-            return "${convertLong(n / 1_000)} Thousand" + if (rem > 0) " ${convertLong(rem)}" else ""
-        }
-        if (n < 1_000_000_000) {
-            val rem = n % 1_000_000
-            return "${convertLong(n / 1_000_000)} Million" + if (rem > 0) " ${convertLong(rem)}" else ""
-        }
-        val rem = n % 1_000_000_000
-        return "${convertLong(n / 1_000_000_000)} Billion" + if (rem > 0) " ${convertLong(rem)}" else ""
+        val scales = listOf(
+            BigInteger("1000000000000000000") to "Quintillion",
+            BigInteger("1000000000000000") to "Quadrillion",
+            BigInteger("1000000000000") to "Trillion",
+            BigInteger("1000000000") to "Billion",
+            BigInteger("1000000") to "Million",
+            thousand to "Thousand"
+        )
+        val (scale, label) = scales.first { n >= it.first }
+        val parts = n.divideAndRemainder(scale)
+        return "${convertLong(parts[0])} $label" +
+            if (parts[1] > BigInteger.ZERO) " ${convertLong(parts[1])}" else ""
     }
 }
 
@@ -289,7 +352,7 @@ object VyaparInvoiceTemplateEngine {
             taxMinor = doc.taxMinor,
             totalMinor = doc.totalMinor,
             paidMinor = doc.advancePaidMinor,
-            balanceMinor = (doc.totalMinor - doc.advancePaidMinor).coerceAtLeast(0L),
+            balanceMinor = remainingBalanceMinor(doc.totalMinor, doc.advancePaidMinor),
             items = doc.items,
             notes = doc.notes,
             qrPayload = "UPOS|DOC|${doc.docNumber}|${doc.totalMinor}|${business.currency}",
@@ -311,11 +374,18 @@ object VyaparInvoiceTemplateEngine {
         }
 
         val currency = business.currency.ifBlank { "TZS" }
+        val taxPricingLabel = if (business.taxInclusivePricing) "Inclusive — tax is already included in item prices" else "Exclusive — tax is added to item prices"
+        val taxRateSummary = formatTaxRateSummary(business, payload)
         val accent = safeColorHex(business.invoiceAccentColorHex, style.defaultAccentHex)
         val maxWidth = when (style) {
             VyaparInvoiceTemplateStyle.COMPACT_HALF_PAGE -> "540px"
             VyaparInvoiceTemplateStyle.LANDSCAPE_PRO -> "980px"
             else -> "780px"
+        }
+        val pageSize = when (style) {
+            VyaparInvoiceTemplateStyle.LANDSCAPE_PRO -> "A4 landscape"
+            VyaparInvoiceTemplateStyle.COMPACT_HALF_PAGE -> "A5 portrait"
+            else -> "A4 portrait"
         }
         val outerBorderCss = when (style) {
             VyaparInvoiceTemplateStyle.TALLY_DOUBLE_BORDER -> "border: 4px double $accent; padding: 14px;"
@@ -323,13 +393,15 @@ object VyaparInvoiceTemplateEngine {
             VyaparInvoiceTemplateStyle.MINIMAL_ELEGANT -> "border-top: 3px solid $accent; padding: 18px;"
             VyaparInvoiceTemplateStyle.EXECUTIVE_SIDEBAR -> "border: 1px solid #CBD5E1; border-left: 12px solid $accent; border-radius: 6px; padding: 16px;"
             VyaparInvoiceTemplateStyle.LANDSCAPE_PRO -> "border: 1px solid #CBD5E1; border-top: 6px solid $accent; border-radius: 6px; padding: 16px;"
+            VyaparInvoiceTemplateStyle.CORPORATE_CLASSIC -> "border: 1px solid #D7DFEA; border-top: 5px solid $accent; padding: 18px;"
+            VyaparInvoiceTemplateStyle.PREMIUM_GRADIENT -> "border: 1px solid #D9D2EA; border-radius: 10px; overflow: hidden; box-shadow: 0 8px 24px #6D3CC822;"
+            VyaparInvoiceTemplateStyle.EXECUTIVE_DARK -> "border: 1px solid #273449; border-radius: 8px; overflow: hidden;"
+            VyaparInvoiceTemplateStyle.TEAL_WAVE -> "border: 1px solid #B8DCDD; border-top: 7px solid $accent; border-radius: 8px; padding: 16px;"
+            VyaparInvoiceTemplateStyle.PREMIUM_GOLD -> "border: 1px solid #D8C29B; border-top: 4px solid $accent; padding: 18px;"
             else -> "border: 1px solid #CBD5E1; border-radius: 8px; overflow: hidden;"
         }
 
-        val logoHtml = if (business.showLogoOnReceipt && business.logoBase64.isNotBlank()) {
-            val mime = if (business.logoBase64.trimStart().startsWith("iVBOR")) "image/png" else "image/jpeg"
-            """<img src="data:$mime;base64,${business.logoBase64}" style="width:42px;height:42px;object-fit:contain;border-radius:6px;background:#FFFFFF;padding:2px;border:1px solid #E2E8F0;" alt="Logo" />"""
-        } else ""
+        val logoHtml = buildSafeLogoHtml(business, thermal = false)
 
         val bankText = business.invoiceBankDetails.ifBlank {
             (bankAccounts.firstOrNull { it.isDefault } ?: bankAccounts.firstOrNull())?.let { b ->
@@ -353,7 +425,9 @@ object VyaparInvoiceTemplateEngine {
             val price = (item["unitPriceMinor"] as? Number)?.toLong() ?: 0L
             val disc = (item["lineDiscountMinor"] as? Number)?.toLong() ?: 0L
             val taxRate = (item["taxRateBps"] as? Number)?.toLong() ?: business.taxRateBps
-            val net = (item["netLineMinor"] as? Number)?.toLong() ?: max(0L, qty * price - disc)
+            val taxKind = (item["taxCalculationType"] as? String)?.uppercase(Locale.US) ?: "PERCENTAGE"
+            val fixedTax = ((item["fixedTaxMinorPerUnit"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+            val net = lineNetMinor(item, qty, price, disc)
             val zebra = if (style == VyaparInvoiceTemplateStyle.MODERN_ACCENT && idx % 2 == 1) "background:#F8FAFC;" else ""
             val skuSub = if (sku.isNotBlank()) "<div style='font-size:10px;color:#64748B;'>SKU: $sku</div>" else ""
             """
@@ -363,38 +437,66 @@ object VyaparInvoiceTemplateEngine {
               <td style="text-align:right;">$qty</td>
               <td style="text-align:right;">${MoneyFormatter.format(price, currency)}</td>
               <td style="text-align:right;">${if (disc > 0L) MoneyFormatter.format(disc, currency) else "-"}</td>
-              <td style="text-align:right;">${String.format(Locale.US, "%.1f%%", taxRate / 100.0)}</td>
+              <td style="text-align:right;">${if (taxKind == "FIXED_AMOUNT") "${MoneyFormatter.format(fixedTax, currency)}/unit" else String.format(Locale.US, "%.1f%%", taxRate / 100.0)}</td>
               <td style="text-align:right;font-weight:600;">${MoneyFormatter.format(net, currency)}</td>
             </tr>
             """.trimIndent()
         }.joinToString("")
 
-        // Tax slab aggregation
-        val slabMap = linkedMapOf<Long, Pair<Long, Long>>()
-        payload.items.forEach { item ->
-            val net = (item["netLineMinor"] as? Number)?.toLong() ?: run {
-                val q = (item["qty"] as? Number)?.toLong() ?: 1L
-                val p = (item["unitPriceMinor"] as? Number)?.toLong() ?: 0L
-                q * p
+        // Keep fixed-per-unit tax separate from percentage VAT slabs. Allocate the final
+        // transaction tax back across lines so rounding and cart discounts reconcile exactly.
+        val rawTaxRows = payload.items.map { item ->
+            val q = ((item["qty"] as? Number)?.toLong() ?: 1L).coerceAtLeast(0L)
+            val p = ((item["unitPriceMinor"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+            val d = ((item["lineDiscountMinor"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+            val net = lineNetMinor(item, q, p, d)
+            val kind = (item["taxCalculationType"] as? String)?.uppercase(Locale.US) ?: "PERCENTAGE"
+            val label: String
+            val rawTax: BigInteger
+            if (kind == "FIXED_AMOUNT") {
+                val perUnit = ((item["fixedTaxMinorPerUnit"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+                rawTax = BigInteger.valueOf(perUnit).multiply(BigInteger.valueOf(q))
+                label = "Fixed ${MoneyFormatter.format(perUnit, currency)} / unit"
+            } else {
+                val rate = ((item["taxRateBps"] as? Number)?.toLong() ?: business.taxRateBps).coerceAtLeast(0L)
+                val denominator = BigDecimal.valueOf(10_000L).add(BigDecimal.valueOf(if (business.taxInclusivePricing) rate else 0L))
+                rawTax = BigDecimal.valueOf(net).multiply(BigDecimal.valueOf(rate))
+                    .divide(denominator, 0, RoundingMode.HALF_UP).toBigInteger()
+                label = "VAT / Tax ${String.format(Locale.US, "%.1f%%", rate / 100.0)}"
             }
-            val bps = (item["taxRateBps"] as? Number)?.toLong() ?: business.taxRateBps
-            val taxAmt = BigDecimal.valueOf(net)
-                .multiply(BigDecimal.valueOf(bps))
-                .divide(BigDecimal.valueOf(10_000L), 0, RoundingMode.HALF_UP)
-                .toLong()
-            val cur = slabMap[bps] ?: (0L to 0L)
-            slabMap[bps] = (cur.first + net) to (cur.second + taxAmt)
+            Triple(label, net, rawTax.max(BigInteger.ZERO))
+        }
+        val rawTaxTotal = rawTaxRows.fold(BigInteger.ZERO) { sum, row -> sum.add(row.third) }
+        val slabMap = linkedMapOf<String, Pair<Long, Long>>()
+        var allocatedTax = 0L
+        rawTaxRows.forEachIndexed { index, row ->
+            val remainingTax = (payload.taxMinor - allocatedTax).coerceAtLeast(0L)
+            val lineTax = when {
+                remainingTax == 0L -> 0L
+                index == rawTaxRows.lastIndex -> remainingTax
+                rawTaxTotal <= BigInteger.ZERO -> 0L
+                else -> BigDecimal(row.third).multiply(BigDecimal.valueOf(payload.taxMinor.coerceAtLeast(0L)))
+                    .divide(BigDecimal(rawTaxTotal), 0, RoundingMode.HALF_UP)
+                    .toBigInteger().coerceIn(BigInteger.ZERO, BigInteger.valueOf(remainingTax)).toLong()
+            }
+            allocatedTax = safeAddMinor(allocatedTax, lineTax)
+            val taxableValue = if (business.taxInclusivePricing) {
+                (row.second - lineTax.coerceAtMost(row.second)).coerceAtLeast(0L)
+            } else row.second
+            val current = slabMap[row.first] ?: (0L to 0L)
+            slabMap[row.first] = safeAddMinor(current.first, taxableValue) to safeAddMinor(current.second, lineTax)
         }
 
         val taxTableHtml = if (business.invoiceShowTaxTable && slabMap.isNotEmpty()) {
-            val slabRows = slabMap.entries.joinToString("") { (bps, pair) ->
-                "<tr><td>VAT / Tax ${String.format(Locale.US, "%.1f%%", bps / 100.0)}</td><td style='text-align:right;'>${MoneyFormatter.format(pair.first, currency)}</td><td style='text-align:right;'>${MoneyFormatter.format(pair.second, currency)}</td></tr>"
+            val slabRows = slabMap.entries.joinToString("") { (label, pair) ->
+                "<tr><td>${escapeHtml(label)}</td><td style='text-align:right;'>${MoneyFormatter.format(pair.first, currency)}</td><td style='text-align:right;'>${MoneyFormatter.format(pair.second, currency)}</td></tr>"
             }
             """
             <div style="margin-top:10px;">
               <div style="font-size:11px;font-weight:700;color:$accent;margin-bottom:4px;">TAX / VAT BREAKDOWN</div>
+              <div style="font-size:10px;color:#475569;margin-bottom:4px;">Tax type: ${escapeHtml(taxRateSummary)} • Pricing: ${escapeHtml(if (business.taxInclusivePricing) "Inclusive (included in item prices)" else "Exclusive (added to item prices)")}</div>
               <table class="mini-tbl">
-                <tr><th>Rate Slab</th><th style='text-align:right;'>Taxable Value</th><th style='text-align:right;'>Tax Amount</th></tr>
+                <tr><th>Tax Method / Rate</th><th style='text-align:right;'>Taxable Value</th><th style='text-align:right;'>Tax Amount</th></tr>
                 $slabRows
               </table>
             </div>
@@ -414,9 +516,18 @@ object VyaparInvoiceTemplateEngine {
             """<div>Party Due Balance: <strong>${MoneyFormatter.format(payload.customerOutstandingMinor, currency)}</strong></div>"""
         } else ""
 
-        val headerHtml = if (style == VyaparInvoiceTemplateStyle.MODERN_ACCENT) {
+        val headerHtml = if (style in setOf(
+                VyaparInvoiceTemplateStyle.MODERN_ACCENT,
+                VyaparInvoiceTemplateStyle.PREMIUM_GRADIENT,
+                VyaparInvoiceTemplateStyle.EXECUTIVE_DARK
+            )) {
+            val headerBackground = when (style) {
+                VyaparInvoiceTemplateStyle.PREMIUM_GRADIENT -> "linear-gradient(120deg, $accent, #312E81)"
+                VyaparInvoiceTemplateStyle.EXECUTIVE_DARK -> "linear-gradient(120deg, #111827, $accent)"
+                else -> accent
+            }
             """
-            <div style="background:$accent;color:#FFFFFF;padding:14px 18px;display:flex;justify-content:space-between;align-items:center;">
+            <div style="background:$headerBackground;color:#FFFFFF;padding:14px 18px;display:flex;justify-content:space-between;align-items:center;">
               <div style="display:flex;align-items:center;gap:12px;">
                 $logoHtml
                 <div>
@@ -453,7 +564,11 @@ object VyaparInvoiceTemplateEngine {
             """.trimIndent()
         }
 
-        val bodyPad = if (style == VyaparInvoiceTemplateStyle.MODERN_ACCENT) "padding:14px 18px;" else ""
+        val bodyPad = if (style in setOf(
+            VyaparInvoiceTemplateStyle.MODERN_ACCENT,
+            VyaparInvoiceTemplateStyle.PREMIUM_GRADIENT,
+            VyaparInvoiceTemplateStyle.EXECUTIVE_DARK
+        )) "padding:14px 18px;" else ""
         val termsText = business.invoiceTermsAndConditions.ifBlank { business.receiptFooter }
         val sigLabel = business.invoiceSignatureLabel.ifBlank { "Authorized Signatory" }
 
@@ -478,6 +593,21 @@ object VyaparInvoiceTemplateEngine {
               .sig-box { text-align: center; min-width: 150px; padding-top: 26px; border-top: 1px solid #475569; font-size: 10px; font-weight: 600; color: #334155; }
               .qr-wrap { display: flex; align-items: center; gap: 8px; border: 1px solid #E2E8F0; border-radius: 6px; padding: 5px 8px; }
               .brand { margin-top: 10px; text-align: center; font-size: 9px; color: #64748B; }
+              .items tr, .box, .totals-card, .footer-grid, .qr-wrap { break-inside: avoid; page-break-inside: avoid; }
+              .items thead { display: table-header-group; }
+              @page { size: $pageSize; margin: 10mm; }
+              @media screen and (max-width: 560px) {
+                body { padding: 4px; font-size: 11px; }
+                .grid-2, .split-bottom, .footer-grid { flex-direction: column; }
+                .totals-card { width: auto; }
+                table.items { font-size: 9px; }
+                table.items th, table.items td { padding: 4px 3px; }
+              }
+              @media print {
+                body { max-width: none; margin: 0; padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+                .frame { box-shadow: none !important; }
+                .items tr, .box, .totals-card, .footer-grid { break-inside: avoid; page-break-inside: avoid; }
+              }
             </style></head><body>
               <div class="frame">
                 $headerHtml
@@ -521,9 +651,10 @@ object VyaparInvoiceTemplateEngine {
                       ${if (bankText.isNotBlank()) "<div class='words-box' style='margin-top:8px;'><strong style='color:$accent;'>Bank / Payment Details:</strong><br/>${escapeHtml(bankText)}</div>" else ""}
                     </div>
                     <div class="totals-card">
-                      <div class="tot-row"><span>Subtotal</span><span>${MoneyFormatter.format(payload.subtotalMinor, currency)}</span></div>
+                      <div class="tot-row"><span>${if (business.taxInclusivePricing) "Subtotal (tax inclusive)" else "Subtotal"}</span><span>${MoneyFormatter.format(payload.subtotalMinor, currency)}</span></div>
                       ${if (payload.discountMinor > 0L) "<div class='tot-row'><span>Discount</span><span>-${MoneyFormatter.format(payload.discountMinor, currency)}</span></div>" else ""}
-                      <div class="tot-row"><span>Tax / VAT</span><span>${MoneyFormatter.format(payload.taxMinor, currency)}</span></div>
+                      <div class="tot-row"><span>Tax / VAT (${if (business.taxInclusivePricing) "included" else "added"})</span><span>${MoneyFormatter.format(payload.taxMinor, currency)}</span></div>
+                      <div style="font-size:9px;color:#64748B;text-align:right;">${escapeHtml(taxRateSummary)} • $taxPricingLabel</div>
                       <div class="tot-grand"><span>TOTAL</span><span>${MoneyFormatter.format(payload.totalMinor, currency)}</span></div>
                       <div class="tot-row" style="margin-top:4px;"><span>Paid</span><span>${MoneyFormatter.format(payload.paidMinor, currency)}</span></div>
                       <div class="tot-row"><span>Balance</span><span>${MoneyFormatter.format(payload.balanceMinor, currency)}</span></div>
@@ -553,7 +684,11 @@ object VyaparInvoiceTemplateEngine {
         payload: VyaparInvoiceRenderPayload
     ): String {
         val currency = business.currency.ifBlank { "TZS" }
-        val maxWidth = if (business.printerWidthMm == 58L) "210px" else "300px"
+        val taxPricingLabel = if (business.taxInclusivePricing) "Tax included in item prices" else "Tax added to item prices"
+        val taxRateSummary = formatTaxRateSummary(business, payload)
+        val printerWidth = if (business.printerWidthMm == 58L) 58 else 80
+        val maxWidth = if (printerWidth == 58) "210px" else "300px"
+        val pageWidth = "${printerWidth}mm"
         val qrModulePx = when (business.receiptQrSize.uppercase(Locale.US)) {
             "SMALL" -> 1
             "STANDARD" -> 2
@@ -562,25 +697,37 @@ object VyaparInvoiceTemplateEngine {
         val qrSvg = if (business.showQrOnReceipt) {
             CommerceIdentityEngine.encodeQrSvg(payload.qrPayload, modulePx = qrModulePx, quietZoneModules = 1)
         } else ""
-        val logoHtml = if (business.showLogoOnReceipt && business.logoBase64.isNotBlank()) {
-            val mime = if (business.logoBase64.trimStart().startsWith("iVBOR")) "image/png" else "image/jpeg"
-            """<img src="data:$mime;base64,${business.logoBase64}" style="width:42px;height:42px;object-fit:contain;border-radius:6px;display:block;margin:0 auto 6px;border:1px solid #E2E8F0;background:#FFFFFF;padding:2px;" alt="Logo" />"""
-        } else ""
+        val logoHtml = buildSafeLogoHtml(business, thermal = true)
         val rows = payload.items.joinToString("") { item ->
             val name = escapeHtml(item["name"] as? String ?: "Item")
             val qty = (item["qty"] as? Number)?.toLong() ?: 1L
             val price = (item["unitPriceMinor"] as? Number)?.toLong() ?: 0L
-            val net = (item["netLineMinor"] as? Number)?.toLong() ?: (qty * price)
+            val discount = (item["lineDiscountMinor"] as? Number)?.toLong() ?: 0L
+            val net = lineNetMinor(item, qty, price, discount)
             "<tr><td>$name</td><td style='text-align:right;'>$qty</td><td style='text-align:right;'>${MoneyFormatter.format(price, currency)}</td><td style='text-align:right;'>${MoneyFormatter.format(net, currency)}</td></tr>"
         }
         return """
             <html><head><style>
-            body { font-family: monospace; max-width: $maxWidth; margin: 0 auto; padding: 10px; color: #0F172A; font-size: 11px; }
+            * { box-sizing: border-box; }
+            body { font-family: monospace; width: 100%; max-width: $maxWidth; margin: 0 auto; padding: 8px; color: #0F172A; font-size: 11px; overflow-wrap: anywhere; }
+            .meta { display: flex; justify-content: space-between; gap: 6px; border-bottom: 1px dashed #94A3B8; padding: 3px 0; }
+            .totals { border-top: 1px dashed #64748B; margin-top: 6px; padding-top: 5px; }
+            .balance { border: 1px solid #0F172A; padding: 5px; margin-top: 5px; }
             h2, p { margin: 2px 0; text-align: center; }
-            table { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 11px; }
-            th, td { padding: 3px 2px; border-bottom: 1px dashed #CBD5E1; text-align: left; }
+            table { width: 100%; table-layout: fixed; border-collapse: collapse; margin-top: 6px; font-size: 11px; }
+            thead { display: table-header-group; }
+            th, td { padding: 3px 2px; border-bottom: 1px dashed #CBD5E1; text-align: left; overflow-wrap: anywhere; }
+            th:first-child, td:first-child { width: 42%; }
+            th:nth-child(2), td:nth-child(2) { width: 10%; }
+            th:nth-child(3), td:nth-child(3) { width: 23%; }
+            th:nth-child(4), td:nth-child(4) { width: 25%; }
             .bold { font-weight: bold; font-size: 13px; }
             .qr-row { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 8px auto; padding: 5px; border: 1px solid #E2E8F0; border-radius: 5px; }
+            @page { size: ${pageWidth} auto; margin: 2mm; }
+            @media print {
+              html, body { width: calc($pageWidth - 4mm); max-width: calc($pageWidth - 4mm); margin: 0; padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+              table, tr, .qr-row, .totals, .balance { break-inside: avoid; page-break-inside: avoid; }
+            }
             </style></head><body>
             $logoHtml
             <h2>${escapeHtml(business.name)}</h2>
@@ -589,18 +736,25 @@ object VyaparInvoiceTemplateEngine {
             <p>Tel: ${escapeHtml(business.phone)} | TIN: ${escapeHtml(business.tinNumber)}</p>
             <hr/>
             <p class="bold">${escapeHtml(payload.docTitle)} #${escapeHtml(payload.docNumber)}</p>
-            <p>${escapeHtml(payload.dateText)} | ${escapeHtml(payload.customerName)}</p>
+            <p>${escapeHtml(payload.dateText)}</p>
+            <div class="meta"><span>Customer</span><strong>${escapeHtml(payload.customerName)}</strong></div>
+            ${if (payload.customerPhone.isNotBlank()) "<div class=\"meta\"><span>Phone</span><span>${escapeHtml(payload.customerPhone)}</span></div>" else ""}
+            ${if (payload.cashierOrActor.isNotBlank()) "<div class=\"meta\"><span>Served by</span><span>${escapeHtml(payload.cashierOrActor)}</span></div>" else ""}
             <table>
-              <tr><th>Item</th><th style='text-align:right;'>Qty</th><th style='text-align:right;'>Price</th><th style='text-align:right;'>Total</th></tr>
-              $rows
+              <thead><tr><th>Item</th><th style='text-align:right;'>Qty</th><th style='text-align:right;'>Price</th><th style='text-align:right;'>Total</th></tr></thead>
+              <tbody>$rows</tbody>
             </table>
-            <div style="margin-top:6px;">
-              <div>Subtotal: ${MoneyFormatter.format(payload.subtotalMinor, currency)}</div>
+            <div class="totals">
+              <div>${if (business.taxInclusivePricing) "Subtotal (tax inclusive)" else "Subtotal"}: ${MoneyFormatter.format(payload.subtotalMinor, currency)}</div>
               ${if (payload.discountMinor > 0L) "<div>Discount: -${MoneyFormatter.format(payload.discountMinor, currency)}</div>" else ""}
-              <div>Tax/VAT: ${MoneyFormatter.format(payload.taxMinor, currency)}</div>
+              <div>Tax/VAT (${if (business.taxInclusivePricing) "included" else "added"}): ${MoneyFormatter.format(payload.taxMinor, currency)}</div>
+              <div style="font-size:10px;">Tax type: ${escapeHtml(taxRateSummary)} • $taxPricingLabel</div>
               <div class="bold">GRAND TOTAL: ${MoneyFormatter.format(payload.totalMinor, currency)}</div>
               <div>Paid (${escapeHtml(payload.paymentSummary)}): ${MoneyFormatter.format(payload.paidMinor, currency)}</div>
+              <div class="balance"><strong>Balance Due: ${MoneyFormatter.format(payload.balanceMinor, currency)}</strong></div>
             </div>
+            ${if (payload.notes.isNotBlank()) "<p style=\"text-align:left;margin-top:6px;\"><strong>Note:</strong> ${escapeHtml(payload.notes)}</p>" else ""}
+            ${if (payload.validUntilText.isNotBlank()) "<p>Valid until: ${escapeHtml(payload.validUntilText)}</p>" else ""}
             ${if (business.showQrOnReceipt) """<div class="qr-row"><div>$qrSvg</div><div style="font-size:9px;">Verify Receipt<br/>${escapeHtml(payload.upiCode)}</div></div>""" else ""}
             <p>${escapeHtml(business.receiptFooter)}</p>
             <p style="font-size:9px;color:#64748B;">${escapeHtml(AppBrand.DEVELOPER_ATTRIBUTION)}</p>
@@ -663,6 +817,16 @@ object VyaparInvoiceTemplateEngine {
                                 canvas.drawRect(24f, 24f, pageWidth - 24f, 30f, accentPaint)
                                 canvas.drawRect(24f, 24f, pageWidth - 24f, pageHeight - 24f, borderPaint)
                             }
+                            VyaparInvoiceTemplateStyle.CORPORATE_CLASSIC,
+                            VyaparInvoiceTemplateStyle.PREMIUM_GOLD,
+                            VyaparInvoiceTemplateStyle.TEAL_WAVE -> {
+                                canvas.drawRect(32f, 32f, pageWidth - 32f, 38f, accentPaint)
+                                canvas.drawRect(32f, 32f, pageWidth - 32f, pageHeight - 32f, borderPaint)
+                            }
+                            VyaparInvoiceTemplateStyle.PREMIUM_GRADIENT,
+                            VyaparInvoiceTemplateStyle.EXECUTIVE_DARK -> {
+                                canvas.drawRoundRect(RectF(32f, 32f, rightEdge, 108f), 6f, 6f, accentPaint)
+                            }
                             else -> Unit
                         }
                     }
@@ -676,7 +840,11 @@ object VyaparInvoiceTemplateEngine {
                         }.getOrNull()
                     } else null
 
-                    if (templateStyle == VyaparInvoiceTemplateStyle.MODERN_ACCENT) {
+                    if (templateStyle in setOf(
+                            VyaparInvoiceTemplateStyle.MODERN_ACCENT,
+                            VyaparInvoiceTemplateStyle.PREMIUM_GRADIENT,
+                            VyaparInvoiceTemplateStyle.EXECUTIVE_DARK
+                        )) {
                         canvas.drawRoundRect(RectF(32f, 32f, rightEdge, 108f), 6f, 6f, accentPaint)
                         var textStartX = 44f
                         if (logoBmp != null) {
@@ -745,14 +913,26 @@ object VyaparInvoiceTemplateEngine {
 
                     val pageBreakY = pageHeight - 135f
                     payload.items.forEachIndexed { idx, item ->
-                        if (y > pageBreakY) {
+                        if (y + 18f > pageBreakY) {
                             canvas.drawText("${AppBrand.APP_NAME} | Page $pageNum", 40f, pageHeight - 30f, mutedPaint)
                             doc.finishPage(page)
                             pageNum++
                             page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
                             canvas = page.canvas
                             drawFrame()
-                            y = 48f
+                            // Repeat a compact document identity and item-column header on every continuation page.
+                            canvas.drawText(business.name.take(34), 36f, 42f, titlePaint)
+                            canvas.drawText("${payload.docTitle} #${payload.docNumber}  •  Continued", rightEdge - 220f, 42f, sectionPaint)
+                            canvas.drawLine(36f, 50f, rightEdge, 50f, accentStroke)
+                            y = 62f
+                            canvas.drawRect(36f, y, rightEdge, y + 20f, lightBandPaint)
+                            canvas.drawRect(36f, y, rightEdge, y + 20f, borderPaint)
+                            canvas.drawText("#", 42f, y + 13f, boldPaint)
+                            canvas.drawText("Item", 64f, y + 13f, boldPaint)
+                            canvas.drawText("Qty", qtyColX, y + 13f, boldPaint)
+                            canvas.drawText("Rate", rateColX, y + 13f, boldPaint)
+                            canvas.drawText("Total", totalColX, y + 13f, boldPaint)
+                            y += 20f
                         }
                         val name = (item["name"] as? String ?: "Item").take(if (isLandscape) 52 else 34)
                         val qty = (item["qty"] as? Number)?.toLong() ?: 1L
@@ -776,16 +956,18 @@ object VyaparInvoiceTemplateEngine {
                     }
 
                     val summaryLeft = rightEdge - 220f
-                    canvas.drawRect(summaryLeft, y, rightEdge, y + 72f, borderPaint)
-                    canvas.drawText("Subtotal:", summaryLeft + 8f, y + 16f, bodyPaint)
-                    canvas.drawText(MoneyFormatter.format(payload.subtotalMinor, currency), summaryLeft + 100f, y + 16f, bodyPaint)
+                    canvas.drawRect(summaryLeft, y, rightEdge, y + 92f, borderPaint)
+                    canvas.drawText(if (business.taxInclusivePricing) "Subtotal (incl. tax):" else "Subtotal:", summaryLeft + 8f, y + 16f, bodyPaint)
+                    canvas.drawText(MoneyFormatter.format(payload.subtotalMinor, currency), summaryLeft + 112f, y + 16f, bodyPaint)
                     canvas.drawText("Discount:", summaryLeft + 8f, y + 31f, bodyPaint)
-                    canvas.drawText("-${MoneyFormatter.format(payload.discountMinor, currency)}", summaryLeft + 100f, y + 31f, bodyPaint)
-                    canvas.drawText("Tax/VAT:", summaryLeft + 8f, y + 46f, bodyPaint)
-                    canvas.drawText(MoneyFormatter.format(payload.taxMinor, currency), summaryLeft + 100f, y + 46f, bodyPaint)
-                    canvas.drawRect(summaryLeft, y + 52f, rightEdge, y + 72f, accentPaint)
-                    canvas.drawText("TOTAL:", summaryLeft + 8f, y + 66f, whiteSub.apply { isFakeBoldText = true })
-                    canvas.drawText(MoneyFormatter.format(payload.totalMinor, currency), summaryLeft + 92f, y + 66f, whiteSub)
+                    canvas.drawText("-${MoneyFormatter.format(payload.discountMinor, currency)}", summaryLeft + 112f, y + 31f, bodyPaint)
+                    canvas.drawText("Tax/VAT (${if (business.taxInclusivePricing) "incl." else "added"}):", summaryLeft + 8f, y + 46f, bodyPaint)
+                    canvas.drawText(MoneyFormatter.format(payload.taxMinor, currency), summaryLeft + 112f, y + 46f, bodyPaint)
+                    canvas.drawText("Tax type: ${formatTaxRateSummary(business, payload)}", summaryLeft + 8f, y + 60f, mutedPaint)
+                    canvas.drawText(if (business.taxInclusivePricing) "Included in prices" else "Added to prices", summaryLeft + 112f, y + 60f, mutedPaint)
+                    canvas.drawRect(summaryLeft, y + 68f, rightEdge, y + 92f, accentPaint)
+                    canvas.drawText("TOTAL:", summaryLeft + 8f, y + 84f, whiteSub.apply { isFakeBoldText = true })
+                    canvas.drawText(MoneyFormatter.format(payload.totalMinor, currency), summaryLeft + 92f, y + 84f, whiteSub)
 
                     if (business.invoiceShowAmountInWords) {
                         val words = NumberToWordsConverter.toCurrencyWords(payload.totalMinor, currency)
@@ -796,7 +978,7 @@ object VyaparInvoiceTemplateEngine {
                     if (bankInfo.isNotBlank()) {
                         canvas.drawText("Bank: ${bankInfo.take(46)}", 38f, y + 58f, mutedPaint)
                     }
-                    y += 88f
+                    y += 108f
 
                     // Compact QR + Terms + Signatory
                     if (business.showQrOnReceipt && y < (pageHeight - 88f)) {
@@ -826,6 +1008,7 @@ object VyaparInvoiceTemplateEngine {
                     }
 
                     canvas.drawText("${AppBrand.APP_NAME} | ${AppBrand.FOOTER_LINE} | Template: ${templateStyle.displayName}", 38f, pageHeight - 30f, mutedPaint)
+                    canvas.drawText("Page $pageNum", rightEdge - 58f, pageHeight - 30f, mutedPaint)
                     doc.finishPage(page)
 
                     val baos = java.io.ByteArrayOutputStream()
@@ -844,6 +1027,8 @@ object VyaparInvoiceTemplateEngine {
                             "Template: ${templateStyle.displayName}",
                             "Party: ${payload.customerName}",
                             "Subtotal: ${MoneyFormatter.format(payload.subtotalMinor, currency)}",
+                            "Tax type: ${formatTaxRateSummary(business, payload)}",
+                            "Tax pricing: ${if (business.taxInclusivePricing) "Inclusive (included in item prices)" else "Exclusive (added to item prices)"}",
                             "Tax: ${MoneyFormatter.format(payload.taxMinor, currency)}",
                             "Total: ${MoneyFormatter.format(payload.totalMinor, currency)}"
                         ),
@@ -870,6 +1055,22 @@ object VyaparInvoiceTemplateEngine {
         }
     }
 
+    private fun formatTaxRateSummary(business: Business, payload: VyaparInvoiceRenderPayload): String {
+        val taxKinds = payload.items.map { item ->
+            val kind = (item["taxCalculationType"] as? String)?.uppercase(Locale.US)
+            if (kind == "FIXED_AMOUNT") {
+                val amount = ((item["fixedTaxMinorPerUnit"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+                "Fixed amount (${MoneyFormatter.format(amount, business.currency.ifBlank { "TZS" })} per unit)"
+            } else {
+                val rate = ((item["taxRateBps"] as? Number)?.toLong() ?: business.taxRateBps).coerceAtLeast(0L)
+                "Percentage (${String.format(Locale.US, "%.1f%%", rate / 100.0)})"
+            }
+        }.distinct()
+        return taxKinds.ifEmpty {
+            listOf("Percentage (${String.format(Locale.US, "%.1f%%", business.taxRateBps.coerceAtLeast(0L) / 100.0)})")
+        }.joinToString(" + ")
+    }
+
     private fun safeColorHex(raw: String, fallback: String): String {
         val trimmed = raw.trim()
         return if (Regex("^#[0-9A-Fa-f]{6}$").matches(trimmed)) trimmed else fallback
@@ -879,6 +1080,51 @@ object VyaparInvoiceTemplateEngine {
         runCatching { android.graphics.Color.parseColor(hex) }
             .getOrDefault(android.graphics.Color.rgb(29, 78, 216))
 
+    private fun lineNetMinor(item: Map<String, Any>, quantity: Long, unitPriceMinor: Long, discountMinor: Long): Long {
+        val explicit = (item["netLineMinor"] as? Number)?.toLong()
+        if (explicit != null) return explicit.coerceAtLeast(0L)
+        val calculated = BigInteger.valueOf(quantity)
+            .multiply(BigInteger.valueOf(unitPriceMinor))
+            .subtract(BigInteger.valueOf(discountMinor))
+            .max(BigInteger.ZERO)
+            .min(BigInteger.valueOf(Long.MAX_VALUE))
+        return calculated.toLong()
+    }
+
+    private fun remainingBalanceMinor(totalMinor: Long, paidMinor: Long): Long =
+        BigInteger.valueOf(totalMinor)
+            .subtract(BigInteger.valueOf(paidMinor))
+            .max(BigInteger.ZERO)
+            .min(BigInteger.valueOf(Long.MAX_VALUE))
+            .toLong()
+
+    private fun safeAddMinor(left: Long, right: Long): Long =
+        BigInteger.valueOf(left)
+            .add(BigInteger.valueOf(right))
+            .coerceIn(BigInteger.valueOf(Long.MIN_VALUE), BigInteger.valueOf(Long.MAX_VALUE))
+            .toLong()
+
+    private fun buildSafeLogoHtml(business: Business, thermal: Boolean): String {
+        if (!business.showLogoOnReceipt) return ""
+        // Only accept raw Base64 image data; never interpolate arbitrary stored text into an HTML attribute.
+        val encoded = business.logoBase64.filterNot(Char::isWhitespace)
+        if (encoded.isBlank() || encoded.length > 2_000_000 ||
+            !Regex("^[A-Za-z0-9+/]*={0,2}$").matches(encoded) ||
+            encoded.length % 4 != 0
+        ) return ""
+        val mime = if (encoded.startsWith("iVBOR")) "image/png" else "image/jpeg"
+        val style = if (thermal) {
+            "width:42px;height:42px;object-fit:contain;border-radius:6px;display:block;margin:0 auto 6px;border:1px solid #E2E8F0;background:#FFFFFF;padding:2px;"
+        } else {
+            "width:42px;height:42px;object-fit:contain;border-radius:6px;background:#FFFFFF;padding:2px;border:1px solid #E2E8F0;"
+        }
+        return """<img src="data:$mime;base64,$encoded" style="$style" alt="Logo" />"""
+    }
+
     private fun escapeHtml(raw: String): String =
-        raw.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        raw.replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace(34.toChar(), "&quot;")
+            .replace(39.toChar(), "&#39;")
 }

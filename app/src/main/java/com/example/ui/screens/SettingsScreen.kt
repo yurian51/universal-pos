@@ -226,10 +226,10 @@ fun SettingsScreen(
     val tz = state.activeBusiness?.timezone?.takeIf { it.isNotBlank() } ?: TimeZone.getDefault().id
 
     val settingsTabTitles = if (state.language == "sw") listOf(
-        "Muhtasari", "Biashara", "Matawi", "Watumiaji", "Ukaguzi", "Usalama", "Ankara", "Miunganisho"
+        "Muhtasari", "Biashara", "Matawi", "Watumiaji", "Ukaguzi", "Usalama", "Ankara", "Miunganisho", "Mipangilio ya Jumla", "Recycle Bin", "Kufunga Mwaka", "Uhakiki wa Data", "Tally XML Export"
     ) else listOf(
         "Overview", "Business OS", state.strings.branches, "People & Access",
-        "Audit Trail", "Security & Devices", "Invoice Templates", "Integrations"
+        "Audit Trail", "Security & Devices", "Invoice Templates", "Integrations", "General Preferences", "Recycle Bin", "Financial Year Close", "Data Verification", "Tally XML Export"
     )
     val settingsTabDescriptions = listOf(
         if (state.language == "sw") "Muhtasari wa biashara, timu na shughuli zako." else "A clear snapshot of your workspace and activity.",
@@ -239,7 +239,12 @@ fun SettingsScreen(
         if (state.language == "sw") "Fuatilia mabadiliko na matukio ya mfumo." else "Review important changes and workspace activity.",
         if (state.language == "sw") "Linda akaunti na kagua vifaa vilivyounganishwa." else "Protect access and review connected device capabilities.",
         if (state.language == "sw") "Sanidi muonekano wa ankara na nyaraka." else "Configure invoice layouts and document presentation.",
-        if (state.language == "sw") "Simamia miunganisho ya huduma za nje." else "Manage connections to external services."
+        if (state.language == "sw") "Simamia miunganisho ya huduma za nje." else "Manage connections to external services.",
+        if (state.language == "sw") "Sanidi lugha, mandhari na mapendeleo ya matumizi." else "Set your app language, appearance and everyday preferences.",
+        if (state.language == "sw") "Rejesha bidhaa zilizowekwa kwenye kumbukumbu ya muda." else "Review and restore archived products without losing their audit history.",
+        if (state.language == "sw") "Kagua hesabu na mizania kabla ya kufunga mwaka wa fedha." else "Review journals and financial statements before year-end close.",
+        if (state.language == "sw") "Tafuta makosa ya taarifa kwenye bidhaa, miamala na daftari kuu." else "Find integrity issues across inventory, transactions and the ledger.",
+        if (state.language == "sw") "Hamisha journal vouchers kwenda Tally kwa faili la XML." else "Export journal vouchers to a Tally-compatible XML file."
     )
 
     Column(
@@ -368,6 +373,7 @@ fun SettingsScreen(
                                     SettingsSection.SECURITY_DEVICES -> "Usalama na vifaa"
                                     SettingsSection.INVOICE_TEMPLATES -> "Templeti za ankara"
                                     SettingsSection.INTEGRATIONS -> "Miunganisho"
+                                    SettingsSection.GENERAL -> "Mipangilio ya Jumla"
                                     SettingsSection.OVERVIEW -> "Muhtasari"
                                 } else section.title
                             ) },
@@ -470,6 +476,7 @@ fun SettingsScreen(
                                 FilterChip(selected = false, onClick = { selectedTab = 5 }, label = { Text(if (state.language == "sw") "Usalama na vifaa" else "Security & devices") }, modifier = Modifier.testTag("settings_quick_security"))
                                 FilterChip(selected = false, onClick = { selectedTab = 6 }, label = { Text(if (state.language == "sw") "Templeti za ankara" else "Invoice templates") }, modifier = Modifier.testTag("settings_quick_templates"))
                                 FilterChip(selected = false, onClick = { selectedTab = 7 }, label = { Text(if (state.language == "sw") "Miunganisho" else "Integrations") }, modifier = Modifier.testTag("settings_quick_integrations"))
+                                FilterChip(selected = false, onClick = { selectedTab = 8 }, label = { Text(if (state.language == "sw") "Mipangilio ya jumla" else "General preferences") }, modifier = Modifier.testTag("settings_quick_general"))
                             }
                         }
                     }
@@ -931,6 +938,21 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
+            8 -> {
+                GeneralPreferencesTab(state, prefs, prefsStore, viewModel::switchLanguage)
+            }
+            9 -> {
+                RecycleBinScreen(state = state, onRestore = viewModel::restoreProduct)
+            }
+            10 -> {
+                FinancialYearClosingReviewScreen(state = state)
+            }
+            11 -> {
+                DataVerificationScreen(state = state)
+            }
+            12 -> {
+                TallyXmlExportScreen(state = state)
             }
             else -> {
                 SecurityPrinterBackupTab(

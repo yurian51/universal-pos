@@ -71,6 +71,8 @@ import androidx.compose.ui.unit.dp
 import com.example.domain.engines.CommerceIdentityEngine
 import com.example.domain.engines.ScannedCodeParser
 import com.example.domain.finance.MoneyFormatter
+import com.example.domain.inventory.ProductImportValidationEngine
+import com.example.domain.inventory.ProductImportValidationResult
 import com.example.domain.model.Business
 import com.example.domain.model.PosPermission
 import com.example.domain.model.Product
@@ -96,7 +98,10 @@ fun InventoryScreen(
 ) {
     val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
-    var search by remember { mutableStateOf("") }
+    var search by remember(state.activeBusiness?.id, state.activeBranch?.id) { mutableStateOf("") }
+    var selectedCategory by remember(state.activeBusiness?.id, state.activeBranch?.id) { mutableStateOf("ALL") }
+    var selectedUnit by remember(state.activeBusiness?.id) { mutableStateOf("ALL") }
+    var selectedProductStatus by remember(state.activeBusiness?.id, state.activeBranch?.id) { mutableStateOf("ACTIVE") }
     var editingProduct by remember { mutableStateOf<Product?>(null) }
     var prefillDraft by remember { mutableStateOf<Product?>(null) }
     var showAddProduct by remember { mutableStateOf(false) }
@@ -106,7 +111,15 @@ fun InventoryScreen(
     var showSearchScanner by remember { mutableStateOf(false) }
     var showScanAndLoadScanner by remember { mutableStateOf(false) }
     var showStockCountDialog by remember { mutableStateOf(false) }
+    var pendingImportProducts by remember(state.activeBusiness?.id) { mutableStateOf<List<Product>>(emptyList()) }
+    var importPreview by remember(state.activeBusiness?.id) { mutableStateOf<ProductImportValidationResult?>(null) }
     var showBarcodeBatchDialog by remember { mutableStateOf(false) }
+    var showBulkPriceDialog by remember { mutableStateOf(false) }
+    var showBulkCategoryDialog by remember { mutableStateOf(false) }
+    var showBulkStockAlertDialog by remember { mutableStateOf(false) }
+    var bulkMinimumStock by remember { mutableStateOf("5") }
+    var bulkCategoryName by remember { mutableStateOf("") }
+    var bulkPricePercent by remember { mutableStateOf("5") }
     var stickerScope by remember { mutableStateOf("ALL") }
     var stickerCopies by remember { mutableIntStateOf(1) }
     var singleStickerProduct by remember { mutableStateOf<Product?>(null) }
@@ -184,14 +197,25 @@ fun InventoryScreen(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0)
-            val branchId = state.activeBranch?.id ?: ""
-            val parsed = ExcelWorkbookEngine.parseProductsFromSpreadsheetBytes(bytes, branchId)
-            if (parsed.isNotEmpty()) {
-                viewModel.importProducts(parsed)
-                viewModel.notify("Imported ${parsed.size} products")
-            } else {
-                viewModel.notify("No valid rows found in Excel / CSV file")
+            val parsedResult = runCatching {
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw IllegalStateException("Could not read the selected spreadsheet")
+                require(bytes.isNotEmpty()) { "The selected file is empty" }
+                ExcelWorkbookEngine.parseProductsFromSpreadsheetBytes(bytes, state.activeBranch?.id.orEmpty())
+            }
+            parsedResult.onSuccess { parsed ->
+                if (parsed.isEmpty()) {
+                    viewModel.notify("No product rows found. Check the spreadsheet headers and data.")
+                } else {
+                    pendingImportProducts = parsed
+                    importPreview = ProductImportValidationEngine.validate(
+                        incoming = parsed,
+                        existing = state.products,
+                        defaultBranchId = state.activeBranch?.id.orEmpty()
+                    )
+                }
+            }.onFailure { error ->
+                viewModel.notify("Spreadsheet could not be read: ${error.message ?: "unknown error"}")
             }
         }
     }
@@ -305,10 +329,122 @@ fun InventoryScreen(
                 }
 
                 val pharmacyEnabled = state.activeBusiness?.enablePharmacyModule == true
-                val filtered = state.products.filter {
-                    search.isBlank() || it.name.contains(search, true) || it.sku.contains(search, true) || it.barcode.contains(search, true)
+                val categories = remember(state.products) {
+                    state.products.map { it.category.trim() }.filter { it.isNotBlank() }.distinct().sorted()
+                }
+                val units = remember(state.products) {
+                    state.products.map { it.unit.trim() }.filter { it.isNotBlank() }.distinct().sorted()
+                }
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    listOf("ACTIVE", "ARCHIVED", "ALL").forEach { status ->
+                        val count = when (status) {
+                            "ACTIVE" -> state.products.count { it.isActive }
+                            "ARCHIVED" -> state.products.count { !it.isActive }
+                            else -> state.products.size
+                        }
+                        FilterChip(
+                            selected = selectedProductStatus == status,
+                            onClick = { selectedProductStatus = status },
+                            label = {
+                                Text(
+                                    when (status) {
+                                        "ACTIVE" -> "Active ($count)"
+                                        "ARCHIVED" -> "Archived ($count)"
+                                        else -> "All ($count)"
+                                    }
+                                )
+                            }
+                        )
+                    }
+                }
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    FilterChip(
+                        selected = selectedCategory == "ALL",
+                        onClick = { selectedCategory = "ALL" },
+                        label = { Text("All categories (${categories.size})") }
+                    )
+                    categories.forEach { categoryName ->
+                        val count = state.products.count { it.category.equals(categoryName, ignoreCase = true) }
+                        FilterChip(
+                            selected = selectedCategory.equals(categoryName, ignoreCase = true),
+                            onClick = { selectedCategory = if (selectedCategory.equals(categoryName, true)) "ALL" else categoryName },
+                            label = { Text("$categoryName ($count)") }
+                        )
+                    }
+                }
+                if (units.size > 1) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        FilterChip(
+                            selected = selectedUnit == "ALL",
+                            onClick = { selectedUnit = "ALL" },
+                            label = { Text("All units") }
+                        )
+                        units.forEach { unitName ->
+                            FilterChip(
+                                selected = selectedUnit.equals(unitName, ignoreCase = true),
+                                onClick = { selectedUnit = if (selectedUnit.equals(unitName, true)) "ALL" else unitName },
+                                label = { Text(unitName) }
+                            )
+                        }
+                    }
+                }
+                val filtered = state.products.filter { product ->
+                    val matchesSearch = search.isBlank() || product.name.contains(search, true) ||
+                        product.sku.contains(search, true) || product.barcode.contains(search, true)
+                    val matchesCategory = selectedCategory == "ALL" ||
+                        product.category.equals(selectedCategory, ignoreCase = true)
+                    val matchesUnit = selectedUnit == "ALL" ||
+                        product.unit.equals(selectedUnit, ignoreCase = true)
+                    val matchesStatus = when (selectedProductStatus) {
+                        "ACTIVE" -> product.isActive
+                        "ARCHIVED" -> !product.isActive
+                        else -> true
+                    }
+                    matchesSearch && matchesCategory && matchesUnit && matchesStatus
                 }.let { list ->
                     if (pharmacyEnabled) list.sortedBy { it.expiryDateIso.ifBlank { "9999-12-31" } } else list
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (state.language == "sw") "Bidhaa ${filtered.size} zimeonyeshwa" else "Showing ${filtered.size} products",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = posColors.mutedText
+                    )
+                    if (canManage && filtered.any { it.isActive }) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            TextButton(onClick = { showBulkPriceDialog = true }, modifier = Modifier.testTag("inventory_bulk_price_button")) {
+                                Text(if (state.language == "sw") "Bei" else "Prices")
+                            }
+                            TextButton(onClick = {
+                                bulkCategoryName = if (selectedCategory == "ALL") "" else selectedCategory
+                                showBulkCategoryDialog = true
+                            }, modifier = Modifier.testTag("inventory_bulk_category_button")) {
+                                Text(if (state.language == "sw") "Kundi" else "Category")
+                            }
+                            TextButton(onClick = {
+                                bulkMinimumStock = "5"
+                                showBulkStockAlertDialog = true
+                            }, modifier = Modifier.testTag("inventory_bulk_stock_alert_button")) {
+                                Text(if (state.language == "sw") "Tahadhari ya stoo" else "Stock alerts")
+                            }
+                        }
+                    }
                 }
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(filtered, key = { it.id }) { prod ->
@@ -333,6 +469,25 @@ fun InventoryScreen(
                                     if (prod.expiryDateIso.isNotBlank() || prod.batchNumber.isNotBlank()) {
                                         Text("Batch ${prod.batchNumber} Exp ${prod.expiryDateIso}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                                     }
+                                }
+                                Text(
+                                    text = if (prod.taxCalculationType == "FIXED_AMOUNT") {
+                                        "Tax: Fixed ${MoneyFormatter.format(prod.fixedTaxMinorPerUnit.coerceAtLeast(0L), currency)} per unit"
+                                    } else {
+                                        "Tax: Percentage ${String.format(java.util.Locale.US, "%.1f%%", prod.taxRateBps.coerceAtLeast(0L) / 100.0)}"
+                                    } + if (state.activeBusiness?.taxInclusivePricing == true) " • Included in selling price" else " • Added to selling price",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = posColors.mutedText
+                                )
+                                if (prod.hsnCode.isNotBlank() || prod.mrpMinor > 0L) {
+                                    Text(
+                                        listOfNotNull(
+                                            prod.hsnCode.takeIf { it.isNotBlank() }?.let { "HSN: $it" },
+                                            prod.mrpMinor.takeIf { it > 0L }?.let { "MRP: ${MoneyFormatter.format(it, currency)}" }
+                                        ).joinToString(" • "),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = posColors.mutedText
+                                    )
                                 }
                                 val attrSummary = listOfNotNull(
                                     prod.size.takeIf { it.isNotBlank() }?.let { "Size: $it" },
@@ -435,6 +590,9 @@ fun InventoryScreen(
             currency = currency,
             defaultTaxBps = state.activeBusiness?.taxRateBps ?: 1800L,
             pharmacyEnabled = state.activeBusiness?.enablePharmacyModule == true,
+            categoryOptions = state.products.map { it.category.trim() }.filter { it.isNotBlank() }.distinct().sorted(),
+            unitOptions = state.products.map { it.unit.trim() }.filter { it.isNotBlank() }.distinct().sorted(),
+            existingProducts = state.products,
             onDismiss = {
                 showAddProduct = false
                 editingProduct = null
@@ -445,6 +603,158 @@ fun InventoryScreen(
                 showAddProduct = false
                 editingProduct = null
                 prefillDraft = null
+            }
+        )
+    }
+
+    if (showBulkPriceDialog) {
+        val targets = state.products.filter { product ->
+            product.isActive &&
+                (selectedCategory == "ALL" || product.category.equals(selectedCategory, ignoreCase = true)) &&
+                (selectedUnit == "ALL" || product.unit.equals(selectedUnit, ignoreCase = true)) &&
+                (search.isBlank() || product.name.contains(search, true) || product.sku.contains(search, true) || product.barcode.contains(search, true))
+        }
+        val percent = bulkPricePercent.trim().replace(',', '.').toDoubleOrNull()
+        val validPercent = percent != null && percent.isFinite() && percent in -99.0..500.0
+        AlertDialog(
+            onDismissRequest = { showBulkPriceDialog = false },
+            title = { Text(if (state.language == "sw") "Marekebisho ya bei kwa pamoja" else "Bulk price adjustment") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (state.language == "sw")
+                            "Bidhaa hai ${targets.size} zitakazolingana na kichujio cha sasa zitabadilishwa. Tumia thamani hasi kupunguza bei."
+                        else
+                            "${targets.size} active products matching the current search/category/unit filters will be updated. Use a negative value to reduce prices."
+                    )
+                    OutlinedTextField(
+                        value = bulkPricePercent,
+                        onValueChange = { bulkPricePercent = it.filter { ch -> ch.isDigit() || ch == '-' || ch == '.' || ch == ',' } },
+                        label = { Text(if (state.language == "sw") "Mabadiliko (%)" else "Price change (%)") },
+                        supportingText = { Text("Allowed: -99% to +500%. Selling, wholesale and existing MRP prices are adjusted.") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        isError = !validPercent,
+                        modifier = Modifier.fillMaxWidth().testTag("bulk_price_percent_input")
+                    )
+                    Text(
+                        if (validPercent) "Preview: ${if (percent!! > 0) "+" else ""}${String.format(java.util.Locale.US, "%.2f", percent)}% • ${targets.size} products"
+                        else "Enter a valid percentage from -99 to +500.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (validPercent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = validPercent && targets.isNotEmpty(),
+                    onClick = {
+                        viewModel.bulkAdjustProductPrices(targets, percent!!)
+                        showBulkPriceDialog = false
+                    },
+                    modifier = Modifier.testTag("confirm_bulk_price_update")
+                ) { Text(if (state.language == "sw") "Tekeleza" else "Apply update") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBulkPriceDialog = false }) { Text(if (state.language == "sw") "Ghairi" else "Cancel") }
+            }
+        )
+    }
+
+    if (showBulkCategoryDialog) {
+        val targets = state.products.filter { product ->
+            product.isActive &&
+                (selectedCategory == "ALL" || product.category.equals(selectedCategory, ignoreCase = true)) &&
+                (selectedUnit == "ALL" || product.unit.equals(selectedUnit, ignoreCase = true)) &&
+                (search.isBlank() || product.name.contains(search, true) || product.sku.contains(search, true) || product.barcode.contains(search, true))
+        }
+        val normalizedCategory = bulkCategoryName.trim().replace(Regex("\\s+"), " ")
+        val validCategory = normalizedCategory.isNotBlank() && normalizedCategory.length <= 80
+        AlertDialog(
+            onDismissRequest = { showBulkCategoryDialog = false },
+            title = { Text(if (state.language == "sw") "Badili kundi la bidhaa" else "Bulk category assignment") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (state.language == "sw")
+                            "Bidhaa hai ${targets.size} zenye vichujio vya sasa zitahamishwa kwenda kundi jipya."
+                        else
+                            "${targets.size} active products matching the current filters will be assigned to the new category."
+                    )
+                    OutlinedTextField(
+                        value = bulkCategoryName,
+                        onValueChange = { bulkCategoryName = it.take(100) },
+                        label = { Text(if (state.language == "sw") "Jina la kundi" else "New category name") },
+                        supportingText = { Text("1–80 characters. Existing category names can be reused.") },
+                        singleLine = true,
+                        isError = !validCategory,
+                        modifier = Modifier.fillMaxWidth().testTag("bulk_category_name_input")
+                    )
+                    if (targets.isNotEmpty()) {
+                        Text("Preview: ${targets.take(3).joinToString { it.name }}${if (targets.size > 3) " + ${targets.size - 3} more" else ""}", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = validCategory && targets.isNotEmpty(),
+                    onClick = {
+                        viewModel.bulkAssignProductCategory(targets, normalizedCategory)
+                        showBulkCategoryDialog = false
+                    },
+                    modifier = Modifier.testTag("confirm_bulk_category_update")
+                ) { Text(if (state.language == "sw") "Tekeleza" else "Apply category") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBulkCategoryDialog = false }) { Text(if (state.language == "sw") "Ghairi" else "Cancel") }
+            }
+        )
+    }
+
+    if (showBulkStockAlertDialog) {
+        val targets = state.products.filter { product ->
+            product.isActive &&
+                (selectedCategory == "ALL" || product.category.equals(selectedCategory, ignoreCase = true)) &&
+                (selectedUnit == "ALL" || product.unit.equals(selectedUnit, ignoreCase = true)) &&
+                (search.isBlank() || product.name.contains(search, true) || product.sku.contains(search, true) || product.barcode.contains(search, true))
+        }
+        val threshold = bulkMinimumStock.toLongOrNull()
+        val validThreshold = threshold != null && threshold in 0L..1_000_000_000L
+        AlertDialog(
+            onDismissRequest = { showBulkStockAlertDialog = false },
+            title = { Text(if (state.language == "sw") "Kiwango cha tahadhari ya stoo" else "Bulk low-stock threshold") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (state.language == "sw")
+                            "Bidhaa hai ${targets.size} zitapewa kiwango kimoja cha tahadhari. Kiasi cha sasa cha stoo hakitabadilishwa."
+                        else
+                            "${targets.size} active products will receive the same low-stock threshold. Current stock quantities will not change."
+                    )
+                    OutlinedTextField(
+                        value = bulkMinimumStock,
+                        onValueChange = { bulkMinimumStock = it.filter { ch -> ch.isDigit() }.take(10) },
+                        label = { Text(if (state.language == "sw") "Kiwango cha chini" else "Minimum stock quantity") },
+                        supportingText = { Text("Allowed: 0–1,000,000,000 units.") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        isError = !validThreshold,
+                        modifier = Modifier.fillMaxWidth().testTag("bulk_minimum_stock_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = validThreshold && targets.isNotEmpty(),
+                    onClick = {
+                        viewModel.bulkSetMinimumStockLevel(targets, threshold!!)
+                        showBulkStockAlertDialog = false
+                    },
+                    modifier = Modifier.testTag("confirm_bulk_stock_alert_update")
+                ) { Text(if (state.language == "sw") "Tekeleza" else "Apply threshold") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBulkStockAlertDialog = false }) { Text(if (state.language == "sw") "Ghairi" else "Cancel") }
             }
         )
     }
@@ -696,6 +1006,73 @@ fun InventoryScreen(
         )
     }
 
+    if (importPreview != null) {
+        val preview = importPreview!!
+        AlertDialog(
+            onDismissRequest = {
+                importPreview = null
+                pendingImportProducts = emptyList()
+            },
+            title = { Text(if (state.language == "sw") "Hakiki kabla ya kuingiza bidhaa" else "Review product import") },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).testTag("product_import_preview"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        if (state.language == "sw")
+                            "Jumla: ${preview.totalRows} • Zimekubaliwa: ${preview.accepted.size} • Zimekataliwa: ${preview.rejected.size}"
+                        else "Rows: ${preview.totalRows} • Ready: ${preview.accepted.size} • Rejected: ${preview.rejected.size}",
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Text(
+                        if (state.language == "sw") "Hakiki hii haijahifadhi bidhaa bado. Unaweza kughairi au kuendelea na zilizo tayari." else "Nothing has been saved yet. Cancel or continue with the rows that passed validation.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    if (preview.accepted.isNotEmpty()) {
+                        Text(if (state.language == "sw") "Mifano ya bidhaa zitakazoingizwa" else "Ready to import", style = MaterialTheme.typography.titleSmall)
+                        preview.accepted.take(8).forEach { product ->
+                            Text("• ${product.name}  |  SKU: ${product.sku}  |  ${product.category}")
+                        }
+                        if (preview.accepted.size > 8) Text("…and ${preview.accepted.size - 8} more ready rows")
+                    }
+                    if (preview.rejected.isNotEmpty()) {
+                        HorizontalDivider()
+                        Text(if (state.language == "sw") "Safu zilizokataliwa" else "Rejected rows", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error)
+                        preview.rejected.take(12).forEach { rejected ->
+                            Text(
+                                "Row ${rejected.rowNumber}: ${rejected.product.name.ifBlank { "(unnamed)" }} — ${rejected.reasons.joinToString { it.name }}",
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        if (preview.rejected.size > 12) Text("…and ${preview.rejected.size - 12} more rejected rows")
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = preview.accepted.isNotEmpty(),
+                    modifier = Modifier.testTag("confirm_product_import"),
+                    onClick = {
+                        viewModel.importProducts(pendingImportProducts)
+                        importPreview = null
+                        pendingImportProducts = emptyList()
+                    }
+                ) { Text(if (state.language == "sw") "Ingiza zilizokubaliwa (${preview.accepted.size})" else "Import ready rows (${preview.accepted.size})") }
+            },
+            dismissButton = {
+                TextButton(
+                    modifier = Modifier.testTag("cancel_product_import"),
+                    onClick = {
+                        importPreview = null
+                        pendingImportProducts = emptyList()
+                    }
+                ) { Text(if (state.language == "sw") "Ghairi" else "Cancel") }
+            }
+        )
+    }
+
     if (showStockCountDialog) {
         StockCountDialog(
             products = state.products,
@@ -864,6 +1241,7 @@ private fun ProductQrPreviewDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ProductEditorDialog(
     existing: Product?,
@@ -872,6 +1250,9 @@ private fun ProductEditorDialog(
     currency: String,
     defaultTaxBps: Long,
     pharmacyEnabled: Boolean,
+    categoryOptions: List<String>,
+    unitOptions: List<String>,
+    existingProducts: List<Product>,
     onDismiss: () -> Unit,
     onSave: (Product) -> Unit
 ) {
@@ -879,11 +1260,18 @@ private fun ProductEditorDialog(
     var name by remember { mutableStateOf(seed?.name ?: "") }
     var sku by remember { mutableStateOf(seed?.sku?.takeIf { it.isNotBlank() } ?: "SKU-${(1000..9999).random()}") }
     var barcode by remember { mutableStateOf(seed?.barcode ?: "") }
+    var hsnCode by remember { mutableStateOf(seed?.hsnCode ?: "") }
+    var mrpPrice by remember { mutableStateOf(seed?.mrpMinor?.takeIf { it > 0L }?.toString() ?: "") }
     var category by remember { mutableStateOf(seed?.category?.takeIf { it.isNotBlank() } ?: "General") }
     var brand by remember { mutableStateOf(seed?.brand ?: "") }
     var unit by remember { mutableStateOf(seed?.unit?.takeIf { it.isNotBlank() } ?: "Pcs") }
     var buyPrice by remember { mutableStateOf(seed?.purchasePriceMinor?.takeIf { it > 0L }?.toString() ?: "") }
     var sellPrice by remember { mutableStateOf(seed?.sellingPriceMinor?.takeIf { it > 0L }?.toString() ?: "") }
+    var taxKind by remember { mutableStateOf(seed?.taxCalculationType?.takeIf { it == "FIXED_AMOUNT" } ?: "PERCENTAGE") }
+    var percentageTaxText by remember { mutableStateOf(String.format(java.util.Locale.US, "%.2f", (seed?.taxRateBps ?: defaultTaxBps).coerceAtLeast(0L) / 100.0)) }
+    var fixedTaxText by remember { mutableStateOf(seed?.fixedTaxMinorPerUnit?.takeIf { it > 0L }?.let { amount ->
+        if (MoneyFormatter.isTwoDecimalCurrency(currency)) java.math.BigDecimal.valueOf(amount).divide(java.math.BigDecimal.valueOf(100L)).stripTrailingZeros().toPlainString() else amount.toString()
+    } ?: "") }
     var wholesalePrice by remember { mutableStateOf(seed?.wholesalePriceMinor?.takeIf { it > 0L }?.toString() ?: "") }
     var stockQty by remember { mutableStateOf(seed?.stockQty?.toString() ?: "0") }
     var minStock by remember { mutableStateOf(seed?.minStockLevel?.takeIf { it > 0L }?.toString() ?: "5") }
@@ -896,6 +1284,14 @@ private fun ProductEditorDialog(
     var colorAttr by remember { mutableStateOf(seed?.color ?: "") }
     var weightAttr by remember { mutableStateOf(seed?.weightOrMeasure ?: "") }
     var warrantyMonths by remember { mutableStateOf(seed?.warrantyMonths?.takeIf { it > 0L }?.toString() ?: "") }
+    val normalizedSku = sku.trim()
+    val normalizedBarcode = barcode.trim()
+    val duplicateSku = normalizedSku.isNotBlank() && existingProducts.any {
+        it.id != seed?.id && it.sku.trim().equals(normalizedSku, ignoreCase = true)
+    }
+    val duplicateBarcode = normalizedBarcode.isNotBlank() && existingProducts.any {
+        it.id != seed?.id && it.barcode.trim().equals(normalizedBarcode, ignoreCase = true)
+    }
     var showBarcodeScanner by remember { mutableStateOf(false) }
     val launchProductBarcodeScanner = rememberCameraPermissionForScanner(
         onLaunchScanner = { showBarcodeScanner = true }
@@ -931,11 +1327,21 @@ private fun ProductEditorDialog(
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Product Name*") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("product_name_input"))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = sku, onValueChange = { sku = it }, label = { Text("SKU*") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(
+                        value = sku,
+                        onValueChange = { sku = it },
+                        label = { Text("SKU*") },
+                        supportingText = { if (duplicateSku) Text("This SKU already exists in this business.") },
+                        isError = duplicateSku,
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
                     OutlinedTextField(
                         value = barcode,
                         onValueChange = { barcode = it },
                         label = { Text("Barcode") },
+                        supportingText = { if (duplicateBarcode) Text("This barcode is already assigned to another product.") },
+                        isError = duplicateBarcode,
                         trailingIcon = {
                             IconButton(onClick = launchProductBarcodeScanner) {
                                 Icon(Icons.Filled.QrCodeScanner, contentDescription = "Scan barcode")
@@ -946,6 +1352,22 @@ private fun ProductEditorDialog(
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = hsnCode, onValueChange = { hsnCode = it.take(40) }, label = { Text("HSN / Item Code") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = mrpPrice, onValueChange = { mrpPrice = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } }, label = { Text("MRP ($currency)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                }
+                if (categoryOptions.isNotEmpty()) {
+                    Text("Existing categories", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        categoryOptions.take(12).forEach { option ->
+                            FilterChip(
+                                selected = category.equals(option, ignoreCase = true),
+                                onClick = { category = option },
+                                label = { Text(option) }
+                            )
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Category") }, singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = brand, onValueChange = { brand = it }, label = { Text("Brand") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
@@ -953,9 +1375,47 @@ private fun ProductEditorDialog(
                     OutlinedTextField(value = buyPrice, onValueChange = { buyPrice = it }, label = { Text("Cost ($currency)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = sellPrice, onValueChange = { sellPrice = it }, label = { Text("Sell ($currency)*") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
                 }
+                Text("Product tax calculation", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = taxKind == "PERCENTAGE", onClick = { taxKind = "PERCENTAGE" }, label = { Text("Percentage (%)") })
+                    FilterChip(selected = taxKind == "FIXED_AMOUNT", onClick = { taxKind = "FIXED_AMOUNT" }, label = { Text("Fixed amount / unit") })
+                }
+                if (taxKind == "FIXED_AMOUNT") {
+                    OutlinedTextField(
+                        value = fixedTaxText,
+                        onValueChange = { fixedTaxText = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } },
+                        label = { Text("Fixed tax per unit ($currency)") },
+                        supportingText = { Text("Charged once for each unit sold; this is not a percentage.") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = percentageTaxText,
+                        onValueChange = { percentageTaxText = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } },
+                        label = { Text("Tax rate (%)") },
+                        supportingText = { Text("Enter 0 for tax-exempt products. Default: ${String.format(java.util.Locale.US, "%.1f%%", defaultTaxBps / 100.0)}.") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = wholesalePrice, onValueChange = { wholesalePrice = it }, label = { Text("Wholesale") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = unit, onValueChange = { unit = it }, label = { Text("Unit") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                if (unitOptions.isNotEmpty()) {
+                    Text("Common units", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        unitOptions.take(12).forEach { option ->
+                            FilterChip(
+                                selected = unit.equals(option, ignoreCase = true),
+                                onClick = { unit = option },
+                                label = { Text(option) }
+                            )
+                        }
+                    }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = stockQty, onValueChange = { stockQty = it.filter { c -> c.isDigit() } }, enabled = existing == null, label = { Text("Opening Stock") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
@@ -987,25 +1447,29 @@ private fun ProductEditorDialog(
         },
         confirmButton = {
             Button(
-                enabled = name.isNotBlank() && sku.isNotBlank(),
+                enabled = name.isNotBlank() && sku.isNotBlank() && !duplicateSku && !duplicateBarcode,
                 modifier = Modifier.testTag("save_product_button"),
                 onClick = {
                     val sell = MoneyFormatter.parseInputToMinor(sellPrice, currency)
                     val buy = MoneyFormatter.parseInputToMinor(buyPrice, currency)
                     val whole = if (wholesalePrice.isBlank()) sell else MoneyFormatter.parseInputToMinor(wholesalePrice, currency)
                     onSave(
-                        (existing ?: Product()).copy(
+                        (seed ?: Product()).copy(
                             branchId = existing?.branchId?.ifBlank { branchId } ?: branchId,
                             name = name.trim(),
                             sku = sku.trim(),
                             barcode = barcode.trim(),
+                            hsnCode = hsnCode.trim(),
+                            mrpMinor = MoneyFormatter.parseInputToMinor(mrpPrice, currency).coerceAtLeast(0L),
                             category = category.trim().ifBlank { "General" },
                             brand = brand.trim(),
                             unit = unit.trim().ifBlank { "Pcs" },
                             purchasePriceMinor = buy,
                             sellingPriceMinor = sell,
                             wholesalePriceMinor = whole,
-                            taxRateBps = existing?.taxRateBps ?: defaultTaxBps,
+                            taxRateBps = if (taxKind == "PERCENTAGE") ((percentageTaxText.replace(',', '.').toDoubleOrNull() ?: (defaultTaxBps / 100.0)) * 100.0).toLong().coerceIn(0L, 5000L) else (existing?.taxRateBps ?: defaultTaxBps),
+                            taxCalculationType = taxKind,
+                            fixedTaxMinorPerUnit = if (taxKind == "FIXED_AMOUNT") MoneyFormatter.parseInputToMinor(fixedTaxText, currency).coerceAtLeast(0L) else 0L,
                             stockQty = existing?.stockQty ?: (stockQty.toLongOrNull() ?: 0L),
                             minStockLevel = minStock.toLongOrNull() ?: 5L,
                             batchNumber = batch.trim(),

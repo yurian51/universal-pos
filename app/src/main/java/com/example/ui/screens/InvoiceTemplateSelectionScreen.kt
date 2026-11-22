@@ -268,9 +268,9 @@ fun InvoiceTemplateSelectionScreen(
                     )
                     Text(
                         text = if (isSw) {
-                            "Chagua kati ya mitindo 8 ya Kitaalamu, Rahisi na Klasiki"
+                            "Chagua kati ya miundo 13 ya Kitaalamu, Rahisi na Klasiki"
                         } else {
-                            "Switch cleanly across 8 Professional, Minimal & Classic layouts"
+                            "Choose from 13 professional, minimal and classic invoice layouts"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = posColors.mutedText,
@@ -619,7 +619,7 @@ private fun TemplateWireframeCard(
             modifier = Modifier.padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Miniature visual wireframe distinguishing the 8 layouts
+            // Miniature visual wireframe for all registered invoice layouts
             Surface(
                 shape = RoundedCornerShape(6.dp),
                 color = Color.White,
@@ -718,6 +718,21 @@ private fun TemplateWireframeCard(
                                 Box(Modifier.fillMaxWidth().height(8.dp).background(effectiveAccent.copy(alpha = 0.2f)))
                                 WireframeLines(accent = effectiveAccent, zebra = false)
                             }
+                        }
+                    }
+                    else -> {
+                        Column(Modifier.fillMaxSize().padding(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Box(
+                                Modifier.fillMaxWidth().height(
+                                    if (style == VyaparInvoiceTemplateStyle.PREMIUM_GRADIENT ||
+                                        style == VyaparInvoiceTemplateStyle.EXECUTIVE_DARK) 20.dp else 7.dp
+                                ).background(effectiveAccent, RoundedCornerShape(3.dp))
+                            )
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Box(Modifier.weight(1f).height(12.dp).background(effectiveAccent.copy(alpha = 0.08f), RoundedCornerShape(2.dp)))
+                                Box(Modifier.weight(1f).height(12.dp).background(Color(0xFFF1F5F9), RoundedCornerShape(2.dp)))
+                            }
+                            WireframeLines(accent = effectiveAccent, zebra = style == VyaparInvoiceTemplateStyle.TEAL_WAVE)
                         }
                     }
                 }
@@ -1053,7 +1068,9 @@ private fun LiveInvoicePaperPreview(
                     } else {
                         // Styled Header by template family
                         when (style) {
-                            VyaparInvoiceTemplateStyle.MODERN_ACCENT -> {
+                            VyaparInvoiceTemplateStyle.MODERN_ACCENT,
+                            VyaparInvoiceTemplateStyle.PREMIUM_GRADIENT,
+                            VyaparInvoiceTemplateStyle.EXECUTIVE_DARK -> {
                                 Surface(
                                     color = accentColor,
                                     shape = RoundedCornerShape(6.dp),
@@ -1072,6 +1089,33 @@ private fun LiveInvoicePaperPreview(
                             VyaparInvoiceTemplateStyle.LANDSCAPE_PRO -> {
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Box(Modifier.fillMaxWidth().height(5.dp).background(accentColor))
+                                    PreviewHeaderRow(business, payload, onDark = false, accentColor = accentColor)
+                                }
+                            }
+                            VyaparInvoiceTemplateStyle.CORPORATE_CLASSIC -> {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Box(Modifier.fillMaxWidth().height(4.dp).background(accentColor))
+                                    PreviewHeaderRow(business, payload, onDark = false, accentColor = accentColor)
+                                    HorizontalDivider(color = Color(0xFFD7DFEA))
+                                }
+                            }
+                            VyaparInvoiceTemplateStyle.TEAL_WAVE -> {
+                                Surface(
+                                    color = Color(0xFFEAF6F5),
+                                    border = BorderStroke(1.dp, accentColor.copy(alpha = 0.35f)),
+                                    shape = RoundedCornerShape(6.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    PreviewHeaderRow(business, payload, onDark = false, accentColor = accentColor)
+                                }
+                            }
+                            VyaparInvoiceTemplateStyle.PREMIUM_GOLD -> {
+                                Surface(
+                                    color = Color(0xFFFFFBF2),
+                                    border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f)),
+                                    shape = RoundedCornerShape(3.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
                                     PreviewHeaderRow(business, payload, onDark = false, accentColor = accentColor)
                                 }
                             }

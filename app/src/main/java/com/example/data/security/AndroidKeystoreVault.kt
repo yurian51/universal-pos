@@ -191,6 +191,13 @@ class PosPreferencesStore(private val context: Context) {
         }
     }
 
+    suspend fun useSystemTheme() {
+        context.posSettingsDataStore.edit { prefs ->
+            prefs.remove(keyHasThemeOverride)
+            prefs.remove(keyDarkTheme)
+        }
+    }
+
     suspend fun setPreferredPrinter(address: String, name: String) {
         context.posSettingsDataStore.edit { prefs ->
             prefs[keyPrinterAddr] = address

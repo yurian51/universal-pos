@@ -7,6 +7,7 @@ import com.example.domain.finance.AccountingEngine
 import com.example.domain.finance.AgingBuckets
 import com.example.domain.finance.DayBookEntry
 import com.example.domain.finance.ItemProfitRow
+import com.example.domain.finance.MoneyFormatter
 import com.example.domain.finance.PartyProfitRow
 import com.example.domain.finance.TaxReturnSummary
 import com.example.domain.finance.TrialBalanceRow
@@ -23,6 +24,7 @@ import com.example.domain.model.Sale
 import com.example.domain.model.SaleDocument
 import com.example.domain.model.Supplier
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -163,7 +165,7 @@ class ExcelAndTemplateEngineTest {
     }
 
     @Test
-    fun vyaparInvoiceTemplates_renderAllEightStylesAcrossThreeCategories() {
+    fun vyaparInvoiceTemplates_renderAllThirteenStylesAcrossThreeCategories() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val biz = Business(
             id = "biz_1",
@@ -214,8 +216,27 @@ class ExcelAndTemplateEngineTest {
         val usdWords = NumberToWordsConverter.toCurrencyWords(12550L, "USD")
         assertEquals("One Hundred Twenty Five US Dollars and Fifty Cents Only", usdWords)
 
-        assertEquals(8, VyaparInvoiceTemplateStyle.entries.size)
+        val zeroWords = NumberToWordsConverter.toCurrencyWords(0L, "TZS")
+        assertEquals("Zero Tanzanian Shillings Only", zeroWords)
+        val minimumLongWords = NumberToWordsConverter.toCurrencyWords(Long.MIN_VALUE, "TZS")
+        assertTrue("Minimum Long amount must be handled without overflow", minimumLongWords.startsWith("Minus "))
+        assertTrue("Large amounts must use the correct quintillion scale", minimumLongWords.contains("Quintillion"))
+        val maximumLongWords = NumberToWordsConverter.toCurrencyWords(Long.MAX_VALUE, "TZS")
+        assertTrue("Maximum Long amount must be handled without overflow", maximumLongWords.contains("Quintillion"))
+
+        assertEquals(13, VyaparInvoiceTemplateStyle.entries.size)
         assertEquals(3, InvoiceTemplateCategory.entries.size)
+        assertTrue("Accent palette should offer at least twelve distinct choices", VYAPAR_ACCENT_PRESETS.size >= 12)
+        assertEquals("Accent presets must be unique", VYAPAR_ACCENT_PRESETS.size, VYAPAR_ACCENT_PRESETS.map { it.hex }.distinct().size)
+        listOf(
+            VyaparInvoiceTemplateStyle.CORPORATE_CLASSIC,
+            VyaparInvoiceTemplateStyle.PREMIUM_GRADIENT,
+            VyaparInvoiceTemplateStyle.EXECUTIVE_DARK,
+            VyaparInvoiceTemplateStyle.TEAL_WAVE,
+            VyaparInvoiceTemplateStyle.PREMIUM_GOLD
+        ).forEach { style ->
+            assertEquals("${style.code} must be in the professional gallery", InvoiceTemplateCategory.PROFESSIONAL, style.category)
+        }
 
         val payload = VyaparInvoiceTemplateEngine.fromSale(biz, sale, customer)
         for (style in VyaparInvoiceTemplateStyle.entries) {
@@ -227,12 +248,34 @@ class ExcelAndTemplateEngineTest {
             )
             assertTrue("HTML for ${style.code} missing business name", html.contains("Simba Hardware Ltd"))
             assertTrue("HTML for ${style.code} missing invoice number", html.contains("INV-2026-099"))
+            if (style == VyaparInvoiceTemplateStyle.LANDSCAPE_PRO) {
+                assertTrue("Landscape template must request landscape paper", html.contains("@page { size: A4 landscape;"))
+            }
+            if (style == VyaparInvoiceTemplateStyle.COMPACT_HALF_PAGE) {
+                assertTrue("Compact template must request A5 paper", html.contains("@page { size: A5 portrait;"))
+            }
             if (style == VyaparInvoiceTemplateStyle.THERMAL_80MM) {
                 assertTrue("Thermal HTML missing compact qr-row", html.contains("""class="qr-row""""))
             } else {
                 assertTrue("HTML for ${style.code} missing amount in words", html.contains("One Hundred Eighteen Thousand"))
                 assertTrue("HTML for ${style.code} missing signatory", html.contains("Managing Director"))
             }
+        }
+
+        // Thermal print CSS must request the actual roll width, not the browser's A4 default.
+        listOf(58L, 80L).forEach { rollWidth ->
+            val thermalHtml = VyaparInvoiceTemplateEngine.buildStyledHtml(
+                business = biz.copy(printerWidthMm = rollWidth),
+                branch = branch,
+                payload = payload,
+                overrideStyle = VyaparInvoiceTemplateStyle.THERMAL_80MM
+            )
+            assertTrue(
+                "Thermal print page must match ${rollWidth}mm roll",
+                thermalHtml.contains("@page { size: ${rollWidth}mm auto; margin: 2mm; }")
+            )
+            assertTrue("Thermal item headings should be repeatable on print pages", thermalHtml.contains("<thead>"))
+            assertTrue("Thermal item columns should stay within the roll width", thermalHtml.contains("table-layout: fixed"))
         }
 
         val doc = SaleDocument(
@@ -247,6 +290,12 @@ class ExcelAndTemplateEngineTest {
         )
         val docPayload = VyaparInvoiceTemplateEngine.fromSaleDocument(biz, doc, customer)
         assertEquals("SALE ORDER", docPayload.docTitle)
+        val extremeBalancePayload = VyaparInvoiceTemplateEngine.fromSaleDocument(
+            biz,
+            doc.copy(totalMinor = Long.MIN_VALUE, advancePaidMinor = Long.MAX_VALUE),
+            customer
+        )
+        assertEquals("Document balance must not wrap on Long overflow", 0L, extremeBalancePayload.balanceMinor)
 
         val pdfFile = File(context.cacheDir, "test_vyapar_invoice.pdf")
         val pdfRes = VyaparInvoiceTemplateEngine.writeStyledInvoicePdfToUri(
@@ -260,6 +309,256 @@ class ExcelAndTemplateEngineTest {
         assertTrue(pdfRes.isSuccess)
         assertTrue(pdfFile.exists() && pdfFile.length() > 100L)
         pdfFile.delete()
+
+        // Stress the PDF paginator with enough line items to require continuation pages.
+        val longInvoiceFile = File(context.cacheDir, "test_vyapar_invoice_many_pages.pdf")
+        val longPayload = payload.copy(
+            items = List(120) { index ->
+                mapOf(
+                    "productId" to "p${index + 1}",
+                    "name" to "Bulk product line ${index + 1}",
+                    "qty" to 2L,
+                    "unitPriceMinor" to 1500L,
+                    "netLineMinor" to 3000L
+                )
+            }
+        )
+        val longPdfResult = VyaparInvoiceTemplateEngine.writeStyledInvoicePdfToUri(
+            context = context,
+            uri = Uri.fromFile(longInvoiceFile),
+            business = biz,
+            branch = branch,
+            payload = longPayload,
+            overrideStyle = VyaparInvoiceTemplateStyle.CORPORATE_CLASSIC
+        )
+        assertTrue("Long invoice PDF should render successfully", longPdfResult.isSuccess)
+        assertTrue("Long invoice PDF should contain rendered pages", longInvoiceFile.exists() && longInvoiceFile.length() > 1000L)
+        longInvoiceFile.delete()
+    }
+
+    @Test
+    fun invoiceHtml_escapesUntrustedTextAndRejectsMalformedLogoData() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val unsafeBusiness = Business(
+            id = "biz_html",
+            name = """Acme <script>alert("x")</script> & Sons""",
+            currency = "TZS",
+            address = """1 Main St " onclick="alert(1)""",
+            invoiceBankDetails = """Bank & Co <img src=x onerror=alert(1)>""",
+            invoiceTermsAndConditions = """Terms 'quoted' & <b>bold</b>""",
+            showLogoOnReceipt = true,
+            logoBase64 = """AAAA" onerror="alert(1)"""
+        )
+        val branch = Branch(id = "br_html", name = """HQ <svg onload="alert(1)">""")
+        val payload = VyaparInvoiceRenderPayload(
+            docTitle = "TAX INVOICE",
+            docNumber = """INV-"<test>""",
+            status = "PAID",
+            dateText = "2026-11-22",
+            validUntilText = "",
+            deliveryAddress = "",
+            vehicleNumber = "",
+            cashierOrActor = "",
+            customerName = """Customer <script>alert(1)</script> & Co""",
+            customerPhone = "",
+            customerOutstandingMinor = null,
+            paymentSummary = "CASH",
+            subtotalMinor = 1000L,
+            discountMinor = 0L,
+            taxMinor = 0L,
+            totalMinor = 1000L,
+            paidMinor = 1000L,
+            balanceMinor = 0L,
+            items = listOf(mapOf("name" to """Item <img src=x onerror="x"> & 'quoted'""")),
+            notes = """Note <iframe src=x> & "quoted" 'single'""",
+            qrPayload = "safe-qr-payload",
+            upiCode = "SAFE-REF",
+            idempotencyRef = "SAFE-ID"
+        )
+
+        val html = VyaparInvoiceTemplateEngine.buildStyledHtml(
+            business = unsafeBusiness,
+            branch = branch,
+            payload = payload,
+            overrideStyle = VyaparInvoiceTemplateStyle.CORPORATE_CLASSIC
+        )
+        assertTrue(html.contains("&lt;script&gt;"))
+        assertTrue(html.contains("&lt;svg"))
+        assertTrue(html.contains("&lt;img"))
+        assertTrue(html.contains("&amp;"))
+        assertTrue(html.contains("&quot;"))
+        assertTrue(html.contains("&#39;"))
+        assertTrue("Untrusted script markup must never be emitted as HTML", !html.contains("<script>"))
+        assertTrue("Malformed logo data must not be interpolated into an image attribute", !html.contains("onerror="))
+        assertTrue("Invalid logo data should omit the logo element", !html.contains("<img src="))
+
+        val thermalHtml = VyaparInvoiceTemplateEngine.buildStyledHtml(
+            business = unsafeBusiness,
+            branch = branch,
+            payload = payload,
+            overrideStyle = VyaparInvoiceTemplateStyle.THERMAL_80MM
+        )
+        assertTrue(thermalHtml.contains("&lt;script&gt;"))
+        assertTrue(!thermalHtml.contains("<script>"))
+        assertTrue(!thermalHtml.contains("onerror="))
+    }
+
+    @Test
+    fun invoiceHtml_lineTotalsAndTaxAggregationDoNotOverflowLong() {
+        val business = Business(
+            id = "biz_overflow",
+            name = "Overflow Test",
+            currency = "TZS",
+            taxRateBps = 1800L,
+            invoiceShowTaxTable = true
+        )
+        val payload = VyaparInvoiceRenderPayload(
+            docTitle = "INVOICE",
+            docNumber = "INV-OVERFLOW",
+            status = "PAID",
+            dateText = "2026-11-22",
+            validUntilText = "",
+            deliveryAddress = "",
+            vehicleNumber = "",
+            cashierOrActor = "",
+            customerName = "Test Customer",
+            customerPhone = "",
+            customerOutstandingMinor = null,
+            paymentSummary = "CASH",
+            subtotalMinor = Long.MAX_VALUE,
+            discountMinor = 0L,
+            taxMinor = 0L,
+            totalMinor = Long.MAX_VALUE,
+            paidMinor = Long.MAX_VALUE,
+            balanceMinor = 0L,
+            items = listOf(
+                mapOf("name" to "Huge quantity", "qty" to Long.MAX_VALUE, "unitPriceMinor" to 2L),
+                mapOf("name" to "Another huge line", "qty" to Long.MAX_VALUE, "unitPriceMinor" to 2L)
+            ),
+            notes = "",
+            qrPayload = "",
+            upiCode = "",
+            idempotencyRef = ""
+        )
+
+        val html = VyaparInvoiceTemplateEngine.buildStyledHtml(
+            business = business,
+            branch = null,
+            payload = payload,
+            overrideStyle = VyaparInvoiceTemplateStyle.CORPORATE_CLASSIC
+        )
+        assertTrue("Line amount should saturate instead of wrapping negative", html.contains(MoneyFormatter.format(Long.MAX_VALUE, "TZS")))
+        assertTrue("Taxable amount should remain a valid positive amount", !html.contains("-9,223,372,036,854,775,808"))
+    }
+
+    @Test
+    fun invoiceTaxDisclosure_distinguishesInclusiveAndExclusivePercentageTax() {
+        val business = Business(
+            id = "biz_tax_mode",
+            name = "Tax Mode Test",
+            currency = "TZS",
+            taxRateBps = 1800L,
+            invoiceShowTaxTable = true
+        )
+        val payload = VyaparInvoiceRenderPayload(
+            docTitle = "TAX INVOICE",
+            docNumber = "INV-TAX-MODE",
+            status = "PAID",
+            dateText = "2026-11-22",
+            validUntilText = "",
+            deliveryAddress = "",
+            vehicleNumber = "",
+            cashierOrActor = "",
+            customerName = "Test Customer",
+            customerPhone = "",
+            customerOutstandingMinor = null,
+            paymentSummary = "CASH",
+            subtotalMinor = 11800L,
+            discountMinor = 0L,
+            taxMinor = 1800L,
+            totalMinor = 11800L,
+            paidMinor = 11800L,
+            balanceMinor = 0L,
+            items = listOf(
+                mapOf(
+                    "name" to "Inclusive item",
+                    "qty" to 1L,
+                    "unitPriceMinor" to 11800L,
+                    "taxRateBps" to 1800L,
+                    "netLineMinor" to 11800L
+                )
+            ),
+            notes = "",
+            qrPayload = "",
+            upiCode = "",
+            idempotencyRef = ""
+        )
+
+        val inclusiveHtml = VyaparInvoiceTemplateEngine.buildStyledHtml(
+            business = business.copy(taxInclusivePricing = true),
+            branch = null,
+            payload = payload,
+            overrideStyle = VyaparInvoiceTemplateStyle.CORPORATE_CLASSIC
+        )
+        assertTrue(inclusiveHtml.contains("Tax type: Percentage"))
+        assertTrue(inclusiveHtml.contains("Inclusive (included in item prices)"))
+        assertTrue(inclusiveHtml.contains("Subtotal (tax inclusive)"))
+        assertTrue(inclusiveHtml.contains("Tax / VAT (included)"))
+        assertTrue("Inclusive tax breakdown must extract 18% from 11,800 to 10,000 taxable value", inclusiveHtml.contains(MoneyFormatter.format(10_000L, "TZS")))
+        assertTrue(inclusiveHtml.contains("Percentage-based tax"))
+
+        val exclusiveHtml = VyaparInvoiceTemplateEngine.buildStyledHtml(
+            business = business.copy(taxInclusivePricing = false),
+            branch = null,
+            payload = payload.copy(
+                subtotalMinor = 10000L,
+                totalMinor = 11800L,
+                paidMinor = 11800L
+            ),
+            overrideStyle = VyaparInvoiceTemplateStyle.CORPORATE_CLASSIC
+        )
+        assertTrue(exclusiveHtml.contains("Exclusive (added to item prices)"))
+        assertTrue(exclusiveHtml.contains("Tax / VAT (added)"))
+        assertTrue(exclusiveHtml.contains("Tax type: Percentage"))
+
+        val inclusiveThermal = VyaparInvoiceTemplateEngine.buildStyledHtml(
+            business = business.copy(
+                taxInclusivePricing = true,
+                invoiceTemplateStyle = VyaparInvoiceTemplateStyle.THERMAL_80MM.code
+            ),
+            branch = null,
+            payload = payload,
+            overrideStyle = VyaparInvoiceTemplateStyle.THERMAL_80MM
+        )
+        assertTrue(inclusiveThermal.contains("Tax type: Percentage"))
+        assertTrue(inclusiveThermal.contains("Tax included in item prices"))
+        assertTrue(inclusiveThermal.contains("Subtotal (tax inclusive)"))
+
+        val fixedTaxHtml = VyaparInvoiceTemplateEngine.buildStyledHtml(
+            business = business.copy(taxInclusivePricing = false),
+            branch = null,
+            payload = payload.copy(
+                subtotalMinor = 20000L,
+                taxMinor = 1000L,
+                totalMinor = 21000L,
+                paidMinor = 21000L,
+                balanceMinor = 0L,
+                items = listOf(
+                    mapOf(
+                        "name" to "Fixed levy item",
+                        "qty" to 2L,
+                        "unitPriceMinor" to 10000L,
+                        "taxCalculationType" to "FIXED_AMOUNT",
+                        "fixedTaxMinorPerUnit" to 500L
+                    )
+                )
+            ),
+            overrideStyle = VyaparInvoiceTemplateStyle.CORPORATE_CLASSIC
+        )
+        assertTrue(fixedTaxHtml.contains("Fixed amount"))
+        assertTrue(fixedTaxHtml.contains("per unit"))
+        assertTrue(fixedTaxHtml.contains("Fixed TZS"))
+        assertFalse(fixedTaxHtml.contains("VAT / Tax 18.0%"))
     }
 
     @Test

@@ -13,11 +13,14 @@ import com.example.data.local.PosDatabase
 import com.example.domain.automation.AutomationEventTypes
 import com.example.domain.automation.PosDomainEvent
 import com.example.domain.finance.AccountingEngine
+import com.example.domain.finance.ExpenseValidationEngine
 import com.example.domain.finance.CartItem
+import com.example.domain.finance.TaxCalculationType
 import com.example.domain.finance.PaymentGatewayRegistry
 import com.example.domain.finance.PaymentMethod
 import com.example.domain.finance.PaymentTransactionStatus
 import com.example.domain.finance.PosCalculator
+import com.example.domain.finance.CashDrawerReconciliationEngine
 import com.example.domain.finance.SplitPaymentEntry
 import com.example.domain.model.AuditLog
 import com.example.domain.model.Branch
@@ -153,6 +156,8 @@ class PosRepository(
                             put("unitCostMinor", item.unitCostMinor)
                             put("lineDiscountMinor", item.lineDiscountMinor)
                             put("taxRateBps", item.taxRateBps)
+                            put("taxCalculationType", item.taxCalculationType.name)
+                            put("fixedTaxMinorPerUnit", item.fixedTaxMinorPerUnit)
                             put("netLineMinor", item.netLineMinor)
                         }
                     )
@@ -585,6 +590,8 @@ class PosRepository(
                                 name = p.name,
                                 sku = p.sku,
                                 barcode = p.barcode,
+                                hsnCode = p.hsnCode,
+                                mrpMinor = p.mrpMinor,
                                 category = p.category,
                                 brand = p.brand,
                                 variantName = p.variantName,
@@ -593,6 +600,8 @@ class PosRepository(
                                 sellingPriceMinor = p.sellingPriceMinor,
                                 wholesalePriceMinor = p.wholesalePriceMinor,
                                 taxRateBps = p.taxRateBps,
+                                taxCalculationType = p.taxCalculationType,
+                                fixedTaxMinorPerUnit = p.fixedTaxMinorPerUnit,
                                 stockQty = p.stockQty,
                                 minStockLevel = p.minStockLevel,
                                 damagedQty = p.damagedQty,
@@ -1355,6 +1364,8 @@ class PosRepository(
                         "name" to product.name.take(160),
                         "sku" to product.sku.take(64),
                         "barcode" to product.barcode.take(64),
+                        "hsnCode" to product.hsnCode.take(40),
+                        "mrpMinor" to product.mrpMinor.coerceAtLeast(0L),
                         "category" to product.category.ifBlank { "General" }.take(80),
                         "brand" to product.brand.take(80),
                         "variantName" to product.variantName.take(80),
@@ -1366,6 +1377,8 @@ class PosRepository(
                         "sellingPriceMinor" to product.sellingPriceMinor.coerceAtLeast(0L),
                         "wholesalePriceMinor" to product.wholesalePriceMinor.coerceAtLeast(0L),
                         "taxRateBps" to product.taxRateBps.coerceIn(0L, 5000L),
+                        "taxCalculationType" to if (product.taxCalculationType == "FIXED_AMOUNT") "FIXED_AMOUNT" else "PERCENTAGE",
+                        "fixedTaxMinorPerUnit" to product.fixedTaxMinorPerUnit.coerceAtLeast(0L),
                         "stockQty" to product.stockQty.coerceAtLeast(0L),
                         "minStockLevel" to product.minStockLevel.coerceAtLeast(0L),
                         "damagedQty" to 0L,
@@ -1426,6 +1439,8 @@ class PosRepository(
                         "name" to product.name.take(160),
                         "sku" to product.sku.take(64),
                         "barcode" to product.barcode.take(64),
+                        "hsnCode" to product.hsnCode.take(40),
+                        "mrpMinor" to product.mrpMinor.coerceAtLeast(0L),
                         "category" to product.category.ifBlank { "General" }.take(80),
                         "brand" to product.brand.take(80),
                         "variantName" to product.variantName.take(80),
@@ -1437,6 +1452,8 @@ class PosRepository(
                         "sellingPriceMinor" to product.sellingPriceMinor.coerceAtLeast(0L),
                         "wholesalePriceMinor" to product.wholesalePriceMinor.coerceAtLeast(0L),
                         "taxRateBps" to product.taxRateBps.coerceIn(0L, 5000L),
+                        "taxCalculationType" to if (product.taxCalculationType == "FIXED_AMOUNT") "FIXED_AMOUNT" else "PERCENTAGE",
+                        "fixedTaxMinorPerUnit" to product.fixedTaxMinorPerUnit.coerceAtLeast(0L),
                         "minStockLevel" to product.minStockLevel.coerceAtLeast(0L),
                         "batchNumber" to product.batchNumber.take(64),
                         "serialNumber" to product.serialNumber.take(80),
@@ -1511,6 +1528,44 @@ class PosRepository(
                     business, uid, actorName, actorRole,
                     "ARCHIVE_PRODUCT", "PRODUCT", product.id,
                     "Archived product ${product.name} (${product.sku})",
+                    product.branchId
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/products/${product.id}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun restoreProductWithAudit(
+        business: Business,
+        product: Product,
+        actorName: String,
+        actorRole: String
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            require(product.id.isNotBlank()) { "Archived product ID is required." }
+            val bizRef = db.collection("businesses").document(business.id)
+            val productRef = bizRef.collection("products").document(product.id)
+            val batch = db.batch()
+            batch.update(
+                productRef,
+                mapOf(
+                    "isActive" to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.set(
+                bizRef.collection("audit_logs").document(newDocId("aud")),
+                auditMap(
+                    business, uid, actorName, actorRole,
+                    "RESTORE_PRODUCT", "PRODUCT", product.id,
+                    "Restored product ${product.name} (${product.sku}) from recycle bin",
                     product.branchId
                 )
             )
@@ -1687,6 +1742,8 @@ class PosRepository(
                             "sellingPriceMinor" to sourceProduct.sellingPriceMinor,
                             "wholesalePriceMinor" to sourceProduct.wholesalePriceMinor,
                             "taxRateBps" to sourceProduct.taxRateBps,
+                    "taxCalculationType" to sourceProduct.taxCalculationType,
+                    "fixedTaxMinorPerUnit" to sourceProduct.fixedTaxMinorPerUnit,
                             "stockQty" to quantity,
                             "minStockLevel" to sourceProduct.minStockLevel,
                             "damagedQty" to 0L,
@@ -2111,6 +2168,8 @@ class PosRepository(
                         "unitCostMinor" to ci.unitCostMinor,
                         "lineDiscountMinor" to ci.lineDiscountMinor,
                         "taxRateBps" to ci.taxRateBps,
+                        "taxCalculationType" to ci.taxCalculationType.name,
+                        "fixedTaxMinorPerUnit" to ci.fixedTaxMinorPerUnit,
                         "netLineMinor" to ci.netLineMinor
                     )
                 }
@@ -2325,6 +2384,8 @@ class PosRepository(
                     put("unitPriceMinor", ci.unitPriceMinor)
                     put("lineDiscountMinor", ci.lineDiscountMinor)
                     put("taxRateBps", ci.taxRateBps)
+                    put("taxCalculationType", ci.taxCalculationType.name)
+                    put("fixedTaxMinorPerUnit", ci.fixedTaxMinorPerUnit)
                 })
             }
         }
@@ -2587,6 +2648,8 @@ class PosRepository(
                     put("unitPriceMinor", ci.unitPriceMinor)
                     put("lineDiscountMinor", ci.lineDiscountMinor)
                     put("taxRateBps", ci.taxRateBps)
+                    put("taxCalculationType", ci.taxCalculationType.name)
+                    put("fixedTaxMinorPerUnit", ci.fixedTaxMinorPerUnit)
                 })
             }
         }
@@ -2623,7 +2686,9 @@ class PosRepository(
                 unitCostMinor = obj.optLong("unitCostMinor", 0L),
                 unitPriceMinor = obj.getLong("unitPriceMinor"),
                 lineDiscountMinor = obj.optLong("lineDiscountMinor", 0L),
-                taxRateBps = obj.optLong("taxRateBps", 1800L)
+                taxRateBps = obj.optLong("taxRateBps", 1800L),
+                taxCalculationType = runCatching { TaxCalculationType.valueOf(obj.optString("taxCalculationType", "PERCENTAGE")) }.getOrDefault(TaxCalculationType.PERCENTAGE),
+                fixedTaxMinorPerUnit = obj.optLong("fixedTaxMinorPerUnit", 0L)
             )
         }
     }
@@ -3600,18 +3665,20 @@ class PosRepository(
         category: String,
         amountMinor: Long,
         paymentMethod: String,
-        notes: String
+        notes: String,
+        actorName: String = "",
+        actorRole: String = ""
     ): Result<String> {
         return try {
             val uid = requireUserId()
-            require(amountMinor > 0L) { "Expense amount must be positive." }
+            val input = ExpenseValidationEngine.validate(title, category, amountMinor, paymentMethod, notes)
             val expId = newDocId("exp")
             val bizRef = db.collection("businesses").document(business.id)
             val expJournal = AccountingEngine.buildExpenseJournal(
                 expenseId = expId,
-                title = title,
-                amountMinor = amountMinor,
-                paymentMethod = paymentMethod
+                title = input.title,
+                amountMinor = input.amountMinor,
+                paymentMethod = input.paymentMethod
             )
             db.runTransaction { tx ->
                 tx.set(
@@ -3620,13 +3687,13 @@ class PosRepository(
                         "businessId" to business.id,
                         "ownerId" to business.ownerId,
                         "memberUids" to business.memberUids,
-                        "title" to title.take(140),
-                        "category" to category.take(80),
-                        "amountMinor" to amountMinor,
-                        "paymentMethod" to paymentMethod.take(40),
+                        "title" to input.title,
+                        "category" to input.category,
+                        "amountMinor" to input.amountMinor,
+                        "paymentMethod" to input.paymentMethod,
                         "branchId" to branchId,
                         "recordedByUid" to uid,
-                        "notes" to notes.take(300),
+                        "notes" to input.notes,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -3649,6 +3716,20 @@ class PosRepository(
                         "createdAt" to FieldValue.serverTimestamp()
                     )
                 )
+                tx.set(
+                    bizRef.collection("audit_logs").document(newDocId("aud")),
+                    auditMap(
+                        business,
+                        uid,
+                        actorName.ifBlank { "Finance User" },
+                        actorRole.ifBlank { "FINANCE" },
+                        "RECORD_EXPENSE",
+                        "EXPENSE",
+                        expId,
+                        "Recorded ${input.category} expense: ${input.title}; amount=${input.amountMinor}; method=${input.paymentMethod}",
+                        branchId
+                    )
+                )
             }.await()
             Result.success(expId)
         } catch (e: CancellationException) {
@@ -3664,34 +3745,53 @@ class PosRepository(
         branchId: String,
         terminalName: String,
         cashierName: String,
-        openingBalanceMinor: Long
+        openingBalanceMinor: Long,
+        actorRole: String = ""
     ): Result<String> {
         return try {
             val uid = requireUserId()
+            require(openingBalanceMinor >= 0L) { "Opening float cannot be negative." }
             val sessionId = newDocId("cs")
-            db.collection("businesses").document(business.id)
-                .collection("cash_sessions").document(sessionId)
-                .set(
-                    mapOf(
-                        "businessId" to business.id,
-                        "ownerId" to business.ownerId,
-                        "memberUids" to business.memberUids,
-                        "branchId" to branchId,
-                        "terminalName" to terminalName.ifBlank { "POS-01" }.take(60),
-                        "cashierUid" to uid,
-                        "cashierName" to cashierName.take(100),
-                        "status" to "OPEN",
-                        "openingBalanceMinor" to openingBalanceMinor.coerceAtLeast(0L),
-                        "cashSalesMinor" to 0L,
-                        "cashInMinor" to 0L,
-                        "cashOutMinor" to 0L,
-                        "expectedClosingMinor" to openingBalanceMinor.coerceAtLeast(0L),
-                        "actualClosingMinor" to 0L,
-                        "varianceMinor" to 0L,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+            val businessRef = db.collection("businesses").document(business.id)
+            val sessionRef = businessRef.collection("cash_sessions").document(sessionId)
+            val batch = db.batch()
+            batch.set(
+                sessionRef,
+                mapOf(
+                    "businessId" to business.id,
+                    "ownerId" to business.ownerId,
+                    "memberUids" to business.memberUids,
+                    "branchId" to branchId,
+                    "terminalName" to terminalName.ifBlank { "POS-01" }.take(60),
+                    "cashierUid" to uid,
+                    "cashierName" to cashierName.take(100),
+                    "status" to "OPEN",
+                    "openingBalanceMinor" to openingBalanceMinor,
+                    "cashSalesMinor" to 0L,
+                    "cashInMinor" to 0L,
+                    "cashOutMinor" to 0L,
+                    "expectedClosingMinor" to openingBalanceMinor,
+                    "actualClosingMinor" to 0L,
+                    "varianceMinor" to 0L,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.set(
+                businessRef.collection("audit_logs").document(newDocId("aud")),
+                auditMap(
+                    business,
+                    uid,
+                    cashierName.ifBlank { "Cashier" },
+                    actorRole.ifBlank { "CASHIER" },
+                    "OPEN_CASH_SESSION",
+                    "CASH_SESSION",
+                    sessionId,
+                    "Opened drawer ${terminalName.ifBlank { "POS-01" }} with opening float=$openingBalanceMinor",
+                    branchId
+                )
+            )
+            batch.commit().await()
             Result.success(sessionId)
         } catch (e: CancellationException) {
             throw e
@@ -3705,10 +3805,12 @@ class PosRepository(
         business: Business,
         session: CashSession,
         isCashIn: Boolean,
-        amountMinor: Long
+        amountMinor: Long,
+        actorName: String = "",
+        actorRole: String = ""
     ): Result<Unit> {
         return try {
-            requireUserId()
+            val uid = requireUserId()
             require(amountMinor > 0L) { "Amount must be positive." }
             val sessionRef = db.collection("businesses").document(business.id)
                 .collection("cash_sessions").document(session.id)
@@ -3721,9 +3823,15 @@ class PosRepository(
                 val cashSales = snap.getLong("cashSalesMinor") ?: 0L
                 val curIn = snap.getLong("cashInMinor") ?: 0L
                 val curOut = snap.getLong("cashOutMinor") ?: 0L
-                val nextIn = curIn + if (isCashIn) amountMinor else 0L
-                val nextOut = curOut + if (!isCashIn) amountMinor else 0L
-                val expected = openBal + cashSales + nextIn - nextOut
+                val nextIn = if (isCashIn) Math.addExact(curIn, amountMinor) else curIn
+                val nextOut = if (!isCashIn) Math.addExact(curOut, amountMinor) else curOut
+                val expected = CashDrawerReconciliationEngine.calculate(
+                    openBal, cashSales, nextIn, nextOut, openBal
+                ).let { reconciliation ->
+                    // The engine validates the drawer movement; calculate the new expected
+                    // balance from the validated values without unchecked Long arithmetic.
+                    reconciliation.expectedClosingMinor
+                }
                 tx.update(
                     sessionRef,
                     mapOf(
@@ -3731,6 +3839,21 @@ class PosRepository(
                         "cashOutMinor" to nextOut,
                         "expectedClosingMinor" to expected,
                         "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    db.collection("businesses").document(business.id)
+                        .collection("audit_logs").document(newDocId("aud")),
+                    auditMap(
+                        business,
+                        uid,
+                        actorName.ifBlank { "Cashier" },
+                        actorRole.ifBlank { "CASHIER" },
+                        if (isCashIn) "CASH_IN" else "CASH_OUT",
+                        "CASH_SESSION",
+                        session.id,
+                        "${if (isCashIn) "Cash In" else "Cash Out"} recorded for ${session.terminalName}: amount=$amountMinor; expected=$expected",
+                        session.branchId
                     )
                 )
             }.await()
@@ -3763,15 +3886,17 @@ class PosRepository(
                 val cashSales = snap.getLong("cashSalesMinor") ?: 0L
                 val cashIn = snap.getLong("cashInMinor") ?: 0L
                 val cashOut = snap.getLong("cashOutMinor") ?: 0L
-                val (expected, variance) = PosCalculator.calculateCashVariance(
+                val reconciliation = CashDrawerReconciliationEngine.calculate(
                     openBal, cashSales, cashIn, cashOut, actualClosingMinor
                 )
+                val expected = reconciliation.expectedClosingMinor
+                val variance = reconciliation.varianceMinor
                 tx.update(
                     sessionRef,
                     mapOf(
                         "status" to "CLOSED",
                         "expectedClosingMinor" to expected,
-                        "actualClosingMinor" to actualClosingMinor.coerceAtLeast(0L),
+                        "actualClosingMinor" to actualClosingMinor,
                         "varianceMinor" to variance,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -3982,6 +4107,8 @@ class PosRepository(
                     "unitCostMinor" to ci.unitCostMinor,
                     "lineDiscountMinor" to ci.lineDiscountMinor,
                     "taxRateBps" to ci.taxRateBps,
+                    "taxCalculationType" to ci.taxCalculationType.name,
+                    "fixedTaxMinorPerUnit" to ci.fixedTaxMinorPerUnit,
                     "netLineMinor" to ci.netLineMinor
                 )
             }

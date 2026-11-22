@@ -56,6 +56,11 @@ class InvoiceTemplateSelectionScreenTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("tpl_card_MODERN_ACCENT").assertExists()
         composeRule.onNodeWithTag("tpl_card_EXECUTIVE_SIDEBAR").assertExists()
+        composeRule.onNodeWithTag("tpl_card_CORPORATE_CLASSIC").assertExists()
+        composeRule.onNodeWithTag("tpl_card_PREMIUM_GRADIENT").assertExists()
+        composeRule.onNodeWithTag("tpl_card_EXECUTIVE_DARK").assertExists()
+        composeRule.onNodeWithTag("tpl_card_TEAL_WAVE").assertExists()
+        composeRule.onNodeWithTag("tpl_card_PREMIUM_GOLD").assertExists()
         composeRule.onNodeWithTag("tpl_card_TALLY_DOUBLE_BORDER").assertDoesNotExist()
 
         // Filter Minimal -> shows MINIMAL_ELEGANT, THERMAL_80MM
@@ -142,6 +147,40 @@ class InvoiceTemplateSelectionScreenTest {
         composeRule.onNodeWithTag("invoice_templates_back_button").performClick()
         composeRule.waitForIdle()
         assertTrue(backCalled)
+    }
+
+    @Test
+    fun premiumGoldTemplate_canBeSelectedAndSavedForBusiness() {
+        val business = Business(
+            id = "biz_gold",
+            ownerId = "owner_gold",
+            name = "Kilimanjaro Supplies",
+            currency = "TZS"
+        )
+        var savedBusiness: Business? = null
+
+        composeRule.setContent {
+            MaterialTheme {
+                InvoiceTemplateSelectionScreen(
+                    state = PosUiState(
+                        userProfile = UserProfile(userId = "owner_gold", displayName = "Owner"),
+                        activeBusiness = business,
+                        sales = emptyList()
+                    ),
+                    onSaveBusiness = { savedBusiness = it },
+                    onBack = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("tpl_cat_PROFESSIONAL").performScrollTo().performClick()
+        composeRule.onNodeWithTag("tpl_card_PREMIUM_GOLD").performScrollTo().performClick()
+        composeRule.onNodeWithTag("invoice_templates_save_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(VyaparInvoiceTemplateStyle.PREMIUM_GOLD.code, savedBusiness?.invoiceTemplateStyle)
+        assertEquals("#A66B16", savedBusiness?.invoiceAccentColorHex)
     }
 
     @Test

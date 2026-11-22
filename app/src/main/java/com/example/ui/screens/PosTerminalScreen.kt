@@ -818,6 +818,11 @@ private fun CartPane(
                     Text(state.strings.taxVat, style = MaterialTheme.typography.bodySmall)
                     Text(MoneyFormatter.format(state.cartTotals.taxMinor, currency), style = MaterialTheme.typography.labelMedium)
                 }
+                Text(
+                    text = if (state.activeBusiness?.taxInclusivePricing == true) "Tax included in selling prices" else "Tax added on top of selling prices",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = posColors.mutedText
+                )
                 Surface(
                     color = MaterialTheme.colorScheme.primaryContainer,
                     shape = RoundedCornerShape(12.dp),

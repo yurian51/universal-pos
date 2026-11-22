@@ -23,11 +23,14 @@ import com.example.domain.engines.CommerceIdentityEngine
 import com.example.domain.engines.ScannedCodeKind
 import com.example.domain.engines.ScannedCodeParser
 import com.example.domain.finance.AccountingEngine
+import com.example.domain.finance.BulkPriceAdjustmentEngine
+import com.example.domain.inventory.ProductImportValidationEngine
 import com.example.domain.finance.BalanceSheetSummary
 import com.example.domain.finance.CartItem
 import com.example.domain.finance.PosCalculator
 import com.example.domain.finance.SaleTotals
 import com.example.domain.finance.SplitPaymentEntry
+import com.example.domain.finance.TaxCalculationType
 import com.example.domain.finance.TrialBalanceRow
 import com.example.domain.model.AuditLog
 import com.example.domain.model.Branch
@@ -397,6 +400,8 @@ class PosViewModel @AssistedInject constructor(
                     sellingPriceMinor = cp.sellingPriceMinor,
                     wholesalePriceMinor = cp.wholesalePriceMinor,
                     taxRateBps = cp.taxRateBps,
+                    taxCalculationType = cp.taxCalculationType,
+                    fixedTaxMinorPerUnit = cp.fixedTaxMinorPerUnit,
                     stockQty = cp.stockQty,
                     minStockLevel = cp.minStockLevel,
                     damagedQty = cp.damagedQty,
@@ -640,6 +645,8 @@ class PosViewModel @AssistedInject constructor(
                     unitCostMinor = product.purchasePriceMinor,
                     unitPriceMinor = unitPrice,
                     taxRateBps = product.taxRateBps,
+                    taxCalculationType = runCatching { TaxCalculationType.valueOf(product.taxCalculationType.uppercase()) }.getOrDefault(TaxCalculationType.PERCENTAGE),
+                    fixedTaxMinorPerUnit = product.fixedTaxMinorPerUnit,
                     requiresPrescription = product.requiresPrescription,
                     expiryDateIso = product.expiryDateIso
                 )
@@ -676,6 +683,8 @@ class PosViewModel @AssistedInject constructor(
                     unitCostMinor = product.purchasePriceMinor,
                     unitPriceMinor = unitPrice,
                     taxRateBps = product.taxRateBps,
+                    taxCalculationType = runCatching { TaxCalculationType.valueOf(product.taxCalculationType.uppercase()) }.getOrDefault(TaxCalculationType.PERCENTAGE),
+                    fixedTaxMinorPerUnit = product.fixedTaxMinorPerUnit,
                     requiresPrescription = product.requiresPrescription,
                     expiryDateIso = product.expiryDateIso
                 )
@@ -1006,6 +1015,8 @@ class PosViewModel @AssistedInject constructor(
                         put("unitCostMinor", item.unitCostMinor)
                         put("lineDiscountMinor", item.lineDiscountMinor)
                         put("taxRateBps", item.taxRateBps)
+                        put("taxCalculationType", item.taxCalculationType.name)
+                        put("fixedTaxMinorPerUnit", item.fixedTaxMinorPerUnit)
                         put("netLineMinor", item.netLineMinor)
                     }
                 )
@@ -1158,6 +1169,11 @@ class PosViewModel @AssistedInject constructor(
                                 "name" to item.name,
                                 "qty" to item.qty,
                                 "unitPriceMinor" to item.unitPriceMinor,
+                                "unitCostMinor" to item.unitCostMinor,
+                                "lineDiscountMinor" to item.lineDiscountMinor,
+                                "taxRateBps" to item.taxRateBps,
+                                "taxCalculationType" to item.taxCalculationType.name,
+                                "fixedTaxMinorPerUnit" to item.fixedTaxMinorPerUnit,
                                 "netLineMinor" to item.netLineMinor
                             )
                         }
@@ -1245,6 +1261,8 @@ class PosViewModel @AssistedInject constructor(
                 unitPriceMinor = price,
                 lineDiscountMinor = (m["lineDiscountMinor"] as? Number)?.toLong() ?: 0L,
                 taxRateBps = (m["taxRateBps"] as? Number)?.toLong() ?: prod?.taxRateBps ?: 1800L,
+                taxCalculationType = runCatching { TaxCalculationType.valueOf((m["taxCalculationType"] as? String) ?: prod?.taxCalculationType ?: "PERCENTAGE") }.getOrDefault(TaxCalculationType.PERCENTAGE),
+                fixedTaxMinorPerUnit = (m["fixedTaxMinorPerUnit"] as? Number)?.toLong() ?: prod?.fixedTaxMinorPerUnit ?: 0L,
                 requiresPrescription = prod?.requiresPrescription ?: false,
                 expiryDateIso = prod?.expiryDateIso ?: ""
             )
@@ -1288,6 +1306,8 @@ class PosViewModel @AssistedInject constructor(
                 unitPriceMinor = price,
                 lineDiscountMinor = (m["lineDiscountMinor"] as? Number)?.toLong() ?: 0L,
                 taxRateBps = (m["taxRateBps"] as? Number)?.toLong() ?: prod?.taxRateBps ?: 1800L,
+                taxCalculationType = runCatching { TaxCalculationType.valueOf((m["taxCalculationType"] as? String) ?: prod?.taxCalculationType ?: "PERCENTAGE") }.getOrDefault(TaxCalculationType.PERCENTAGE),
+                fixedTaxMinorPerUnit = (m["fixedTaxMinorPerUnit"] as? Number)?.toLong() ?: prod?.fixedTaxMinorPerUnit ?: 0L,
                 requiresPrescription = prod?.requiresPrescription ?: false,
                 expiryDateIso = prod?.expiryDateIso ?: ""
             )
@@ -1535,14 +1555,151 @@ class PosViewModel @AssistedInject constructor(
             notify("Permission denied: MANAGE_INVENTORY required")
             return
         }
+        val sku = product.sku.trim()
+        val barcode = product.barcode.trim()
+        if (product.name.isBlank() || sku.isBlank()) {
+            notify("Product name and SKU are required")
+            return
+        }
+        val identityConflict = state.products.firstOrNull { current ->
+            current.id != product.id && (
+                current.sku.trim().equals(sku, ignoreCase = true) ||
+                    (barcode.isNotBlank() && current.barcode.trim().equals(barcode, ignoreCase = true))
+                )
+        }
+        if (identityConflict != null) {
+            notify(
+                if (identityConflict.sku.trim().equals(sku, ignoreCase = true)) {
+                    "SKU already belongs to ${identityConflict.name}"
+                } else {
+                    "Barcode already belongs to ${identityConflict.name}"
+                }
+            )
+            return
+        }
         viewModelScope.launch {
             repository.saveProduct(
                 business = biz,
-                product = product,
+                product = product.copy(
+                    name = product.name.trim(),
+                    sku = sku,
+                    barcode = barcode,
+                    category = product.category.trim().ifBlank { "General" },
+                    unit = product.unit.trim().ifBlank { "Pcs" }
+                ),
                 actorName = state.activeMember?.displayName ?: userDisplayName,
                 actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
             ).onSuccess { notify("Product saved") }
                 .onFailure { notify(it.message ?: "Failed to save product") }
+        }
+    }
+
+    /**
+     * Applies a percentage price adjustment to a reviewed set of active products.
+     * A positive percentage increases prices; a negative percentage reduces them.
+     * Each product is persisted through the normal audited repository path.
+     */
+    fun bulkAdjustProductPrices(products: List<Product>, percentageChange: Double) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
+            notify("Permission denied: MANAGE_INVENTORY required")
+            return
+        }
+        if (products.isEmpty()) {
+            notify("Select at least one active product")
+            return
+        }
+        if (!percentageChange.isFinite() || percentageChange !in -99.0..500.0) {
+            notify("Price adjustment must be between -99% and +500%")
+            return
+        }
+        viewModelScope.launch {
+            var updated = 0
+            var failed = 0
+            products.distinctBy { it.id }.filter { it.isActive }.forEach { product ->
+                val adjustedProduct = BulkPriceAdjustmentEngine.adjustProduct(product, percentageChange)
+                val result = repository.saveProduct(
+                    business = biz,
+                    product = adjustedProduct,
+                    actorName = state.activeMember?.displayName ?: userDisplayName,
+                    actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+                )
+                if (result.isSuccess) updated++ else failed++
+            }
+            notify("Bulk price update: $updated updated, $failed failed")
+        }
+    }
+
+    /**
+     * Reassigns the category for a reviewed set of active inventory items.
+     * Updates use the regular repository write path so tenant checks and audit logs remain active.
+     */
+    fun bulkAssignProductCategory(products: List<Product>, categoryName: String) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
+            notify("Permission denied: MANAGE_INVENTORY required")
+            return
+        }
+        val normalizedCategory = categoryName.trim().replace(Regex("\\s+"), " ")
+        if (normalizedCategory.isBlank() || normalizedCategory.length > 80) {
+            notify("Category name must contain 1–80 characters")
+            return
+        }
+        val targets = products.distinctBy { it.id }.filter { it.isActive }
+        if (targets.isEmpty()) {
+            notify("No active products match the current filters")
+            return
+        }
+        viewModelScope.launch {
+            var updated = 0
+            var failed = 0
+            targets.forEach { product ->
+                val result = repository.saveProduct(
+                    business = biz,
+                    product = product.copy(category = normalizedCategory),
+                    actorName = state.activeMember?.displayName ?: userDisplayName,
+                    actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+                )
+                if (result.isSuccess) updated++ else failed++
+            }
+            notify("Bulk category update: $updated updated, $failed failed")
+        }
+    }
+
+    /**
+     * Applies one low-stock alert threshold to a filtered set of active products.
+     */
+    fun bulkSetMinimumStockLevel(products: List<Product>, minimumStockLevel: Long) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
+            notify("Permission denied: MANAGE_INVENTORY required")
+            return
+        }
+        if (minimumStockLevel !in 0L..1_000_000_000L) {
+            notify("Minimum stock level must be between 0 and 1,000,000,000")
+            return
+        }
+        val targets = products.distinctBy { it.id }.filter { it.isActive }
+        if (targets.isEmpty()) {
+            notify("No active products match the current filters")
+            return
+        }
+        viewModelScope.launch {
+            var updated = 0
+            var failed = 0
+            targets.forEach { product ->
+                val result = repository.saveProduct(
+                    business = biz,
+                    product = product.copy(minStockLevel = minimumStockLevel),
+                    actorName = state.activeMember?.displayName ?: userDisplayName,
+                    actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+                )
+                if (result.isSuccess) updated++ else failed++
+            }
+            notify("Bulk stock alert update: $updated updated, $failed failed")
         }
     }
 
@@ -1553,18 +1710,28 @@ class PosViewModel @AssistedInject constructor(
             notify("Permission denied: MANAGE_INVENTORY required")
             return
         }
+        if (products.isEmpty()) {
+            notify("No product rows to import")
+            return
+        }
         viewModelScope.launch {
-            var count = 0
-            products.forEach { p ->
-                val res = repository.saveProduct(
+            val preflight = ProductImportValidationEngine.validate(
+                incoming = products,
+                existing = state.products,
+                defaultBranchId = state.activeBranch?.id.orEmpty()
+            )
+            var imported = 0
+            var failed = preflight.rejected.size
+            preflight.accepted.forEach { candidate ->
+                val result = repository.saveProduct(
                     business = biz,
-                    product = p,
+                    product = candidate,
                     actorName = state.activeMember?.displayName ?: userDisplayName,
                     actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
                 )
-                if (res.isSuccess) count++
+                if (result.isSuccess) imported++ else failed++
             }
-            notify("Imported $count products")
+            notify("Import complete: $imported added, $failed skipped. Preflight rejected ${preflight.rejected.size} rows.")
         }
     }
 
@@ -1582,6 +1749,28 @@ class PosViewModel @AssistedInject constructor(
                 state.activeMember?.displayName ?: userDisplayName,
                 state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
             ).onSuccess { notify("Product archived with audit log") }
+        }
+    }
+
+    fun restoreProduct(product: Product) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
+            notify("Permission denied: MANAGE_INVENTORY required")
+            return
+        }
+        if (product.isActive) {
+            notify("Product is not in the recycle bin")
+            return
+        }
+        viewModelScope.launch {
+            repository.restoreProductWithAudit(
+                biz,
+                product,
+                state.activeMember?.displayName ?: userDisplayName,
+                state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+            ).onSuccess { notify("Product restored to active inventory") }
+                .onFailure { notify(it.message ?: "Could not restore product") }
         }
     }
 
@@ -1769,8 +1958,17 @@ class PosViewModel @AssistedInject constructor(
             return
         }
         viewModelScope.launch {
-            repository.recordExpense(biz, branch.id, title, category, amountMinor, method, notes)
-                .onSuccess { notify("Expense recorded") }
+            repository.recordExpense(
+                biz,
+                branch.id,
+                title,
+                category,
+                amountMinor,
+                method,
+                notes,
+                state.activeMember?.displayName ?: userDisplayName,
+                state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+            ).onSuccess { notify("Expense recorded") }
                 .onFailure { notify(it.message ?: "Failed to record expense") }
         }
     }
@@ -1789,7 +1987,8 @@ class PosViewModel @AssistedInject constructor(
                 branch.id,
                 terminalName,
                 state.activeMember?.displayName ?: userDisplayName,
-                openingBalanceMinor
+                openingBalanceMinor,
+                state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
             ).onSuccess { notify("Cash drawer opened") }
                 .onFailure { notify(it.message ?: "Failed to open drawer") }
         }
@@ -1803,8 +2002,14 @@ class PosViewModel @AssistedInject constructor(
             return
         }
         viewModelScope.launch {
-            repository.cashInOutSession(biz, session, isCashIn, amountMinor)
-                .onSuccess { notify(if (isCashIn) "Cash In recorded" else "Cash Out recorded") }
+            repository.cashInOutSession(
+                biz,
+                session,
+                isCashIn,
+                amountMinor,
+                state.activeMember?.displayName ?: userDisplayName,
+                state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+            ).onSuccess { notify(if (isCashIn) "Cash In recorded" else "Cash Out recorded") }
                 .onFailure { notify(it.message ?: "Failed to update cash drawer") }
         }
     }

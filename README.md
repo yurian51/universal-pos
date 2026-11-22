@@ -3,7 +3,7 @@
 **Developed by Altavox Tech**  
 Website: [https://altavox.space](https://altavox.space)
 
-**Universal POS** (`space.altavox.universalpos`) is a multi-tenant, offline-first Android Point of Sale and Business Operating Platform engineered with **Kotlin + Jetpack Compose (Material 3)**, **Hilt DI**, **Room SQLite v5 (`AppDatabase`)**, **WorkManager**, **Android Keystore AES-256-GCM**, **DataStore**, **CameraX + ML Kit Barcode Scanning**, **Bluetooth SPP / USB ESC-POS Thermal Printing**, **OkHttp n8n Automation**, and **Firebase Authentication + Cloud Firestore + Firebase AI Logic**, configured initially for **Tanzania & East Africa** (`TZS`, 18% VAT, Swahili `sw` + English `en`, and Tanzania Mobile Money rails).
+**Universal POS** (`space.altavox.universalpos`) is a multi-tenant, offline-first Android Point of Sale and Business Operating Platform engineered with **Kotlin + Jetpack Compose (Material 3)**, **Hilt DI**, **Room SQLite v8 (`AppDatabase`)**, **WorkManager**, **Android Keystore AES-256-GCM**, **DataStore**, **CameraX + ML Kit Barcode Scanning**, **Bluetooth SPP / USB ESC-POS Thermal Printing**, **OkHttp n8n Automation**, and **Firebase Authentication + Cloud Firestore + Firebase AI Logic**, configured initially for **Tanzania & East Africa** (`TZS`, 18% VAT, Swahili `sw` + English `en`, and Tanzania Mobile Money rails).
 
 ---
 
@@ -35,8 +35,8 @@ Website: [https://altavox.space](https://altavox.space)
    - Real-time Chart of Accounts posting balanced immutable `JournalEntry` records enforcing **`TOTAL DEBITS == TOTAL CREDITS`** in both Kotlin (`AccountingEngine`) and `firestore.rules`.
    - Live **Trial Balance**, **Balance Sheet (`Assets = Liabilities + Retained Earnings`)**, Cash Drawer Reconciliation, and **P&L**.
    - Country fiscalization readiness (`TraFiscalEngine`) supporting Tanzania TRA VFD, Kenya KRA eTIMS, Uganda URA eFRIS, and International VAT with deterministic SHA-256 digests and honest `NOT_CONFIGURED` / `PENDING_SUBMISSION` status gating.
-4. **Offline-First Room v5, n8n Automation Outbox & 10 Innovation Engines**:
-   - Room SQLite v5 (`AppDatabase`, `MIGRATION_2_3`..`MIGRATION_4_5`, `ProductDao`, `EventDao`) offline queueing with idempotency keys (`offline_sale_queue`, `outbox_events`, `local_events`, `simulation_scenarios`), WorkManager `BackgroundSyncService`, and interactive **Retry** / **Acknowledge & Clear** recovery controls inside `SyncAndOutboxDialog`.
+4. **Offline-First Room v8, n8n Automation Outbox & 10 Innovation Engines**:
+   - Room SQLite v8 (`AppDatabase`, `MIGRATION_2_3`..`MIGRATION_4_5`, `ProductDao`, `EventDao`) offline queueing with idempotency keys (`offline_sale_queue`, `outbox_events`, `local_events`, `simulation_scenarios`), WorkManager `BackgroundSyncService`, and interactive **Retry** / **Acknowledge & Clear** recovery controls inside `SyncAndOutboxDialog`.
    - Secure OkHttp **`N8nClientManager`** + transactional **`LocalEventBus`** + **Automation Center** (22 workflow templates, JSON import/export, webhook & credential management).
    - 10 domain & AI engines: Business Intelligence (with grounded **AI Daily Brief**), Digital Twin, Profit Protection, Business DNA & Manufacturing BOM, Voice Commerce (Swahili/English), Commerce Identity QR & Warranties, Autonomous Replenishment, Command Center Chat (grounded `@PosBot` via `AiOrchestrator` with deterministic fallback), Business Health Score, and Marketplace Integration Catalog.
 5. **14-Role Enterprise RBAC**:
@@ -47,7 +47,7 @@ Website: [https://altavox.space](https://altavox.space)
 ## Hybrid Cloud & Self-Hosted Infrastructure Templates (`/infra`)
 
 This repository also ships deployment blueprints for pairing Universal POS with a self-hosted or GCP Cloud Run + PostgreSQL companion stack:
-- `/infra/postgres/001_initial_schema.sql` & `/infra/postgres/002_intelligence_and_engines.sql`: Multi-tenant PostgreSQL 16 schemas with minor-unit `BIGINT` money columns, `AZAMPESA` payment enum parity, double-entry `CHECK` constraints, outbox events, receipt branding columns, `tra_fiscal_receipts`, and PostgreSQL Row-Level Security (`tenant_isolation_*`).
+- `/infra/postgres/001_initial_schema.sql`, `/infra/postgres/002_intelligence_and_engines.sql` & `/infra/postgres/003_business_suite_expansion.sql`: Multi-tenant PostgreSQL 16 schemas with minor-unit `BIGINT` money columns, `AZAMPESA` payment enum parity, double-entry `CHECK` constraints, outbox events, receipt branding columns, `tra_fiscal_receipts`, and PostgreSQL Row-Level Security (`tenant_isolation_*`).
 - `/infra/docker-compose.yml` & `/infra/Dockerfile.api`: Docker stack for PostgreSQL 16, Redis 7, and companion sync API container.
 - `/infra/openapi.yaml`: OpenAPI 3.0 contract for companion REST & outbox sync endpoints.
 - `/infra/scripts/cloudrun-deploy.sh` & `/infra/scripts/backup-postgres.sh`: Cloud Run rollout and compressed backup scripts.
@@ -89,14 +89,25 @@ Workflow: [`.github/workflows/android-release.yml`](.github/workflows/android-re
 
 ## Project Structure
 - `app/src/main/java/com/example/domain/` — `AppBrand`, models, RBAC matrix, `PosCalculator`, `MoneyFormatter`, `AccountingEngine`, `CurrencyExchangeEngine`, `TraFiscalEngine`, `PaymentGatewayRegistry`, `AiOrchestrator`, and 10 engines
-- `app/src/main/java/com/example/data/` — Room v5 `AppDatabase` (`ProductDao`, `EventDao`, `ProductRepository`, `BackgroundSyncService`), `AndroidKeystoreVault` + `PosPreferencesStore`, `PosRepository`, `EngineRepository`
+- `app/src/main/java/com/example/data/` — Room v8 `AppDatabase` (`ProductDao`, `EventDao`, `ProductRepository`, `BackgroundSyncService`), `AndroidKeystoreVault` + `PosPreferencesStore`, `PosRepository`, `EngineRepository`
 - `app/src/main/java/com/example/automation/` — `LocalEventBus`, `N8nClientManager` (OkHttp), n8n models & catalog templates
 - `app/src/main/java/com/example/ui/` — Splash, Auth, `PosViewModel`, `EngineViewModelDelegate`, M3 themes, `PosScaffold`, `ThermalPrinterManager`, `BarcodeScannerDialog`, `ReceiptAndExportHelper`, Settings/About/Engine screens
 - `.github/workflows/android-release.yml` & `build_release.sh` — CI/CD and release build/checksum scripts
 - `firestore.rules`, `firebase-blueprint.json`, `firestore.test.js` — Security rules, schema contract, and emulator rule test suite
 - `infra/` — PostgreSQL RLS schema, Docker Compose, OpenAPI 3.0 spec, and Cloud Run/backup scripts
-- `docs/` — Architecture, Audit, Release Notes, and Acceptance/Deployment guides
+- `docs/` — Architecture, Product Architecture & Delivery Blueprint, Audit, Release Notes, and Acceptance/Deployment guides
 
 ---
 
 **Developed by Altavox Tech** · [https://altavox.space](https://altavox.space)
+
+
+### Latest working utility workflows
+- Inventory spreadsheet import now includes a validation preview, accepted/rejected row counts, row-level rejection reasons and explicit confirmation before persistence.
+- Settings includes a read-only cross-module Data Verification scan and a Tally XML Journal voucher export with invalid-entry reporting.
+- Financial Year Close currently provides pre-close validation only; it does not post closing journals or lock the accounting period.
+- Detailed behavior and scope boundaries: [docs/IMPORT_VERIFICATION_AND_TALLY_EXPORT.md](docs/IMPORT_VERIFICATION_AND_TALLY_EXPORT.md).
+- Cash Drawer reconciliation now uses overflow-safe integer arithmetic, validates cash movements, previews shortage/overage before close and commits the close plus audit event transactionally.
+- Detailed behavior and boundaries: [docs/CASH_DRAWER_RECONCILIATION.md](docs/CASH_DRAWER_RECONCILIATION.md).
+- Expense posting now validates and normalizes input, writes the expense and double-entry journal atomically, and appends a cashier-attributed immutable audit event in the same Firestore transaction.
+- Detailed behavior and boundaries: [docs/EXPENSE_POSTING_CONTROLS.md](docs/EXPENSE_POSTING_CONTROLS.md).

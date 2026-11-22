@@ -85,6 +85,93 @@ class PosCalculatorTest {
     }
 
     @Test
+    fun calculateSaleTotals_fixedPerUnitTax_supportsInclusiveAndExclusivePricing() {
+        val item = CartItem(
+            productId = "p-fixed",
+            name = "Fixed levy item",
+            sku = "FIX-1",
+            unit = "Bottle",
+            qty = 2L,
+            availableStock = 10L,
+            unitCostMinor = 4000L,
+            unitPriceMinor = 10000L,
+            taxCalculationType = TaxCalculationType.FIXED_AMOUNT,
+            fixedTaxMinorPerUnit = 500L
+        )
+
+        val exclusive = PosCalculator.calculateSaleTotals(
+            items = listOf(item),
+            taxInclusivePricing = false
+        )
+        assertEquals(20000L, exclusive.subtotalMinor)
+        assertEquals(20000L, exclusive.taxableAmountMinor)
+        assertEquals(1000L, exclusive.taxMinor)
+        assertEquals(21000L, exclusive.totalMinor)
+
+        val inclusive = PosCalculator.calculateSaleTotals(
+            items = listOf(item),
+            taxInclusivePricing = true
+        )
+        assertEquals(20000L, inclusive.totalMinor)
+        assertEquals(1000L, inclusive.taxMinor)
+        assertEquals(19000L, inclusive.taxableAmountMinor)
+    }
+
+    @Test
+    fun calculateSaleTotals_fixedTax_scalesWithCartDiscountForBothPricingModes() {
+        val item = CartItem(
+            productId = "p-fixed-discount",
+            name = "Fixed levy item",
+            sku = "FIX-DISC",
+            unit = "Piece",
+            qty = 2L,
+            availableStock = 10L,
+            unitCostMinor = 4000L,
+            unitPriceMinor = 10000L,
+            taxCalculationType = TaxCalculationType.FIXED_AMOUNT,
+            fixedTaxMinorPerUnit = 500L
+        )
+
+        val exclusive = PosCalculator.calculateSaleTotals(
+            items = listOf(item),
+            cartDiscountMinor = 2000L,
+            taxInclusivePricing = false
+        )
+        assertEquals(900L, exclusive.taxMinor)
+        assertEquals(18900L, exclusive.totalMinor)
+
+        val inclusive = PosCalculator.calculateSaleTotals(
+            items = listOf(item),
+            cartDiscountMinor = 2000L,
+            taxInclusivePricing = true
+        )
+        assertEquals(900L, inclusive.taxMinor)
+        assertEquals(18000L, inclusive.totalMinor)
+        assertEquals(17100L, inclusive.taxableAmountMinor)
+    }
+
+    @Test
+    fun calculateSaleTotals_largeQuantities_saturateInsteadOfWrappingNegative() {
+        val item = CartItem(
+            productId = "p-overflow",
+            name = "Large quantity",
+            sku = "BIG-1",
+            unit = "Unit",
+            qty = Long.MAX_VALUE,
+            availableStock = Long.MAX_VALUE,
+            unitCostMinor = Long.MAX_VALUE,
+            unitPriceMinor = Long.MAX_VALUE,
+            taxRateBps = 0L
+        )
+        assertEquals(Long.MAX_VALUE, item.grossLineMinor)
+        assertEquals(Long.MAX_VALUE, item.lineCostMinor)
+        val totals = PosCalculator.calculateSaleTotals(items = listOf(item))
+        assertEquals(Long.MAX_VALUE, totals.subtotalMinor)
+        assertEquals(Long.MAX_VALUE, totals.totalMinor)
+        assertEquals(Long.MAX_VALUE, totals.costOfGoodsMinor)
+    }
+
+    @Test
     fun splitPayments_calculatesChangeAndBalanceProperly() {
         val partial = PosCalculator.calculatePayments(
             totalDueMinor = 50000L,

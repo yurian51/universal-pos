@@ -26,7 +26,7 @@ class PosDatabaseMigrationTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         db = Room.inMemoryDatabaseBuilder(context, PosDatabase::class.java)
             .allowMainThreadQueries()
-            .addMigrations(PosDatabase.MIGRATION_2_3, PosDatabase.MIGRATION_3_4, PosDatabase.MIGRATION_4_5, PosDatabase.MIGRATION_5_6)
+            .addMigrations(PosDatabase.MIGRATION_2_3, PosDatabase.MIGRATION_3_4, PosDatabase.MIGRATION_4_5, PosDatabase.MIGRATION_5_6, PosDatabase.MIGRATION_6_7, PosDatabase.MIGRATION_7_8)
             .build()
     }
 
@@ -538,4 +538,40 @@ class PosDatabaseMigrationTest {
         assertEquals(6, refreshedLow?.minStockLevel)
         assertTrue(db.productDao().observeLowStock().first().isEmpty())
     }
+    @Test
+    fun cachedProduct_fixedTaxConfiguration_survivesRoomPersistence() = runBlocking {
+        val product = CachedProductEntity(
+            id = "fixed_tax_product",
+            businessId = "biz_tax",
+            branchId = "branch_tax",
+            name = "Bottle with fixed levy",
+            sku = "FIX-500",
+            barcode = "620000000500",
+            hsnCode = "2202.10",
+            mrpMinor = 12000L,
+            category = "Beverages",
+            brand = "",
+            variantName = "",
+            unit = "Bottle",
+            purchasePriceMinor = 4000L,
+            sellingPriceMinor = 10000L,
+            wholesalePriceMinor = 8000L,
+            taxRateBps = 1800L,
+            taxCalculationType = "FIXED_AMOUNT",
+            fixedTaxMinorPerUnit = 500L,
+            stockQty = 8L,
+            minStockLevel = 2L,
+            batchNumber = "",
+            expiryDateIso = "",
+            isActive = true
+        )
+        db.productCacheDao().upsertAll(listOf(product))
+
+        val restored = db.productCacheDao().observeProducts("biz_tax").first().single()
+        assertEquals("FIXED_AMOUNT", restored.taxCalculationType)
+        assertEquals(500L, restored.fixedTaxMinorPerUnit)
+        assertEquals("2202.10", restored.hsnCode)
+        assertEquals(12000L, restored.mrpMinor)
+    }
+
 }
