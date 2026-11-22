@@ -3728,35 +3728,53 @@ class PosRepository(
         branchId: String,
         terminalName: String,
         cashierName: String,
-        openingBalanceMinor: Long
+        openingBalanceMinor: Long,
+        actorRole: String = ""
     ): Result<String> {
         return try {
             val uid = requireUserId()
             require(openingBalanceMinor >= 0L) { "Opening float cannot be negative." }
             val sessionId = newDocId("cs")
-            db.collection("businesses").document(business.id)
-                .collection("cash_sessions").document(sessionId)
-                .set(
-                    mapOf(
-                        "businessId" to business.id,
-                        "ownerId" to business.ownerId,
-                        "memberUids" to business.memberUids,
-                        "branchId" to branchId,
-                        "terminalName" to terminalName.ifBlank { "POS-01" }.take(60),
-                        "cashierUid" to uid,
-                        "cashierName" to cashierName.take(100),
-                        "status" to "OPEN",
-                        "openingBalanceMinor" to openingBalanceMinor,
-                        "cashSalesMinor" to 0L,
-                        "cashInMinor" to 0L,
-                        "cashOutMinor" to 0L,
-                        "expectedClosingMinor" to openingBalanceMinor,
-                        "actualClosingMinor" to 0L,
-                        "varianceMinor" to 0L,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+            val businessRef = db.collection("businesses").document(business.id)
+            val sessionRef = businessRef.collection("cash_sessions").document(sessionId)
+            val batch = db.batch()
+            batch.set(
+                sessionRef,
+                mapOf(
+                    "businessId" to business.id,
+                    "ownerId" to business.ownerId,
+                    "memberUids" to business.memberUids,
+                    "branchId" to branchId,
+                    "terminalName" to terminalName.ifBlank { "POS-01" }.take(60),
+                    "cashierUid" to uid,
+                    "cashierName" to cashierName.take(100),
+                    "status" to "OPEN",
+                    "openingBalanceMinor" to openingBalanceMinor,
+                    "cashSalesMinor" to 0L,
+                    "cashInMinor" to 0L,
+                    "cashOutMinor" to 0L,
+                    "expectedClosingMinor" to openingBalanceMinor,
+                    "actualClosingMinor" to 0L,
+                    "varianceMinor" to 0L,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.set(
+                businessRef.collection("audit_logs").document(newDocId("aud")),
+                auditMap(
+                    business,
+                    uid,
+                    cashierName.ifBlank { "Cashier" },
+                    actorRole.ifBlank { "CASHIER" },
+                    "OPEN_CASH_SESSION",
+                    "CASH_SESSION",
+                    sessionId,
+                    "Opened drawer ${terminalName.ifBlank { "POS-01" }} with opening float=$openingBalanceMinor",
+                    branchId
+                )
+            )
+            batch.commit().await()
             Result.success(sessionId)
         } catch (e: CancellationException) {
             throw e
