@@ -504,15 +504,18 @@ fun SettingsScreen(
                         Text(if (state.language == "sw") "Matawi na maghala" else "Branches & Warehouses", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Text("${state.branches.size} branches • ${state.warehouses.size} warehouses", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                     }
+                    if (!canManageSettings) {
+                        Text(if (state.language == "sw") "Kutazama pekee" else "View only", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                    }
                     if (canManageSettings) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             OutlinedButton(onClick = { editingWarehouse = null; showWarehouseDialog = true }, modifier = Modifier.testTag("add_warehouse_button")) {
                                 Icon(Icons.Filled.Add, contentDescription = null)
-                                Text("Warehouse")
+                                Text(if (state.language == "sw") "Ghala" else "Warehouse")
                             }
                             Button(onClick = { showAddBranch = true }, modifier = Modifier.testTag("add_branch_button")) {
                                 Icon(Icons.Filled.Add, contentDescription = null)
-                                Text("Branch")
+                                Text(if (state.language == "sw") "Tawi" else "Branch")
                             }
                         }
                     }
@@ -565,10 +568,13 @@ fun SettingsScreen(
                         Text(if (state.language == "sw") "Wafanyakazi na ruhusa" else "People & Access", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Text("${state.members.size} team members • 14-role RBAC", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                     }
+                    if (!canManageStaff) {
+                        Text(if (state.language == "sw") "Kutazama pekee" else "View only", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                    }
                     if (canManageStaff) {
                         Button(onClick = { editingStaff = null; showStaffDialog = true }, modifier = Modifier.testTag("add_staff_button")) {
                             Icon(Icons.Filled.Add, contentDescription = null)
-                            Text("Staff")
+                            Text(if (state.language == "sw") "Mfanyakazi" else "Staff")
                         }
                     }
                 }
@@ -857,7 +863,18 @@ fun SettingsScreen(
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
                                         Text(connection.providerCode.replace('_', ' '), fontWeight = FontWeight.SemiBold)
-                                        Text(statusLabel, style = MaterialTheme.typography.bodySmall, color = statusColor)
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = statusColor.copy(alpha = 0.12f)
+                                        ) {
+                                            Text(
+                                                statusLabel,
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = statusColor,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
                                     }
                                     Text(if (connection.isActive) "ACTIVE" else "INACTIVE", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                                 }
@@ -1384,18 +1401,25 @@ private fun BusinessSettingsEditor(
             isProcessingLogo = true
             logoError = null
             scope.launch {
-                val result = withContext(Dispatchers.IO) {
-                    BusinessLogoUtils.processPickedLogoBase64(context.applicationContext, uri)
+                try {
+                    val result = withContext(Dispatchers.IO) {
+                        BusinessLogoUtils.processPickedLogoBase64(context.applicationContext, uri)
+                    }
+                    result
+                        .onSuccess { encoded ->
+                            logoBase64 = encoded
+                            logoError = null
+                        }
+                        .onFailure { err ->
+                            logoError = err.localizedMessage ?: "Failed to process selected logo image"
+                        }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    logoError = error.localizedMessage ?: "Failed to process selected logo image"
+                } finally {
+                    isProcessingLogo = false
                 }
-                result
-                    .onSuccess { encoded ->
-                        logoBase64 = encoded
-                        logoError = null
-                    }
-                    .onFailure { err ->
-                        logoError = err.localizedMessage ?: "Failed to process selected logo image"
-                    }
-                isProcessingLogo = false
             }
         }
     }
