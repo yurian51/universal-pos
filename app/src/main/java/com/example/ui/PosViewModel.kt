@@ -1630,6 +1630,43 @@ class PosViewModel @AssistedInject constructor(
         }
     }
 
+    /**
+     * Reassigns the category for a reviewed set of active inventory items.
+     * Updates use the regular repository write path so tenant checks and audit logs remain active.
+     */
+    fun bulkAssignProductCategory(products: List<Product>, categoryName: String) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
+            notify("Permission denied: MANAGE_INVENTORY required")
+            return
+        }
+        val normalizedCategory = categoryName.trim().replace(Regex("\\s+"), " ")
+        if (normalizedCategory.isBlank() || normalizedCategory.length > 80) {
+            notify("Category name must contain 1–80 characters")
+            return
+        }
+        val targets = products.distinctBy { it.id }.filter { it.isActive }
+        if (targets.isEmpty()) {
+            notify("No active products match the current filters")
+            return
+        }
+        viewModelScope.launch {
+            var updated = 0
+            var failed = 0
+            targets.forEach { product ->
+                val result = repository.saveProduct(
+                    business = biz,
+                    product = product.copy(category = normalizedCategory),
+                    actorName = state.activeMember?.displayName ?: userDisplayName,
+                    actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+                )
+                if (result.isSuccess) updated++ else failed++
+            }
+            notify("Bulk category update: $updated updated, $failed failed")
+        }
+    }
+
     fun importProducts(products: List<Product>) {
         val state = uiState.value
         val biz = state.activeBusiness ?: return
