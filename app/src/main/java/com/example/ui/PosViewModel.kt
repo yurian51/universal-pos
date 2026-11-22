@@ -28,6 +28,7 @@ import com.example.domain.finance.CartItem
 import com.example.domain.finance.PosCalculator
 import com.example.domain.finance.SaleTotals
 import com.example.domain.finance.SplitPaymentEntry
+import com.example.domain.finance.TaxCalculationType
 import com.example.domain.finance.TrialBalanceRow
 import com.example.domain.model.AuditLog
 import com.example.domain.model.Branch
@@ -397,6 +398,8 @@ class PosViewModel @AssistedInject constructor(
                     sellingPriceMinor = cp.sellingPriceMinor,
                     wholesalePriceMinor = cp.wholesalePriceMinor,
                     taxRateBps = cp.taxRateBps,
+                    taxCalculationType = cp.taxCalculationType,
+                    fixedTaxMinorPerUnit = cp.fixedTaxMinorPerUnit,
                     stockQty = cp.stockQty,
                     minStockLevel = cp.minStockLevel,
                     damagedQty = cp.damagedQty,
@@ -640,6 +643,8 @@ class PosViewModel @AssistedInject constructor(
                     unitCostMinor = product.purchasePriceMinor,
                     unitPriceMinor = unitPrice,
                     taxRateBps = product.taxRateBps,
+                    taxCalculationType = runCatching { TaxCalculationType.valueOf(product.taxCalculationType.uppercase()) }.getOrDefault(TaxCalculationType.PERCENTAGE),
+                    fixedTaxMinorPerUnit = product.fixedTaxMinorPerUnit,
                     requiresPrescription = product.requiresPrescription,
                     expiryDateIso = product.expiryDateIso
                 )
@@ -676,6 +681,8 @@ class PosViewModel @AssistedInject constructor(
                     unitCostMinor = product.purchasePriceMinor,
                     unitPriceMinor = unitPrice,
                     taxRateBps = product.taxRateBps,
+                    taxCalculationType = runCatching { TaxCalculationType.valueOf(product.taxCalculationType.uppercase()) }.getOrDefault(TaxCalculationType.PERCENTAGE),
+                    fixedTaxMinorPerUnit = product.fixedTaxMinorPerUnit,
                     requiresPrescription = product.requiresPrescription,
                     expiryDateIso = product.expiryDateIso
                 )
@@ -1006,6 +1013,8 @@ class PosViewModel @AssistedInject constructor(
                         put("unitCostMinor", item.unitCostMinor)
                         put("lineDiscountMinor", item.lineDiscountMinor)
                         put("taxRateBps", item.taxRateBps)
+                        put("taxCalculationType", item.taxCalculationType.name)
+                        put("fixedTaxMinorPerUnit", item.fixedTaxMinorPerUnit)
                         put("netLineMinor", item.netLineMinor)
                     }
                 )
@@ -1158,6 +1167,11 @@ class PosViewModel @AssistedInject constructor(
                                 "name" to item.name,
                                 "qty" to item.qty,
                                 "unitPriceMinor" to item.unitPriceMinor,
+                                "unitCostMinor" to item.unitCostMinor,
+                                "lineDiscountMinor" to item.lineDiscountMinor,
+                                "taxRateBps" to item.taxRateBps,
+                                "taxCalculationType" to item.taxCalculationType.name,
+                                "fixedTaxMinorPerUnit" to item.fixedTaxMinorPerUnit,
                                 "netLineMinor" to item.netLineMinor
                             )
                         }
@@ -1245,6 +1259,8 @@ class PosViewModel @AssistedInject constructor(
                 unitPriceMinor = price,
                 lineDiscountMinor = (m["lineDiscountMinor"] as? Number)?.toLong() ?: 0L,
                 taxRateBps = (m["taxRateBps"] as? Number)?.toLong() ?: prod?.taxRateBps ?: 1800L,
+                taxCalculationType = runCatching { TaxCalculationType.valueOf((m["taxCalculationType"] as? String) ?: prod?.taxCalculationType ?: "PERCENTAGE") }.getOrDefault(TaxCalculationType.PERCENTAGE),
+                fixedTaxMinorPerUnit = (m["fixedTaxMinorPerUnit"] as? Number)?.toLong() ?: prod?.fixedTaxMinorPerUnit ?: 0L,
                 requiresPrescription = prod?.requiresPrescription ?: false,
                 expiryDateIso = prod?.expiryDateIso ?: ""
             )
@@ -1288,6 +1304,8 @@ class PosViewModel @AssistedInject constructor(
                 unitPriceMinor = price,
                 lineDiscountMinor = (m["lineDiscountMinor"] as? Number)?.toLong() ?: 0L,
                 taxRateBps = (m["taxRateBps"] as? Number)?.toLong() ?: prod?.taxRateBps ?: 1800L,
+                taxCalculationType = runCatching { TaxCalculationType.valueOf((m["taxCalculationType"] as? String) ?: prod?.taxCalculationType ?: "PERCENTAGE") }.getOrDefault(TaxCalculationType.PERCENTAGE),
+                fixedTaxMinorPerUnit = (m["fixedTaxMinorPerUnit"] as? Number)?.toLong() ?: prod?.fixedTaxMinorPerUnit ?: 0L,
                 requiresPrescription = prod?.requiresPrescription ?: false,
                 expiryDateIso = prod?.expiryDateIso ?: ""
             )
