@@ -48,8 +48,8 @@ object ProductImportValidationEngine {
 
             if (name.isBlank()) reasons += ProductImportRejection.MISSING_NAME
             if (sku.isBlank()) reasons += ProductImportRejection.MISSING_SKU
-            if (sku.isNotBlank() && !knownSkus.add(sku.identityKey())) reasons += ProductImportRejection.DUPLICATE_SKU
-            if (barcode.isNotBlank() && !knownBarcodes.add(barcode.identityKey())) reasons += ProductImportRejection.DUPLICATE_BARCODE
+            if (sku.isNotBlank() && sku.identityKey() in knownSkus) reasons += ProductImportRejection.DUPLICATE_SKU
+            if (barcode.isNotBlank() && barcode.identityKey() in knownBarcodes) reasons += ProductImportRejection.DUPLICATE_BARCODE
             if (candidate.purchasePriceMinor < 0L || candidate.sellingPriceMinor < 0L ||
                 candidate.wholesalePriceMinor < 0L || candidate.mrpMinor < 0L
             ) reasons += ProductImportRejection.INVALID_PRICE
@@ -61,6 +61,8 @@ object ProductImportValidationEngine {
             }
 
             if (reasons.isEmpty()) {
+                knownSkus += sku.identityKey()
+                if (barcode.isNotBlank()) knownBarcodes += barcode.identityKey()
                 accepted += candidate.copy(
                     name = name,
                     sku = sku,
