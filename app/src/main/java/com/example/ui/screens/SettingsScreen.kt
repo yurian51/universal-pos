@@ -108,8 +108,11 @@ import com.example.domain.settings.IntegrationStatus
 import com.example.domain.settings.AuditRecordView
 import com.example.domain.settings.exportAuditRecordsCsv
 import com.example.domain.settings.filterAuditRecords
+import com.example.domain.settings.isSupportedCurrencyCode
+import com.example.domain.settings.isSupportedSeparatorPair
 import com.example.domain.settings.isSupportedTimeZoneId
 import com.example.domain.settings.parseAuditDateBounds
+import com.example.domain.settings.parseLongInRange
 import com.example.domain.settings.parseTaxRateBasisPoints
 import com.example.domain.settings.resolveIntegrationStatusAfterEdit
 import com.example.ui.PosUiState
@@ -1417,6 +1420,14 @@ private fun BusinessSettingsEditor(
     var cashVarLimit by remember(biz.id) { mutableStateOf(biz.profitAlertCashVarianceMinor.toString()) }
     val taxRateResult = remember(taxPct) { parseTaxRateBasisPoints(taxPct) }
     val isTimezoneValid = remember(timezone) { isSupportedTimeZoneId(timezone) }
+    val currencyValid = remember(currency) { isSupportedCurrencyCode(currency) }
+    val quantityPrecisionResult = remember(quantityPrecision) { parseLongInRange(quantityPrecision, 0L, 4L) }
+    val maxDiscountResult = remember(maxDiscPct) { parseLongInRange(maxDiscPct, 1L, 90L) }
+    val minMarginResult = remember(minMarginPct) { parseLongInRange(minMarginPct, 0L, 80L) }
+    val cashVarianceResult = remember(cashVarLimit) { parseLongInRange(cashVarLimit, 0L, Long.MAX_VALUE) }
+    val separatorsValid = remember(decimalSeparator, groupingSeparator) {
+        isSupportedSeparatorPair(decimalSeparator, groupingSeparator)
+    }
 
     val logoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -1597,7 +1608,17 @@ private fun BusinessSettingsEditor(
                     OutlinedTextField(
                     enabled = canManageSettings,value = country, onValueChange = { country = it }, label = { Text("Country") }, singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(
-                    enabled = canManageSettings,value = currency, onValueChange = { currency = it.uppercase() }, label = { Text("Base Currency (TZS/USD)") }, singleLine = true, modifier = Modifier.weight(1f))
+                        enabled = canManageSettings,
+                        value = currency,
+                        onValueChange = { currency = it.uppercase().filter(Char::isLetter).take(3) },
+                        label = { Text("Base Currency (ISO 4217)") },
+                        isError = !currencyValid,
+                        supportingText = {
+                            if (!currencyValid) Text("Enter a three-letter currency code, for example TZS or USD.")
+                        },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -1681,6 +1702,13 @@ private fun BusinessSettingsEditor(
                             }
                         }
                     }
+                }
+                if (!separatorsValid) {
+                    Text(
+                        "Decimal and grouping separators must be different.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -1831,11 +1859,38 @@ private fun BusinessSettingsEditor(
                 Text("Profit Protection Guardrail Thresholds", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
-                    enabled = canManageSettings,value = maxDiscPct, onValueChange = { maxDiscPct = it.filter { c -> c.isDigit() } }, label = { Text("Max Discount %") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
+                        enabled = canManageSettings,
+                        value = maxDiscPct,
+                        onValueChange = { maxDiscPct = it.filter(Char::isDigit).take(2) },
+                        label = { Text("Max Discount %") },
+                        isError = !maxDiscountResult.isSuccess,
+                        supportingText = { if (!maxDiscountResult.isSuccess) Text("1–90%") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
                     OutlinedTextField(
-                    enabled = canManageSettings,value = minMarginPct, onValueChange = { minMarginPct = it.filter { c -> c.isDigit() } }, label = { Text("Min Margin %") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
+                        enabled = canManageSettings,
+                        value = minMarginPct,
+                        onValueChange = { minMarginPct = it.filter(Char::isDigit).take(2) },
+                        label = { Text("Min Margin %") },
+                        isError = !minMarginResult.isSuccess,
+                        supportingText = { if (!minMarginResult.isSuccess) Text("0–80%") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
                     OutlinedTextField(
-                    enabled = canManageSettings,value = cashVarLimit, onValueChange = { cashVarLimit = it.filter { c -> c.isDigit() } }, label = { Text("Cash Var Limit") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
+                        enabled = canManageSettings,
+                        value = cashVarLimit,
+                        onValueChange = { cashVarLimit = it.filter(Char::isDigit).take(19) },
+                        label = { Text("Cash Var Limit (minor units)") },
+                        isError = !cashVarianceResult.isSuccess,
+                        supportingText = { if (!cashVarianceResult.isSuccess) Text("Enter a non-negative whole number.") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         }
@@ -1862,9 +1917,16 @@ private fun BusinessSettingsEditor(
             }
         }
         Button(
-            enabled = canManageSettings && name.isNotBlank() && taxRateResult.isSuccess && isTimezoneValid,
+            enabled = canManageSettings && name.isNotBlank() && taxRateResult.isSuccess &&
+                isTimezoneValid && currencyValid && quantityPrecisionResult.isSuccess &&
+                maxDiscountResult.isSuccess && minMarginResult.isSuccess &&
+                cashVarianceResult.isSuccess && separatorsValid,
             onClick = {
                 val bps = taxRateResult.getOrElse { return@Button }
+                val precision = quantityPrecisionResult.getOrElse { return@Button }
+                val maxDiscount = maxDiscountResult.getOrElse { return@Button }
+                val minMargin = minMarginResult.getOrElse { return@Button }
+                val cashVariance = cashVarianceResult.getOrElse { return@Button }
                 onSave(
                     biz.copy(
                         name = name.trim(),
@@ -1877,7 +1939,7 @@ private fun BusinessSettingsEditor(
                         fiscalPeriodLabel = fiscalPeriod.trim().ifBlank { "FY2026" },
                         timezone = timezone.trim().ifBlank { TimeZone.getDefault().id },
                         dateFormat = dateFormat,
-                        quantityDecimalPlaces = quantityPrecision.toLongOrNull()?.coerceIn(0L, 4L) ?: 2L,
+                        quantityDecimalPlaces = precision,
                         decimalSeparator = decimalSeparator,
                         groupingSeparator = groupingSeparator,
                         taxRateBps = bps,
@@ -1895,9 +1957,9 @@ private fun BusinessSettingsEditor(
                         enableRestaurantModule = enableRestaurant,
                         enablePharmacyModule = enablePharmacy,
                         taxInclusivePricing = taxInclusive,
-                        profitAlertMaxDiscountPct = maxDiscPct.toLongOrNull()?.coerceIn(1L, 90L) ?: 15L,
-                        profitAlertMinMarginPct = minMarginPct.toLongOrNull()?.coerceIn(0L, 80L) ?: 5L,
-                        profitAlertCashVarianceMinor = cashVarLimit.toLongOrNull()?.coerceAtLeast(0L) ?: 5000L
+                        profitAlertMaxDiscountPct = maxDiscount,
+                        profitAlertMinMarginPct = minMargin,
+                        profitAlertCashVarianceMinor = cashVariance
                     )
                 )
             },
