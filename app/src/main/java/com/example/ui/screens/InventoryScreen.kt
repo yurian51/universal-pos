@@ -99,6 +99,7 @@ fun InventoryScreen(
     var search by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("ALL") }
     var selectedUnit by remember { mutableStateOf("ALL") }
+    var selectedProductStatus by remember { mutableStateOf("ACTIVE") }
     var editingProduct by remember { mutableStateOf<Product?>(null) }
     var prefillDraft by remember { mutableStateOf<Product?>(null) }
     var showAddProduct by remember { mutableStateOf(false) }
@@ -313,6 +314,32 @@ fun InventoryScreen(
                 val units = remember(state.products) {
                     state.products.map { it.unit.trim() }.filter { it.isNotBlank() }.distinct().sorted()
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    listOf("ACTIVE", "ARCHIVED", "ALL").forEach { status ->
+                        val count = when (status) {
+                            "ACTIVE" -> state.products.count { it.isActive }
+                            "ARCHIVED" -> state.products.count { !it.isActive }
+                            else -> state.products.size
+                        }
+                        FilterChip(
+                            selected = selectedProductStatus == status,
+                            onClick = { selectedProductStatus = status },
+                            label = {
+                                Text(
+                                    when (status) {
+                                        "ACTIVE" -> "Active ($count)"
+                                        "ARCHIVED" -> "Archived ($count)"
+                                        else -> "All ($count)"
+                                    }
+                                )
+                            }
+                        )
+                    }
+                }
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -359,7 +386,12 @@ fun InventoryScreen(
                         product.category.equals(selectedCategory, ignoreCase = true)
                     val matchesUnit = selectedUnit == "ALL" ||
                         product.unit.equals(selectedUnit, ignoreCase = true)
-                    matchesSearch && matchesCategory && matchesUnit
+                    val matchesStatus = when (selectedProductStatus) {
+                        "ACTIVE" -> product.isActive
+                        "ARCHIVED" -> !product.isActive
+                        else -> true
+                    }
+                    matchesSearch && matchesCategory && matchesUnit && matchesStatus
                 }.let { list ->
                     if (pharmacyEnabled) list.sortedBy { it.expiryDateIso.ifBlank { "9999-12-31" } } else list
                 }
