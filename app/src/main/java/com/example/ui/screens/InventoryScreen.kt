@@ -895,7 +895,9 @@ private fun ProductEditorDialog(
     var sellPrice by remember { mutableStateOf(seed?.sellingPriceMinor?.takeIf { it > 0L }?.toString() ?: "") }
     var taxKind by remember { mutableStateOf(seed?.taxCalculationType?.takeIf { it == "FIXED_AMOUNT" } ?: "PERCENTAGE") }
     var percentageTaxText by remember { mutableStateOf(String.format(java.util.Locale.US, "%.2f", (seed?.taxRateBps ?: defaultTaxBps).coerceAtLeast(0L) / 100.0)) }
-    var fixedTaxText by remember { mutableStateOf(seed?.fixedTaxMinorPerUnit?.takeIf { it > 0L }?.let { MoneyFormatter.format(it, currency) } ?: "") }
+    var fixedTaxText by remember { mutableStateOf(seed?.fixedTaxMinorPerUnit?.takeIf { it > 0L }?.let { amount ->
+        if (MoneyFormatter.isTwoDecimalCurrency(currency)) java.math.BigDecimal.valueOf(amount).divide(java.math.BigDecimal.valueOf(100L)).stripTrailingZeros().toPlainString() else amount.toString()
+    } ?: "") }
     var wholesalePrice by remember { mutableStateOf(seed?.wholesalePriceMinor?.takeIf { it > 0L }?.toString() ?: "") }
     var stockQty by remember { mutableStateOf(seed?.stockQty?.toString() ?: "0") }
     var minStock by remember { mutableStateOf(seed?.minStockLevel?.takeIf { it > 0L }?.toString() ?: "5") }
