@@ -523,7 +523,7 @@ fun SettingsScreen(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(if (state.language == "sw") "Matawi na maghala" else "Branches & Warehouses", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Text("${state.branches.size} branches • ${state.warehouses.size} warehouses", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                        Text(if (state.language == "sw") "${state.branches.size} matawi • ${state.warehouses.size} maghala" else "${state.branches.size} branches • ${state.warehouses.size} warehouses", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                     }
                     if (!canManageSettings) {
                         Text(if (state.language == "sw") "Kutazama pekee" else "View only", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
@@ -587,7 +587,7 @@ fun SettingsScreen(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(if (state.language == "sw") "Wafanyakazi na ruhusa" else "People & Access", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Text("${state.members.size} team members • 14-role RBAC", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                        Text(if (state.language == "sw") "${state.members.size} watumiaji • mfumo wa majukumu 14" else "${state.members.size} team members • 14-role RBAC", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                     }
                     if (!canManageStaff) {
                         Text(if (state.language == "sw") "Kutazama pekee" else "View only", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
