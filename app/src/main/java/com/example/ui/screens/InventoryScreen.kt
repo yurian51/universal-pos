@@ -110,6 +110,8 @@ fun InventoryScreen(
     var showScanAndLoadScanner by remember { mutableStateOf(false) }
     var showStockCountDialog by remember { mutableStateOf(false) }
     var showBarcodeBatchDialog by remember { mutableStateOf(false) }
+    var showBulkPriceDialog by remember { mutableStateOf(false) }
+    var bulkPricePercent by remember { mutableStateOf("5") }
     var stickerScope by remember { mutableStateOf("ALL") }
     var stickerCopies by remember { mutableIntStateOf(1) }
     var singleStickerProduct by remember { mutableStateOf<Product?>(null) }
@@ -394,11 +396,22 @@ fun InventoryScreen(
                 }.let { list ->
                     if (pharmacyEnabled) list.sortedBy { it.expiryDateIso.ifBlank { "9999-12-31" } } else list
                 }
-                Text(
-                    text = if (state.language == "sw") "Bidhaa ${filtered.size} zimeonyeshwa" else "Showing ${filtered.size} products",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = posColors.mutedText
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (state.language == "sw") "Bidhaa ${filtered.size} zimeonyeshwa" else "Showing ${filtered.size} products",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = posColors.mutedText
+                    )
+                    if (canManage && filtered.any { it.isActive }) {
+                        TextButton(onClick = { showBulkPriceDialog = true }, modifier = Modifier.testTag("inventory_bulk_price_button")) {
+                            Text(if (state.language == "sw") "Badili bei kwa pamoja" else "Bulk price update")
+                        }
+                    }
+                }
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(filtered, key = { it.id }) { prod ->
                         Card(
@@ -556,6 +569,60 @@ fun InventoryScreen(
                 showAddProduct = false
                 editingProduct = null
                 prefillDraft = null
+            }
+        )
+    }
+
+    if (showBulkPriceDialog) {
+        val targets = state.products.filter { product ->
+            product.isActive &&
+                (selectedCategory == "ALL" || product.category.equals(selectedCategory, ignoreCase = true)) &&
+                (selectedUnit == "ALL" || product.unit.equals(selectedUnit, ignoreCase = true)) &&
+                (search.isBlank() || product.name.contains(search, true) || product.sku.contains(search, true) || product.barcode.contains(search, true))
+        }
+        val percent = bulkPricePercent.trim().replace(',', '.').toDoubleOrNull()
+        val validPercent = percent != null && percent.isFinite() && percent in -99.0..500.0
+        AlertDialog(
+            onDismissRequest = { showBulkPriceDialog = false },
+            title = { Text(if (state.language == "sw") "Marekebisho ya bei kwa pamoja" else "Bulk price adjustment") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (state.language == "sw")
+                            "Bidhaa hai ${targets.size} zitakazolingana na kichujio cha sasa zitabadilishwa. Tumia thamani hasi kupunguza bei."
+                        else
+                            "${targets.size} active products matching the current search/category/unit filters will be updated. Use a negative value to reduce prices."
+                    )
+                    OutlinedTextField(
+                        value = bulkPricePercent,
+                        onValueChange = { bulkPricePercent = it.filter { ch -> ch.isDigit() || ch == '-' || ch == '.' || ch == ',' } },
+                        label = { Text(if (state.language == "sw") "Mabadiliko (%)" else "Price change (%)") },
+                        supportingText = { Text("Allowed: -99% to +500%. Selling, wholesale and existing MRP prices are adjusted.") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        isError = !validPercent,
+                        modifier = Modifier.fillMaxWidth().testTag("bulk_price_percent_input")
+                    )
+                    Text(
+                        if (validPercent) "Preview: ${if (percent!! > 0) "+" else ""}${String.format(java.util.Locale.US, "%.2f", percent)}% • ${targets.size} products"
+                        else "Enter a valid percentage from -99 to +500.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (validPercent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = validPercent && targets.isNotEmpty(),
+                    onClick = {
+                        viewModel.bulkAdjustProductPrices(targets, percent!!)
+                        showBulkPriceDialog = false
+                    },
+                    modifier = Modifier.testTag("confirm_bulk_price_update")
+                ) { Text(if (state.language == "sw") "Tekeleza" else "Apply update") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBulkPriceDialog = false }) { Text(if (state.language == "sw") "Ghairi" else "Cancel") }
             }
         )
     }
