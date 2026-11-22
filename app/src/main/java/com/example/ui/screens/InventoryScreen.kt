@@ -348,7 +348,7 @@ fun InventoryScreen(
                     FilterChip(
                         selected = selectedCategory == "ALL",
                         onClick = { selectedCategory = "ALL" },
-                        label = { Text("All categories (${state.products.size})") }
+                        label = { Text("All categories (${categories.size})") }
                     )
                     categories.forEach { categoryName ->
                         val count = state.products.count { it.category.equals(categoryName, ignoreCase = true) }
