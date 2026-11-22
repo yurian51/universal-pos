@@ -449,10 +449,10 @@ object VyaparInvoiceTemplateEngine {
             val net = lineNetMinor(item, q, p, d)
             val bps = (item["taxRateBps"] as? Number)?.toLong() ?: business.taxRateBps
             val safeRate = bps.coerceAtLeast(0L)
-            val denominator = if (business.taxInclusivePricing) 10_000L + safeRate else 10_000L
+            val denominator = BigDecimal.valueOf(10_000L).add(BigDecimal.valueOf(if (business.taxInclusivePricing) safeRate else 0L))
             val taxAmt = BigDecimal.valueOf(net)
                 .multiply(BigDecimal.valueOf(safeRate))
-                .divide(BigDecimal.valueOf(denominator), 0, RoundingMode.HALF_UP)
+                .divide(denominator, 0, RoundingMode.HALF_UP)
                 .toBigInteger()
                 .coerceIn(BigInteger.ZERO, BigInteger.valueOf(Long.MAX_VALUE))
                 .toLong()
