@@ -3693,7 +3693,7 @@ class PosRepository(
                         "paymentMethod" to input.paymentMethod,
                         "branchId" to branchId,
                         "recordedByUid" to uid,
-                        "notes" to notes.take(300),
+                        "notes" to input.notes,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
