@@ -19,18 +19,18 @@ object TallyXmlExportEngine {
     fun exportJournalVouchers(
         companyName: String,
         entries: List<JournalEntry>,
-        currency: String = "TZS",
         timeZoneId: String = "Africa/Dar_es_Salaam"
     ): TallyXmlExportResult {
         val skipped = mutableListOf<String>()
         val vouchers = entries.mapNotNull { entry ->
+            val label = entry.entryNumber.ifBlank { entry.id }
             val timestamp = entry.createdAt?.toDate()?.time
             if (timestamp == null) {
-                skipped += "${entry.entryNumber.ifBlank { entry.id }}: missing posting date"
+                skipped += "$label: missing posting date"
                 return@mapNotNull null
             }
             if (entry.totalDebitMinor <= 0L || entry.totalDebitMinor != entry.totalCreditMinor || entry.lines.size < 2) {
-                skipped += "${entry.entryNumber.ifBlank { entry.id }}: journal totals are invalid or unbalanced"
+                skipped += "$label: journal totals are invalid or unbalanced"
                 return@mapNotNull null
             }
             val normalized = entry.lines.map { line ->
@@ -45,15 +45,16 @@ object TallyXmlExportEngine {
             }
             val debitSum = normalized.sumOf { it.second }
             val creditSum = normalized.sumOf { it.third }
-            if (invalid || debitSum != entry.totalDebitMinor || creditSum != entry.totalCreditMinor || debitSum != creditSum) {
-                skipped += "${entry.entryNumber.ifBlank { entry.id }}: journal lines are incomplete or unbalanced"
+            if (invalid || debitSum != entry.totalDebitMinor ||
+                creditSum != entry.totalCreditMinor || debitSum != creditSum
+            ) {
+                skipped += "$label: journal lines are incomplete or unbalanced"
                 return@mapNotNull null
             }
-            val dateFormat = SimpleDateFormat("yyyyMMdd", Locale.US).apply {
+            val date = SimpleDateFormat("yyyyMMdd", Locale.US).apply {
                 timeZone = TimeZone.getTimeZone(timeZoneId)
-            }
-            val date = dateFormat.format(Date(timestamp))
-            val ledgerEntries = normalized.joinToString("") { (name, debit, credit) ->
+            }.format(Date(timestamp))
+            val ledgerEntries = normalized.joinToString("\n") { (name, debit, credit) ->
                 buildString {
                     if (debit > 0L) append(ledgerEntryXml(name, debit, true))
                     if (credit > 0L) append(ledgerEntryXml(name, credit, false))
@@ -64,7 +65,7 @@ object TallyXmlExportEngine {
               <VOUCHER VCHTYPE="Journal" ACTION="Create" OBJVIEW="Accounting Voucher View">
                 <DATE>$date</DATE>
                 <VOUCHERTYPENAME>Journal</VOUCHERTYPENAME>
-                <VOUCHERNUMBER>${xmlEscape(entry.entryNumber.ifBlank { entry.id })}</VOUCHERNUMBER>
+                <VOUCHERNUMBER>${xmlEscape(label)}</VOUCHERNUMBER>
                 <NARRATION>${xmlEscape(entry.description)}</NARRATION>
                 <PERSISTEDVIEW>Accounting Voucher View</PERSISTEDVIEW>
                 <ISINVOICE>No</ISINVOICE>
@@ -85,76 +86,7 @@ object TallyXmlExportEngine {
                     <REPORTNAME>Vouchers</REPORTNAME>
                     <STATICVARIABLES>
                       <SVCURRENTCOMPANY>${xmlEscape(companyName)}</SVCURRENTCOMPANY>
-                      <SVCURRENTDATE></SVCURRENTDATE>
                       <SVEXPORTFORMAT>${'$'}${'$'}SysName:XML</SVEXPORTFORMAT>
-                      <CURRENCYNAME>${xmlEscape(currency)}</CURRENCYNAME>
-                    </STATICVARIABLES>
-                  </REQUESTDESC>
-                  <REQUESTDATA>
-                    ${vouchers.joinToString("\n")}
-                  </REQUESTDATA>
-                </IMPORTDATA>
-              </BODY>
-            </ENVELOPE>
-        """.trimIndent()
-        return TallyXmlExportResult(xml, vouchers.size, skipped.size, skipped)
-    }
-
-    private fun ledgerEntryXml(name: String, minor: Long, isDebit: Boolean): String {
-        val amount = BigDecimal.valueOf(minor, 2).setScale(2, RoundingMode.UNNECESSARY)
-        val signed = if (isDebit) amount.negate() else amount
-        val positive = if (isDebit) "Yes" else "No"
-        return """
-            <ALLLEDGERENTRIES.LIST>
-              <LEDGERNAME>${xmlEscape(name)}</LEDGERNAME>
-              <ISDEEMEDPOSITIVE>$positive</ISDEEMEDPOSITIVE>
-              <AMOUNT>$signed</AMOUNT>
-            </ALLLEDGERENTRIES.LIST>
-        """.trimIndent()
-    }
-
-    private fun xmlEscape(value: String): String = value
-        .replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace("\"", "&quot;")
-        .replace("'", "&apos;")
-}
-}${'
-                      <CURRENCYNAME>${xmlEscape(currency)}</CURRENCYNAME>
-                    </STATICVARIABLES>
-                  </REQUESTDESC>
-                  <REQUESTDATA>
-                    ${vouchers.joinToString("\n")}
-                  </REQUESTDATA>
-                </IMPORTDATA>
-              </BODY>
-            </ENVELOPE>
-        """.trimIndent()
-        return TallyXmlExportResult(xml, vouchers.size, skipped.size, skipped)
-    }
-
-    private fun ledgerEntryXml(name: String, minor: Long, isDebit: Boolean): String {
-        val amount = BigDecimal.valueOf(minor, 2).setScale(2, RoundingMode.UNNECESSARY)
-        val signed = if (isDebit) amount.negate() else amount
-        val positive = if (isDebit) "Yes" else "No"
-        return """
-            <ALLLEDGERENTRIES.LIST>
-              <LEDGERNAME>${xmlEscape(name)}</LEDGERNAME>
-              <ISDEEMEDPOSITIVE>$positive</ISDEEMEDPOSITIVE>
-              <AMOUNT>$signed</AMOUNT>
-            </ALLLEDGERENTRIES.LIST>
-        """.trimIndent()
-    }
-
-    private fun xmlEscape(value: String): String = value
-        .replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace("\"", "&quot;")
-        .replace("'", "&apos;")
-}
-                      <CURRENCYNAME>${xmlEscape(currency)}</CURRENCYNAME>
                     </STATICVARIABLES>
                   </REQUESTDESC>
                   <REQUESTDATA>
