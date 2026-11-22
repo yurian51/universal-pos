@@ -3732,6 +3732,7 @@ class PosRepository(
     ): Result<String> {
         return try {
             val uid = requireUserId()
+            require(openingBalanceMinor >= 0L) { "Opening float cannot be negative." }
             val sessionId = newDocId("cs")
             db.collection("businesses").document(business.id)
                 .collection("cash_sessions").document(sessionId)
@@ -3745,11 +3746,11 @@ class PosRepository(
                         "cashierUid" to uid,
                         "cashierName" to cashierName.take(100),
                         "status" to "OPEN",
-                        "openingBalanceMinor" to openingBalanceMinor.coerceAtLeast(0L),
+                        "openingBalanceMinor" to openingBalanceMinor,
                         "cashSalesMinor" to 0L,
                         "cashInMinor" to 0L,
                         "cashOutMinor" to 0L,
-                        "expectedClosingMinor" to openingBalanceMinor.coerceAtLeast(0L),
+                        "expectedClosingMinor" to openingBalanceMinor,
                         "actualClosingMinor" to 0L,
                         "varianceMinor" to 0L,
                         "createdAt" to FieldValue.serverTimestamp(),
