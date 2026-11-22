@@ -239,7 +239,7 @@ fun SettingsScreen(
         if (state.language == "sw") "Fuatilia mabadiliko na matukio ya mfumo." else "Review important changes and workspace activity.",
         if (state.language == "sw") "Linda akaunti na kagua vifaa vilivyounganishwa." else "Protect access and review connected device capabilities.",
         if (state.language == "sw") "Sanidi muonekano wa ankara na nyaraka." else "Configure invoice layouts and document presentation.",
-        if (state.language == "sw") "Simamia miunganisho ya huduma za nje." else "Manage connections to external services."
+        if (state.language == "sw") "Simamia miunganisho ya huduma za nje." else "Manage connections to external services.",
         if (state.language == "sw") "Sanidi lugha, mandhari na mapendeleo ya matumizi." else "Set your app language, appearance and everyday preferences."
     )
 
