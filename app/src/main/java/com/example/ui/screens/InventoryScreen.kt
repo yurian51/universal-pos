@@ -454,6 +454,9 @@ fun InventoryScreen(
             currency = currency,
             defaultTaxBps = state.activeBusiness?.taxRateBps ?: 1800L,
             pharmacyEnabled = state.activeBusiness?.enablePharmacyModule == true,
+            categoryOptions = state.products.map { it.category.trim() }.filter { it.isNotBlank() }.distinct().sorted(),
+            unitOptions = state.products.map { it.unit.trim() }.filter { it.isNotBlank() }.distinct().sorted(),
+            existingProducts = state.products,
             onDismiss = {
                 showAddProduct = false
                 editingProduct = null
@@ -891,6 +894,9 @@ private fun ProductEditorDialog(
     currency: String,
     defaultTaxBps: Long,
     pharmacyEnabled: Boolean,
+    categoryOptions: List<String>,
+    unitOptions: List<String>,
+    existingProducts: List<Product>,
     onDismiss: () -> Unit,
     onSave: (Product) -> Unit
 ) {
@@ -922,6 +928,14 @@ private fun ProductEditorDialog(
     var colorAttr by remember { mutableStateOf(seed?.color ?: "") }
     var weightAttr by remember { mutableStateOf(seed?.weightOrMeasure ?: "") }
     var warrantyMonths by remember { mutableStateOf(seed?.warrantyMonths?.takeIf { it > 0L }?.toString() ?: "") }
+    val normalizedSku = sku.trim()
+    val normalizedBarcode = barcode.trim()
+    val duplicateSku = normalizedSku.isNotBlank() && existingProducts.any {
+        it.id != seed?.id && it.sku.trim().equals(normalizedSku, ignoreCase = true)
+    }
+    val duplicateBarcode = normalizedBarcode.isNotBlank() && existingProducts.any {
+        it.id != seed?.id && it.barcode.trim().equals(normalizedBarcode, ignoreCase = true)
+    }
     var showBarcodeScanner by remember { mutableStateOf(false) }
     val launchProductBarcodeScanner = rememberCameraPermissionForScanner(
         onLaunchScanner = { showBarcodeScanner = true }
@@ -957,11 +971,21 @@ private fun ProductEditorDialog(
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Product Name*") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("product_name_input"))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = sku, onValueChange = { sku = it }, label = { Text("SKU*") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(
+                        value = sku,
+                        onValueChange = { sku = it },
+                        label = { Text("SKU*") },
+                        supportingText = { if (duplicateSku) Text("This SKU already exists in this business.") },
+                        isError = duplicateSku,
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
                     OutlinedTextField(
                         value = barcode,
                         onValueChange = { barcode = it },
                         label = { Text("Barcode") },
+                        supportingText = { if (duplicateBarcode) Text("This barcode is already assigned to another product.") },
+                        isError = duplicateBarcode,
                         trailingIcon = {
                             IconButton(onClick = launchProductBarcodeScanner) {
                                 Icon(Icons.Filled.QrCodeScanner, contentDescription = "Scan barcode")
@@ -974,6 +998,18 @@ private fun ProductEditorDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = hsnCode, onValueChange = { hsnCode = it.take(40) }, label = { Text("HSN / Item Code") }, singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = mrpPrice, onValueChange = { mrpPrice = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } }, label = { Text("MRP ($currency)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                }
+                if (categoryOptions.isNotEmpty()) {
+                    Text("Existing categories", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        categoryOptions.take(12).forEach { option ->
+                            FilterChip(
+                                selected = category.equals(option, ignoreCase = true),
+                                onClick = { category = option },
+                                label = { Text(option) }
+                            )
+                        }
+                    }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Category") }, singleLine = true, modifier = Modifier.weight(1f))
@@ -1013,6 +1049,18 @@ private fun ProductEditorDialog(
                     OutlinedTextField(value = wholesalePrice, onValueChange = { wholesalePrice = it }, label = { Text("Wholesale") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = unit, onValueChange = { unit = it }, label = { Text("Unit") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
+                if (unitOptions.isNotEmpty()) {
+                    Text("Common units", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        unitOptions.take(12).forEach { option ->
+                            FilterChip(
+                                selected = unit.equals(option, ignoreCase = true),
+                                onClick = { unit = option },
+                                label = { Text(option) }
+                            )
+                        }
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = stockQty, onValueChange = { stockQty = it.filter { c -> c.isDigit() } }, enabled = existing == null, label = { Text("Opening Stock") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = minStock, onValueChange = { minStock = it.filter { c -> c.isDigit() } }, label = { Text("Min Alert") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
@@ -1043,7 +1091,7 @@ private fun ProductEditorDialog(
         },
         confirmButton = {
             Button(
-                enabled = name.isNotBlank() && sku.isNotBlank(),
+                enabled = name.isNotBlank() && sku.isNotBlank() && !duplicateSku && !duplicateBarcode,
                 modifier = Modifier.testTag("save_product_button"),
                 onClick = {
                     val sell = MoneyFormatter.parseInputToMinor(sellPrice, currency)
