@@ -717,7 +717,7 @@ fun InventoryScreen(
                     )
                     OutlinedTextField(
                         value = bulkMinimumStock,
-                        onValueChange = { bulkMinimumStock = it.filter(Char::isDigit).take(10) },
+                        onValueChange = { bulkMinimumStock = it.filter { ch -> ch.isDigit() }.take(10) },
                         label = { Text(if (state.language == "sw") "Kiwango cha chini" else "Minimum stock quantity") },
                         supportingText = { Text("Allowed: 0–1,000,000,000 units.") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
