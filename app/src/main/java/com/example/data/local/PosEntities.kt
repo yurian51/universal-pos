@@ -37,6 +37,8 @@ data class CachedProductEntity(
     val sellingPriceMinor: Long,
     val wholesalePriceMinor: Long,
     val taxRateBps: Long,
+    val taxCalculationType: String = "PERCENTAGE",
+    val fixedTaxMinorPerUnit: Long = 0L,
     val stockQty: Long,
     val minStockLevel: Long,
     val damagedQty: Long = 0L,
