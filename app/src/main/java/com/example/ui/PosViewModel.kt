@@ -1978,7 +1978,8 @@ class PosViewModel @AssistedInject constructor(
                 branch.id,
                 terminalName,
                 state.activeMember?.displayName ?: userDisplayName,
-                openingBalanceMinor
+                openingBalanceMinor,
+                state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
             ).onSuccess { notify("Cash drawer opened") }
                 .onFailure { notify(it.message ?: "Failed to open drawer") }
         }
