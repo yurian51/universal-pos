@@ -227,9 +227,10 @@ object PosCalculator {
         cashOutMinor: Long,
         actualClosingMinor: Long
     ): Pair<Long, Long> {
-        val expected = openingMinor + cashSalesMinor + cashInMinor - cashOutMinor
-        val variance = actualClosingMinor - expected
-        return expected to variance
+        val reconciliation = CashDrawerReconciliationEngine.calculate(
+            openingMinor, cashSalesMinor, cashInMinor, cashOutMinor, actualClosingMinor
+        )
+        return reconciliation.expectedClosingMinor to reconciliation.varianceMinor
     }
 
     fun grossProfit(revenueMinor: Long, cogsMinor: Long, refundedMinor: Long): Long {
