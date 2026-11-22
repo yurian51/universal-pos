@@ -107,3 +107,5 @@ Workflow: [`.github/workflows/android-release.yml`](.github/workflows/android-re
 - Settings includes a read-only cross-module Data Verification scan and a Tally XML Journal voucher export with invalid-entry reporting.
 - Financial Year Close currently provides pre-close validation only; it does not post closing journals or lock the accounting period.
 - Detailed behavior and scope boundaries: [docs/IMPORT_VERIFICATION_AND_TALLY_EXPORT.md](docs/IMPORT_VERIFICATION_AND_TALLY_EXPORT.md).
+- Cash Drawer reconciliation now uses overflow-safe integer arithmetic, validates cash movements, previews shortage/overage before close and commits the close plus audit event transactionally.
+- Detailed behavior and boundaries: [docs/CASH_DRAWER_RECONCILIATION.md](docs/CASH_DRAWER_RECONCILIATION.md).
