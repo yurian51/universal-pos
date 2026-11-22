@@ -855,14 +855,26 @@ object VyaparInvoiceTemplateEngine {
 
                     val pageBreakY = pageHeight - 135f
                     payload.items.forEachIndexed { idx, item ->
-                        if (y > pageBreakY) {
+                        if (y + 18f > pageBreakY) {
                             canvas.drawText("${AppBrand.APP_NAME} | Page $pageNum", 40f, pageHeight - 30f, mutedPaint)
                             doc.finishPage(page)
                             pageNum++
                             page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
                             canvas = page.canvas
                             drawFrame()
-                            y = 48f
+                            // Repeat a compact document identity and item-column header on every continuation page.
+                            canvas.drawText(business.name.take(34), 36f, 42f, titlePaint)
+                            canvas.drawText("${payload.docTitle} #${payload.docNumber}  •  Continued", rightEdge - 220f, 42f, sectionPaint)
+                            canvas.drawLine(36f, 50f, rightEdge, 50f, accentStroke)
+                            y = 62f
+                            canvas.drawRect(36f, y, rightEdge, y + 20f, lightBandPaint)
+                            canvas.drawRect(36f, y, rightEdge, y + 20f, borderPaint)
+                            canvas.drawText("#", 42f, y + 13f, boldPaint)
+                            canvas.drawText("Item", 64f, y + 13f, boldPaint)
+                            canvas.drawText("Qty", qtyColX, y + 13f, boldPaint)
+                            canvas.drawText("Rate", rateColX, y + 13f, boldPaint)
+                            canvas.drawText("Total", totalColX, y + 13f, boldPaint)
+                            y += 20f
                         }
                         val name = (item["name"] as? String ?: "Item").take(if (isLandscape) 52 else 34)
                         val qty = (item["qty"] as? Number)?.toLong() ?: 1L
@@ -936,6 +948,7 @@ object VyaparInvoiceTemplateEngine {
                     }
 
                     canvas.drawText("${AppBrand.APP_NAME} | ${AppBrand.FOOTER_LINE} | Template: ${templateStyle.displayName}", 38f, pageHeight - 30f, mutedPaint)
+                    canvas.drawText("Page $pageNum", rightEdge - 58f, pageHeight - 30f, mutedPaint)
                     doc.finishPage(page)
 
                     val baos = java.io.ByteArrayOutputStream()
