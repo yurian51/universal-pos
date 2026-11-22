@@ -26,6 +26,8 @@ data class CachedProductEntity(
     val name: String,
     val sku: String,
     val barcode: String,
+    @ColumnInfo(defaultValue = "''") val hsnCode: String = "",
+    @ColumnInfo(defaultValue = "0") val mrpMinor: Long = 0L,
     val category: String,
     val brand: String,
     val variantName: String,
