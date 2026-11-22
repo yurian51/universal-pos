@@ -14,6 +14,7 @@ import com.example.domain.automation.AutomationEventTypes
 import com.example.domain.automation.PosDomainEvent
 import com.example.domain.finance.AccountingEngine
 import com.example.domain.finance.CartItem
+import com.example.domain.finance.TaxCalculationType
 import com.example.domain.finance.PaymentGatewayRegistry
 import com.example.domain.finance.PaymentMethod
 import com.example.domain.finance.PaymentTransactionStatus
@@ -593,6 +594,8 @@ class PosRepository(
                                 sellingPriceMinor = p.sellingPriceMinor,
                                 wholesalePriceMinor = p.wholesalePriceMinor,
                                 taxRateBps = p.taxRateBps,
+                                taxCalculationType = p.taxCalculationType,
+                                fixedTaxMinorPerUnit = p.fixedTaxMinorPerUnit,
                                 stockQty = p.stockQty,
                                 minStockLevel = p.minStockLevel,
                                 damagedQty = p.damagedQty,
@@ -2623,7 +2626,9 @@ class PosRepository(
                 unitCostMinor = obj.optLong("unitCostMinor", 0L),
                 unitPriceMinor = obj.getLong("unitPriceMinor"),
                 lineDiscountMinor = obj.optLong("lineDiscountMinor", 0L),
-                taxRateBps = obj.optLong("taxRateBps", 1800L)
+                taxRateBps = obj.optLong("taxRateBps", 1800L),
+                taxCalculationType = runCatching { TaxCalculationType.valueOf(obj.optString("taxCalculationType", "PERCENTAGE")) }.getOrDefault(TaxCalculationType.PERCENTAGE),
+                fixedTaxMinorPerUnit = obj.optLong("fixedTaxMinorPerUnit", 0L)
             )
         }
     }
