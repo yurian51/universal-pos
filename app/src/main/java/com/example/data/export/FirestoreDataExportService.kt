@@ -185,7 +185,8 @@ class FirestoreDataExportService @Inject constructor(
             uri = uri,
             sheets = sheets,
             businessName = snapshot.business.name.ifBlank { "Universal POS" },
-            businessLogoBase64 = snapshot.business.logoBase64
+            businessLogoBase64 = snapshot.business.logoBase64,
+            accentColorHex = snapshot.business.invoiceAccentColorHex
         ).getOrElse { return Result.failure(it) }
 
         return Result.success(
@@ -243,7 +244,8 @@ class FirestoreDataExportService @Inject constructor(
         ): ByteArray = ExcelWorkbookExporter.buildWorkbookBytes(
             sheets = UniversalPosOfficialReportModule.buildAllSheets(snapshot, selection),
             businessName = snapshot.business.name.ifBlank { "Universal POS" },
-            businessLogoBase64 = snapshot.business.logoBase64
+            businessLogoBase64 = snapshot.business.logoBase64,
+            accentColorHex = snapshot.business.invoiceAccentColorHex
         )
 
         fun convertSnapshotToFinancialPdfBytes(
