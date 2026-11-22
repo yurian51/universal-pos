@@ -264,6 +264,8 @@ class ExcelAndTemplateEngineTest {
                 "Thermal print page must match ${rollWidth}mm roll",
                 thermalHtml.contains("@page { size: ${rollWidth}mm auto; margin: 2mm; }")
             )
+            assertTrue("Thermal item headings should be repeatable on print pages", thermalHtml.contains("<thead>"))
+            assertTrue("Thermal item columns should stay within the roll width", thermalHtml.contains("table-layout: fixed"))
         }
 
         val doc = SaleDocument(
