@@ -1134,6 +1134,7 @@ private fun BusinessSettingsEditor(
     onSave: (Business) -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var name by remember(biz.id) { mutableStateOf(biz.name) }
     var bizType by remember(biz.id) { mutableStateOf(biz.businessType) }
     var activeProfiles by remember(biz.id) { mutableStateOf(BusinessDnaEngine.activeProfiles(biz)) }
@@ -1153,6 +1154,7 @@ private fun BusinessSettingsEditor(
     var phone by remember(biz.id) { mutableStateOf(biz.phone) }
     var logoBase64 by remember(biz.id) { mutableStateOf(biz.logoBase64) }
     var logoError by remember(biz.id) { mutableStateOf<String?>(null) }
+    var isProcessingLogo by remember(biz.id) { mutableStateOf(false) }
     var headerNote by remember(biz.id) { mutableStateOf(biz.receiptHeaderNote) }
     var footer by remember(biz.id) { mutableStateOf(biz.receiptFooter) }
     var showLogoOnReceipt by remember(biz.id) { mutableStateOf(biz.showLogoOnReceipt) }
@@ -1170,14 +1172,24 @@ private fun BusinessSettingsEditor(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            BusinessLogoUtils.processPickedLogoBase64(context, uri)
-                .onSuccess { encoded ->
-                    logoBase64 = encoded
-                    logoError = null
+            // Image decoding/compression can be expensive for full-resolution gallery photos.
+            // Keep it off the Compose/UI thread so the settings screen cannot freeze or appear blank.
+            isProcessingLogo = true
+            logoError = null
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    BusinessLogoUtils.processPickedLogoBase64(context.applicationContext, uri)
                 }
-                .onFailure { err ->
-                    logoError = err.localizedMessage ?: "Failed to process selected logo image"
-                }
+                result
+                    .onSuccess { encoded ->
+                        logoBase64 = encoded
+                        logoError = null
+                    }
+                    .onFailure { err ->
+                        logoError = err.localizedMessage ?: "Failed to process selected logo image"
+                    }
+                isProcessingLogo = false
+            }
         }
     }
 
@@ -1255,7 +1267,7 @@ private fun BusinessSettingsEditor(
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
-                                enabled = canManageSettings,
+                                enabled = canManageSettings && !isProcessingLogo,
                                 onClick = {
                                     logoPickerLauncher.launch(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -1263,9 +1275,19 @@ private fun BusinessSettingsEditor(
                                 },
                                 modifier = Modifier.testTag("upload_business_logo_button")
                             ) {
-                                Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+                                if (isProcessingLogo) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+                                }
                                 Spacer(Modifier.width(6.dp))
-                                Text(if (logoBase64.isBlank()) "Upload Logo" else "Change Logo")
+                                Text(
+                                    when {
+                                        isProcessingLogo -> "Processing logo..."
+                                        logoBase64.isBlank() -> "Upload Logo"
+                                        else -> "Change Logo"
+                                    }
+                                )
                             }
                             if (logoBase64.isNotBlank() && canManageSettings) {
                                 TextButton(
