@@ -13,6 +13,7 @@ import com.example.data.local.PosDatabase
 import com.example.domain.automation.AutomationEventTypes
 import com.example.domain.automation.PosDomainEvent
 import com.example.domain.finance.AccountingEngine
+import com.example.domain.finance.ExpenseValidationEngine
 import com.example.domain.finance.CartItem
 import com.example.domain.finance.TaxCalculationType
 import com.example.domain.finance.PaymentGatewayRegistry
@@ -2198,7 +2199,7 @@ class PosRepository(
                         "paymentSummary" to paymentSummary.take(200),
                         "syncStatus" to "SYNCHRONIZED",
                         "items" to itemMaps,
-                        "notes" to notes.take(300),
+                        "notes" to input.notes,
                         "prescriptionRef" to prescriptionRef.take(120),
                         "tableName" to tableName.take(80),
                         "createdAt" to FieldValue.serverTimestamp(),
@@ -3664,18 +3665,20 @@ class PosRepository(
         category: String,
         amountMinor: Long,
         paymentMethod: String,
-        notes: String
+        notes: String,
+        actorName: String = "",
+        actorRole: String = ""
     ): Result<String> {
         return try {
             val uid = requireUserId()
-            require(amountMinor > 0L) { "Expense amount must be positive." }
+            val input = ExpenseValidationEngine.validate(title, category, amountMinor, paymentMethod, notes)
             val expId = newDocId("exp")
             val bizRef = db.collection("businesses").document(business.id)
             val expJournal = AccountingEngine.buildExpenseJournal(
                 expenseId = expId,
-                title = title,
-                amountMinor = amountMinor,
-                paymentMethod = paymentMethod
+                title = input.title,
+                amountMinor = input.amountMinor,
+                paymentMethod = input.paymentMethod
             )
             db.runTransaction { tx ->
                 tx.set(
@@ -3684,10 +3687,10 @@ class PosRepository(
                         "businessId" to business.id,
                         "ownerId" to business.ownerId,
                         "memberUids" to business.memberUids,
-                        "title" to title.take(140),
-                        "category" to category.take(80),
-                        "amountMinor" to amountMinor,
-                        "paymentMethod" to paymentMethod.take(40),
+                        "title" to input.title,
+                        "category" to input.category,
+                        "amountMinor" to input.amountMinor,
+                        "paymentMethod" to input.paymentMethod,
                         "branchId" to branchId,
                         "recordedByUid" to uid,
                         "notes" to notes.take(300),
@@ -3711,6 +3714,20 @@ class PosRepository(
                         "lines" to expJournal.lines,
                         "createdByUid" to uid,
                         "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    bizRef.collection("audit_logs").document(newDocId("aud")),
+                    auditMap(
+                        business,
+                        uid,
+                        actorName.ifBlank { "Finance User" },
+                        actorRole.ifBlank { "FINANCE" },
+                        "RECORD_EXPENSE",
+                        "EXPENSE",
+                        expId,
+                        "Recorded ${input.category} expense: ${input.title}; amount=${input.amountMinor}; method=${input.paymentMethod}",
+                        branchId
                     )
                 )
             }.await()
