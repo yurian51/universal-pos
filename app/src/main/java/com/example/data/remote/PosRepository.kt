@@ -19,6 +19,7 @@ import com.example.domain.finance.PaymentGatewayRegistry
 import com.example.domain.finance.PaymentMethod
 import com.example.domain.finance.PaymentTransactionStatus
 import com.example.domain.finance.PosCalculator
+import com.example.domain.finance.CashDrawerReconciliationEngine
 import com.example.domain.finance.SplitPaymentEntry
 import com.example.domain.model.AuditLog
 import com.example.domain.model.Branch
@@ -3784,9 +3785,15 @@ class PosRepository(
                 val cashSales = snap.getLong("cashSalesMinor") ?: 0L
                 val curIn = snap.getLong("cashInMinor") ?: 0L
                 val curOut = snap.getLong("cashOutMinor") ?: 0L
-                val nextIn = curIn + if (isCashIn) amountMinor else 0L
-                val nextOut = curOut + if (!isCashIn) amountMinor else 0L
-                val expected = openBal + cashSales + nextIn - nextOut
+                val nextIn = if (isCashIn) Math.addExact(curIn, amountMinor) else curIn
+                val nextOut = if (!isCashIn) Math.addExact(curOut, amountMinor) else curOut
+                val expected = CashDrawerReconciliationEngine.calculate(
+                    openBal, cashSales, nextIn, nextOut, openBal
+                ).let { reconciliation ->
+                    // The engine validates the drawer movement; calculate the new expected
+                    // balance from the validated values without unchecked Long arithmetic.
+                    reconciliation.expectedClosingMinor
+                }
                 tx.update(
                     sessionRef,
                     mapOf(
@@ -3826,9 +3833,11 @@ class PosRepository(
                 val cashSales = snap.getLong("cashSalesMinor") ?: 0L
                 val cashIn = snap.getLong("cashInMinor") ?: 0L
                 val cashOut = snap.getLong("cashOutMinor") ?: 0L
-                val (expected, variance) = PosCalculator.calculateCashVariance(
+                val reconciliation = CashDrawerReconciliationEngine.calculate(
                     openBal, cashSales, cashIn, cashOut, actualClosingMinor
                 )
+                val expected = reconciliation.expectedClosingMinor
+                val variance = reconciliation.varianceMinor
                 tx.update(
                     sessionRef,
                     mapOf(
