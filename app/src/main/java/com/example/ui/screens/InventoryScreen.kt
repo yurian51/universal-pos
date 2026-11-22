@@ -96,10 +96,10 @@ fun InventoryScreen(
 ) {
     val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
-    var search by remember { mutableStateOf("") }
-    var selectedCategory by remember(state.activeBusiness?.id) { mutableStateOf("ALL") }
+    var search by remember(state.activeBusiness?.id, state.activeBranch?.id) { mutableStateOf("") }
+    var selectedCategory by remember(state.activeBusiness?.id, state.activeBranch?.id) { mutableStateOf("ALL") }
     var selectedUnit by remember(state.activeBusiness?.id) { mutableStateOf("ALL") }
-    var selectedProductStatus by remember(state.activeBusiness?.id) { mutableStateOf("ACTIVE") }
+    var selectedProductStatus by remember(state.activeBusiness?.id, state.activeBranch?.id) { mutableStateOf("ACTIVE") }
     var editingProduct by remember { mutableStateOf<Product?>(null) }
     var prefillDraft by remember { mutableStateOf<Product?>(null) }
     var showAddProduct by remember { mutableStateOf(false) }
