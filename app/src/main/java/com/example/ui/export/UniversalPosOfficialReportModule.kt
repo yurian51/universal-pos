@@ -72,6 +72,13 @@ object UniversalPosOfficialReportModule {
                 listOf("Brand Accent", snapshot.business.invoiceAccentColorHex),
                 listOf("Invoice Template", snapshot.business.invoiceTemplateStyle),
                 listOf("Business Logo", if (snapshot.business.logoBase64.isNotBlank()) "Uploaded and embedded in workbook" else "Not uploaded — business initials branding used"),
+                listOf("Receipt Logo Enabled", snapshot.business.showLogoOnReceipt.toString()),
+                listOf("QR on Receipt", snapshot.business.showQrOnReceipt.toString()),
+                listOf("Invoice Tax Table", snapshot.business.invoiceShowTaxTable.toString()),
+                listOf("Invoice Amount in Words", snapshot.business.invoiceShowAmountInWords.toString()),
+                listOf("Invoice Party Balance", snapshot.business.invoiceShowPartyBalance.toString()),
+                listOf("Invoice Signature Label", snapshot.business.invoiceSignatureLabel),
+                listOf("Printer Width (mm)", snapshot.business.printerWidthMm.toString()),
                 listOf("Receipt Header Note", snapshot.business.receiptHeaderNote),
                 listOf("Receipt Footer", snapshot.business.receiptFooter),
                 listOf("Invoice Bank Details", snapshot.business.invoiceBankDetails),
@@ -98,7 +105,9 @@ object UniversalPosOfficialReportModule {
                 listOf("6. Exceptions", "Investigate missing, duplicated, unverified or pending records"),
                 listOf("7. Approval", "Have an authorised manager review and approve the report"),
                 listOf("8. Security", "Store exports securely; they may contain customer and financial information"),
-                listOf("9. Limitations", "A report is a snapshot at export time, not a live connection to the POS")
+                listOf("9. Branding", "Upload a separate logo for each business under Settings > Business OS > Business Logo & Brand Identity; saved branding is applied automatically to exports"),
+                listOf("10. Permissions", "Only authorised workspace members should generate, approve or distribute financial exports"),
+                listOf("11. Limitations", "A report is a snapshot at export time, not a live connection to the POS")
             )
         )
 
