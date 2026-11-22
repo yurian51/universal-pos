@@ -126,6 +126,8 @@ data class Product(
     val name: String = "",
     val sku: String = "",
     val barcode: String = "",
+    val hsnCode: String = "",
+    val mrpMinor: Long = 0L,
     val category: String = "General",
     val brand: String = "",
     val variantName: String = "",
