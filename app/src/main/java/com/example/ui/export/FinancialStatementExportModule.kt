@@ -729,8 +729,11 @@ object FinancialStatementExportModule {
         val currency = snapshot.business.currency.ifBlank { "TZS" }
         val meta = buildString {
             append("Currency: $currency | Branch: ${snapshot.branchName}")
+            snapshot.business.address.takeIf { it.isNotBlank() }?.let { append(" | $it") }
+            snapshot.business.phone.takeIf { it.isNotBlank() }?.let { append(" | Tel: $it") }
             snapshot.business.tinNumber.takeIf { it.isNotBlank() }?.let { append(" | TIN: $it") }
             snapshot.business.vatNumber.takeIf { it.isNotBlank() }?.let { append(" | VAT: $it") }
+            snapshot.business.fiscalPeriodLabel.takeIf { it.isNotBlank() }?.let { append(" | $it") }
         }
 
         val logoBitmap = runCatching {
