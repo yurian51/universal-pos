@@ -1992,8 +1992,14 @@ class PosViewModel @AssistedInject constructor(
             return
         }
         viewModelScope.launch {
-            repository.cashInOutSession(biz, session, isCashIn, amountMinor)
-                .onSuccess { notify(if (isCashIn) "Cash In recorded" else "Cash Out recorded") }
+            repository.cashInOutSession(
+                biz,
+                session,
+                isCashIn,
+                amountMinor,
+                state.activeMember?.displayName ?: userDisplayName,
+                state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+            ).onSuccess { notify(if (isCashIn) "Cash In recorded" else "Cash Out recorded") }
                 .onFailure { notify(it.message ?: "Failed to update cash drawer") }
         }
     }
