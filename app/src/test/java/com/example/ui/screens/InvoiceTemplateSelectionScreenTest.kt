@@ -56,6 +56,11 @@ class InvoiceTemplateSelectionScreenTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("tpl_card_MODERN_ACCENT").assertExists()
         composeRule.onNodeWithTag("tpl_card_EXECUTIVE_SIDEBAR").assertExists()
+        composeRule.onNodeWithTag("tpl_card_CORPORATE_CLASSIC").assertExists()
+        composeRule.onNodeWithTag("tpl_card_PREMIUM_GRADIENT").assertExists()
+        composeRule.onNodeWithTag("tpl_card_EXECUTIVE_DARK").assertExists()
+        composeRule.onNodeWithTag("tpl_card_TEAL_WAVE").assertExists()
+        composeRule.onNodeWithTag("tpl_card_PREMIUM_GOLD").assertExists()
         composeRule.onNodeWithTag("tpl_card_TALLY_DOUBLE_BORDER").assertDoesNotExist()
 
         // Filter Minimal -> shows MINIMAL_ELEGANT, THERMAL_80MM
