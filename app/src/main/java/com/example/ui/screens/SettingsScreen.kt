@@ -111,6 +111,7 @@ import com.example.domain.settings.AuditRecordView
 import com.example.domain.settings.exportAuditRecordsCsv
 import com.example.domain.settings.filterAuditRecords
 import com.example.domain.settings.parseAuditDateBounds
+import com.example.domain.settings.resolveIntegrationStatusAfterEdit
 import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
 import com.example.ui.auth.reauthenticateWithGoogle
@@ -1190,14 +1191,16 @@ fun SettingsScreen(
                         state.hasPermission(PosPermission.MANAGE_SETTINGS),
                     onClick = {
                         val businessId = state.activeBusiness?.id ?: return@Button
-                        val nextStatus = when {
-                            !isActive -> IntegrationStatus.DISABLED
-                            existing == null && credentialReference.isBlank() -> IntegrationStatus.NEEDS_CONFIGURATION
-                            existing == null -> IntegrationStatus.UNVERIFIED
-                            existing.status == IntegrationStatus.DISABLED ->
-                                if (credentialReference.isBlank()) IntegrationStatus.NEEDS_CONFIGURATION else IntegrationStatus.UNVERIFIED
-                            else -> existing.status
-                        }
+                        val configurationChanged = existing == null ||
+                            existing.providerCode != providerCode ||
+                            existing.credentialReference != credentialReference ||
+                            (!existing.isActive && isActive)
+                        val nextStatus = resolveIntegrationStatusAfterEdit(
+                            existing = existing,
+                            providerCode = providerCode,
+                            credentialReference = credentialReference,
+                            isActive = isActive
+                        )
                         viewModel.saveIntegrationConnection(
                             IntegrationConnection(
                                 id = existing?.id ?: java.util.UUID.randomUUID().toString(),
@@ -1205,8 +1208,8 @@ fun SettingsScreen(
                                 providerCode = providerCode,
                                 credentialReference = credentialReference,
                                 status = nextStatus,
-                                lastVerifiedAtEpochMs = existing?.lastVerifiedAtEpochMs,
-                                verificationReference = existing?.verificationReference,
+                                lastVerifiedAtEpochMs = if (configurationChanged) null else existing?.lastVerifiedAtEpochMs,
+                                verificationReference = if (configurationChanged) null else existing?.verificationReference,
                                 isActive = isActive
                             )
                         )
