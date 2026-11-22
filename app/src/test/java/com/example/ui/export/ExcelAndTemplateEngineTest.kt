@@ -214,7 +214,7 @@ class ExcelAndTemplateEngineTest {
         val usdWords = NumberToWordsConverter.toCurrencyWords(12550L, "USD")
         assertEquals("One Hundred Twenty Five US Dollars and Fifty Cents Only", usdWords)
 
-        assertEquals(8, VyaparInvoiceTemplateStyle.entries.size)
+        assertEquals(13, VyaparInvoiceTemplateStyle.entries.size)
         assertEquals(3, InvoiceTemplateCategory.entries.size)
 
         val payload = VyaparInvoiceTemplateEngine.fromSale(biz, sale, customer)
