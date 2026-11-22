@@ -1390,7 +1390,7 @@ private fun BusinessSettingsEditor(
     var bizType by remember(biz.id) { mutableStateOf(biz.businessType) }
     var activeProfiles by remember(biz.id) { mutableStateOf(BusinessDnaEngine.activeProfiles(biz)) }
     var country by remember(biz.id) { mutableStateOf(biz.country) }
-    var currency by remember(biz.id) { mutableStateOf(biz.currency) }
+    var currency by remember(biz.id) { mutableStateOf(biz.currency.ifBlank { "TZS" }.uppercase()) }
     var fxSummary by remember(biz.id) { mutableStateOf(biz.fxRatesSummary) }
     var fiscalPeriod by remember(biz.id) { mutableStateOf(biz.fiscalPeriodLabel) }
     var timezone by remember(biz.id) { mutableStateOf(biz.timezone) }
