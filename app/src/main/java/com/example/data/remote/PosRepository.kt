@@ -3896,7 +3896,7 @@ class PosRepository(
                     mapOf(
                         "status" to "CLOSED",
                         "expectedClosingMinor" to expected,
-                        "actualClosingMinor" to actualClosingMinor.coerceAtLeast(0L),
+                        "actualClosingMinor" to actualClosingMinor,
                         "varianceMinor" to variance,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
