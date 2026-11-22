@@ -1160,8 +1160,7 @@ fun SettingsScreen(
         var credentialReference by remember(existing?.id) { mutableStateOf(existing?.credentialReference.orEmpty()) }
         var isActive by remember(existing?.id) { mutableStateOf(existing?.isActive ?: true) }
         val validReference = credentialReference.isBlank() ||
-            credentialReference.startsWith("vault://") ||
-            credentialReference.startsWith("server-secret://")
+            credentialReference.matches(Regex("^(vault|server-secret)://[A-Za-z0-9_./:-]{1,180}$"))
         AlertDialog(
             onDismissRequest = { showIntegrationDialog = false; editingIntegration = null },
             title = { Text(if (existing == null) "Add Integration" else "Edit Integration") },
@@ -1185,7 +1184,12 @@ fun SettingsScreen(
                         placeholder = { Text("vault://payments/mpesa/main") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
-                        isError = !validReference
+                        isError = !validReference,
+                        supportingText = {
+                            if (!validReference) {
+                                Text("Use a valid vault:// or server-secret:// reference. Do not paste an API key or password.")
+                            }
+                        }
                     )
                     Text(
                         "Raw API keys, passwords and certificates must never be pasted here or stored in Firestore. Save only a vault:// or server-secret:// reference.",
