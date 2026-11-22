@@ -68,4 +68,18 @@ class ProductImportValidationEngineTest {
         )
         assertEquals(2, result.accepted.size)
     }
+    @Test
+    fun rejectedRowDoesNotReserveSkuOrBarcodeForLaterValidRows() {
+        val result = ProductImportValidationEngine.validate(
+            listOf(
+                Product(name = "", sku = "REUSED", barcode = "BAR-1"),
+                Product(name = "Valid replacement", sku = "reused", barcode = "bar-1")
+            ),
+            emptyList()
+        )
+        assertEquals(1, result.rejected.size)
+        assertEquals(1, result.accepted.size)
+        assertEquals("Valid replacement", result.accepted.single().name)
+    }
+
 }
