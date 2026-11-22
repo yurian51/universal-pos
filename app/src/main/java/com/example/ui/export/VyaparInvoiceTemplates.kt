@@ -466,9 +466,10 @@ object VyaparInvoiceTemplateEngine {
                     .toBigInteger().coerceIn(BigInteger.ZERO, BigInteger.valueOf(Long.MAX_VALUE)).toLong()
                 label = "VAT / Tax ${String.format(Locale.US, "%.1f%%", rate / 100.0)}"
             }
-            val taxableValue = if (business.taxInclusivePricing) (net - taxAmt.coerceAtMost(net)).coerceAtLeast(0L) else net
+            val appliedTax = if (business.taxInclusivePricing) taxAmt.coerceAtMost(net) else taxAmt
+            val taxableValue = if (business.taxInclusivePricing) (net - appliedTax).coerceAtLeast(0L) else net
             val current = slabMap[label] ?: (0L to 0L)
-            slabMap[label] = safeAddMinor(current.first, taxableValue) to safeAddMinor(current.second, taxAmt)
+            slabMap[label] = safeAddMinor(current.first, taxableValue) to safeAddMinor(current.second, appliedTax)
         }
 
         val taxTableHtml = if (business.invoiceShowTaxTable && slabMap.isNotEmpty()) {
