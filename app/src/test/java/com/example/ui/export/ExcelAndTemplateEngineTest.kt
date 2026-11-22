@@ -396,6 +396,54 @@ class ExcelAndTemplateEngineTest {
     }
 
     @Test
+    fun invoiceHtml_lineTotalsAndTaxAggregationDoNotOverflowLong() {
+        val business = Business(
+            id = "biz_overflow",
+            name = "Overflow Test",
+            currency = "TZS",
+            taxRateBps = 1800L,
+            invoiceShowTaxTable = true
+        )
+        val payload = VyaparInvoiceRenderPayload(
+            docTitle = "INVOICE",
+            docNumber = "INV-OVERFLOW",
+            status = "PAID",
+            dateText = "2026-11-22",
+            validUntilText = "",
+            deliveryAddress = "",
+            vehicleNumber = "",
+            cashierOrActor = "",
+            customerName = "Test Customer",
+            customerPhone = "",
+            customerOutstandingMinor = null,
+            paymentSummary = "CASH",
+            subtotalMinor = Long.MAX_VALUE,
+            discountMinor = 0L,
+            taxMinor = 0L,
+            totalMinor = Long.MAX_VALUE,
+            paidMinor = Long.MAX_VALUE,
+            balanceMinor = 0L,
+            items = listOf(
+                mapOf("name" to "Huge quantity", "qty" to Long.MAX_VALUE, "unitPriceMinor" to 2L),
+                mapOf("name" to "Another huge line", "qty" to Long.MAX_VALUE, "unitPriceMinor" to 2L)
+            ),
+            notes = "",
+            qrPayload = "",
+            upiCode = "",
+            idempotencyRef = ""
+        )
+
+        val html = VyaparInvoiceTemplateEngine.buildStyledHtml(
+            business = business,
+            branch = null,
+            payload = payload,
+            overrideStyle = VyaparInvoiceTemplateStyle.CORPORATE_CLASSIC
+        )
+        assertTrue("Line amount should saturate instead of wrapping negative", html.contains(MoneyFormatter.format(Long.MAX_VALUE, "TZS")))
+        assertTrue("Taxable amount should remain a valid positive amount", !html.contains("-9,223,372,036,854,775,808"))
+    }
+
+    @Test
     fun otherIncomeJournal_isBalancedDoubleEntry() {
         val jrn = AccountingEngine.buildOtherIncomeJournal(
             incomeId = "inc_101",
