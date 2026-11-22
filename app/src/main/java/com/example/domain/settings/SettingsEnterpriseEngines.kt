@@ -162,6 +162,21 @@ data class InvoiceTemplateDefinition(
 internal fun isSupportedTimeZoneId(value: String): Boolean =
     value.isBlank() || java.util.TimeZone.getAvailableIDs().contains(value.trim())
 
+internal fun parseLongInRange(value: String, minimum: Long, maximum: Long): Result<Long> = runCatching {
+    require(minimum <= maximum) { "Invalid numeric range." }
+    val normalized = value.trim()
+    require(normalized.matches(Regex("\\d{1,19}"))) { "Enter a whole number." }
+    val parsed = normalized.toLongOrNull() ?: error("Number is too large.")
+    require(parsed in minimum..maximum) { "Value must be between $minimum and $maximum." }
+    parsed
+}
+
+internal fun isSupportedCurrencyCode(value: String): Boolean =
+    value.trim().matches(Regex("[A-Z]{3}"))
+
+internal fun isSupportedSeparatorPair(decimal: String, grouping: String): Boolean =
+    decimal in setOf(".", ",") && grouping in setOf(",", " ", "'") && decimal != grouping
+
 internal fun parseTaxRateBasisPoints(value: String): Result<Long> = runCatching {
     val normalized = value.trim()
     require(normalized.matches(Regex("\\d{1,2}(?:\\.\\d{1,2})?"))) {
