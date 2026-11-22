@@ -313,7 +313,7 @@ test("Non-owner staff cannot self-assign or escalate role in members collection"
   );
 });
 
-// 6. Financial Integrity: Completed sales cannot be deleted or tampered with, only refunded by authorized role
+// 7. Financial Integrity: Completed sales cannot be deleted or tampered with, only refunded by authorized role
 test("Completed sale cannot be deleted or edited arbitrarily, and refund requires PROCESS_REFUNDS permission", async () => {
   await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
@@ -397,7 +397,7 @@ test("Completed sale cannot be deleted or edited arbitrarily, and refund require
   );
 });
 
-// 7. Immutable ledger collections (audit_logs, stock_movements, refunds)
+// 8. Immutable ledger collections (audit_logs, stock_movements, refunds)
 test("Audit logs and stock movements are append-only and reject updates/deletes", async () => {
   await seedBusiness("biz_1", [ALICE_UID]);
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
@@ -427,7 +427,7 @@ test("Audit logs and stock movements are append-only and reject updates/deletes"
   await assertFails(logRef.delete());
 });
 
-// 8. Negative stock & ID poisoning guards
+// 9. Negative stock & ID poisoning guards
 test("Negative stock and oversized invalid document IDs are rejected", async () => {
   await seedBusiness("biz_1", [ALICE_UID]);
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
@@ -480,7 +480,7 @@ test("Negative stock and oversized invalid document IDs are rejected", async () 
   );
 });
 
-// 9. Workspace bootstrap (business created first, then branch + warehouse + member + audit_log)
+// 10. Workspace bootstrap (business created first, then branch + warehouse + member + audit_log)
 test("Workspace owner can bootstrap business, branch, warehouse, member, and audit_log", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bizRef = aliceDb.collection("businesses").doc("biz_boot_1");
@@ -522,7 +522,7 @@ test("Workspace owner can bootstrap business, branch, warehouse, member, and aud
   await assertSucceeds(bizRef.collection("sales").doc("non_existent_sale").get());
 });
 
-// 10. Double-Entry General Ledger invariants & immutability
+// 11. Double-Entry General Ledger invariants & immutability
 test("Balanced journal entries succeed and are immutable; unbalanced journal entries fail", async () => {
   await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
@@ -586,7 +586,7 @@ test("Balanced journal entries succeed and are immutable; unbalanced journal ent
   );
 });
 
-// 11. Enterprise roles, restaurant dining tables, and quotation -> completed sale workflow
+// 12. Enterprise roles, restaurant dining tables, and quotation -> completed sale workflow
 test("Enterprise RBAC roles, dining tables, and quotation conversion pass rules", async () => {
   await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
@@ -679,7 +679,7 @@ test("Enterprise RBAC roles, dining tables, and quotation conversion pass rules"
   );
 });
 
-// 12. Server-side RBAC enforcement & expense immutability
+// 13. Server-side RBAC enforcement & expense immutability
 test("Cashier cannot create chart accounts, record unauthorized expenses, or mutate posted expenses", async () => {
   await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
@@ -808,7 +808,7 @@ test("Cashier cannot create chart accounts, record unauthorized expenses, or mut
   );
 });
 
-// 13. Innovation Engine collections: tenant isolation, RBAC gating & immutability
+// 14. Innovation Engine collections: tenant isolation, RBAC gating & immutability
 test("Engine collections enforce tenant isolation, RBAC permissions, and immutable audit logs", async () => {
   await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
@@ -1111,7 +1111,7 @@ test("Vyapar collections enforce tenant isolation and role/schema invariants", a
   await assertFails(bobDb.collection("businesses").doc("biz_1").collection("store_orders").doc("so_web_1").get());
 });
 
-// 14. Invoice template settings & Loan accounts
+// 15. Invoice template settings & Loan accounts
 test("Owner can update invoice template settings and manage loan_accounts with strict guards", async () => {
   await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
