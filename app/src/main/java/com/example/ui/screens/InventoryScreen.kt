@@ -112,6 +112,8 @@ fun InventoryScreen(
     var showBarcodeBatchDialog by remember { mutableStateOf(false) }
     var showBulkPriceDialog by remember { mutableStateOf(false) }
     var showBulkCategoryDialog by remember { mutableStateOf(false) }
+    var showBulkStockAlertDialog by remember { mutableStateOf(false) }
+    var bulkMinimumStock by remember { mutableStateOf("5") }
     var bulkCategoryName by remember { mutableStateOf("") }
     var bulkPricePercent by remember { mutableStateOf("5") }
     var stickerScope by remember { mutableStateOf("ALL") }
@@ -409,15 +411,21 @@ fun InventoryScreen(
                         color = posColors.mutedText
                     )
                     if (canManage && filtered.any { it.isActive }) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                             TextButton(onClick = { showBulkPriceDialog = true }, modifier = Modifier.testTag("inventory_bulk_price_button")) {
-                                Text(if (state.language == "sw") "Badili bei" else "Bulk prices")
+                                Text(if (state.language == "sw") "Bei" else "Prices")
                             }
                             TextButton(onClick = {
                                 bulkCategoryName = if (selectedCategory == "ALL") "" else selectedCategory
                                 showBulkCategoryDialog = true
                             }, modifier = Modifier.testTag("inventory_bulk_category_button")) {
-                                Text(if (state.language == "sw") "Badili kundi" else "Bulk category")
+                                Text(if (state.language == "sw") "Kundi" else "Category")
+                            }
+                            TextButton(onClick = {
+                                bulkMinimumStock = "5"
+                                showBulkStockAlertDialog = true
+                            }, modifier = Modifier.testTag("inventory_bulk_stock_alert_button")) {
+                                Text(if (state.language == "sw") "Tahadhari ya stoo" else "Stock alerts")
                             }
                         }
                     }
@@ -683,6 +691,54 @@ fun InventoryScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showBulkCategoryDialog = false }) { Text(if (state.language == "sw") "Ghairi" else "Cancel") }
+            }
+        )
+    }
+
+    if (showBulkStockAlertDialog) {
+        val targets = state.products.filter { product ->
+            product.isActive &&
+                (selectedCategory == "ALL" || product.category.equals(selectedCategory, ignoreCase = true)) &&
+                (selectedUnit == "ALL" || product.unit.equals(selectedUnit, ignoreCase = true)) &&
+                (search.isBlank() || product.name.contains(search, true) || product.sku.contains(search, true) || product.barcode.contains(search, true))
+        }
+        val threshold = bulkMinimumStock.toLongOrNull()
+        val validThreshold = threshold != null && threshold in 0L..1_000_000_000L
+        AlertDialog(
+            onDismissRequest = { showBulkStockAlertDialog = false },
+            title = { Text(if (state.language == "sw") "Kiwango cha tahadhari ya stoo" else "Bulk low-stock threshold") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (state.language == "sw")
+                            "Bidhaa hai ${targets.size} zitapewa kiwango kimoja cha tahadhari. Kiasi cha sasa cha stoo hakitabadilishwa."
+                        else
+                            "${targets.size} active products will receive the same low-stock threshold. Current stock quantities will not change."
+                    )
+                    OutlinedTextField(
+                        value = bulkMinimumStock,
+                        onValueChange = { bulkMinimumStock = it.filter(Char::isDigit).take(10) },
+                        label = { Text(if (state.language == "sw") "Kiwango cha chini" else "Minimum stock quantity") },
+                        supportingText = { Text("Allowed: 0–1,000,000,000 units.") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        isError = !validThreshold,
+                        modifier = Modifier.fillMaxWidth().testTag("bulk_minimum_stock_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = validThreshold && targets.isNotEmpty(),
+                    onClick = {
+                        viewModel.bulkSetMinimumStockLevel(targets, threshold!!)
+                        showBulkStockAlertDialog = false
+                    },
+                    modifier = Modifier.testTag("confirm_bulk_stock_alert_update")
+                ) { Text(if (state.language == "sw") "Tekeleza" else "Apply threshold") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBulkStockAlertDialog = false }) { Text(if (state.language == "sw") "Ghairi" else "Cancel") }
             }
         )
     }
