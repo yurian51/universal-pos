@@ -39,4 +39,40 @@ class BusinessSettingsValidationTest {
         assertFalse(isSupportedTimeZoneId("Africa/Definitely_Not_A_Timezone"))
     }
 
+    @Test
+    fun parsesValidBusinessGuardrailValues() {
+        assertEquals(1L, parseLongInRange("1", 1L, 90L).getOrThrow())
+        assertEquals(90L, parseLongInRange("90", 1L, 90L).getOrThrow())
+        assertEquals(0L, parseLongInRange("0", 0L, 80L).getOrThrow())
+        assertEquals(Long.MAX_VALUE, parseLongInRange(Long.MAX_VALUE.toString(), 0L, Long.MAX_VALUE).getOrThrow())
+    }
+
+    @Test
+    fun rejectsMalformedAndOutOfRangeBusinessGuardrails() {
+        listOf("", "-1", "1.5", "abc", "99999999999999999999").forEach { value ->
+            assertTrue(parseLongInRange(value, 0L, 90L).isFailure)
+        }
+        assertTrue(parseLongInRange("0", 1L, 90L).isFailure)
+        assertTrue(parseLongInRange("91", 1L, 90L).isFailure)
+    }
+
+    @Test
+    fun validatesThreeLetterCurrencyCodes() {
+        assertTrue(isSupportedCurrencyCode("TZS"))
+        assertTrue(isSupportedCurrencyCode("USD"))
+        assertFalse(isSupportedCurrencyCode("TS"))
+        assertFalse(isSupportedCurrencyCode("TZS1"))
+        assertFalse(isSupportedCurrencyCode("t sh"))
+    }
+
+    @Test
+    fun validatesDistinctRegionalSeparators() {
+        assertTrue(isSupportedSeparatorPair(".", ","))
+        assertTrue(isSupportedSeparatorPair(",", " "))
+        assertTrue(isSupportedSeparatorPair(",", "'"))
+        assertFalse(isSupportedSeparatorPair(".", "."))
+        assertFalse(isSupportedSeparatorPair(",", ","))
+        assertFalse(isSupportedSeparatorPair(".", ":"))
+    }
+
 }
