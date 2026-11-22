@@ -334,6 +334,15 @@ fun InventoryScreen(
                                         Text("Batch ${prod.batchNumber} Exp ${prod.expiryDateIso}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                                     }
                                 }
+                                Text(
+                                    text = if (prod.taxCalculationType == "FIXED_AMOUNT") {
+                                        "Tax: Fixed ${MoneyFormatter.format(prod.fixedTaxMinorPerUnit.coerceAtLeast(0L), currency)} per unit"
+                                    } else {
+                                        "Tax: Percentage ${String.format(java.util.Locale.US, "%.1f%%", prod.taxRateBps.coerceAtLeast(0L) / 100.0)}"
+                                    } + if (state.activeBusiness?.taxInclusivePricing == true) " • Included in selling price" else " • Added to selling price",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = posColors.mutedText
+                                )
                                 val attrSummary = listOfNotNull(
                                     prod.size.takeIf { it.isNotBlank() }?.let { "Size: $it" },
                                     prod.color.takeIf { it.isNotBlank() }?.let { "Color: $it" },
