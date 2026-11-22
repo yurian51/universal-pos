@@ -62,11 +62,11 @@ The current Android app already has substantial foundations:
 | Area | Existing entry points | Status / key next step |
 |---|---|---|
 | Workspace & multi-business | `PosViewModel`, `PosRepository`, `Business`, `Branch`, `Warehouse` | Existing; strengthen tenant tests and business-scoped offline queues |
-| Settings | `SettingsScreen`, `BusinessSettingsEditor`, `PosPreferencesStore` | Business profile, tax, branches, users, audit, security, invoice templates and integrations exist; General Preferences tab added as first slice |
+| Settings | `SettingsScreen`, `BusinessSettingsEditor`, `PosPreferencesStore` | Business profile, tax, branches, users, audit, security, invoice templates and integrations exist; General Preferences tab added as first slice (language and device theme) |
 | Items / inventory | `InventoryScreen`, `ProductListScreen`, `ProductViewModel`, `CachedProductEntity` | Product CRUD, scanning, stock and tax basics exist; next: normalized units, variants/images, category and bulk/import workflows |
 | Parties | `CrmSupplyScreen`, `Customer`, `Supplier` | Customer/supplier, statements, payments and reminders exist; next: unified groups, full TIN/email/address/credit fields and duplicate-safe import |
 | Sales / POS | `PosTerminalScreen`, `SaleDocumentsScreen`, `PosCalculator` | POS, quotations/orders, returns, discounts, split/partial payment and receipts exist; next: document numbering, invoice tax groups, delivery challans and immutable line snapshots |
-| Purchasess | `CrmSupplyScreen`, `PurchaseOrder`, `PurchaseReturn` | Purchase orders/receipts/returns exist; next: purchase invoice lifecycle, line snapshots, supplier credit and approval |
+| Purchases | `CrmSupplyScreen`, `PurchaseOrder`, `PurchaseReturn` | Purchase orders/receipts/returns exist; next: purchase invoice lifecycle, line snapshots, supplier credit and approval |
 | Accounting / cash-bank | `FinanceScreen`, `AccountingEngine`, `VyaparModels` | Cash drawer, ledgers and statements exist; next: multiple account types, reconciliation, cheques and loan schedules |
 | Reports | `ReportsScreen`, `VyaparReportBuilder` | Date filters, core reports and exports exist; next: full report catalogue, saved filters, schedules and role-scoped exports |
 | Online store | `OnlineStoreScreen`, `StoreOrder` | Store surface and order model exist; next: public catalogue API, QR/link, stock reservation and verified payment flow |
