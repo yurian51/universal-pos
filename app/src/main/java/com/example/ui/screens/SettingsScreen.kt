@@ -226,10 +226,10 @@ fun SettingsScreen(
     val tz = state.activeBusiness?.timezone?.takeIf { it.isNotBlank() } ?: TimeZone.getDefault().id
 
     val settingsTabTitles = if (state.language == "sw") listOf(
-        "Muhtasari", "Biashara", "Matawi", "Watumiaji", "Ukaguzi", "Usalama", "Ankara", "Miunganisho", "Mipangilio ya Jumla", "Recycle Bin", "Kufunga Mwaka"
+        "Muhtasari", "Biashara", "Matawi", "Watumiaji", "Ukaguzi", "Usalama", "Ankara", "Miunganisho", "Mipangilio ya Jumla", "Recycle Bin", "Kufunga Mwaka", "Uhakiki wa Data"
     ) else listOf(
         "Overview", "Business OS", state.strings.branches, "People & Access",
-        "Audit Trail", "Security & Devices", "Invoice Templates", "Integrations", "General Preferences", "Recycle Bin", "Financial Year Close"
+        "Audit Trail", "Security & Devices", "Invoice Templates", "Integrations", "General Preferences", "Recycle Bin", "Financial Year Close", "Data Verification"
     )
     val settingsTabDescriptions = listOf(
         if (state.language == "sw") "Muhtasari wa biashara, timu na shughuli zako." else "A clear snapshot of your workspace and activity.",
@@ -242,7 +242,8 @@ fun SettingsScreen(
         if (state.language == "sw") "Simamia miunganisho ya huduma za nje." else "Manage connections to external services.",
         if (state.language == "sw") "Sanidi lugha, mandhari na mapendeleo ya matumizi." else "Set your app language, appearance and everyday preferences.",
         if (state.language == "sw") "Rejesha bidhaa zilizowekwa kwenye kumbukumbu ya muda." else "Review and restore archived products without losing their audit history.",
-        if (state.language == "sw") "Kagua hesabu na mizania kabla ya kufunga mwaka wa fedha." else "Review journals and financial statements before year-end close."
+        if (state.language == "sw") "Kagua hesabu na mizania kabla ya kufunga mwaka wa fedha." else "Review journals and financial statements before year-end close.",
+        if (state.language == "sw") "Tafuta makosa ya taarifa kwenye bidhaa, miamala na daftari kuu." else "Find integrity issues across inventory, transactions and the ledger."
     )
 
     Column(
@@ -945,6 +946,9 @@ fun SettingsScreen(
             }
             10 -> {
                 FinancialYearClosingReviewScreen(state = state)
+            }
+            11 -> {
+                DataVerificationScreen(state = state)
             }
             else -> {
                 SecurityPrinterBackupTab(
