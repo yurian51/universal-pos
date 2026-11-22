@@ -115,7 +115,9 @@ object FinancialStatementExportModule {
         val sheets = buildAllSheets(snapshot, selection)
         return ExcelWorkbookExporter.buildWorkbookBytes(
             sheets = sheets,
-            businessName = bizName
+            businessName = bizName,
+            businessLogoBase64 = snapshot.business.logoBase64,
+            accentColorHex = snapshot.business.invoiceAccentColorHex
         )
     }
 
