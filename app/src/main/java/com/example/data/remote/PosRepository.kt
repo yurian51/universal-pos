@@ -3770,10 +3770,12 @@ class PosRepository(
         business: Business,
         session: CashSession,
         isCashIn: Boolean,
-        amountMinor: Long
+        amountMinor: Long,
+        actorName: String = "",
+        actorRole: String = ""
     ): Result<Unit> {
         return try {
-            requireUserId()
+            val uid = requireUserId()
             require(amountMinor > 0L) { "Amount must be positive." }
             val sessionRef = db.collection("businesses").document(business.id)
                 .collection("cash_sessions").document(session.id)
@@ -3802,6 +3804,21 @@ class PosRepository(
                         "cashOutMinor" to nextOut,
                         "expectedClosingMinor" to expected,
                         "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    db.collection("businesses").document(business.id)
+                        .collection("audit_logs").document(newDocId("aud")),
+                    auditMap(
+                        business,
+                        uid,
+                        actorName.ifBlank { "Cashier" },
+                        actorRole.ifBlank { "CASHIER" },
+                        if (isCashIn) "CASH_IN" else "CASH_OUT",
+                        "CASH_SESSION",
+                        session.id,
+                        "${if (isCashIn) "Cash In" else "Cash Out"} recorded for ${session.terminalName}: amount=$amountMinor; expected=$expected",
+                        session.branchId
                     )
                 )
             }.await()
