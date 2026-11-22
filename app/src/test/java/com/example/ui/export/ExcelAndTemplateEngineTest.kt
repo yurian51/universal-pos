@@ -277,6 +277,31 @@ class ExcelAndTemplateEngineTest {
         assertTrue(pdfRes.isSuccess)
         assertTrue(pdfFile.exists() && pdfFile.length() > 100L)
         pdfFile.delete()
+
+        // Stress the PDF paginator with enough line items to require continuation pages.
+        val longInvoiceFile = File(context.cacheDir, "test_vyapar_invoice_many_pages.pdf")
+        val longPayload = payload.copy(
+            items = List(120) { index ->
+                mapOf(
+                    "productId" to "p${index + 1}",
+                    "name" to "Bulk product line ${index + 1}",
+                    "qty" to 2L,
+                    "unitPriceMinor" to 1500L,
+                    "netLineMinor" to 3000L
+                )
+            }
+        )
+        val longPdfResult = VyaparInvoiceTemplateEngine.writeStyledInvoicePdfToUri(
+            context = context,
+            uri = Uri.fromFile(longInvoiceFile),
+            business = biz,
+            branch = branch,
+            payload = longPayload,
+            overrideStyle = VyaparInvoiceTemplateStyle.CORPORATE_CLASSIC
+        )
+        assertTrue("Long invoice PDF should render successfully", longPdfResult.isSuccess)
+        assertTrue("Long invoice PDF should contain rendered pages", longInvoiceFile.exists() && longInvoiceFile.length() > 1000L)
+        longInvoiceFile.delete()
     }
 
     @Test
