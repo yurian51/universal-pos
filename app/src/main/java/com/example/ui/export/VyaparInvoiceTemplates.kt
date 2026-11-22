@@ -17,6 +17,7 @@ import com.example.domain.model.Customer
 import com.example.domain.model.Sale
 import com.example.domain.model.SaleDocument
 import java.math.BigDecimal
+import java.math.BigInteger
 import java.math.RoundingMode
 import java.util.Locale
 import kotlin.math.max
@@ -190,10 +191,12 @@ object NumberToWordsConverter {
     )
 
     fun toCurrencyWords(amountMinor: Long, currency: String): String {
-        val absVal = kotlin.math.abs(amountMinor)
+        // BigInteger is required because abs(Long.MIN_VALUE) cannot be represented as a Long.
+        val absolute = BigInteger.valueOf(amountMinor).abs()
         val isTwoDec = MoneyFormatter.isTwoDecimalCurrency(currency)
-        val whole = if (isTwoDec) absVal / 100L else absVal
-        val frac = if (isTwoDec) absVal % 100L else 0L
+        val divisor = if (isTwoDec) BigInteger.valueOf(100L) else BigInteger.ONE
+        val parts = absolute.divideAndRemainder(divisor)
+        val wholeWords = convertLong(parts[0])
         val unitLabel = when (currency.uppercase(Locale.US)) {
             "TZS" -> "Tanzanian Shillings"
             "KES" -> "Kenyan Shillings"
@@ -205,36 +208,41 @@ object NumberToWordsConverter {
             "INR" -> "Rupees"
             else -> currency.uppercase(Locale.US)
         }
-        val wholeWords = if (whole == 0L) "Zero" else convertLong(whole)
         val prefix = if (amountMinor < 0L) "Minus " else ""
-        return if (frac > 0L) {
-            "$prefix$wholeWords $unitLabel and ${convertLong(frac)} Cents Only"
+        val fraction = parts[1].toLong()
+        return if (fraction > 0L) {
+            "$prefix$wholeWords $unitLabel and ${convertLong(BigInteger.valueOf(fraction))} Cents Only"
         } else {
             "$prefix$wholeWords $unitLabel Only"
         }
     }
 
-    private fun convertLong(n: Long): String {
-        if (n < 20) return ones[n.toInt()]
-        if (n < 100) {
-            val t = tens[(n / 10).toInt()]
-            val r = (n % 10).toInt()
+    private fun convertLong(n: BigInteger): String {
+        val twenty = BigInteger.valueOf(20L)
+        val hundred = BigInteger.valueOf(100L)
+        val thousand = BigInteger.valueOf(1_000L)
+        val million = BigInteger.valueOf(1_000_000L)
+        val billion = BigInteger.valueOf(1_000_000_000L)
+        if (n < twenty) return ones[n.toInt()]
+        if (n < hundred) {
+            val parts = n.divideAndRemainder(BigInteger.TEN)
+            val t = tens[parts[0].toInt()]
+            val r = parts[1].toInt()
             return if (r == 0) t else "$t ${ones[r]}"
         }
-        if (n < 1_000) {
-            val rem = n % 100
-            return "${ones[(n / 100).toInt()]} Hundred" + if (rem > 0) " ${convertLong(rem)}" else ""
+        if (n < thousand) {
+            val parts = n.divideAndRemainder(hundred)
+            return "${ones[parts[0].toInt()]} Hundred" +
+                if (parts[1] > BigInteger.ZERO) " ${convertLong(parts[1])}" else ""
         }
-        if (n < 1_000_000) {
-            val rem = n % 1_000
-            return "${convertLong(n / 1_000)} Thousand" + if (rem > 0) " ${convertLong(rem)}" else ""
+        val (scale, label) = when {
+            n < million -> thousand to "Thousand"
+            n < billion -> million to "Million"
+            else -> billion to "Billion"
         }
-        if (n < 1_000_000_000) {
-            val rem = n % 1_000_000
-            return "${convertLong(n / 1_000_000)} Million" + if (rem > 0) " ${convertLong(rem)}" else ""
-        }
-        val rem = n % 1_000_000_000
-        return "${convertLong(n / 1_000_000_000)} Billion" + if (rem > 0) " ${convertLong(rem)}" else ""
+        val parts = n.divideAndRemainder(scale)
+        return "${convertLong(parts[0])} $label" +
+            if (parts[1] > BigInteger.ZERO) " ${convertLong(parts[1])}" else ""
     }
 }
 
