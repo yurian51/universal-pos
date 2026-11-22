@@ -537,6 +537,11 @@ class ExcelAndTemplateEngineTest {
             business = business.copy(taxInclusivePricing = false),
             branch = null,
             payload = payload.copy(
+                subtotalMinor = 20000L,
+                taxMinor = 1000L,
+                totalMinor = 21000L,
+                paidMinor = 21000L,
+                balanceMinor = 0L,
                 items = listOf(
                     mapOf(
                         "name" to "Fixed levy item",
@@ -551,6 +556,8 @@ class ExcelAndTemplateEngineTest {
         )
         assertTrue(fixedTaxHtml.contains("Fixed amount"))
         assertTrue(fixedTaxHtml.contains("per unit"))
+        assertTrue(fixedTaxHtml.contains("Fixed TZS"))
+        assertFalse(fixedTaxHtml.contains("VAT / Tax 18.0%"))
     }
 
     @Test
