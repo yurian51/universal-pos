@@ -154,6 +154,8 @@ class PosRepository(
                             put("unitCostMinor", item.unitCostMinor)
                             put("lineDiscountMinor", item.lineDiscountMinor)
                             put("taxRateBps", item.taxRateBps)
+                            put("taxCalculationType", item.taxCalculationType.name)
+                            put("fixedTaxMinorPerUnit", item.fixedTaxMinorPerUnit)
                             put("netLineMinor", item.netLineMinor)
                         }
                     )
@@ -1369,6 +1371,10 @@ class PosRepository(
                         "sellingPriceMinor" to product.sellingPriceMinor.coerceAtLeast(0L),
                         "wholesalePriceMinor" to product.wholesalePriceMinor.coerceAtLeast(0L),
                         "taxRateBps" to product.taxRateBps.coerceIn(0L, 5000L),
+                        "taxCalculationType" to if (product.taxCalculationType == "FIXED_AMOUNT") "FIXED_AMOUNT" else "PERCENTAGE",
+                        "fixedTaxMinorPerUnit" to product.fixedTaxMinorPerUnit.coerceAtLeast(0L),
+                        "taxCalculationType" to if (product.taxCalculationType == "FIXED_AMOUNT") "FIXED_AMOUNT" else "PERCENTAGE",
+                        "fixedTaxMinorPerUnit" to product.fixedTaxMinorPerUnit.coerceAtLeast(0L),
                         "stockQty" to product.stockQty.coerceAtLeast(0L),
                         "minStockLevel" to product.minStockLevel.coerceAtLeast(0L),
                         "damagedQty" to 0L,
@@ -1440,6 +1446,10 @@ class PosRepository(
                         "sellingPriceMinor" to product.sellingPriceMinor.coerceAtLeast(0L),
                         "wholesalePriceMinor" to product.wholesalePriceMinor.coerceAtLeast(0L),
                         "taxRateBps" to product.taxRateBps.coerceIn(0L, 5000L),
+                        "taxCalculationType" to if (product.taxCalculationType == "FIXED_AMOUNT") "FIXED_AMOUNT" else "PERCENTAGE",
+                        "fixedTaxMinorPerUnit" to product.fixedTaxMinorPerUnit.coerceAtLeast(0L),
+                        "taxCalculationType" to if (product.taxCalculationType == "FIXED_AMOUNT") "FIXED_AMOUNT" else "PERCENTAGE",
+                        "fixedTaxMinorPerUnit" to product.fixedTaxMinorPerUnit.coerceAtLeast(0L),
                         "minStockLevel" to product.minStockLevel.coerceAtLeast(0L),
                         "batchNumber" to product.batchNumber.take(64),
                         "serialNumber" to product.serialNumber.take(80),
@@ -1690,6 +1700,8 @@ class PosRepository(
                             "sellingPriceMinor" to sourceProduct.sellingPriceMinor,
                             "wholesalePriceMinor" to sourceProduct.wholesalePriceMinor,
                             "taxRateBps" to sourceProduct.taxRateBps,
+                    "taxCalculationType" to sourceProduct.taxCalculationType,
+                    "fixedTaxMinorPerUnit" to sourceProduct.fixedTaxMinorPerUnit,
                             "stockQty" to quantity,
                             "minStockLevel" to sourceProduct.minStockLevel,
                             "damagedQty" to 0L,
@@ -2114,6 +2126,8 @@ class PosRepository(
                         "unitCostMinor" to ci.unitCostMinor,
                         "lineDiscountMinor" to ci.lineDiscountMinor,
                         "taxRateBps" to ci.taxRateBps,
+                        "taxCalculationType" to ci.taxCalculationType.name,
+                        "fixedTaxMinorPerUnit" to ci.fixedTaxMinorPerUnit,
                         "netLineMinor" to ci.netLineMinor
                     )
                 }
@@ -2328,6 +2342,8 @@ class PosRepository(
                     put("unitPriceMinor", ci.unitPriceMinor)
                     put("lineDiscountMinor", ci.lineDiscountMinor)
                     put("taxRateBps", ci.taxRateBps)
+                    put("taxCalculationType", ci.taxCalculationType.name)
+                    put("fixedTaxMinorPerUnit", ci.fixedTaxMinorPerUnit)
                 })
             }
         }
@@ -2590,6 +2606,8 @@ class PosRepository(
                     put("unitPriceMinor", ci.unitPriceMinor)
                     put("lineDiscountMinor", ci.lineDiscountMinor)
                     put("taxRateBps", ci.taxRateBps)
+                    put("taxCalculationType", ci.taxCalculationType.name)
+                    put("fixedTaxMinorPerUnit", ci.fixedTaxMinorPerUnit)
                 })
             }
         }
@@ -3987,6 +4005,8 @@ class PosRepository(
                     "unitCostMinor" to ci.unitCostMinor,
                     "lineDiscountMinor" to ci.lineDiscountMinor,
                     "taxRateBps" to ci.taxRateBps,
+                    "taxCalculationType" to ci.taxCalculationType.name,
+                    "fixedTaxMinorPerUnit" to ci.fixedTaxMinorPerUnit,
                     "netLineMinor" to ci.netLineMinor
                 )
             }
