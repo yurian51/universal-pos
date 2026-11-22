@@ -107,8 +107,10 @@ fun FinancialYearClosingReviewScreen(state: PosUiState) {
                     }
                 }
             }
-            items(result.issues.size) { index ->
-                Text("• " + result.issues[index], color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 8.dp))
+            item {
+                result.issues.forEach { issue ->
+                    Text("• " + issue, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 8.dp))
+                }
             }
             if (result.isReadyForClosing) {
                 item {
