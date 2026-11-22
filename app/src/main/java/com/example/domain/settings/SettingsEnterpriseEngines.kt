@@ -160,8 +160,11 @@ data class InvoiceTemplateDefinition(
 }
 
 internal fun parseTaxRateBasisPoints(value: String): Result<Long> = runCatching {
-    val percentage = value.trim().toDoubleOrNull()
-        ?: error("Enter a valid tax rate.")
+    val normalized = value.trim()
+    require(normalized.matches(Regex("\\d{1,2}(?:\\.\\d{1,2})?"))) {
+        "Enter a valid tax rate with up to two decimal places."
+    }
+    val percentage = normalized.toDouble()
     require(percentage.isFinite() && percentage in 0.0..50.0) {
         "Tax rate must be between 0% and 50%."
     }
