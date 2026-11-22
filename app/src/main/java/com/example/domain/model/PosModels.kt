@@ -137,6 +137,9 @@ data class Product(
     val sellingPriceMinor: Long = 0L,
     val wholesalePriceMinor: Long = 0L,
     val taxRateBps: Long = 1800L,
+    /** PERCENTAGE or FIXED_AMOUNT; fixed tax is charged per sold unit. */
+    val taxCalculationType: String = "PERCENTAGE",
+    val fixedTaxMinorPerUnit: Long = 0L,
     val stockQty: Long = 0L,
     val minStockLevel: Long = 5L,
     val damagedQty: Long = 0L,
