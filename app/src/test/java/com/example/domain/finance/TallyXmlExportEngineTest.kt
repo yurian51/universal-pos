@@ -48,4 +48,14 @@ class TallyXmlExportEngineTest {
         val result = TallyXmlExportEngine.exportJournalVouchers("Business", listOf(broken))
         assertEquals(0, result.exportedCount)
     }
+
+    @Test fun requiresLedgerNameRatherThanSubstitutingAccountCode() {
+        val broken = entry().copy(lines = listOf(
+            mapOf("accountCode" to "1010", "debitMinor" to 12500L, "creditMinor" to 0L),
+            mapOf("accountCode" to "4000", "debitMinor" to 0L, "creditMinor" to 12500L)
+        ))
+        val result = TallyXmlExportEngine.exportJournalVouchers("Business", listOf(broken))
+        assertEquals(0, result.exportedCount)
+        assertEquals(1, result.skippedCount)
+    }
 }
