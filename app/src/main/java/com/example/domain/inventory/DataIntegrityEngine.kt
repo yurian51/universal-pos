@@ -93,7 +93,7 @@ object DataIntegrityEngine {
         }
 
         customers.filter { it.phone.isNotBlank() }
-            .groupBy { it.phone.filter(Char::isDigit) }
+            .groupBy { it.phone.filter { digit -> digit.isDigit() } }
             .filter { it.key.isNotBlank() && it.value.size > 1 }
             .values.flatten().forEach { add("WARNING", "CUSTOMER", it.id, "Customer phone number is duplicated.") }
         suppliers.filter { it.phone.isNotBlank() }
