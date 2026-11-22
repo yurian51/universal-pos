@@ -1156,7 +1156,7 @@ private fun ProductEditorDialog(
                     val buy = MoneyFormatter.parseInputToMinor(buyPrice, currency)
                     val whole = if (wholesalePrice.isBlank()) sell else MoneyFormatter.parseInputToMinor(wholesalePrice, currency)
                     onSave(
-                        (existing ?: Product()).copy(
+                        (seed ?: Product()).copy(
                             branchId = existing?.branchId?.ifBlank { branchId } ?: branchId,
                             name = name.trim(),
                             sku = sku.trim(),
