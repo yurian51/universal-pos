@@ -26,7 +26,7 @@ class PosDatabaseMigrationTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         db = Room.inMemoryDatabaseBuilder(context, PosDatabase::class.java)
             .allowMainThreadQueries()
-            .addMigrations(PosDatabase.MIGRATION_2_3, PosDatabase.MIGRATION_3_4, PosDatabase.MIGRATION_4_5, PosDatabase.MIGRATION_5_6, PosDatabase.MIGRATION_6_7)
+            .addMigrations(PosDatabase.MIGRATION_2_3, PosDatabase.MIGRATION_3_4, PosDatabase.MIGRATION_4_5, PosDatabase.MIGRATION_5_6, PosDatabase.MIGRATION_6_7, PosDatabase.MIGRATION_7_8)
             .build()
     }
 
@@ -547,6 +547,8 @@ class PosDatabaseMigrationTest {
             name = "Bottle with fixed levy",
             sku = "FIX-500",
             barcode = "620000000500",
+            hsnCode = "2202.10",
+            mrpMinor = 12000L,
             category = "Beverages",
             brand = "",
             variantName = "",
@@ -568,6 +570,8 @@ class PosDatabaseMigrationTest {
         val restored = db.productCacheDao().observeProducts("biz_tax").first().single()
         assertEquals("FIXED_AMOUNT", restored.taxCalculationType)
         assertEquals(500L, restored.fixedTaxMinorPerUnit)
+        assertEquals("2202.10", restored.hsnCode)
+        assertEquals(12000L, restored.mrpMinor)
     }
 
 }
