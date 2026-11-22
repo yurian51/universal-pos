@@ -216,6 +216,15 @@ class ExcelAndTemplateEngineTest {
 
         assertEquals(13, VyaparInvoiceTemplateStyle.entries.size)
         assertEquals(3, InvoiceTemplateCategory.entries.size)
+        listOf(
+            VyaparInvoiceTemplateStyle.CORPORATE_CLASSIC,
+            VyaparInvoiceTemplateStyle.PREMIUM_GRADIENT,
+            VyaparInvoiceTemplateStyle.EXECUTIVE_DARK,
+            VyaparInvoiceTemplateStyle.TEAL_WAVE,
+            VyaparInvoiceTemplateStyle.PREMIUM_GOLD
+        ).forEach { style ->
+            assertEquals("${style.code} must be in the professional gallery", InvoiceTemplateCategory.PROFESSIONAL, style.category)
+        }
 
         val payload = VyaparInvoiceTemplateEngine.fromSale(biz, sale, customer)
         for (style in VyaparInvoiceTemplateStyle.entries) {
