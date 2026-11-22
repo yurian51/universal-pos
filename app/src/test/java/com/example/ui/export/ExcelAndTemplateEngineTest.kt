@@ -7,6 +7,7 @@ import com.example.domain.finance.AccountingEngine
 import com.example.domain.finance.AgingBuckets
 import com.example.domain.finance.DayBookEntry
 import com.example.domain.finance.ItemProfitRow
+import com.example.domain.finance.MoneyFormatter
 import com.example.domain.finance.PartyProfitRow
 import com.example.domain.finance.TaxReturnSummary
 import com.example.domain.finance.TrialBalanceRow
