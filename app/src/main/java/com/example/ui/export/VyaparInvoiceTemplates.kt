@@ -1031,10 +1031,19 @@ object VyaparInvoiceTemplateEngine {
     }
 
     private fun formatTaxRateSummary(business: Business, payload: VyaparInvoiceRenderPayload): String {
-        val rates = payload.items.map { item ->
-            ((item["taxRateBps"] as? Number)?.toLong() ?: business.taxRateBps).coerceAtLeast(0L)
-        }.distinct().sorted().ifEmpty { listOf(business.taxRateBps.coerceAtLeast(0L)) }
-        return "Percentage (${rates.joinToString(", ") { rate -> String.format(Locale.US, "%.1f%%", rate / 100.0) }})"
+        val taxKinds = payload.items.map { item ->
+            val kind = (item["taxCalculationType"] as? String)?.uppercase(Locale.US)
+            if (kind == "FIXED_AMOUNT") {
+                val amount = ((item["fixedTaxMinorPerUnit"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+                "Fixed amount (${MoneyFormatter.format(amount, business.currency.ifBlank { "TZS" })} per unit)"
+            } else {
+                val rate = ((item["taxRateBps"] as? Number)?.toLong() ?: business.taxRateBps).coerceAtLeast(0L)
+                "Percentage (${String.format(Locale.US, "%.1f%%", rate / 100.0)})"
+            }
+        }.distinct()
+        return taxKinds.ifEmpty {
+            listOf("Percentage (${String.format(Locale.US, "%.1f%%", business.taxRateBps.coerceAtLeast(0L) / 100.0)})")
+        }.joinToString(" + ")
     }
 
     private fun safeColorHex(raw: String, fallback: String): String {
