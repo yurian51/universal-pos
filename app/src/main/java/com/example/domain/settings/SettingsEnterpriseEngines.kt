@@ -159,6 +159,15 @@ data class InvoiceTemplateDefinition(
     companion object { const val A4_WIDTH_MM = 210 }
 }
 
+internal fun parseTaxRateBasisPoints(value: String): Result<Long> = runCatching {
+    val percentage = value.trim().toDoubleOrNull()
+        ?: error("Enter a valid tax rate.")
+    require(percentage.isFinite() && percentage in 0.0..50.0) {
+        "Tax rate must be between 0% and 50%."
+    }
+    kotlin.math.round(percentage * 100.0).toLong()
+}
+
 enum class IntegrationStatus { DISABLED, NEEDS_CONFIGURATION, UNVERIFIED, CONNECTED, DEGRADED }
 
 /**
