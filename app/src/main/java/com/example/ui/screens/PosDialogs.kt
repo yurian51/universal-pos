@@ -67,6 +67,8 @@ import com.example.domain.model.Sale
 import com.example.ui.components.BusinessLogoBadge
 import com.example.ui.components.BusinessLogoUtils
 import com.example.ui.export.ReceiptAndExportHelper
+import com.example.ui.export.VyaparInvoiceTemplateStyle
+import com.example.ui.export.NumberToWordsConverter
 import com.example.ui.hardware.ThermalPrinterManager
 import com.example.ui.screens.engines.QrMatrixCanvas
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -424,6 +426,9 @@ fun ReceiptPreviewDialog(
         ReceiptAndExportHelper.buildThermalReceiptText(biz, branch, sale)
     }
     var hardwareStatus by remember { mutableStateOf<String?>(null) }
+    var selectedTemplate by remember(biz.id, biz.invoiceTemplateStyle) {
+        mutableStateOf(VyaparInvoiceTemplateStyle.fromCode(biz.invoiceTemplateStyle))
+    }
 
     val qrPayload = remember(biz, sale) {
         CommerceIdentityEngine.buildReceiptVerificationPayload(sale, biz.currency)
@@ -440,8 +445,16 @@ fun ReceiptPreviewDialog(
         contract = ActivityResultContracts.CreateDocument("application/pdf")
     ) { uri ->
         if (uri != null) {
-            val res = ReceiptAndExportHelper.writeInvoicePdfToUri(context, uri, biz, branch, sale)
-            hardwareStatus = if (res.isSuccess) "PDF invoice with QR saved." else "PDF save failed: ${res.exceptionOrNull()?.message}"
+            val styledBiz = biz.copy(invoiceTemplateStyle = selectedTemplate.code)
+            val res = ReceiptAndExportHelper.writeInvoicePdfToUri(
+                context = context,
+                uri = uri,
+                business = styledBiz,
+                branch = branch,
+                sale = sale,
+                overrideStyle = selectedTemplate
+            )
+            hardwareStatus = if (res.isSuccess) "Vyapar PDF invoice (${selectedTemplate.displayName}) saved." else "PDF save failed: ${res.exceptionOrNull()?.message}"
         }
     }
 
@@ -567,6 +580,32 @@ fun ReceiptPreviewDialog(
                         }
                     }
                 }
+                Text(
+                    "Template: ${selectedTemplate.displayName}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = LocalPosColors.current.accentBlue,
+                    fontWeight = FontWeight.SemiBold
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    VyaparInvoiceTemplateStyle.entries.forEach { tpl ->
+                        FilterChip(
+                            selected = selectedTemplate == tpl,
+                            onClick = { selectedTemplate = tpl },
+                            label = { Text(tpl.displayName.substringBefore(" "), style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.testTag("receipt_tpl_${tpl.code}")
+                        )
+                    }
+                }
+                if (biz.invoiceShowAmountInWords) {
+                    Text(
+                        "Words: ${NumberToWordsConverter.toCurrencyWords(sale.totalMinor, biz.currency.ifBlank { "TZS" })}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = LocalPosColors.current.mutedText
+                    )
+                }
                 hardwareStatus?.let {
                     Text(
                         text = it,
@@ -581,7 +620,7 @@ fun ReceiptPreviewDialog(
                     OutlinedButton(
                         onClick = { pdfInvoiceLauncher.launch("invoice_${sale.receiptNumber}.pdf") },
                         modifier = Modifier.testTag("receipt_save_pdf_button")
-                    ) { Text("Save PDF (QR)") }
+                    ) { Text("Save PDF (${selectedTemplate.paperLabel})") }
                     OutlinedButton(
                         onClick = {
                             clipboardManager.setText(AnnotatedString(qrPayload))
@@ -623,14 +662,24 @@ fun ReceiptPreviewDialog(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     onClick = {
-                        ReceiptAndExportHelper.printReceiptHtml(context, biz, branch, sale, isA4Invoice = false)
+                        ReceiptAndExportHelper.printReceiptHtml(
+                            context, biz, branch, sale,
+                            isA4Invoice = false,
+                            overrideStyle = VyaparInvoiceTemplateStyle.THERMAL_80MM
+                        )
                     }
                 ) { Text("${biz.printerWidthMm}mm Print") }
                 Button(
                     onClick = {
-                        ReceiptAndExportHelper.printReceiptHtml(context, biz, branch, sale, isA4Invoice = true)
+                        ReceiptAndExportHelper.printReceiptHtml(
+                            context, biz, branch, sale,
+                            isA4Invoice = true,
+                            overrideStyle = if (selectedTemplate == VyaparInvoiceTemplateStyle.THERMAL_80MM) {
+                                VyaparInvoiceTemplateStyle.MODERN_ACCENT
+                            } else selectedTemplate
+                        )
                     }
-                ) { Text("A4 Invoice") }
+                ) { Text("Print Vyapar A4") }
             }
         },
         dismissButton = {

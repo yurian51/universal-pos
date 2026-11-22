@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,10 +21,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.AssignmentReturn
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -32,6 +36,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -64,6 +69,7 @@ import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
 import com.example.ui.components.PosPageHeader
 import com.example.ui.components.PosStatusBadge
+import com.example.ui.export.ExcelWorkbookEngine
 import com.example.ui.export.ReceiptAndExportHelper
 import com.example.ui.theme.LocalPosColors
 
@@ -95,6 +101,47 @@ fun CrmSupplyScreen(
     val posColors = LocalPosColors.current
     val isSwahili = state.language == "sw"
 
+    val partiesExcelLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(ExcelWorkbookEngine.MIME_XLSX)
+    ) { uri ->
+        if (uri != null) {
+            val sheets = ExcelWorkbookEngine.buildPartiesWorkbook(
+                business = state.activeBusiness,
+                customers = state.customers,
+                suppliers = state.suppliers,
+                vouchers = vyaparState.partyPayments
+            )
+            ExcelWorkbookEngine.writeWorkbookToUri(context, uri, sheets)
+                .onSuccess { viewModel.notify("Parties & vouchers exported (.xlsx)") }
+                .onFailure { viewModel.notify("Excel export failed: ${it.message}") }
+        }
+    }
+
+    val importPartiesLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0)
+            if (selectedTab == 1) {
+                val parsed = ExcelWorkbookEngine.parseSuppliersFromSpreadsheetBytes(bytes)
+                if (parsed.isNotEmpty()) {
+                    viewModel.importSuppliers(parsed)
+                    viewModel.notify("Imported ${parsed.size} suppliers")
+                } else {
+                    viewModel.notify("No valid supplier rows found in file")
+                }
+            } else {
+                val parsed = ExcelWorkbookEngine.parseCustomersFromSpreadsheetBytes(bytes)
+                if (parsed.isNotEmpty()) {
+                    viewModel.importCustomers(parsed)
+                    viewModel.notify("Imported ${parsed.size} customers")
+                } else {
+                    viewModel.notify("No valid customer rows found in file")
+                }
+            }
+        }
+    }
+
     Scaffold(
         floatingActionButton = {
             FloatingActionButton(
@@ -118,7 +165,26 @@ fun CrmSupplyScreen(
             PosPageHeader(
                 title = state.strings.contacts,
                 subtitle = if (isSwahili) "${state.customers.size} wateja • ${state.suppliers.size} wasambazaji" else "${state.customers.size} customers • ${state.suppliers.size} suppliers"
-            )
+            ) {
+                OutlinedButton(
+                    onClick = { partiesExcelLauncher.launch("universal_pos_parties_ledger.xlsx") },
+                    modifier = Modifier.testTag("crm_export_xlsx_button")
+                ) {
+                    Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Excel")
+                }
+                if (selectedTab in 0..1) {
+                    OutlinedButton(
+                        onClick = { importPartiesLauncher.launch(ExcelWorkbookEngine.SPREADSHEET_IMPORT_MIMES) },
+                        modifier = Modifier.testTag("crm_import_spreadsheet_button")
+                    ) {
+                        Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Import")
+                    }
+                }
+            }
             TabRow(selectedTabIndex = selectedTab) {
                 Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("${state.strings.customers} (${state.customers.size})") })
                 Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("${state.strings.suppliers} (${state.suppliers.size})") })
@@ -177,6 +243,22 @@ fun CrmSupplyScreen(
                                             style = MaterialTheme.typography.bodySmall,
                                             color = if (cust.outstandingBalanceMinor > 0) posColors.warning else posColors.mutedText
                                         )
+                                    }
+                                    if (cust.creditLimitMinor > 0L) {
+                                        val ratio = (cust.outstandingBalanceMinor.toFloat() / cust.creditLimitMinor.toFloat()).coerceIn(0f, 1f)
+                                        val pct = ((cust.outstandingBalanceMinor.toDouble() / cust.creditLimitMinor.toDouble()) * 100.0).toInt()
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            LinearProgressIndicator(
+                                                progress = { ratio },
+                                                color = if (pct >= 90) posColors.danger else if (pct >= 70) posColors.warning else posColors.accentBlue,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                            Text(
+                                                text = "Credit limit utilized: $pct%",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (pct >= 90) posColors.danger else posColors.mutedText
+                                            )
+                                        }
                                     }
                                     if (cust.outstandingBalanceMinor > 0L) {
                                         Text(

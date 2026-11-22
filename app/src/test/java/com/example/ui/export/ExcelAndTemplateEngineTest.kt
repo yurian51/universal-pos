@@ -1,0 +1,278 @@
+package com.example.ui.export
+
+import android.content.Context
+import android.net.Uri
+import androidx.test.core.app.ApplicationProvider
+import com.example.domain.finance.AccountingEngine
+import com.example.domain.finance.AgingBuckets
+import com.example.domain.finance.DayBookEntry
+import com.example.domain.finance.ItemProfitRow
+import com.example.domain.finance.PartyProfitRow
+import com.example.domain.finance.TaxReturnSummary
+import com.example.domain.finance.TrialBalanceRow
+import com.example.domain.model.BankAccount
+import com.example.domain.model.Branch
+import com.example.domain.model.Business
+import com.example.domain.model.ChequeEntry
+import com.example.domain.model.Customer
+import com.example.domain.model.Expense
+import com.example.domain.model.LoanAccount
+import com.example.domain.model.OtherIncome
+import com.example.domain.model.Product
+import com.example.domain.model.Sale
+import com.example.domain.model.SaleDocument
+import com.example.domain.model.Supplier
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class ExcelAndTemplateEngineTest {
+
+    @Test
+    fun excelWorkbook_productsRoundTripXlsxAndCsv() {
+        val biz = Business(id = "b1", name = "Kariakoo Traders", currency = "TZS")
+        val products = listOf(
+            Product(
+                id = "p1",
+                branchId = "br_main",
+                name = "Rice Basmati 5kg",
+                sku = "RIC-005",
+                barcode = "62011223344",
+                category = "Grains",
+                brand = "Kilombero",
+                unit = "Bag",
+                purchasePriceMinor = 14000L,
+                sellingPriceMinor = 18500L,
+                wholesalePriceMinor = 17000L,
+                taxRateBps = 1800L,
+                stockQty = 3L,
+                minStockLevel = 10L
+            ),
+            Product(
+                id = "p2",
+                branchId = "br_main",
+                name = "Cooking Oil 1L & Olive",
+                sku = "OIL-001",
+                category = "Pantry",
+                unit = "Bottle",
+                purchasePriceMinor = 4500L,
+                sellingPriceMinor = 6000L,
+                wholesalePriceMinor = 5500L,
+                taxRateBps = 1800L,
+                stockQty = 25L,
+                minStockLevel = 5L
+            )
+        )
+
+        val sheets = ExcelWorkbookEngine.buildProductsWorkbook(biz, products)
+        assertEquals(3, sheets.size)
+        assertEquals("Products", sheets[0].name)
+        assertEquals("Low_Stock_Reorder", sheets[1].name)
+
+        val bytes = ExcelWorkbookEngine.buildWorkbookBytes(sheets)
+        // OOXML ZIP magic header 'PK'
+        assertEquals('P'.code.toByte(), bytes[0])
+        assertEquals('K'.code.toByte(), bytes[1])
+
+        val parsedProducts = ExcelWorkbookEngine.parseProductsFromSpreadsheetBytes(bytes, "br_imported")
+        assertEquals(2, parsedProducts.size)
+        assertEquals("Rice Basmati 5kg", parsedProducts[0].name)
+        assertEquals("RIC-005", parsedProducts[0].sku)
+        assertEquals(18500L, parsedProducts[0].sellingPriceMinor)
+        assertEquals(3L, parsedProducts[0].stockQty)
+        assertEquals("br_imported", parsedProducts[0].branchId)
+        // Verify XML special chars like '&' survived escape + unescape round-trip
+        assertEquals("Cooking Oil 1L & Olive", parsedProducts[1].name)
+
+        // CSV fallback import with flexible headers
+        val csv = """
+            Item Name,Code,Category,Cost Price,Sale Price,Stock
+            Sugar Brown 2kg,SUG-2,Groceries,5000,6500,40
+        """.trimIndent()
+        val csvParsed = ExcelWorkbookEngine.parseProductsFromSpreadsheetBytes(csv.toByteArray(), "br_csv")
+        assertEquals(1, csvParsed.size)
+        assertEquals("Sugar Brown 2kg", csvParsed[0].name)
+        assertEquals(6500L, csvParsed[0].sellingPriceMinor)
+        assertEquals(40L, csvParsed[0].stockQty)
+    }
+
+    @Test
+    fun excelWorkbook_partiesAndBusinessReportsAndFinanceBuildValidWorkbooks() {
+        val biz = Business(id = "b1", name = "Altavox Market", currency = "TZS")
+        val customers = listOf(Customer(id = "c1", name = "Amina Wholesale", phone = "0712000111", priceTier = "WHOLESALE", creditLimitMinor = 500000L, outstandingBalanceMinor = 45000L))
+        val suppliers = listOf(Supplier(id = "s1", name = "Tanga Cement Ltd", contactPerson = "Musa", phone = "0755000222", outstandingBalanceMinor = 120000L))
+
+        val partiesBytes = ExcelWorkbookEngine.buildWorkbookBytes(
+            ExcelWorkbookEngine.buildPartiesWorkbook(biz, customers, suppliers, emptyList())
+        )
+        val parsedCusts = ExcelWorkbookEngine.parseCustomersFromSpreadsheetBytes(partiesBytes)
+        assertEquals(1, parsedCusts.size)
+        assertEquals("Amina Wholesale", parsedCusts[0].name)
+        assertEquals("WHOLESALE", parsedCusts[0].priceTier)
+        assertEquals(45000L, parsedCusts[0].outstandingBalanceMinor)
+
+        val reportsSheets = ExcelWorkbookEngine.buildBusinessReportsWorkbook(
+            business = biz,
+            sales = listOf(Sale(id = "s1", receiptNumber = "INV-101", totalMinor = 11800L, taxMinor = 1800L)),
+            dayBookEntries = listOf(
+                DayBookEntry(
+                    id = "d1",
+                    epochSeconds = 1700000000L,
+                    type = "SALE",
+                    referenceNumber = "INV-101",
+                    partyName = "Walk-in",
+                    paymentMode = "CASH",
+                    amountMinor = 11800L,
+                    isInflow = true
+                )
+            ),
+            itemPnL = listOf(ItemProfitRow("p1", "Cement", "CEM-1", 2L, 40000L, 30000L, 10000L, 25.0)),
+            partyPnL = listOf(PartyProfitRow("c1", "Amina", "0712000111", 1, 40000L, 30000L, 10000L, 0L)),
+            taxSummary = TaxReturnSummary(10000L, 1800L, 0L, 0L, 1800L, emptyList()),
+            receivablesAging = AgingBuckets(10000L, 0L, 0L, 10000L),
+            payablesAging = AgingBuckets(5000L, 0L, 0L, 5000L),
+            products = emptyList(),
+            grossSalesMinor = 11800L,
+            refundsMinor = 0L,
+            cogsMinor = 5000L,
+            grossProfitMinor = 6800L,
+            expenseMinor = 1000L,
+            otherIncomeMinor = 2500L,
+            netProfitMinor = 5800L
+        )
+        assertEquals(8, reportsSheets.size)
+        assertTrue(ExcelWorkbookEngine.buildWorkbookBytes(reportsSheets).size > 500)
+
+        val financeSheets = ExcelWorkbookEngine.buildFinanceLedgerWorkbook(
+            business = biz,
+            banks = listOf(BankAccount(id = "bk1", accountName = "CRDB", bankName = "CRDB", balanceMinor = 250000L)),
+            cheques = listOf(ChequeEntry(id = "ch1", chequeNumber = "CHQ-1", partyName = "Amina", amountMinor = 50000L)),
+            loans = listOf(LoanAccount(id = "ln1", accountName = "WC Loan", lenderName = "NMB", principalMinor = 500000L, outstandingMinor = 400000L)),
+            expenses = listOf(Expense(id = "ex1", title = "Electricity", amountMinor = 15000L)),
+            otherIncomes = listOf(OtherIncome(id = "in1", title = "Delivery Fee", category = "Service", amountMinor = 8000L)),
+            trialBalance = listOf(TrialBalanceRow("1010", "Cash", "ASSET", 50000L, 10000L, 40000L))
+        )
+        assertEquals(6, financeSheets.size)
+        assertTrue(ExcelWorkbookEngine.buildWorkbookBytes(financeSheets).size > 500)
+    }
+
+    @Test
+    fun vyaparInvoiceTemplates_renderAllEightStylesAcrossThreeCategories() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val biz = Business(
+            id = "biz_1",
+            name = "Simba Hardware Ltd",
+            currency = "TZS",
+            tinNumber = "123-456-789",
+            vatNumber = "40-001122-Z",
+            address = "Nyerere Road, Dar es Salaam",
+            phone = "+255712345678",
+            invoiceBankDetails = "CRDB Bank • A/C 015099887766",
+            invoiceTermsAndConditions = "Goods sold are returnable within 7 days.",
+            invoiceSignatureLabel = "Managing Director",
+            invoiceShowTaxTable = true,
+            invoiceShowAmountInWords = true,
+            invoiceShowPartyBalance = true,
+            showQrOnReceipt = true
+        )
+        val branch = Branch(id = "br_1", name = "Main Showroom")
+        val customer = Customer(id = "c1", name = "Mwanza Builders", phone = "+255788000111", outstandingBalanceMinor = 75000L)
+        val sale = Sale(
+            id = "sale_99",
+            receiptNumber = "INV-2026-099",
+            customerId = "c1",
+            customerName = "Mwanza Builders",
+            cashierName = "Asha",
+            paymentSummary = "MPESA",
+            subtotalMinor = 100000L,
+            taxMinor = 18000L,
+            totalMinor = 118000L,
+            paidMinor = 118000L,
+            items = listOf(
+                mapOf(
+                    "productId" to "p1",
+                    "name" to "Portland Cement 50kg",
+                    "sku" to "CEM-50",
+                    "qty" to 5L,
+                    "unitPriceMinor" to 20000L,
+                    "taxRateBps" to 1800L,
+                    "taxAmountMinor" to 18000L,
+                    "netLineMinor" to 100000L
+                )
+            )
+        )
+
+        val words = NumberToWordsConverter.toCurrencyWords(118000L, "TZS")
+        assertEquals("One Hundred Eighteen Thousand Tanzanian Shillings Only", words)
+
+        val usdWords = NumberToWordsConverter.toCurrencyWords(12550L, "USD")
+        assertEquals("One Hundred Twenty Five US Dollars and Fifty Cents Only", usdWords)
+
+        assertEquals(8, VyaparInvoiceTemplateStyle.entries.size)
+        assertEquals(3, InvoiceTemplateCategory.entries.size)
+
+        val payload = VyaparInvoiceTemplateEngine.fromSale(biz, sale, customer)
+        for (style in VyaparInvoiceTemplateStyle.entries) {
+            val html = VyaparInvoiceTemplateEngine.buildStyledHtml(
+                business = biz.copy(invoiceTemplateStyle = style.code),
+                branch = branch,
+                payload = payload,
+                overrideStyle = style
+            )
+            assertTrue("HTML for ${style.code} missing business name", html.contains("Simba Hardware Ltd"))
+            assertTrue("HTML for ${style.code} missing invoice number", html.contains("INV-2026-099"))
+            if (style == VyaparInvoiceTemplateStyle.THERMAL_80MM) {
+                assertTrue("Thermal HTML missing compact qr-row", html.contains("""class="qr-row""""))
+            } else {
+                assertTrue("HTML for ${style.code} missing amount in words", html.contains("One Hundred Eighteen Thousand"))
+                assertTrue("HTML for ${style.code} missing signatory", html.contains("Managing Director"))
+            }
+        }
+
+        val doc = SaleDocument(
+            id = "doc_so_1",
+            docNumber = "SO-2026-001",
+            docType = "SALE_ORDER",
+            customerName = "Mwanza Builders",
+            totalMinor = 118000L,
+            subtotalMinor = 100000L,
+            taxMinor = 18000L,
+            items = sale.items
+        )
+        val docPayload = VyaparInvoiceTemplateEngine.fromSaleDocument(biz, doc, customer)
+        assertEquals("SALE ORDER", docPayload.docTitle)
+
+        val pdfFile = File(context.cacheDir, "test_vyapar_invoice.pdf")
+        val pdfRes = VyaparInvoiceTemplateEngine.writeStyledInvoicePdfToUri(
+            context = context,
+            uri = Uri.fromFile(pdfFile),
+            business = biz,
+            branch = branch,
+            payload = payload,
+            overrideStyle = VyaparInvoiceTemplateStyle.LANDSCAPE_PRO
+        )
+        assertTrue(pdfRes.isSuccess)
+        assertTrue(pdfFile.exists() && pdfFile.length() > 100L)
+        pdfFile.delete()
+    }
+
+    @Test
+    fun otherIncomeJournal_isBalancedDoubleEntry() {
+        val jrn = AccountingEngine.buildOtherIncomeJournal(
+            incomeId = "inc_101",
+            title = "Delivery Surcharge",
+            amountMinor = 12500L,
+            paymentMethod = "MPESA"
+        )
+        assertEquals(12500L, jrn.totalDebitMinor)
+        assertEquals(12500L, jrn.totalCreditMinor)
+        assertTrue(jrn.lines.any { it["accountCode"] == "1020" && it["debitMinor"] == 12500L })
+        assertTrue(jrn.lines.any { it["accountCode"] == "4100" && it["creditMinor"] == 12500L })
+    }
+}

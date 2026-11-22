@@ -22,9 +22,18 @@ internal enum class SettingsSection(
         fun search(query: String): List<SettingsSection> {
             val normalized = query.trim().lowercase()
             if (normalized.isBlank()) return entries.toList()
+            val queryTokens = normalized.split(Regex("\\s+")).filter { it.isNotBlank() }
             return entries.filter { section ->
-                section.title.lowercase().contains(normalized) ||
-                    section.keywords.any { keyword -> keyword.contains(normalized) || normalized.contains(keyword) }
+                val searchableFields = listOf(section.title.lowercase()) + section.keywords.map { it.lowercase() }
+                searchableFields.any { field -> field.contains(normalized) } ||
+                    (queryTokens.isNotEmpty() && queryTokens.all { token ->
+                        searchableFields.any { field ->
+                            field.contains(token) ||
+                                field.split(Regex("\\s+")).any { word ->
+                                    word.length >= 3 && token.startsWith(word)
+                                }
+                        }
+                    })
             }
         }
     }

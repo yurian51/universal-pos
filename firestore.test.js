@@ -1050,3 +1050,134 @@ test("Vyapar collections enforce tenant isolation and role/schema invariants", a
   await assertFails(bobDb.collection("businesses").doc("biz_1").collection("bank_accounts").doc("bank_1").get());
   await assertFails(bobDb.collection("businesses").doc("biz_1").collection("store_orders").doc("so_web_1").get());
 });
+
+// 14. Invoice template settings & Loan accounts
+test("Owner can update invoice template settings and manage loan_accounts with strict guards", async () => {
+  await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const cashierDb = testEnv.authenticatedContext(CASHIER_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  // Valid invoice template update by owner succeeds
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc("biz_1").update({
+      invoiceTemplateStyle: "EXECUTIVE_SIDEBAR",
+      invoiceAccentColorHex: "#1D4ED8",
+      invoiceBankDetails: "CRDB Bank A/C 0150123456700",
+      invoiceTermsAndConditions: "Payment due within 14 days.",
+      invoiceSignatureLabel: "Managing Director",
+      invoiceShowTaxTable: true,
+      invoiceShowAmountInWords: true,
+      invoiceShowPartyBalance: true,
+      updatedAt: nowTs(),
+    })
+  );
+
+  // Full 41-field PosRepository.updateBusinessSettings() payload by owner must succeed
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc("biz_1").update({
+      name: "Karibu Mart Ltd",
+      businessType: "Supermarket",
+      industryProfiles: ["RETAIL", "WHOLESALE"],
+      country: "Tanzania",
+      currency: "TZS",
+      baseCurrency: "TZS",
+      fxRatesSummary: "USD=2600",
+      fiscalPeriodLabel: "FY 2026",
+      timezone: "Africa/Dar_es_Salaam",
+      dateFormat: "DD/MM/YYYY",
+      quantityDecimalPlaces: 2,
+      decimalSeparator: ".",
+      groupingSeparator: ",",
+      taxRateBps: 1800,
+      tinNumber: "123-456-789",
+      vatNumber: "40-001122-Z",
+      address: "Kariakoo, Dar es Salaam",
+      phone: "+255712345678",
+      logoBase64: "",
+      receiptHeaderNote: "Karibu sana!",
+      receiptFooter: "Asante kwa kutuunga mkono",
+      showLogoOnReceipt: true,
+      showQrOnReceipt: true,
+      receiptQrSize: "COMPACT",
+      printerWidthMm: 80,
+      invoiceTemplateStyle: "EXECUTIVE_SIDEBAR",
+      invoiceAccentColorHex: "#1D4ED8",
+      invoiceBankDetails: "CRDB Bank A/C 0150123456700",
+      invoiceTermsAndConditions: "Payment due within 14 days.",
+      invoiceSignatureLabel: "Managing Director",
+      invoiceShowTaxTable: true,
+      invoiceShowAmountInWords: true,
+      invoiceShowPartyBalance: true,
+      enableRestaurantModule: false,
+      enablePharmacyModule: false,
+      taxInclusivePricing: false,
+      allowNegativeStock: false,
+      profitAlertMaxDiscountPct: 20,
+      profitAlertMinMarginPct: 10,
+      profitAlertCashVarianceMinor: 5000,
+      updatedAt: nowTs(),
+    })
+  );
+
+  // Invalid hex color rejected
+  await assertFails(
+    aliceDb.collection("businesses").doc("biz_1").update({
+      invoiceAccentColorHex: "NOT_HEX",
+      updatedAt: nowTs(),
+    })
+  );
+
+  // Loan creation by owner succeeds
+  const loanRef = aliceDb.collection("businesses").doc("biz_1").collection("loan_accounts").doc("loan_1");
+  await assertSucceeds(
+    loanRef.set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID],
+      lenderName: "NMB Bank",
+      accountName: "Working Capital Term Loan",
+      principalMinor: 5000000,
+      outstandingMinor: 5000000,
+      interestRateBps: 1400,
+      emiMinor: 250000,
+      dueDateIso: "2026-12-30",
+      status: "ACTIVE",
+      notes: "Equipment facility",
+      recordedByUid: ALICE_UID,
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    })
+  );
+
+  // Loan EMI repayment update succeeds for owner
+  await assertSucceeds(
+    loanRef.update({
+      outstandingMinor: 4750000,
+      status: "ACTIVE",
+      updatedAt: nowTs(),
+    })
+  );
+
+  // Cashier without financials permission cannot mutate loan
+  await assertFails(
+    cashierDb.collection("businesses").doc("biz_1").collection("loan_accounts").doc("loan_1").update({
+      outstandingMinor: 0,
+      status: "CLOSED",
+      updatedAt: nowTs(),
+    })
+  );
+
+  // Principal cannot be altered post-creation
+  await assertFails(
+    loanRef.update({
+      principalMinor: 9000000,
+      updatedAt: nowTs(),
+    })
+  );
+
+  // Rival Bob cannot read or write loan_accounts
+  await assertFails(
+    bobDb.collection("businesses").doc("biz_1").collection("loan_accounts").doc("loan_1").get()
+  );
+});

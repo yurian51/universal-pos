@@ -112,6 +112,7 @@ import com.example.ui.screens.CrmSupplyScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.FinanceScreen
 import com.example.ui.screens.InventoryScreen
+import com.example.ui.screens.InvoiceTemplateSelectionScreen
 import com.example.ui.screens.OnlineStoreScreen
 import com.example.ui.screens.PosTerminalScreen
 import com.example.ui.screens.ReceiptPreviewDialog
@@ -164,6 +165,7 @@ enum class PosNavDestination(
     IDENTITY_HUB(Icons.Filled.QrCode2, NavGroup.PLATFORM, "QR & Warranty"),
     AUTOMATION(Icons.Filled.Hub, NavGroup.PLATFORM, "n8n Automation"),
     SETTINGS(Icons.Filled.Settings, NavGroup.PLATFORM, "Settings"),
+    INVOICE_TEMPLATES(Icons.AutoMirrored.Filled.ReceiptLong, NavGroup.PLATFORM, "Invoice Themes"),
     ABOUT(Icons.Filled.Info, NavGroup.PLATFORM, "About")
 }
 
@@ -222,6 +224,7 @@ fun PosAppScaffold(
         PosNavDestination.FINANCE -> state.strings.finance
         PosNavDestination.REPORTS -> state.strings.reports
         PosNavDestination.SETTINGS -> state.strings.settings
+        PosNavDestination.INVOICE_TEMPLATES -> if (state.language == "sw") "Muundo wa Ankara" else "Invoice Themes"
         else -> dest.shortTitle
     }
 
@@ -244,6 +247,7 @@ fun PosAppScaffold(
             "IDENTITY_HUB" -> PosNavDestination.IDENTITY_HUB
             "AUTOMATION", "N8N" -> PosNavDestination.AUTOMATION
             "SETTINGS" -> PosNavDestination.SETTINGS
+            "INVOICE_TEMPLATES", "TEMPLATES", "INVOICE_THEMES" -> PosNavDestination.INVOICE_TEMPLATES
             "ABOUT" -> PosNavDestination.ABOUT
             else -> PosNavDestination.DASHBOARD
         }
@@ -559,11 +563,13 @@ fun PosAppScaffold(
                         when (activeDest) {
                             PosNavDestination.DASHBOARD -> DashboardScreen(
                                 state = state,
+                                vyaparState = vyaparState,
                                 hasInternet = hasInternet,
                                 onNavigateToPos = { activeDest = PosNavDestination.POS },
                                 onNavigateToInventory = { activeDest = PosNavDestination.INVENTORY },
                                 onViewReceipt = { viewModel.showReceiptPreview(it) },
-                                onOpenQrScanner = launchGlobalScanner
+                                onOpenQrScanner = launchGlobalScanner,
+                                onNavigateRoute = ::navigateByRouteName
                             )
                             PosNavDestination.POS -> PosTerminalScreen(
                                 state = state,
@@ -579,7 +585,8 @@ fun PosAppScaffold(
                                 state = state,
                                 vyaparState = vyaparState,
                                 viewModel = viewModel,
-                                onNavigateToPos = { activeDest = PosNavDestination.POS }
+                                onNavigateToPos = { activeDest = PosNavDestination.POS },
+                                onOpenInvoiceTemplates = { activeDest = PosNavDestination.INVOICE_TEMPLATES }
                             )
                             PosNavDestination.ONLINE_STORE -> OnlineStoreScreen(
                                 state = state,
@@ -653,7 +660,14 @@ fun PosAppScaffold(
                                 viewModel = viewModel,
                                 prefs = prefs,
                                 prefsStore = prefsStore,
-                                onOpenAbout = { activeDest = PosNavDestination.ABOUT }
+                                onOpenAbout = { activeDest = PosNavDestination.ABOUT },
+                                onOpenInvoiceTemplates = { activeDest = PosNavDestination.INVOICE_TEMPLATES }
+                            )
+                            PosNavDestination.INVOICE_TEMPLATES -> InvoiceTemplateSelectionScreen(
+                                state = state,
+                                vyaparState = vyaparState,
+                                onSaveBusiness = { updated -> viewModel.updateBusinessSettings(updated) },
+                                onBack = { activeDest = PosNavDestination.SETTINGS }
                             )
                             PosNavDestination.ABOUT -> AboutScreen(
                                 deviceSessionId = prefs.deviceSessionId,

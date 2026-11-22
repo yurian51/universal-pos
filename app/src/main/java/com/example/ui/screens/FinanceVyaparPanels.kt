@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import com.example.domain.finance.MoneyFormatter
 import com.example.domain.model.BankAccount
 import com.example.domain.model.ChequeEntry
+import com.example.domain.model.LoanAccount
 import com.example.domain.model.OtherIncome
 import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
@@ -378,20 +379,50 @@ fun ChequesRegisterTab(
     viewModel: PosViewModel
 ) {
     val posColors = LocalPosColors.current
+    val isSw = state.language == "sw"
     var showNewCheque by remember { mutableStateOf(false) }
     var clearTarget by remember { mutableStateOf<ChequeEntry?>(null) }
+    var statusFilter by remember { mutableStateOf("ALL") }
+
+    val pendingTotal = remember(vyaparState.chequeEntries) {
+        vyaparState.chequeEntries.filter { it.status == "PENDING" }.sumOf { it.amountMinor }
+    }
+    val clearedTotal = remember(vyaparState.chequeEntries) {
+        vyaparState.chequeEntries.filter { it.status == "CLEARED" }.sumOf { it.amountMinor }
+    }
+    val filteredCheques = remember(vyaparState.chequeEntries, statusFilter) {
+        vyaparState.chequeEntries.filter { statusFilter == "ALL" || it.status == statusFilter }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("${state.strings.cheques} (${vyaparState.chequeEntries.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Column(Modifier.weight(1f)) {
+                Text("${state.strings.cheques} (${vyaparState.chequeEntries.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    "Pending: ${MoneyFormatter.format(pendingTotal, currency)} • Cleared: ${MoneyFormatter.format(clearedTotal, currency)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = posColors.mutedText
+                )
+            }
             Button(onClick = { showNewCheque = true }, modifier = Modifier.testTag("add_cheque_button")) {
                 Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("Record Cheque")
+                Text(if (isSw) "Rekodi Hundi" else "Record Cheque")
+            }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            listOf("ALL", "PENDING", "CLEARED", "BOUNCED").forEach { st ->
+                val count = if (st == "ALL") vyaparState.chequeEntries.size else vyaparState.chequeEntries.count { it.status == st }
+                FilterChip(
+                    selected = statusFilter == st,
+                    onClick = { statusFilter = st },
+                    label = { Text("$st ($count)", style = MaterialTheme.typography.labelSmall) },
+                    modifier = Modifier.testTag("cheque_filter_$st")
+                )
             }
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(vyaparState.chequeEntries, key = { it.id }) { chq ->
+            items(filteredCheques, key = { it.id }) { chq ->
                 val badgeColors = when (chq.status) {
                     "CLEARED" -> posColors.success to posColors.successContainer
                     "BOUNCED" -> posColors.danger to posColors.dangerContainer
@@ -595,3 +626,222 @@ fun OtherIncomeTab(
         )
     }
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun LoansAndEmiTab(
+    state: PosUiState,
+    vyaparState: VyaparUiState,
+    currency: String,
+    viewModel: PosViewModel
+) {
+    val posColors = LocalPosColors.current
+    val isSw = state.language == "sw"
+    var showAddLoan by remember { mutableStateOf(false) }
+    var payEmiTarget by remember { mutableStateOf<LoanAccount?>(null) }
+
+    val activeLoans = vyaparState.loanAccounts.filter { it.status == "ACTIVE" }
+    val totalOutstanding = vyaparState.loanAccounts.sumOf { it.outstandingMinor }
+    val totalPrincipal = vyaparState.loanAccounts.sumOf { it.principalMinor }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(if (isSw) "Mikopo & Marejesho (EMI)" else "Loans & EMIs (${activeLoans.size} active)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    "Outstanding: ${MoneyFormatter.format(totalOutstanding, currency)} / Principal: ${MoneyFormatter.format(totalPrincipal, currency)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = posColors.warning
+                )
+            }
+            Button(onClick = { showAddLoan = true }, modifier = Modifier.testTag("add_loan_account_button")) {
+                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(if (isSw) "Mkopo Mpya" else "Add Loan")
+            }
+        }
+
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (vyaparState.loanAccounts.isEmpty()) {
+                item {
+                    Card(shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Filled.AccountBalance, contentDescription = null, modifier = Modifier.size(32.dp), tint = posColors.accentBlue)
+                            Text(
+                                if (isSw) "Hakuna mikopo iliyosajiliwa. Rekodi mikopo ya biashara ili kufuatilia riba na marejesho ya EMI." else "No loan accounts yet. Track business loans, interest rates, and EMI repayments directly in GL."
+                            )
+                        }
+                    }
+                }
+            }
+            items(vyaparState.loanAccounts, key = { it.id }) { loan ->
+                val badgeColors = if (loan.status == "CLOSED") {
+                    posColors.success to posColors.successContainer
+                } else {
+                    posColors.warning to posColors.warningContainer
+                }
+                Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(loan.accountName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "${loan.lenderName} • Rate: ${String.format("%.2f%%", loan.interestRateBps / 100.0)}" +
+                                        if (loan.dueDateIso.isNotBlank()) " • Due: ${loan.dueDateIso}" else "",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = posColors.mutedText
+                                )
+                            }
+                            PosStatusBadge(label = loan.status, foreground = badgeColors.first, container = badgeColors.second)
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Principal: ${MoneyFormatter.format(loan.principalMinor, currency)}", style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                "Outstanding: ${MoneyFormatter.format(loan.outstandingMinor, currency)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (loan.outstandingMinor > 0L) posColors.danger else posColors.success
+                            )
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "EMI: ${MoneyFormatter.format(loan.emiMinor, currency)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = posColors.accentBlue
+                            )
+                            if (loan.status == "ACTIVE" && loan.outstandingMinor > 0L) {
+                                Button(
+                                    onClick = { payEmiTarget = loan },
+                                    modifier = Modifier.testTag("pay_emi_button_${loan.id}")
+                                ) {
+                                    Text(if (isSw) "Lipa EMI" else "Pay EMI")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAddLoan) {
+        var acctName by remember { mutableStateOf("") }
+        var lender by remember { mutableStateOf("") }
+        var principalStr by remember { mutableStateOf("") }
+        var rateStr by remember { mutableStateOf("12.0") }
+        var emiStr by remember { mutableStateOf("") }
+        var dueDate by remember { mutableStateOf("") }
+        var notes by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showAddLoan = false },
+            title = { Text(if (isSw) "Sajili Akaunti ya Mkopo" else "Add Business Loan Account") },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = acctName, onValueChange = { acctName = it }, label = { Text("Loan Name (e.g. Working Capital)*") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = lender, onValueChange = { lender = it }, label = { Text("Lender / Bank*") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = principalStr, onValueChange = { principalStr = it }, label = { Text("Principal Amount ($currency)*") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = rateStr, onValueChange = { rateStr = it }, label = { Text("Interest % p.a.") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = emiStr, onValueChange = { emiStr = it }, label = { Text("Monthly EMI ($currency)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    OutlinedTextField(value = dueDate, onValueChange = { dueDate = it }, label = { Text("Next Due Date (YYYY-MM-DD)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Notes") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {
+                val principal = MoneyFormatter.parseInputToMinor(principalStr, currency)
+                Button(
+                    enabled = acctName.isNotBlank() && lender.isNotBlank() && principal > 0L,
+                    onClick = {
+                        val rateBps = ((rateStr.toDoubleOrNull() ?: 0.0) * 100.0).toLong().coerceAtLeast(0L)
+                        val emi = MoneyFormatter.parseInputToMinor(emiStr, currency)
+                        viewModel.vyapar.saveLoanAccount(
+                            LoanAccount(
+                                accountName = acctName.trim(),
+                                lenderName = lender.trim(),
+                                principalMinor = principal,
+                                outstandingMinor = principal,
+                                interestRateBps = rateBps,
+                                emiMinor = emi,
+                                dueDateIso = dueDate.trim(),
+                                notes = notes.trim(),
+                                status = "ACTIVE"
+                            )
+                        )
+                        showAddLoan = false
+                    },
+                    modifier = Modifier.testTag("save_loan_confirm_button")
+                ) { Text("Save Loan") }
+            },
+            dismissButton = { TextButton(onClick = { showAddLoan = false }) { Text("Cancel") } }
+        )
+    }
+
+    payEmiTarget?.let { loan ->
+        var principalPaidStr by remember {
+            mutableStateOf(
+                if (loan.emiMinor > 0L) loan.emiMinor.coerceAtMost(loan.outstandingMinor).toString() else ""
+            )
+        }
+        var interestPaidStr by remember { mutableStateOf("0") }
+        var method by remember { mutableStateOf("CASH") }
+        var bankId by remember { mutableStateOf(vyaparState.bankAccounts.firstOrNull()?.id.orEmpty()) }
+        AlertDialog(
+            onDismissRequest = { payEmiTarget = null },
+            title = { Text("Pay EMI • ${loan.accountName}") },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Outstanding: ${MoneyFormatter.format(loan.outstandingMinor, currency)}", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(
+                        value = principalPaidStr,
+                        onValueChange = { principalPaidStr = it },
+                        label = { Text("Principal Paid ($currency)*") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = interestPaidStr,
+                        onValueChange = { interestPaidStr = it },
+                        label = { Text("Interest Paid ($currency)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("CASH", "BANK_TRANSFER").forEach { m ->
+                            FilterChip(selected = method == m, onClick = { method = m }, label = { Text(m) })
+                        }
+                    }
+                    if (method == "BANK_TRANSFER" && vyaparState.bankAccounts.isNotEmpty()) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            vyaparState.bankAccounts.forEach { b ->
+                                FilterChip(selected = bankId == b.id, onClick = { bankId = b.id }, label = { Text(b.bankName) })
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                val pMinor = MoneyFormatter.parseInputToMinor(principalPaidStr, currency)
+                val iMinor = MoneyFormatter.parseInputToMinor(interestPaidStr, currency)
+                Button(
+                    enabled = (pMinor > 0L || iMinor > 0L),
+                    onClick = {
+                        viewModel.vyapar.recordLoanRepayment(
+                            loan = loan,
+                            principalPaidMinor = pMinor,
+                            interestPaidMinor = iMinor,
+                            method = method,
+                            bankAccountId = if (method == "BANK_TRANSFER") bankId else ""
+                        )
+                        payEmiTarget = null
+                    },
+                    modifier = Modifier.testTag("confirm_pay_emi_button")
+                ) { Text("Post Repayment") }
+            },
+            dismissButton = { TextButton(onClick = { payEmiTarget = null }) { Text("Cancel") } }
+        )
+    }
+}
+

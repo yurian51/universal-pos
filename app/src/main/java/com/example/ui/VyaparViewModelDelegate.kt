@@ -3,6 +3,7 @@ package com.example.ui
 import com.example.data.remote.PosRepository
 import com.example.domain.model.BankAccount
 import com.example.domain.model.ChequeEntry
+import com.example.domain.model.LoanAccount
 import com.example.domain.model.OtherIncome
 import com.example.domain.model.PartyPayment
 import com.example.domain.model.PosPermission
@@ -32,7 +33,8 @@ data class VyaparUiState(
     val bankAccounts: List<BankAccount> = emptyList(),
     val chequeEntries: List<ChequeEntry> = emptyList(),
     val otherIncomes: List<OtherIncome> = emptyList(),
-    val storeOrders: List<StoreOrder> = emptyList()
+    val storeOrders: List<StoreOrder> = emptyList(),
+    val loanAccounts: List<LoanAccount> = emptyList()
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -63,9 +65,10 @@ class VyaparViewModelDelegate(
             val partB = combine(
                 safeStream(emptyList()) { vyaparRepo.observeChequeEntries(bizId) },
                 safeStream(emptyList()) { vyaparRepo.observeOtherIncomes(bizId) },
-                safeStream(emptyList()) { vyaparRepo.observeStoreOrders(bizId) }
-            ) { cheques, incomes, orders ->
-                Triple(cheques, incomes, orders)
+                safeStream(emptyList()) { vyaparRepo.observeStoreOrders(bizId) },
+                safeStream(emptyList()) { vyaparRepo.observeLoanAccounts(bizId) }
+            ) { cheques, incomes, orders, loans ->
+                listOf(cheques, incomes, orders, loans)
             }
             combine(partA, partB) { a, b ->
                 @Suppress("UNCHECKED_CAST")
@@ -74,9 +77,10 @@ class VyaparViewModelDelegate(
                     partyPayments = (a[1] as List<PartyPayment>).sortedByDescending { it.createdAt?.seconds ?: 0L },
                     purchaseReturns = (a[2] as List<PurchaseReturn>).sortedByDescending { it.createdAt?.seconds ?: 0L },
                     bankAccounts = (a[3] as List<BankAccount>).sortedBy { it.bankName },
-                    chequeEntries = b.first.sortedByDescending { it.createdAt?.seconds ?: 0L },
-                    otherIncomes = b.second.sortedByDescending { it.createdAt?.seconds ?: 0L },
-                    storeOrders = b.third.sortedByDescending { it.createdAt?.seconds ?: 0L }
+                    chequeEntries = (b[0] as List<ChequeEntry>).sortedByDescending { it.createdAt?.seconds ?: 0L },
+                    otherIncomes = (b[1] as List<OtherIncome>).sortedByDescending { it.createdAt?.seconds ?: 0L },
+                    storeOrders = (b[2] as List<StoreOrder>).sortedByDescending { it.createdAt?.seconds ?: 0L },
+                    loanAccounts = (b[3] as List<LoanAccount>).sortedByDescending { it.createdAt?.seconds ?: 0L }
                 )
             }
         }
@@ -404,6 +408,53 @@ class VyaparViewModelDelegate(
             vyaparRepo.updateStoreOrderStatus(biz, orderId, newStatus)
                 .onSuccess { notifyFn("Store order updated to $newStatus") }
                 .onFailure { notifyFn(it.message ?: "Failed to update store order") }
+        }
+    }
+
+    fun saveLoanAccount(loan: LoanAccount) {
+        val base = baseStateFlow.value
+        val biz = base.activeBusiness ?: return
+        if (!base.hasPermission(PosPermission.ACCESS_FINANCIALS) && !base.hasPermission(PosPermission.MANAGE_SETTINGS)) {
+            notifyFn("Permission denied: ACCESS_FINANCIALS required")
+            return
+        }
+        val (actorName, actorRole) = actorInfo()
+        scope.launch {
+            vyaparRepo.saveLoanAccount(biz, loan, actorName, actorRole)
+                .onSuccess { notifyFn("Loan account '${loan.accountName}' saved") }
+                .onFailure { notifyFn(it.message ?: "Failed to save loan account") }
+        }
+    }
+
+    fun recordLoanRepayment(
+        loan: LoanAccount,
+        principalPaidMinor: Long,
+        interestPaidMinor: Long,
+        method: String,
+        bankAccountId: String = ""
+    ) {
+        val base = baseStateFlow.value
+        val biz = base.activeBusiness ?: return
+        val branch = base.activeBranch ?: return
+        if (!base.hasPermission(PosPermission.ACCESS_FINANCIALS)) {
+            notifyFn("Permission denied: ACCESS_FINANCIALS required")
+            return
+        }
+        val (actorName, actorRole) = actorInfo()
+        scope.launch {
+            vyaparRepo.recordLoanRepaymentAtomic(
+                business = biz,
+                loan = loan,
+                principalPaidMinor = principalPaidMinor,
+                interestPaidMinor = interestPaidMinor,
+                method = method,
+                bankAccountId = bankAccountId,
+                branchId = branch.id,
+                activeCashSessionId = base.openCashSession?.id,
+                actorName = actorName,
+                actorRole = actorRole
+            ).onSuccess { notifyFn("Loan EMI repayment posted to General Ledger") }
+                .onFailure { notifyFn(it.message ?: "Loan repayment failed") }
         }
     }
 }

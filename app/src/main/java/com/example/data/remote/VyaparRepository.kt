@@ -4,6 +4,7 @@ import com.example.domain.finance.AccountingEngine
 import com.example.domain.model.BankAccount
 import com.example.domain.model.Business
 import com.example.domain.model.ChequeEntry
+import com.example.domain.model.LoanAccount
 import com.example.domain.model.OtherIncome
 import com.example.domain.model.PartyPayment
 import com.example.domain.model.PurchaseLineInput
@@ -161,6 +162,16 @@ class VyaparRepository(
                 .whereArrayContains("memberUids", uid)
                 .snapshots()
                 .map { it.toObjects(StoreOrder::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+        }
+    }
+
+    fun observeLoanAccounts(businessId: String): Flow<List<LoanAccount>> {
+        val uid = requireUid()
+        return safeFlow("businesses/$businessId/loan_accounts") {
+            db.collection("businesses").document(businessId).collection("loan_accounts")
+                .whereArrayContains("memberUids", uid)
+                .snapshots()
+                .map { it.toObjects(LoanAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
     }
 
@@ -1339,6 +1350,201 @@ class VyaparRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/store_orders/$orderId")
+            Result.failure(e)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Loan Accounts & EMI Repayments
+    // -------------------------------------------------------------------------
+    suspend fun saveLoanAccount(
+        business: Business,
+        loan: LoanAccount,
+        actorName: String,
+        actorRole: String
+    ): Result<String> {
+        return try {
+            val uid = requireUserId()
+            require(loan.lenderName.isNotBlank() && loan.accountName.isNotBlank()) {
+                "Lender and loan account name are required."
+            }
+            require(loan.principalMinor > 0L) { "Loan principal must be greater than zero." }
+            val loanId = if (loan.id.isBlank()) newDocId("loan") else sanitizeId(loan.id)
+            val outstanding = if (loan.id.isBlank() && loan.outstandingMinor <= 0L) {
+                loan.principalMinor
+            } else {
+                loan.outstandingMinor.coerceIn(0L, loan.principalMinor)
+            }
+            val status = if (outstanding == 0L) "CLOSED" else loan.status.ifBlank { "ACTIVE" }
+            val bizRef = db.collection("businesses").document(business.id)
+            val ref = bizRef.collection("loan_accounts").document(loanId)
+            if (loan.id.isBlank()) {
+                ref.set(
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "lenderName" to loan.lenderName.take(120),
+                        "accountName" to loan.accountName.take(120),
+                        "principalMinor" to loan.principalMinor,
+                        "outstandingMinor" to outstanding,
+                        "interestRateBps" to loan.interestRateBps.coerceIn(0L, 10000L),
+                        "emiMinor" to loan.emiMinor.coerceAtLeast(0L),
+                        "dueDateIso" to loan.dueDateIso.take(32),
+                        "status" to status,
+                        "notes" to loan.notes.take(300),
+                        "recordedByUid" to uid,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                ref.update(
+                    mapOf(
+                        "lenderName" to loan.lenderName.take(120),
+                        "accountName" to loan.accountName.take(120),
+                        "outstandingMinor" to outstanding,
+                        "interestRateBps" to loan.interestRateBps.coerceIn(0L, 10000L),
+                        "emiMinor" to loan.emiMinor.coerceAtLeast(0L),
+                        "dueDateIso" to loan.dueDateIso.take(32),
+                        "status" to status,
+                        "notes" to loan.notes.take(300),
+                        "memberUids" to business.memberUids,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            bizRef.collection("audit_logs").document(newDocId("aud")).set(
+                auditMap(
+                    business, uid, actorName, actorRole,
+                    "SAVE_LOAN_ACCOUNT", "LOAN_ACCOUNT", loanId,
+                    "${loan.accountName} (${loan.lenderName}): ${loan.principalMinor}",
+                    ""
+                )
+            ).await()
+            Result.success(loanId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/loan_accounts")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun recordLoanRepaymentAtomic(
+        business: Business,
+        loan: LoanAccount,
+        principalPaidMinor: Long,
+        interestPaidMinor: Long,
+        method: String,
+        bankAccountId: String,
+        branchId: String,
+        activeCashSessionId: String?,
+        actorName: String,
+        actorRole: String
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val totalPaid = principalPaidMinor.coerceAtLeast(0L) + interestPaidMinor.coerceAtLeast(0L)
+            require(totalPaid > 0L) { "Repayment amount must be greater than zero." }
+            require(principalPaidMinor >= 0L && interestPaidMinor >= 0L) { "Amounts must be non-negative." }
+            val bizRef = db.collection("businesses").document(business.id)
+            val loanRef = bizRef.collection("loan_accounts").document(loan.id)
+            val bankRef = bankAccountId.takeIf { it.isNotBlank() && method != "CASH" }?.let {
+                bizRef.collection("bank_accounts").document(it)
+            }
+            val sessionRef = activeCashSessionId?.takeIf { it.isNotBlank() && method == "CASH" }?.let {
+                bizRef.collection("cash_sessions").document(it)
+            }
+            val repayId = newDocId("emi")
+
+            db.runTransaction { tx ->
+                val loanSnap = tx.get(loanRef)
+                val bankSnap = bankRef?.let { tx.get(it) }
+                val sessionSnap = sessionRef?.let { tx.get(it) }
+                if (!loanSnap.exists()) throw IllegalStateException("Loan account not found.")
+                val curOut = loanSnap.getLong("outstandingMinor") ?: loan.outstandingMinor
+                val actualPrincipal = principalPaidMinor.coerceAtMost(curOut)
+                val nextOut = (curOut - actualPrincipal).coerceAtLeast(0L)
+                val nextStatus = if (nextOut == 0L) "CLOSED" else "ACTIVE"
+
+                tx.update(
+                    loanRef,
+                    mapOf(
+                        "outstandingMinor" to nextOut,
+                        "status" to nextStatus,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                if (bankRef != null && bankSnap != null && bankSnap.exists()) {
+                    val curBal = bankSnap.getLong("balanceMinor") ?: 0L
+                    tx.update(
+                        bankRef,
+                        mapOf(
+                            "balanceMinor" to (curBal - totalPaid),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+
+                if (sessionRef != null && sessionSnap != null && sessionSnap.exists() && sessionSnap.getString("status") == "OPEN") {
+                    val openBal = sessionSnap.getLong("openingBalanceMinor") ?: 0L
+                    val cashSales = sessionSnap.getLong("cashSalesMinor") ?: 0L
+                    val curIn = sessionSnap.getLong("cashInMinor") ?: 0L
+                    val curOutCash = sessionSnap.getLong("cashOutMinor") ?: 0L
+                    val nextOutCash = curOutCash + totalPaid
+                    tx.update(
+                        sessionRef,
+                        mapOf(
+                            "cashOutMinor" to nextOutCash,
+                            "expectedClosingMinor" to (openBal + cashSales + curIn - nextOutCash),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+
+                val jrn = AccountingEngine.buildLoanRepaymentJournal(
+                    repaymentId = repayId,
+                    lenderName = loan.lenderName,
+                    principalPaidMinor = actualPrincipal,
+                    interestPaidMinor = interestPaidMinor,
+                    paymentMethod = method
+                )
+                tx.set(
+                    bizRef.collection("journal_entries").document(newDocId("jrn")),
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "branchId" to branchId,
+                        "entryNumber" to jrn.entryNumber,
+                        "sourceType" to jrn.sourceType,
+                        "sourceId" to jrn.sourceId,
+                        "description" to jrn.description,
+                        "totalDebitMinor" to jrn.totalDebitMinor,
+                        "totalCreditMinor" to jrn.totalCreditMinor,
+                        "lines" to jrn.lines,
+                        "createdByUid" to uid,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                tx.set(
+                    bizRef.collection("audit_logs").document(newDocId("aud")),
+                    auditMap(
+                        business, uid, actorName, actorRole,
+                        "LOAN_EMI_REPAYMENT", "LOAN_ACCOUNT", loan.id,
+                        "Paid $totalPaid (principal $actualPrincipal, interest $interestPaidMinor) on ${loan.accountName}",
+                        branchId
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/loan_accounts/${loan.id}")
             Result.failure(e)
         }
     }

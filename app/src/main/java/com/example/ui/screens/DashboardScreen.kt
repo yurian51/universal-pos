@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -59,6 +60,7 @@ import com.example.domain.finance.MoneyFormatter
 import com.example.domain.model.Sale
 import com.example.ui.DailyChartPoint
 import com.example.ui.PosUiState
+import com.example.ui.VyaparUiState
 import com.example.ui.theme.LocalPosColors
 import kotlin.math.max
 
@@ -66,11 +68,13 @@ import kotlin.math.max
 @Composable
 fun DashboardScreen(
     state: PosUiState,
+    vyaparState: VyaparUiState = VyaparUiState(),
     hasInternet: Boolean = false,
     onNavigateToPos: () -> Unit,
     onNavigateToInventory: () -> Unit,
     onViewReceipt: (Sale) -> Unit,
-    onOpenQrScanner: () -> Unit = {}
+    onOpenQrScanner: () -> Unit = {},
+    onNavigateRoute: (String) -> Unit = {}
 ) {
     val currency = state.activeBusiness?.currency ?: "TZS"
     val metrics = state.dashboard
@@ -167,6 +171,71 @@ fun DashboardScreen(
                             KpiCard(strings.expenses, MoneyFormatter.format(metrics.totalExpensesMinor, currency), Icons.AutoMirrored.Filled.TrendingDown, posColors.warning, Modifier.weight(1f))
                             KpiCard(strings.transactions, metrics.transactionCount.toString(), Icons.AutoMirrored.Filled.ReceiptLong, MaterialTheme.colorScheme.tertiary, Modifier.weight(1f))
                             KpiCard(strings.inventoryValuation, MoneyFormatter.format(metrics.inventoryValuationMinor, currency), Icons.Filled.Inventory2, MaterialTheme.colorScheme.secondary, Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            val receivablesDue = state.customers.sumOf { it.outstandingBalanceMinor }
+            val payablesDue = state.suppliers.sumOf { it.outstandingBalanceMinor }
+            val pendingCheques = vyaparState.chequeEntries.count { it.status == "PENDING" }
+            val pendingOrders = vyaparState.storeOrders.count { it.status in setOf("NEW", "CONFIRMED", "PACKING") }
+            val isSw = state.language == "sw"
+            Card(
+                modifier = Modifier.fillMaxWidth().testTag("dashboard_business_pulse_card"),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = androidx.compose.foundation.BorderStroke(1.dp, posColors.border)
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SectionHeading(
+                        if (isSw) "Ufuatiliaji wa Biashara & Moduli" else "Business Pulse & Quick Modules",
+                        if (isSw) "Madeni, hundi, oda za mtandaoni na muundo wa ankara" else "Receivables, payables, pending cheques, online orders & invoice themes"
+                    )
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(shape = RoundedCornerShape(10.dp), color = posColors.successContainer) {
+                            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                Text(if (isSw) "Madeni ya Wateja" else "To Collect", style = MaterialTheme.typography.labelSmall, color = posColors.success)
+                                Text(MoneyFormatter.format(receivablesDue, currency), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = posColors.success)
+                            }
+                        }
+                        Surface(shape = RoundedCornerShape(10.dp), color = posColors.warningContainer) {
+                            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                Text(if (isSw) "Madeni ya Wasambazaji" else "To Pay", style = MaterialTheme.typography.labelSmall, color = posColors.warning)
+                                Text(MoneyFormatter.format(payablesDue, currency), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = posColors.warning)
+                            }
+                        }
+                        Surface(shape = RoundedCornerShape(10.dp), color = posColors.accentBlueContainer) {
+                            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                Text(if (isSw) "Hundi & Oda" else "Cheques · Orders", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue)
+                                Text("$pendingCheques cheques · $pendingOrders online", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = posColors.accentBlue)
+                            }
+                        }
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilledTonalButton(
+                            onClick = { onNavigateRoute("DOCUMENTS") },
+                            modifier = Modifier.testTag("dashboard_quick_docs")
+                        ) {
+                            Text(if (isSw) "Oda & Ankara" else "Bills & Orders")
+                        }
+                        FilledTonalButton(
+                            onClick = { onNavigateRoute("ONLINE_STORE") },
+                            modifier = Modifier.testTag("dashboard_quick_store")
+                        ) {
+                            Text(if (isSw) "Duka la Mtandaoni" else "Online Store")
+                        }
+                        OutlinedButton(
+                            onClick = { onNavigateRoute("INVOICE_TEMPLATES") },
+                            modifier = Modifier.testTag("dashboard_quick_templates")
+                        ) {
+                            Text(if (isSw) "Muundo wa Ankara" else "Invoice Themes")
                         }
                     }
                 }

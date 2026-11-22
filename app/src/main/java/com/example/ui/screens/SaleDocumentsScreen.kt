@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -22,7 +24,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AssignmentReturn
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.LocalShipping
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Repeat
@@ -74,7 +78,9 @@ import com.example.ui.PosViewModel
 import com.example.ui.VyaparUiState
 import com.example.ui.components.PosPageHeader
 import com.example.ui.components.PosStatusBadge
+import com.example.ui.export.ExcelWorkbookEngine
 import com.example.ui.export.ReceiptAndExportHelper
+import com.example.ui.export.VyaparExportHelper
 import com.example.ui.theme.LocalPosColors
 
 @Composable
@@ -82,7 +88,8 @@ fun SaleDocumentsScreen(
     state: PosUiState,
     vyaparState: VyaparUiState,
     viewModel: PosViewModel,
-    onNavigateToPos: () -> Unit
+    onNavigateToPos: () -> Unit,
+    onOpenInvoiceTemplates: () -> Unit = {}
 ) {
     val isSw = state.language == "sw"
     val currency = state.activeBusiness?.currency ?: "TZS"
@@ -94,6 +101,24 @@ fun SaleDocumentsScreen(
     var createDocType by remember { mutableStateOf<String?>(null) }
     var saleForCreditNote by remember { mutableStateOf<Sale?>(null) }
     var showPickSaleForCredit by remember { mutableStateOf(false) }
+
+    val docsExcelLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(ExcelWorkbookEngine.MIME_XLSX)
+    ) { uri ->
+        if (uri != null) {
+            val returnedPos = state.purchases.filter { it.status == "RETURNED" }
+            val sheets = ExcelWorkbookEngine.buildBillingDocsWorkbook(
+                business = state.activeBusiness,
+                sales = state.sales,
+                docs = vyaparState.saleDocuments,
+                refunds = state.refunds,
+                returnedPos = returnedPos
+            )
+            ExcelWorkbookEngine.writeWorkbookToUri(context, uri, sheets)
+                .onSuccess { viewModel.notify("Billing & Sale Documents exported (.xlsx)") }
+                .onFailure { viewModel.notify("Excel export failed: ${it.message}") }
+        }
+    }
 
     val tabs = remember(isSw) {
         if (isSw) {
@@ -117,6 +142,22 @@ fun SaleDocumentsScreen(
                 "Manage Sale Orders, Pro-forma Invoices, Delivery Challans, Recurring Bills & Credit Notes"
             }
         ) {
+            OutlinedButton(
+                onClick = onOpenInvoiceTemplates,
+                modifier = Modifier.testTag("sale_docs_templates_button")
+            ) {
+                Icon(Icons.Filled.Palette, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(if (isSw) "Muundo" else "Themes")
+            }
+            OutlinedButton(
+                onClick = { docsExcelLauncher.launch("universal_pos_billing_docs.xlsx") },
+                modifier = Modifier.testTag("sale_docs_export_xlsx_button")
+            ) {
+                Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Excel")
+            }
             PosStatusBadge(
                 label = "${vyaparState.saleDocuments.size + state.quotations.size} docs",
                 foreground = posColors.accentBlue,
@@ -281,11 +322,24 @@ fun SaleDocumentsScreen(
                                 },
                                 onPrint = {
                                     val biz = state.activeBusiness ?: return@SaleDocumentCard
-                                    ReceiptAndExportHelper.printHtmlDocument(
-                                        context,
-                                        doc.docNumber,
-                                        ReceiptAndExportHelper.buildSaleDocumentHtml(biz, doc),
-                                        isA4 = true
+                                    val customer = state.customers.firstOrNull { it.id == doc.customerId }
+                                    VyaparExportHelper.printSaleDocumentHtml(
+                                        context = context,
+                                        business = biz,
+                                        branch = state.activeBranch,
+                                        document = doc,
+                                        customer = customer,
+                                        bankAccounts = vyaparState.bankAccounts
+                                    )
+                                },
+                                onNextCycle = {
+                                    viewModel.vyapar.saveSaleDocument(
+                                        doc.copy(
+                                            id = "",
+                                            docNumber = "",
+                                            status = "OPEN",
+                                            notes = "Next recurring cycle from ${doc.docNumber}"
+                                        )
                                     )
                                 }
                             )
@@ -331,11 +385,14 @@ fun SaleDocumentsScreen(
                                 },
                                 onPrint = {
                                     val biz = state.activeBusiness ?: return@SaleDocumentCard
-                                    ReceiptAndExportHelper.printHtmlDocument(
-                                        context,
-                                        doc.docNumber,
-                                        ReceiptAndExportHelper.buildSaleDocumentHtml(biz, doc),
-                                        isA4 = true
+                                    val customer = state.customers.firstOrNull { it.id == doc.customerId }
+                                    VyaparExportHelper.printSaleDocumentHtml(
+                                        context = context,
+                                        business = biz,
+                                        branch = state.activeBranch,
+                                        document = doc,
+                                        customer = customer,
+                                        bankAccounts = vyaparState.bankAccounts
                                     )
                                 }
                             )
@@ -534,7 +591,8 @@ private fun SaleDocumentCard(
     onMarkDelivered: () -> Unit,
     onCancel: () -> Unit,
     onShare: () -> Unit,
-    onPrint: () -> Unit
+    onPrint: () -> Unit,
+    onNextCycle: (() -> Unit)? = null
 ) {
     val posColors = LocalPosColors.current
     val currency = state.activeBusiness?.currency ?: "TZS"
@@ -587,6 +645,16 @@ private fun SaleDocumentCard(
                 if (doc.docType == "DELIVERY_CHALLAN" && doc.status == "OPEN") {
                     OutlinedButton(onClick = onMarkDelivered) {
                         Text(if (isSw) "Imefikishwa" else "Delivered")
+                    }
+                }
+                if (doc.docType == "RECURRING_INVOICE" && onNextCycle != null) {
+                    OutlinedButton(
+                        onClick = onNextCycle,
+                        modifier = Modifier.testTag("next_cycle_doc_${doc.id}")
+                    ) {
+                        Icon(Icons.Filled.Repeat, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (isSw) "Mzunguko Mpya" else "Next Cycle")
                     }
                 }
                 IconButton(onClick = onShare) {

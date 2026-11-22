@@ -404,6 +404,71 @@ object AccountingEngine {
         )
     }
 
+    fun buildSupplierPaymentJournal(
+        voucherId: String,
+        supplierName: String,
+        amountMinor: Long,
+        paymentMethod: String
+    ): BuiltJournalPayload = buildPartyPaymentJournal(
+        paymentId = voucherId,
+        direction = "OUT",
+        partyName = supplierName,
+        amountMinor = amountMinor,
+        method = paymentMethod
+    )
+
+    fun buildPurchaseReturnJournal(
+        returnId: String,
+        poNumber: String,
+        returnTotalMinor: Long,
+        cashRefundMinor: Long
+    ): BuiltJournalPayload = buildPurchaseReturnJournal(
+        returnId = returnId,
+        returnNumber = poNumber,
+        supplierName = poNumber,
+        totalAmountMinor = returnTotalMinor,
+        refundCashMinor = cashRefundMinor
+    )
+
+    fun buildContraTransferJournal(
+        transferId: String,
+        fromCashToBank: Boolean,
+        amountMinor: Long,
+        note: String
+    ): BuiltJournalPayload = buildContraTransferJournal(
+        transferId = transferId,
+        fromCashToBank = fromCashToBank,
+        bankName = note.ifBlank { "Bank" },
+        amountMinor = amountMinor
+    )
+
+    fun buildLoanRepaymentJournal(
+        repaymentId: String,
+        lenderName: String,
+        principalPaidMinor: Long,
+        interestPaidMinor: Long,
+        paymentMethod: String
+    ): BuiltJournalPayload {
+        val totalOut = max(0L, principalPaidMinor) + max(0L, interestPaidMinor)
+        val creditCode = if (paymentMethod.equals("CASH", ignoreCase = true)) "1010" else "1020"
+        val creditName = if (creditCode == "1010") "Cash on Hand & Drawer" else "Bank & Mobile Money Clearing"
+        val lines = mutableListOf<JournalLineInput>()
+        if (principalPaidMinor > 0L) {
+            lines.add(JournalLineInput("2100", "Loans & Borrowings Payable", debitMinor = principalPaidMinor))
+        }
+        if (interestPaidMinor > 0L) {
+            lines.add(JournalLineInput("6100", "Loan Interest & Finance Charges", debitMinor = interestPaidMinor))
+        }
+        lines.add(JournalLineInput(creditCode, creditName, creditMinor = totalOut))
+        return buildValidatedJournal(
+            entryNumber = "JRN-LN-${repaymentId.takeLast(6)}",
+            sourceType = "ADJUSTMENT",
+            sourceId = repaymentId,
+            description = "Loan Repayment to $lenderName",
+            rawLines = lines
+        )
+    }
+
     fun computeTrialBalance(
         accounts: List<LedgerAccount>,
         entries: List<JournalEntry>

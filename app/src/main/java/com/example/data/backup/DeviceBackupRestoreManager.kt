@@ -201,7 +201,7 @@ object DeviceBackupRestoreManager {
                 }
             }
 
-            try {
+            return try {
                 check(replacement.renameTo(database)) { "Unable to install the restored database." }
                 validateDatabase(context, database)
                 check(pending.delete()) { "Restore was installed but the staging package could not be removed." }

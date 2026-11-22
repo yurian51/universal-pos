@@ -12,8 +12,10 @@ import android.webkit.WebViewClient
 import com.example.domain.engines.CommerceIdentityEngine
 import com.example.domain.finance.MoneyFormatter
 import com.example.domain.model.AppBrand
+import com.example.domain.model.BankAccount
 import com.example.domain.model.Branch
 import com.example.domain.model.Business
+import com.example.domain.model.Customer
 import com.example.domain.model.Product
 import com.example.domain.model.Sale
 import com.example.domain.model.SaleDocument
@@ -171,10 +173,30 @@ object ReceiptAndExportHelper {
         business: Business,
         branch: Branch?,
         sale: Sale,
-        isA4Invoice: Boolean
+        isA4Invoice: Boolean,
+        overrideStyle: VyaparInvoiceTemplateStyle? = null,
+        customer: Customer? = null,
+        bankAccounts: List<BankAccount> = emptyList()
     ) {
-        val html = buildReceiptHtml(business, branch, sale, isA4Invoice)
-        printHtmlDocument(context, "${business.name} - ${sale.receiptNumber}", html, isA4Invoice)
+        val style = overrideStyle ?: if (isA4Invoice) {
+            VyaparInvoiceTemplateStyle.fromCode(business.invoiceTemplateStyle).let {
+                if (it == VyaparInvoiceTemplateStyle.THERMAL_80MM) VyaparInvoiceTemplateStyle.MODERN_ACCENT else it
+            }
+        } else null
+        val html = if (style != null) {
+            val payload = VyaparInvoiceTemplateEngine.fromSale(business, sale, customer)
+            VyaparInvoiceTemplateEngine.buildStyledHtml(
+                business = business,
+                branch = branch,
+                payload = payload,
+                overrideStyle = style,
+                bankAccounts = bankAccounts
+            )
+        } else {
+            buildReceiptHtml(business, branch, sale, isA4Invoice)
+        }
+        val printAsA4 = if (style != null) style != VyaparInvoiceTemplateStyle.THERMAL_80MM else isA4Invoice
+        printHtmlDocument(context, "${business.name} - ${sale.receiptNumber}", html, printAsA4)
     }
 
     fun printHtmlDocument(
@@ -204,8 +226,24 @@ object ReceiptAndExportHelper {
         uri: Uri,
         business: Business,
         branch: Branch?,
-        sale: Sale
+        sale: Sale,
+        overrideStyle: VyaparInvoiceTemplateStyle? = null,
+        customer: Customer? = null,
+        bankAccounts: List<BankAccount> = emptyList()
     ): Result<Unit> {
+        val resolvedStyle = overrideStyle ?: VyaparInvoiceTemplateStyle.fromCode(business.invoiceTemplateStyle)
+        if (overrideStyle != null || resolvedStyle != VyaparInvoiceTemplateStyle.THERMAL_80MM) {
+            val payload = VyaparInvoiceTemplateEngine.fromSale(business, sale, customer)
+            return VyaparInvoiceTemplateEngine.writeStyledInvoicePdfToUri(
+                context = context,
+                uri = uri,
+                business = business,
+                branch = branch,
+                payload = payload,
+                bankAccounts = bankAccounts,
+                overrideStyle = resolvedStyle
+            )
+        }
         val currency = business.currency.ifBlank { "TZS" }
         val receiptText = buildThermalReceiptText(business, branch, sale)
         val qrPayload = CommerceIdentityEngine.buildReceiptVerificationPayload(sale, currency)
@@ -464,6 +502,13 @@ object ReceiptAndExportHelper {
             Result.failure(e)
         }
     }
+
+    internal fun buildMinimalPdfFallback(
+        title: String,
+        lines: List<String>,
+        qrContent: String?,
+        qrCaption: String?
+    ): ByteArray = buildMinimalPdfWithQrBytes(title, lines, qrContent, qrCaption)
 
     private fun buildMinimalPdfWithQrBytes(
         title: String,

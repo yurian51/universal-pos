@@ -165,6 +165,27 @@ data class StoreOrder(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
+data class LoanAccount(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val lenderName: String = "",
+    val accountName: String = "",
+    val principalMinor: Long = 0L,
+    val outstandingMinor: Long = 0L,
+    val interestRateBps: Long = 0L,
+    val emiMinor: Long = 0L,
+    val dueDateIso: String = "",
+    val status: String = "ACTIVE", // ACTIVE, CLOSED
+    val notes: String = "",
+    val recordedByUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
 data class ReturnLineItem(
     val productId: String,
     val name: String,

@@ -69,7 +69,7 @@ class AltavoxPlatformTests {
         val rawJson = """{"businessName":"Mwanza Superstore","totalSales":42}"""
         val envelope = AndroidKeystoreVault.sealBackupEnvelope("biz_1", "Mwanza Superstore", rawJson)
         val parsedEnvelope = org.json.JSONObject(envelope)
-        assertEquals("UNIVERSAL_POS_ENCRYPTED_BACKUP_V1", parsedEnvelope.getString("format"))
+        assertEquals("UNIVERSAL_POS_ENCRYPTED_BACKUP_V2", parsedEnvelope.getString("format"))
         assertEquals("https://altavox.space", parsedEnvelope.getString("website"))
         assertFalse(envelope.contains("totalSales"))
 

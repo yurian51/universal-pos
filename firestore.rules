@@ -135,39 +135,51 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function sMax(v, maxLen) {
+      return v is string && v.size() <= maxLen;
+    }
+
     function isValidBusiness(data) {
-      return data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
-             data.businessType is string && data.businessType.size() >= 2 && data.businessType.size() <= 60 &&
-             data.country is string && data.country.size() >= 2 && data.country.size() <= 80 &&
-             data.currency is string && data.currency.size() >= 3 && data.currency.size() <= 10 &&
-             data.timezone is string && data.timezone.size() >= 3 && data.timezone.size() <= 80 &&
+      return sMax(data.name, 120) && data.name.size() >= 2 &&
+             sMax(data.businessType, 60) && data.businessType.size() >= 2 &&
+             sMax(data.country, 80) && data.country.size() >= 2 &&
+             sMax(data.currency, 10) && data.currency.size() >= 3 &&
+             sMax(data.timezone, 80) && data.timezone.size() >= 3 &&
              data.taxRateBps is int && data.taxRateBps >= 0 && data.taxRateBps <= 5000 &&
-             optStr(data, 'tinNumber', 60) &&
-             optStr(data, 'vatNumber', 60) &&
-             optStr(data, 'address', 240) &&
-             optStr(data, 'phone', 40) &&
-             optStr(data, 'logoBase64', 65536) &&
-             optStr(data, 'receiptHeaderNote', 160) &&
-             optStr(data, 'receiptFooter', 240) &&
-             (!('showLogoOnReceipt' in data) || data.showLogoOnReceipt is bool) &&
-             (!('showQrOnReceipt' in data) || data.showQrOnReceipt is bool) &&
-             (!('receiptQrSize' in data) || data.receiptQrSize in ['SMALL', 'COMPACT', 'STANDARD']) &&
-             (!('printerWidthMm' in data) || data.printerWidthMm in [58, 80]) &&
-             (!('enableRestaurantModule' in data) || data.enableRestaurantModule is bool) &&
-             (!('enablePharmacyModule' in data) || data.enablePharmacyModule is bool) &&
-             (!('taxInclusivePricing' in data) || data.taxInclusivePricing is bool) &&
-             (!('allowNegativeStock' in data) || data.allowNegativeStock is bool) &&
-             (!('industryProfiles' in data) || (data.industryProfiles is list && data.industryProfiles.size() <= 16)) &&
-             optStr(data, 'baseCurrency', 10) &&
-             optStr(data, 'fxRatesSummary', 200) &&
-             (!('dateFormat' in data) || data.dateFormat in ['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD']) &&
-             (!('quantityDecimalPlaces' in data) || (data.quantityDecimalPlaces is int && data.quantityDecimalPlaces >= 0 && data.quantityDecimalPlaces <= 4)) &&
-             (!('decimalSeparator' in data) || data.decimalSeparator in ['.', ',']) &&
-             (!('groupingSeparator' in data) || data.groupingSeparator in ['.', ',', ' ', "'"]) &&
-             optStr(data, 'fiscalPeriodLabel', 40) &&
-             (!('profitAlertMaxDiscountPct' in data) || (data.profitAlertMaxDiscountPct is int && data.profitAlertMaxDiscountPct >= 1 && data.profitAlertMaxDiscountPct <= 95)) &&
-             (!('profitAlertMinMarginPct' in data) || (data.profitAlertMinMarginPct is int && data.profitAlertMinMarginPct >= 0 && data.profitAlertMinMarginPct <= 90)) &&
-             (!('profitAlertCashVarianceMinor' in data) || (data.profitAlertCashVarianceMinor is int && data.profitAlertCashVarianceMinor >= 0)) &&
+             sMax(data.get('tinNumber', ''), 60) &&
+             sMax(data.get('vatNumber', ''), 60) &&
+             sMax(data.get('address', ''), 240) &&
+             sMax(data.get('phone', ''), 40) &&
+             sMax(data.get('logoBase64', ''), 65536) &&
+             sMax(data.get('receiptHeaderNote', ''), 180) &&
+             sMax(data.get('receiptFooter', ''), 240) &&
+             data.get('showLogoOnReceipt', true) is bool &&
+             data.get('showQrOnReceipt', true) is bool &&
+             data.get('receiptQrSize', 'COMPACT') in ['SMALL', 'COMPACT', 'STANDARD'] &&
+             data.get('printerWidthMm', 80) in [58, 80] &&
+             sMax(data.get('invoiceTemplateStyle', ''), 40) &&
+             (data.get('invoiceAccentColorHex', '') == '' || data.get('invoiceAccentColorHex', '').matches('^#[0-9A-Fa-f]{6}$')) &&
+             sMax(data.get('invoiceBankDetails', ''), 240) &&
+             sMax(data.get('invoiceTermsAndConditions', ''), 500) &&
+             sMax(data.get('invoiceSignatureLabel', ''), 100) &&
+             data.get('invoiceShowTaxTable', true) is bool &&
+             data.get('invoiceShowAmountInWords', true) is bool &&
+             data.get('invoiceShowPartyBalance', false) is bool &&
+             data.get('enableRestaurantModule', false) is bool &&
+             data.get('enablePharmacyModule', false) is bool &&
+             data.get('taxInclusivePricing', false) is bool &&
+             data.get('allowNegativeStock', false) is bool &&
+             (data.get('industryProfiles', []) is list && data.get('industryProfiles', []).size() <= 16) &&
+             sMax(data.get('baseCurrency', ''), 10) &&
+             sMax(data.get('fxRatesSummary', ''), 200) &&
+             data.get('dateFormat', 'DD/MM/YYYY') in ['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD'] &&
+             (data.get('quantityDecimalPlaces', 0) is int && data.get('quantityDecimalPlaces', 0) >= 0 && data.get('quantityDecimalPlaces', 0) <= 4) &&
+             data.get('decimalSeparator', '.') in ['.', ','] &&
+             data.get('groupingSeparator', ',') in ['.', ',', ' ', "'"] &&
+             sMax(data.get('fiscalPeriodLabel', ''), 40) &&
+             (data.get('profitAlertMaxDiscountPct', 15) is int && data.get('profitAlertMaxDiscountPct', 15) >= 1 && data.get('profitAlertMaxDiscountPct', 15) <= 95) &&
+             (data.get('profitAlertMinMarginPct', 10) is int && data.get('profitAlertMinMarginPct', 10) >= 0 && data.get('profitAlertMinMarginPct', 10) <= 90) &&
+             (data.get('profitAlertCashVarianceMinor', 0) is int && data.get('profitAlertCashVarianceMinor', 0) >= 0) &&
              isValidId(data.ownerId) &&
              isValidMemberList(data.memberUids) &&
              data.ownerId in data.memberUids &&
@@ -561,6 +573,21 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidLoanAccount(data) {
+      return data.lenderName is string && data.lenderName.size() >= 1 && data.lenderName.size() <= 120 &&
+             data.accountName is string && data.accountName.size() >= 1 && data.accountName.size() <= 120 &&
+             data.principalMinor is int && data.principalMinor > 0 &&
+             data.outstandingMinor is int && data.outstandingMinor >= 0 && data.outstandingMinor <= data.principalMinor &&
+             data.interestRateBps is int && data.interestRateBps >= 0 && data.interestRateBps <= 10000 &&
+             data.emiMinor is int && data.emiMinor >= 0 &&
+             optStr(data, 'dueDateIso', 32) &&
+             data.status in ['ACTIVE', 'CLOSED'] &&
+             optStr(data, 'notes', 300) &&
+             isValidId(data.recordedByUid) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
     // -------------------------------------------------------------------------
     // /users/{userId}
     // -------------------------------------------------------------------------
@@ -593,7 +620,7 @@ service cloud.firestore {
                        isValidId(businessId) &&
                        incoming().ownerId == request.auth.uid &&
                        incoming().keys().hasAll(['name', 'businessType', 'country', 'currency', 'timezone', 'taxRateBps', 'ownerId', 'memberUids', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['name', 'businessType', 'industryProfiles', 'country', 'currency', 'baseCurrency', 'fxRatesSummary', 'fiscalPeriodLabel', 'timezone', 'taxRateBps', 'tinNumber', 'vatNumber', 'address', 'phone', 'logoBase64', 'receiptHeaderNote', 'receiptFooter', 'showLogoOnReceipt', 'showQrOnReceipt', 'receiptQrSize', 'printerWidthMm', 'enableRestaurantModule', 'enablePharmacyModule', 'taxInclusivePricing', 'allowNegativeStock', 'profitAlertMaxDiscountPct', 'profitAlertMinMarginPct', 'profitAlertCashVarianceMinor', 'dateFormat', 'quantityDecimalPlaces', 'decimalSeparator', 'groupingSeparator', 'ownerId', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'businessType', 'industryProfiles', 'country', 'currency', 'baseCurrency', 'fxRatesSummary', 'fiscalPeriodLabel', 'timezone', 'taxRateBps', 'tinNumber', 'vatNumber', 'address', 'phone', 'logoBase64', 'receiptHeaderNote', 'receiptFooter', 'showLogoOnReceipt', 'showQrOnReceipt', 'receiptQrSize', 'printerWidthMm', 'invoiceTemplateStyle', 'invoiceAccentColorHex', 'invoiceBankDetails', 'invoiceTermsAndConditions', 'invoiceSignatureLabel', 'invoiceShowTaxTable', 'invoiceShowAmountInWords', 'invoiceShowPartyBalance', 'enableRestaurantModule', 'enablePharmacyModule', 'taxInclusivePricing', 'allowNegativeStock', 'profitAlertMaxDiscountPct', 'profitAlertMinMarginPct', 'profitAlertCashVarianceMinor', 'dateFormat', 'quantityDecimalPlaces', 'decimalSeparator', 'groupingSeparator', 'ownerId', 'memberUids', 'createdAt', 'updatedAt']) &&
                        isValidBusiness(incoming());
       allow update: if isSignedIn() &&
                        isValidId(businessId) &&
@@ -601,7 +628,7 @@ service cloud.firestore {
                        isValidBusiness(incoming()) &&
                        incoming().ownerId == existing().ownerId &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'businessType', 'industryProfiles', 'country', 'currency', 'baseCurrency', 'fxRatesSummary', 'fiscalPeriodLabel', 'timezone', 'taxRateBps', 'tinNumber', 'vatNumber', 'address', 'phone', 'logoBase64', 'receiptHeaderNote', 'receiptFooter', 'showLogoOnReceipt', 'showQrOnReceipt', 'receiptQrSize', 'printerWidthMm', 'enableRestaurantModule', 'enablePharmacyModule', 'taxInclusivePricing', 'allowNegativeStock', 'profitAlertMaxDiscountPct', 'profitAlertMinMarginPct', 'profitAlertCashVarianceMinor', 'dateFormat', 'quantityDecimalPlaces', 'decimalSeparator', 'groupingSeparator', 'memberUids', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'businessType', 'industryProfiles', 'country', 'currency', 'baseCurrency', 'fxRatesSummary', 'fiscalPeriodLabel', 'timezone', 'taxRateBps', 'tinNumber', 'vatNumber', 'address', 'phone', 'logoBase64', 'receiptHeaderNote', 'receiptFooter', 'showLogoOnReceipt', 'showQrOnReceipt', 'receiptQrSize', 'printerWidthMm', 'invoiceTemplateStyle', 'invoiceAccentColorHex', 'invoiceBankDetails', 'invoiceTermsAndConditions', 'invoiceSignatureLabel', 'invoiceShowTaxTable', 'invoiceShowAmountInWords', 'invoiceShowPartyBalance', 'enableRestaurantModule', 'enablePharmacyModule', 'taxInclusivePricing', 'allowNegativeStock', 'profitAlertMaxDiscountPct', 'profitAlertMinMarginPct', 'profitAlertCashVarianceMinor', 'dateFormat', 'quantityDecimalPlaces', 'decimalSeparator', 'groupingSeparator', 'memberUids', 'updatedAt']);
       allow delete: if isSignedIn() && isValidId(businessId) && existing().ownerId == request.auth.uid;
 
       // Branches
@@ -1350,6 +1377,31 @@ service cloud.firestore {
                          hasAnyPermission(businessId, ['CREATE_SALES', 'EDIT_TRANSACTIONS', 'MANAGE_INVENTORY']) &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'convertedSaleId', 'paymentNote', 'notes', 'deliveryAddress', 'memberUids', 'updatedAt']);
         allow delete: if isSignedIn() && isValidId(businessId) && isValidId(orderId) && isBusinessOwner(businessId);
+      }
+
+      // Vyapar Business Loans & EMIs
+      match /loan_accounts/{loanId} {
+        allow get: if isSignedIn() && isValidId(businessId) && isValidId(loanId) && isMemberOfDoc(existing());
+        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow create: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(loanId) &&
+                         isValidLoanAccount(incoming()) &&
+                         incoming().recordedByUid == request.auth.uid &&
+                         hasAnyPermission(businessId, ['ACCESS_FINANCIALS', 'MANAGE_ACCOUNTING', 'MANAGE_SETTINGS']) &&
+                         hasBusinessTenantFields(incoming(), businessId);
+        allow update: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(loanId) &&
+                         isValidLoanAccount(incoming()) &&
+                         isMemberOfDoc(existing()) &&
+                         immutableTenantFields() &&
+                         incoming().principalMinor == existing().principalMinor &&
+                         incoming().recordedByUid == existing().recordedByUid &&
+                         hasAnyPermission(businessId, ['ACCESS_FINANCIALS', 'MANAGE_ACCOUNTING']) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'lenderName', 'accountName', 'interestRateBps', 'outstandingMinor',
+                           'status', 'emiMinor', 'dueDateIso', 'notes', 'memberUids', 'updatedAt'
+                         ]);
+        allow delete: if isSignedIn() && isValidId(businessId) && isValidId(loanId) && isBusinessOwner(businessId);
       }
     }
   }

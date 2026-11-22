@@ -1564,7 +1564,7 @@ class PosViewModel @AssistedInject constructor(
                 )
                 if (res.isSuccess) count++
             }
-            notify("Imported $count products from CSV")
+            notify("Imported $count products")
         }
     }
 
@@ -1641,6 +1641,23 @@ class PosViewModel @AssistedInject constructor(
         }
     }
 
+    fun importCustomers(customers: List<Customer>) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.CREATE_SALES) && !state.hasPermission(PosPermission.MANAGE_SETTINGS)) {
+            notify("Permission denied: CREATE_SALES required")
+            return
+        }
+        viewModelScope.launch {
+            var count = 0
+            customers.forEach { c ->
+                val res = repository.saveCustomer(biz, c)
+                if (res.isSuccess) count++
+            }
+            notify("Imported $count customers")
+        }
+    }
+
     fun recordCustomerCreditPayment(customer: Customer, amountMinor: Long) {
         val state = uiState.value
         val biz = state.activeBusiness ?: return
@@ -1671,6 +1688,23 @@ class PosViewModel @AssistedInject constructor(
             repository.saveSupplier(biz, supplier)
                 .onSuccess { notify("Supplier saved") }
                 .onFailure { notify(it.message ?: "Failed to save supplier") }
+        }
+    }
+
+    fun importSuppliers(suppliers: List<Supplier>) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY) && !state.hasPermission(PosPermission.APPROVE_REPLENISHMENT)) {
+            notify("Permission denied: MANAGE_INVENTORY required")
+            return
+        }
+        viewModelScope.launch {
+            var count = 0
+            suppliers.forEach { s ->
+                val res = repository.saveSupplier(biz, s)
+                if (res.isSuccess) count++
+            }
+            notify("Imported $count suppliers")
         }
     }
 

@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.QrCode2
@@ -51,6 +52,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -117,6 +119,9 @@ import com.example.ui.auth.signOutUser
 import com.example.ui.components.BusinessLogoBadge
 import com.example.ui.components.PosPageHeader
 import com.example.ui.components.BusinessLogoUtils
+import com.example.ui.export.ExcelWorkbookEngine
+import com.example.ui.export.VYAPAR_ACCENT_PRESETS
+import com.example.ui.export.VyaparInvoiceTemplateStyle
 import com.example.ui.hardware.ThermalPrinterDevice
 import com.example.ui.hardware.ThermalPrinterManager
 import com.example.ui.screens.engines.QrMatrixCanvas
@@ -139,7 +144,8 @@ fun SettingsScreen(
     viewModel: PosViewModel,
     prefs: PosLocalPreferences = PosLocalPreferences(),
     prefsStore: PosPreferencesStore? = null,
-    onOpenAbout: () -> Unit = {}
+    onOpenAbout: () -> Unit = {},
+    onOpenInvoiceTemplates: () -> Unit = {}
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var settingsSearch by remember { mutableStateOf("") }
@@ -186,6 +192,33 @@ fun SettingsScreen(
                 } ?: error("Unable to open selected destination")
             }.onSuccess { viewModel.notify("Audit records exported") }
              .onFailure { viewModel.notify("Audit export failed: ${it.message ?: "Unknown error"}") }
+        }
+    }
+    val auditExcelLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(ExcelWorkbookEngine.MIME_XLSX)) { uri ->
+        if (uri != null) {
+            val bounds = parseAuditDateBounds(
+                auditFromDate,
+                auditToDate,
+                state.activeBusiness?.timezone ?: "Africa/Dar_es_Salaam"
+            ).getOrNull()
+            val filtered = filterAuditRecords(
+                state.auditLogs.map { AuditRecordView(it.id, it.action, it.entityType, it.details, it.actorName, it.actorRole, it.createdAt?.toDate()?.time ?: 0L, it.actorUid) },
+                AuditRecordFilter(
+                    query = auditSearch,
+                    action = auditActionFilter,
+                    actor = auditActorFilter,
+                    fromEpochMs = bounds?.fromEpochMs,
+                    toEpochMs = bounds?.toEpochMs
+                )
+            )
+            val sheets = ExcelWorkbookEngine.buildAuditLogsWorkbook(
+                records = filtered,
+                tz = state.activeBusiness?.timezone ?: "Africa/Dar_es_Salaam",
+                dateFormat = state.activeBusiness?.dateFormat ?: "DD/MM/YYYY"
+            )
+            ExcelWorkbookEngine.writeWorkbookToUri(context, uri, sheets)
+                .onSuccess { viewModel.notify("Audit logs exported to Excel (.xlsx)") }
+                .onFailure { viewModel.notify("Audit Excel failed: ${it.message}") }
         }
     }
     val tz = state.activeBusiness?.timezone?.takeIf { it.isNotBlank() } ?: TimeZone.getDefault().id
@@ -480,11 +513,18 @@ fun SettingsScreen(
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("${auditRecords.size} of ${state.auditLogs.size} events", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
-                        OutlinedButton(
-                            enabled = auditRecords.isNotEmpty() && parsedAuditBounds.isSuccess,
-                            onClick = { auditExportLauncher.launch("universal_pos_audit_${System.currentTimeMillis()}.csv") },
-                            modifier = Modifier.testTag("audit_export_csv")
-                        ) { Text("Export CSV") }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                enabled = auditRecords.isNotEmpty() && parsedAuditBounds.isSuccess,
+                                onClick = { auditExportLauncher.launch("universal_pos_audit_${System.currentTimeMillis()}.csv") },
+                                modifier = Modifier.testTag("audit_export_csv")
+                            ) { Text("CSV") }
+                            OutlinedButton(
+                                enabled = auditRecords.isNotEmpty() && parsedAuditBounds.isSuccess,
+                                onClick = { auditExcelLauncher.launch("universal_pos_audit_${System.currentTimeMillis()}.xlsx") },
+                                modifier = Modifier.testTag("audit_export_excel")
+                            ) { Text("Excel (.xlsx)") }
+                        }
                     }
                     if (auditRecords.isEmpty()) {
                         Text("No audit events match the current filters.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
@@ -511,13 +551,22 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    state.activeBusiness?.let { biz ->
+                        VyaparInvoiceTemplateStudioCard(
+                            business = biz,
+                            canManageSettings = state.hasPermission(PosPermission.MANAGE_SETTINGS),
+                            isSw = state.language == "sw",
+                            onOpenVisualStudio = onOpenInvoiceTemplates,
+                            onSave = { updated -> viewModel.updateBusinessSettings(updated) }
+                        )
+                    }
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text("Invoice & Receipt Templates", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("Printer Profile Presets", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Text("Business-scoped layouts for thermal printers and A4 invoices.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
                         }
                         Button(
@@ -1516,6 +1565,193 @@ private fun BusinessSettingsEditor(
             Text(if (canManageSettings) "Save Business Configuration" else "View-Only (MANAGE_SETTINGS Required)")
         }
         AltavoxAttributionFooter()
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun VyaparInvoiceTemplateStudioCard(
+    business: Business,
+    canManageSettings: Boolean,
+    isSw: Boolean,
+    onOpenVisualStudio: () -> Unit = {},
+    onSave: (Business) -> Unit
+) {
+    val posColors = LocalPosColors.current
+    var selectedStyle by remember(business.id, business.invoiceTemplateStyle) {
+        mutableStateOf(VyaparInvoiceTemplateStyle.fromCode(business.invoiceTemplateStyle))
+    }
+    var accentHex by remember(business.id, business.invoiceAccentColorHex) {
+        mutableStateOf(business.invoiceAccentColorHex.ifBlank { "#1D4ED8" })
+    }
+    var bankDetails by remember(business.id, business.invoiceBankDetails) {
+        mutableStateOf(business.invoiceBankDetails)
+    }
+    var termsText by remember(business.id, business.invoiceTermsAndConditions) {
+        mutableStateOf(business.invoiceTermsAndConditions)
+    }
+    var sigLabel by remember(business.id, business.invoiceSignatureLabel) {
+        mutableStateOf(business.invoiceSignatureLabel.ifBlank { "Authorized Signatory" })
+    }
+    var showTaxTable by remember(business.id, business.invoiceShowTaxTable) {
+        mutableStateOf(business.invoiceShowTaxTable)
+    }
+    var showWords by remember(business.id, business.invoiceShowAmountInWords) {
+        mutableStateOf(business.invoiceShowAmountInWords)
+    }
+    var showPartyBal by remember(business.id, business.invoiceShowPartyBalance) {
+        mutableStateOf(business.invoiceShowPartyBalance)
+    }
+
+    Card(
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (isSw) "Studio ya Template za Ankara (Vyapar Themes)" else "Vyapar Invoice Template Studio",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        if (isSw) "Chagua muundo wa A4/A5/Thermal na rangi ya ankara zako zote" else "Choose invoice layout theme, accent color, bank footer & signature",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = posColors.mutedText
+                    )
+                }
+            }
+            FilledTonalButton(
+                onClick = onOpenVisualStudio,
+                modifier = Modifier.fillMaxWidth().testTag("open_visual_template_studio_button")
+            ) {
+                Icon(Icons.Filled.Palette, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (isSw) "Fungua Studio ya Muundo wa Ankara (Mitindo 8)" else "Open Visual Template Studio (8 Layouts)")
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                VyaparInvoiceTemplateStyle.entries.forEach { tpl ->
+                    val isSelected = selectedStyle == tpl
+                    val previewColor = runCatching {
+                        androidx.compose.ui.graphics.Color(android.graphics.Color.parseColor(accentHex))
+                    }.getOrDefault(posColors.accentBlue)
+                    Surface(
+                        onClick = { selectedStyle = tpl },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isSelected) previewColor.copy(alpha = 0.09f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                        border = BorderStroke(if (isSelected) 2.dp else 1.dp, if (isSelected) previewColor else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth().testTag("vyapar_tpl_${tpl.code}")
+                    ) {
+                        Row(
+                            Modifier.padding(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = previewColor,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.ReceiptLong,
+                                    contentDescription = null,
+                                    tint = androidx.compose.ui.graphics.Color.White,
+                                    modifier = Modifier.padding(8.dp)
+                                )
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        if (isSw) tpl.swahiliName else tpl.displayName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        tpl.paperLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = previewColor,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Text(tpl.description, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                            }
+                            if (isSelected) {
+                                Text("ACTIVE", style = MaterialTheme.typography.labelSmall, color = previewColor, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Text("Theme Accent Color", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                VYAPAR_ACCENT_PRESETS.forEach { preset ->
+                    FilterChip(
+                        selected = accentHex.equals(preset.hex, ignoreCase = true),
+                        onClick = { accentHex = preset.hex },
+                        label = { Text(preset.label) }
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = bankDetails,
+                onValueChange = { bankDetails = it },
+                label = { Text("Invoice Bank / Payment Account Details (optional)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = termsText,
+                onValueChange = { termsText = it },
+                label = { Text("Invoice Terms & Conditions") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = sigLabel,
+                onValueChange = { sigLabel = it },
+                label = { Text("Signatory Label (e.g. Authorized Signatory)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Show VAT / Tax Slab Breakdown Table", style = MaterialTheme.typography.bodySmall)
+                Switch(checked = showTaxTable, onCheckedChange = { showTaxTable = it })
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Show Invoice Amount in Words", style = MaterialTheme.typography.bodySmall)
+                Switch(checked = showWords, onCheckedChange = { showWords = it })
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Show Customer Party Due Balance on Invoice", style = MaterialTheme.typography.bodySmall)
+                Switch(checked = showPartyBal, onCheckedChange = { showPartyBal = it })
+            }
+
+            Button(
+                enabled = canManageSettings,
+                onClick = {
+                    onSave(
+                        business.copy(
+                            invoiceTemplateStyle = selectedStyle.code,
+                            invoiceAccentColorHex = accentHex,
+                            invoiceBankDetails = bankDetails.trim(),
+                            invoiceTermsAndConditions = termsText.trim(),
+                            invoiceSignatureLabel = sigLabel.trim().ifBlank { "Authorized Signatory" },
+                            invoiceShowTaxTable = showTaxTable,
+                            invoiceShowAmountInWords = showWords,
+                            invoiceShowPartyBalance = showPartyBal
+                        )
+                    )
+                },
+                modifier = Modifier.fillMaxWidth().testTag("save_vyapar_invoice_template_btn")
+            ) {
+                Text(if (isSw) "Hifadhi Muundo wa Ankara (Vyapar Template)" else "Save Vyapar Invoice Template")
+            }
+        }
     }
 }
 

@@ -150,7 +150,7 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
 
         val changedCartItem = cartItem.copy(qty = cartItem.qty + 1L)
         val changedTotals = PosCalculator.calculateSaleTotals(listOf(changedCartItem))
-        val mismatchedReplay = repo.completeSaleAtomic(
+        val mismatchedSaleReplay = repo.completeSaleAtomic(
             business = business,
             branchId = profile.activeBranchId,
             cashierName = "Alice Mushi",
@@ -163,9 +163,9 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
             activeCashSessionId = null,
             idempotencyKey = idempotencyKey
         )
-        assertTrue(mismatchedReplay.isFailure)
+        assertTrue(mismatchedSaleReplay.isFailure)
         assertTrue(
-            mismatchedReplay.exceptionOrNull()?.message.orEmpty()
+            mismatchedSaleReplay.exceptionOrNull()?.message.orEmpty()
                 .contains("idempotency key was reused", ignoreCase = true)
         )
 

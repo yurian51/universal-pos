@@ -77,7 +77,9 @@ import com.example.domain.model.Product
 import com.example.domain.model.StockCountLineInput
 import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
+import com.example.ui.export.ExcelWorkbookEngine
 import com.example.ui.export.ReceiptAndExportHelper
+import com.example.ui.export.VyaparExportHelper
 import com.example.ui.hardware.BarcodeScannerDialog
 import com.example.ui.hardware.rememberCameraPermissionForScanner
 import com.example.ui.components.PosPageHeader
@@ -104,6 +106,10 @@ fun InventoryScreen(
     var showSearchScanner by remember { mutableStateOf(false) }
     var showScanAndLoadScanner by remember { mutableStateOf(false) }
     var showStockCountDialog by remember { mutableStateOf(false) }
+    var showBarcodeBatchDialog by remember { mutableStateOf(false) }
+    var stickerScope by remember { mutableStateOf("ALL") }
+    var stickerCopies by remember { mutableIntStateOf(1) }
+    var singleStickerProduct by remember { mutableStateOf<Product?>(null) }
     val launchSearchScanner = rememberCameraPermissionForScanner(
         onLaunchScanner = { showSearchScanner = true }
     )
@@ -136,17 +142,56 @@ fun InventoryScreen(
         }
     }
 
-    val importCsvLauncher = rememberLauncherForActivityResult(
+    val exportExcelLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(ExcelWorkbookEngine.MIME_XLSX)
+    ) { uri ->
+        if (uri != null) {
+            val sheets = ExcelWorkbookEngine.buildProductsWorkbook(state.activeBusiness, state.products)
+            ExcelWorkbookEngine.writeWorkbookToUri(context, uri, sheets)
+                .onSuccess { viewModel.notify("Products exported to Excel (.xlsx)") }
+                .onFailure { viewModel.notify("Excel export failed: ${it.message}") }
+        }
+    }
+
+    val exportCatalogPdfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        if (uri != null) {
+            val biz = state.activeBusiness ?: Business(name = "Universal POS")
+            VyaparExportHelper.writeDigitalCatalogPdfToUri(context, uri, biz, state.products)
+                .onSuccess { viewModel.notify("Price List Catalog PDF saved") }
+                .onFailure { viewModel.notify("Catalog PDF failed: ${it.message}") }
+        }
+    }
+
+    val exportStickersPdfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        if (uri != null) {
+            val biz = state.activeBusiness ?: Business(name = "Universal POS")
+            val chosen = when (stickerScope) {
+                "LOW" -> state.products.filter { it.isActive && it.stockQty <= it.minStockLevel }
+                "SINGLE" -> listOfNotNull(singleStickerProduct ?: state.products.firstOrNull())
+                else -> state.products.filter { it.isActive }
+            }.flatMap { p -> List(stickerCopies.coerceIn(1, 10)) { p } }
+            VyaparExportHelper.writeBarcodeLabelsPdfToUri(context, uri, biz, chosen)
+                .onSuccess { viewModel.notify("Barcode Sticker Sheet PDF saved (${chosen.size} labels)") }
+                .onFailure { viewModel.notify("Sticker PDF failed: ${it.message}") }
+        }
+    }
+
+    val importSpreadsheetLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            val content = context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText().orEmpty()
+            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0)
             val branchId = state.activeBranch?.id ?: ""
-            val parsed = ReceiptAndExportHelper.parseProductsCsv(content, branchId)
+            val parsed = ExcelWorkbookEngine.parseProductsFromSpreadsheetBytes(bytes, branchId)
             if (parsed.isNotEmpty()) {
                 viewModel.importProducts(parsed)
+                viewModel.notify("Imported ${parsed.size} products")
             } else {
-                viewModel.notify("No valid rows found in CSV")
+                viewModel.notify("No valid rows found in Excel / CSV file")
             }
         }
     }
@@ -217,17 +262,30 @@ fun InventoryScreen(
                         }
                     }
                     OutlinedButton(
-                        onClick = {
-                            val biz = state.activeBusiness ?: Business(name = "Universal POS")
-                            if (state.products.isNotEmpty()) {
-                                ReceiptAndExportHelper.printBarcodeLabels(context, biz, state.products.take(30), copiesEach = 1)
-                            }
-                        },
+                        enabled = state.products.isNotEmpty(),
+                        onClick = { showBarcodeBatchDialog = true },
                         modifier = Modifier.testTag("inventory_print_labels_button")
                     ) {
                         Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Print Labels")
+                        Text("Barcode Labels")
+                    }
+                    OutlinedButton(
+                        enabled = state.products.isNotEmpty(),
+                        onClick = { exportCatalogPdfLauncher.launch("universal_pos_price_catalog.pdf") },
+                        modifier = Modifier.testTag("inventory_catalog_pdf_button")
+                    ) {
+                        Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Price List PDF")
+                    }
+                    OutlinedButton(
+                        onClick = { exportExcelLauncher.launch("universal_pos_products.xlsx") },
+                        modifier = Modifier.testTag("inventory_export_xlsx_button")
+                    ) {
+                        Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Excel (.xlsx)")
                     }
                     OutlinedButton(onClick = { exportCsvLauncher.launch("universal_pos_products.csv") }) {
                         Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -235,10 +293,13 @@ fun InventoryScreen(
                         Text("CSV")
                     }
                     if (canManage) {
-                        OutlinedButton(onClick = { importCsvLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain")) }) {
+                        OutlinedButton(
+                            onClick = { importSpreadsheetLauncher.launch(ExcelWorkbookEngine.SPREADSHEET_IMPORT_MIMES) },
+                            modifier = Modifier.testTag("inventory_import_spreadsheet_button")
+                        ) {
                             Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Import")
+                            Text("Import Excel/CSV")
                         }
                     }
                 }
@@ -385,6 +446,64 @@ fun InventoryScreen(
                 editingProduct = null
                 prefillDraft = null
             }
+        )
+    }
+
+    if (showBarcodeBatchDialog) {
+        val biz = state.activeBusiness ?: Business(name = "Universal POS")
+        val lowProducts = remember(state.products) { state.products.filter { it.isActive && it.stockQty <= it.minStockLevel } }
+        val chosenProducts = when (stickerScope) {
+            "LOW" -> lowProducts
+            "SINGLE" -> listOfNotNull(singleStickerProduct ?: state.products.firstOrNull())
+            else -> state.products.filter { it.isActive }.take(30)
+        }
+        AlertDialog(
+            onDismissRequest = { showBarcodeBatchDialog = false },
+            title = { Text("Barcode & Price Sticker Batch") },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Select items & copies to print or export as A4 sticker sheet PDF:", style = MaterialTheme.typography.bodySmall)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(selected = stickerScope == "ALL", onClick = { stickerScope = "ALL" }, label = { Text("All Active (${state.products.count { it.isActive }})") })
+                        FilterChip(selected = stickerScope == "LOW", onClick = { stickerScope = "LOW" }, label = { Text("Low Stock (${lowProducts.size})") })
+                        FilterChip(selected = stickerScope == "SINGLE", onClick = { stickerScope = "SINGLE" }, label = { Text("Single SKU") })
+                    }
+                    if (stickerScope == "SINGLE" && state.products.isNotEmpty()) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            state.products.take(8).forEach { prod ->
+                                val activeSingle = (singleStickerProduct ?: state.products.firstOrNull())?.id == prod.id
+                                FilterChip(selected = activeSingle, onClick = { singleStickerProduct = prod }, label = { Text(prod.name.take(18)) })
+                            }
+                        }
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Copies per SKU:", style = MaterialTheme.typography.labelMedium)
+                        listOf(1, 2, 5, 10).forEach { c ->
+                            FilterChip(selected = stickerCopies == c, onClick = { stickerCopies = c }, label = { Text("${c}x") })
+                        }
+                    }
+                    Text("${chosenProducts.size * stickerCopies} stickers queued", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue)
+                }
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                        enabled = chosenProducts.isNotEmpty(),
+                        onClick = {
+                            showBarcodeBatchDialog = false
+                            exportStickersPdfLauncher.launch("universal_pos_barcode_stickers.pdf")
+                        }
+                    ) { Text("Save PDF") }
+                    Button(
+                        enabled = chosenProducts.isNotEmpty(),
+                        onClick = {
+                            ReceiptAndExportHelper.printBarcodeLabels(context, biz, chosenProducts, copiesEach = stickerCopies)
+                            showBarcodeBatchDialog = false
+                        }
+                    ) { Text("Print Labels") }
+                }
+            },
+            dismissButton = { TextButton(onClick = { showBarcodeBatchDialog = false }) { Text("Cancel") } }
         )
     }
 

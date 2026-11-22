@@ -70,6 +70,7 @@ import com.example.ui.components.PosPageHeader
 import com.example.ui.components.PosStatusBadge
 import com.example.ui.components.ProfessionalLedgerTable
 import com.example.ui.export.ExcelSheetData
+import com.example.ui.export.ExcelWorkbookEngine
 import com.example.ui.export.ExcelWorkbookExporter
 import com.example.ui.export.ExportReportSelection
 import com.example.ui.export.ReceiptAndExportHelper
@@ -127,7 +128,26 @@ fun FinanceScreen(
             dateFormat = dateFormat
         )
     }
-    val activeAccountingExport = if (selectedTab == 7) plTable else generalLedgerTable
+    val activeAccountingExport = if (selectedTab == 8) plTable else generalLedgerTable
+
+    val fullFinanceExcelLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(ExcelWorkbookEngine.MIME_XLSX)
+    ) { uri ->
+        if (uri != null) {
+            val sheets = ExcelWorkbookEngine.buildFinanceLedgerWorkbook(
+                business = state.activeBusiness,
+                banks = vyaparState.bankAccounts,
+                cheques = vyaparState.chequeEntries,
+                loans = vyaparState.loanAccounts,
+                expenses = state.expenses,
+                otherIncomes = vyaparState.otherIncomes,
+                trialBalance = state.trialBalance
+            )
+            ExcelWorkbookEngine.writeWorkbookToUri(context, uri, sheets)
+                .onSuccess { financeBanner = "Exported 6-sheet Finance Ledger (.xlsx)" }
+                .onFailure { err -> financeBanner = "Finance Excel export failed: ${err.message}" }
+        }
+    }
 
     val excelLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
@@ -251,10 +271,19 @@ fun FinanceScreen(
     Column(modifier = Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("BUSINESS CONTROL", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold)
-            PosPageHeader(
+        PosPageHeader(
                 title = state.strings.finance,
                 subtitle = if (state.language == "sw") "Usimamizi wa fedha, malipo na kumbukumbu za kifedha" else "Cash management, payments and financial records"
-            )
+            ) {
+                OutlinedButton(
+                    onClick = { fullFinanceExcelLauncher.launch("universal_pos_finance_ledger.xlsx") },
+                    modifier = Modifier.testTag("export_finance_workbook_xlsx")
+                ) {
+                    Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Excel (.xlsx)")
+                }
+            }
         }
         ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
             Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text(state.strings.cashDrawer) })
@@ -263,9 +292,10 @@ fun FinanceScreen(
             Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("${state.strings.bankAndContra} (${vyaparState.bankAccounts.size})") })
             Tab(selected = selectedTab == 4, onClick = { selectedTab = 4 }, text = { Text("${state.strings.cheques} (${vyaparState.chequeEntries.size})") })
             Tab(selected = selectedTab == 5, onClick = { selectedTab = 5 }, text = { Text("${state.strings.otherIncome} (${vyaparState.otherIncomes.size})") })
-            Tab(selected = selectedTab == 6, onClick = { selectedTab = 6 }, text = { Text("Gateway (${state.payments.size})") })
-            Tab(selected = selectedTab == 7, onClick = { selectedTab = 7 }, text = { Text("P&L & Tax") })
-            Tab(selected = selectedTab == 8, onClick = { selectedTab = 8 }, text = { Text("Ledger (${state.journalEntries.size})") })
+            Tab(selected = selectedTab == 6, onClick = { selectedTab = 6 }, text = { Text("Loans & EMIs (${vyaparState.loanAccounts.size})") })
+            Tab(selected = selectedTab == 7, onClick = { selectedTab = 7 }, text = { Text("Gateway (${state.payments.size})") })
+            Tab(selected = selectedTab == 8, onClick = { selectedTab = 8 }, text = { Text("P&L & Tax") })
+            Tab(selected = selectedTab == 9, onClick = { selectedTab = 9 }, text = { Text("Ledger (${state.journalEntries.size})") })
         }
 
         when (selectedTab) {
@@ -372,7 +402,8 @@ fun FinanceScreen(
             3 -> BankAndContraTab(state, vyaparState, currency, viewModel)
             4 -> ChequesRegisterTab(state, vyaparState, currency, viewModel)
             5 -> OtherIncomeTab(state, vyaparState, currency, tz, viewModel)
-            6 -> {
+            6 -> LoansAndEmiTab(state, vyaparState, currency, viewModel)
+            7 -> {
                 Surface(color = posColors.warningContainer, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
                     Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Filled.Warning, contentDescription = null, tint = posColors.warning)
@@ -419,7 +450,7 @@ fun FinanceScreen(
                     }
                 }
             }
-            7 -> {
+            8 -> {
                 val stamp = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     item {
