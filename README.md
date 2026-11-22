@@ -3,7 +3,7 @@
 **Developed by Altavox Tech**  
 Website: [https://altavox.space](https://altavox.space)
 
-**Universal POS** (`space.altavox.universalpos`) is a multi-tenant, offline-first Android Point of Sale and Business Operating Platform engineered with **Kotlin + Jetpack Compose (Material 3)**, **Hilt DI**, **Room SQLite v5 (`AppDatabase`)**, **WorkManager**, **Android Keystore AES-256-GCM**, **DataStore**, **CameraX + ML Kit Barcode Scanning**, **Bluetooth SPP / USB ESC-POS Thermal Printing**, **OkHttp n8n Automation**, and **Firebase Authentication + Cloud Firestore + Firebase AI Logic**, configured initially for **Tanzania & East Africa** (`TZS`, 18% VAT, Swahili `sw` + English `en`, and Tanzania Mobile Money rails).
+**Universal POS** (`space.altavox.universalpos`) is a multi-tenant, offline-first Android Point of Sale and Business Operating Platform engineered with **Kotlin + Jetpack Compose (Material 3)**, **Hilt DI**, **Room SQLite v7 (`AppDatabase`)**, **WorkManager**, **Android Keystore AES-256-GCM**, **DataStore**, **CameraX + ML Kit Barcode Scanning**, **Bluetooth SPP / USB ESC-POS Thermal Printing**, **OkHttp n8n Automation**, and **Firebase Authentication + Cloud Firestore + Firebase AI Logic**, configured initially for **Tanzania & East Africa** (`TZS`, 18% VAT, Swahili `sw` + English `en`, and Tanzania Mobile Money rails).
 
 ---
 
@@ -47,7 +47,7 @@ Website: [https://altavox.space](https://altavox.space)
 ## Hybrid Cloud & Self-Hosted Infrastructure Templates (`/infra`)
 
 This repository also ships deployment blueprints for pairing Universal POS with a self-hosted or GCP Cloud Run + PostgreSQL companion stack:
-- `/infra/postgres/001_initial_schema.sql` & `/infra/postgres/002_intelligence_and_engines.sql`: Multi-tenant PostgreSQL 16 schemas with minor-unit `BIGINT` money columns, `AZAMPESA` payment enum parity, double-entry `CHECK` constraints, outbox events, receipt branding columns, `tra_fiscal_receipts`, and PostgreSQL Row-Level Security (`tenant_isolation_*`).
+- `/infra/postgres/001_initial_schema.sql`, `/infra/postgres/002_intelligence_and_engines.sql` & `/infra/postgres/003_business_suite_expansion.sql`: Multi-tenant PostgreSQL 16 schemas with minor-unit `BIGINT` money columns, `AZAMPESA` payment enum parity, double-entry `CHECK` constraints, outbox events, receipt branding columns, `tra_fiscal_receipts`, and PostgreSQL Row-Level Security (`tenant_isolation_*`).
 - `/infra/docker-compose.yml` & `/infra/Dockerfile.api`: Docker stack for PostgreSQL 16, Redis 7, and companion sync API container.
 - `/infra/openapi.yaml`: OpenAPI 3.0 contract for companion REST & outbox sync endpoints.
 - `/infra/scripts/cloudrun-deploy.sh` & `/infra/scripts/backup-postgres.sh`: Cloud Run rollout and compressed backup scripts.
@@ -95,7 +95,7 @@ Workflow: [`.github/workflows/android-release.yml`](.github/workflows/android-re
 - `.github/workflows/android-release.yml` & `build_release.sh` — CI/CD and release build/checksum scripts
 - `firestore.rules`, `firebase-blueprint.json`, `firestore.test.js` — Security rules, schema contract, and emulator rule test suite
 - `infra/` — PostgreSQL RLS schema, Docker Compose, OpenAPI 3.0 spec, and Cloud Run/backup scripts
-- `docs/` — Architecture, Audit, Release Notes, and Acceptance/Deployment guides
+- `docs/` — Architecture, Product Architecture & Delivery Blueprint, Audit, Release Notes, and Acceptance/Deployment guides
 
 ---
 
