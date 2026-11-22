@@ -83,7 +83,6 @@ fun TallyXmlExportScreen(state: PosUiState) {
                         val result = TallyXmlExportEngine.exportJournalVouchers(
                             companyName = state.activeBusiness?.name ?: "Universal POS Business",
                             entries = state.journalEntries,
-                            currency = state.activeBusiness?.currency ?: "TZS",
                             timeZoneId = state.activeBusiness?.timezone ?: "Africa/Dar_es_Salaam"
                         )
                         exportResult = result
