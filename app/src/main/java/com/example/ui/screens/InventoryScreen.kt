@@ -343,6 +343,16 @@ fun InventoryScreen(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = posColors.mutedText
                                 )
+                                if (prod.hsnCode.isNotBlank() || prod.mrpMinor > 0L) {
+                                    Text(
+                                        listOfNotNull(
+                                            prod.hsnCode.takeIf { it.isNotBlank() }?.let { "HSN: $it" },
+                                            prod.mrpMinor.takeIf { it > 0L }?.let { "MRP: ${MoneyFormatter.format(it, currency)}" }
+                                        ).joinToString(" • "),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = posColors.mutedText
+                                    )
+                                }
                                 val attrSummary = listOfNotNull(
                                     prod.size.takeIf { it.isNotBlank() }?.let { "Size: $it" },
                                     prod.color.takeIf { it.isNotBlank() }?.let { "Color: $it" },
