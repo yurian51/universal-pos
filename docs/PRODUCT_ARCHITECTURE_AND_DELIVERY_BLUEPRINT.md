@@ -62,7 +62,7 @@ The current Android app already has substantial foundations:
 | Area | Existing entry points | Status / key next step |
 |---|---|---|
 | Workspace & multi-business | `PosViewModel`, `PosRepository`, `Business`, `Branch`, `Warehouse` | Existing; strengthen tenant tests and business-scoped offline queues |
-| Settings | `SettingsScreen`, `BusinessSettingsEditor`, `PosPreferencesStore` | Business profile, tax, branches, users, audit, security, invoice templates and integrations exist; General Preferences tab added as first slice (language and device theme) |
+| Settings | `SettingsScreen`, `BusinessSettingsEditor`, `PosPreferencesStore` | Business profile, tax, branches, users, audit, security, invoice templates and integrations exist; General Preferences tab added as first slice (language and device theme); product HSN/MRP snapshots now persist through Room v8 |
 | Items / inventory | `InventoryScreen`, `ProductListScreen`, `ProductViewModel`, `CachedProductEntity` | Product CRUD, scanning, stock and tax basics exist; next: normalized units, variants/images, category and bulk/import workflows |
 | Parties | `CrmSupplyScreen`, `Customer`, `Supplier` | Customer/supplier, statements, payments and reminders exist; next: unified groups, full TIN/email/address/credit fields and duplicate-safe import |
 | Sales / POS | `PosTerminalScreen`, `SaleDocumentsScreen`, `PosCalculator` | POS, quotations/orders, returns, discounts, split/partial payment and receipts exist; next: document numbering, invoice tax groups, delivery challans and immutable line snapshots |
