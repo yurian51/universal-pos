@@ -163,7 +163,7 @@ class ExcelAndTemplateEngineTest {
     }
 
     @Test
-    fun vyaparInvoiceTemplates_renderAllEightStylesAcrossThreeCategories() {
+    fun vyaparInvoiceTemplates_renderAllThirteenStylesAcrossThreeCategories() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val biz = Business(
             id = "biz_1",
@@ -216,6 +216,8 @@ class ExcelAndTemplateEngineTest {
 
         assertEquals(13, VyaparInvoiceTemplateStyle.entries.size)
         assertEquals(3, InvoiceTemplateCategory.entries.size)
+        assertTrue("Accent palette should offer at least twelve distinct choices", VYAPAR_ACCENT_PRESETS.size >= 12)
+        assertEquals("Accent presets must be unique", VYAPAR_ACCENT_PRESETS.size, VYAPAR_ACCENT_PRESETS.map { it.hex }.distinct().size)
         listOf(
             VyaparInvoiceTemplateStyle.CORPORATE_CLASSIC,
             VyaparInvoiceTemplateStyle.PREMIUM_GRADIENT,
@@ -236,6 +238,12 @@ class ExcelAndTemplateEngineTest {
             )
             assertTrue("HTML for ${style.code} missing business name", html.contains("Simba Hardware Ltd"))
             assertTrue("HTML for ${style.code} missing invoice number", html.contains("INV-2026-099"))
+            if (style == VyaparInvoiceTemplateStyle.LANDSCAPE_PRO) {
+                assertTrue("Landscape template must request landscape paper", html.contains("@page { size: A4 landscape;"))
+            }
+            if (style == VyaparInvoiceTemplateStyle.COMPACT_HALF_PAGE) {
+                assertTrue("Compact template must request A5 paper", html.contains("@page { size: A5 portrait;"))
+            }
             if (style == VyaparInvoiceTemplateStyle.THERMAL_80MM) {
                 assertTrue("Thermal HTML missing compact qr-row", html.contains("""class="qr-row""""))
             } else {
