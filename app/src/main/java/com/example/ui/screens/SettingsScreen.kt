@@ -343,7 +343,7 @@ fun SettingsScreen(
             }
         )
         if (settingsSearch.isNotBlank()) {
-            val matches = searchSettingsSections(settingsSearch).filter { it != SettingsSection.OVERVIEW }
+            val matches = searchSettingsSections(settingsSearch)
             if (matches.isEmpty()) {
                 Text(
                     if (state.language == "sw") "Hakuna sehemu iliyopatikana." else "No matching settings sections.",
