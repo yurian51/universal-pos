@@ -111,6 +111,43 @@ CREATE TABLE IF NOT EXISTS product_categories (
     UNIQUE (business_id, code)
 );
 
+ALTER TABLE products
+    ADD COLUMN IF NOT EXISTS category_id UUID REFERENCES product_categories(id) ON DELETE SET NULL,
+    ADD COLUMN IF NOT EXISTS hsn_code VARCHAR(40) NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS mrp_minor BIGINT NOT NULL DEFAULT 0 CHECK (mrp_minor >= 0),
+    ADD COLUMN IF NOT EXISTS image_storage_key TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS tax_group_id UUID REFERENCES tax_groups(id) ON DELETE SET NULL;
+
+ALTER TABLE customers
+    ADD COLUMN IF NOT EXISTS address VARCHAR(240) NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS tin_number VARCHAR(60) NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS tax_group_id UUID REFERENCES tax_groups(id) ON DELETE SET NULL,
+    ADD COLUMN IF NOT EXISTS credit_days SMALLINT NOT NULL DEFAULT 0 CHECK (credit_days BETWEEN 0 AND 3650),
+    ADD COLUMN IF NOT EXISTS opening_balance_minor BIGINT NOT NULL DEFAULT 0 CHECK (opening_balance_minor >= 0);
+
+ALTER TABLE suppliers
+    ADD COLUMN IF NOT EXISTS tin_number VARCHAR(60) NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS tax_group_id UUID REFERENCES tax_groups(id) ON DELETE SET NULL,
+    ADD COLUMN IF NOT EXISTS credit_days SMALLINT NOT NULL DEFAULT 0 CHECK (credit_days BETWEEN 0 AND 3650),
+    ADD COLUMN IF NOT EXISTS opening_balance_minor BIGINT NOT NULL DEFAULT 0 CHECK (opening_balance_minor >= 0);
+
+ALTER TABLE sales
+    ADD COLUMN IF NOT EXISTS extra_charges_minor BIGINT NOT NULL DEFAULT 0 CHECK (extra_charges_minor >= 0),
+    ADD COLUMN IF NOT EXISTS round_off_minor BIGINT NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS due_date DATE,
+    ADD COLUMN IF NOT EXISTS invoice_notes TEXT NOT NULL DEFAULT '';
+
+ALTER TABLE purchases
+    ADD COLUMN IF NOT EXISTS subtotal_minor BIGINT NOT NULL DEFAULT 0 CHECK (subtotal_minor >= 0),
+    ADD COLUMN IF NOT EXISTS discount_minor BIGINT NOT NULL DEFAULT 0 CHECK (discount_minor >= 0),
+    ADD COLUMN IF NOT EXISTS tax_minor BIGINT NOT NULL DEFAULT 0 CHECK (tax_minor >= 0),
+    ADD COLUMN IF NOT EXISTS extra_charges_minor BIGINT NOT NULL DEFAULT 0 CHECK (extra_charges_minor >= 0),
+    ADD COLUMN IF NOT EXISTS round_off_minor BIGINT NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS due_date DATE;
+
+ALTER TABLE payments
+    ADD COLUMN IF NOT EXISTS account_id UUID REFERENCES bank_accounts(id) ON DELETE SET NULL;
+
 CREATE TABLE IF NOT EXISTS units (
     id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     business_id         UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
@@ -319,6 +356,25 @@ CREATE TABLE IF NOT EXISTS sale_documents (
     UNIQUE (business_id, document_type, document_number)
 );
 
+CREATE TABLE IF NOT EXISTS sale_document_lines (
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    business_id         UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+    sale_document_id    UUID NOT NULL REFERENCES sale_documents(id) ON DELETE CASCADE,
+    product_id          UUID REFERENCES products(id) ON DELETE SET NULL,
+    product_name_snapshot VARCHAR(160) NOT NULL,
+    sku_snapshot        VARCHAR(64) NOT NULL DEFAULT '',
+    unit_snapshot       VARCHAR(32) NOT NULL,
+    quantity_scaled     BIGINT NOT NULL CHECK (quantity_scaled > 0),
+    quantity_scale      SMALLINT NOT NULL DEFAULT 0 CHECK (quantity_scale BETWEEN 0 AND 4),
+    unit_price_minor    BIGINT NOT NULL CHECK (unit_price_minor >= 0),
+    discount_minor      BIGINT NOT NULL DEFAULT 0 CHECK (discount_minor >= 0),
+    tax_rate_bps        INTEGER NOT NULL DEFAULT 0 CHECK (tax_rate_bps BETWEEN 0 AND 10000),
+    tax_method          VARCHAR(16) NOT NULL DEFAULT 'PERCENTAGE',
+    fixed_tax_minor_per_unit BIGINT NOT NULL DEFAULT 0 CHECK (fixed_tax_minor_per_unit >= 0),
+    tax_minor           BIGINT NOT NULL DEFAULT 0 CHECK (tax_minor >= 0),
+    line_total_minor    BIGINT NOT NULL CHECK (line_total_minor >= 0)
+);
+
 CREATE TABLE IF NOT EXISTS purchase_documents (
     id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     business_id         UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
@@ -342,6 +398,35 @@ CREATE TABLE IF NOT EXISTS purchase_documents (
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE (business_id, document_type, document_number)
 );
+
+CREATE TABLE IF NOT EXISTS purchase_document_lines (
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    business_id         UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+    purchase_document_id UUID NOT NULL REFERENCES purchase_documents(id) ON DELETE CASCADE,
+    product_id          UUID REFERENCES products(id) ON DELETE SET NULL,
+    product_name_snapshot VARCHAR(160) NOT NULL,
+    sku_snapshot        VARCHAR(64) NOT NULL DEFAULT '',
+    unit_snapshot       VARCHAR(32) NOT NULL,
+    quantity_scaled     BIGINT NOT NULL CHECK (quantity_scaled > 0),
+    quantity_scale      SMALLINT NOT NULL DEFAULT 0 CHECK (quantity_scale BETWEEN 0 AND 4),
+    unit_cost_minor     BIGINT NOT NULL CHECK (unit_cost_minor >= 0),
+    discount_minor      BIGINT NOT NULL DEFAULT 0 CHECK (discount_minor >= 0),
+    tax_rate_bps        INTEGER NOT NULL DEFAULT 0 CHECK (tax_rate_bps BETWEEN 0 AND 10000),
+    tax_method          VARCHAR(16) NOT NULL DEFAULT 'PERCENTAGE',
+    fixed_tax_minor_per_unit BIGINT NOT NULL DEFAULT 0 CHECK (fixed_tax_minor_per_unit >= 0),
+    tax_minor           BIGINT NOT NULL DEFAULT 0 CHECK (tax_minor >= 0),
+    line_total_minor    BIGINT NOT NULL CHECK (line_total_minor >= 0),
+    batch_number        VARCHAR(64) NOT NULL DEFAULT '',
+    expiry_date         DATE
+);
+
+ALTER TABLE document_sequences
+    ADD CONSTRAINT fk_document_sequences_financial_year
+    FOREIGN KEY (financial_year_id) REFERENCES financial_years(id) ON DELETE SET NULL;
+
+ALTER TABLE bank_statement_lines
+    ADD CONSTRAINT fk_bank_statement_reconciliation
+    FOREIGN KEY (reconciliation_id) REFERENCES bank_reconciliations(id) ON DELETE SET NULL;
 
 -- ---------------------------------------------------------------------------
 -- 6. Inventory control and warehouse operations
@@ -811,8 +896,8 @@ BEGIN
         'registered_devices','tax_rates','tax_groups','tax_group_rates','product_tax_assignments',
         'product_categories','units','product_unit_conversions','product_variants','product_images',
         'party_groups','party_group_members','party_opening_balances','document_sequences',
-        'print_profiles','item_table_preferences','sales_lines','purchase_lines','sale_documents',
-        'purchase_documents','stock_adjustments','stock_adjustment_lines','stock_transfers',
+        'print_profiles','item_table_preferences','sales_lines','purchase_lines','sale_documents','sale_document_lines',
+        'purchase_documents','purchase_document_lines','stock_adjustments','stock_adjustment_lines','stock_transfers',
         'stock_transfer_lines','stock_counts','stock_count_lines','bank_accounts','account_transfers',
         'bank_statement_lines','bank_reconciliations','cheques','loan_accounts','loan_repayments',
         'expense_categories','recurring_expense_rules','expense_attachments','expense_approvals',
