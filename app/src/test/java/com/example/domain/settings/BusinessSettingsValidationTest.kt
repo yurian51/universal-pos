@@ -27,4 +27,16 @@ class BusinessSettingsValidationTest {
         assertTrue(parseTaxRateBasisPoints("50.01").isFailure)
         assertTrue(parseTaxRateBasisPoints("99").isFailure)
     }
+    @Test
+    fun acceptsKnownTimeZonesAndBlankDeviceDefault() {
+        assertTrue(isSupportedTimeZoneId("Africa/Dar_es_Salaam"))
+        assertTrue(isSupportedTimeZoneId("UTC"))
+        assertTrue(isSupportedTimeZoneId(""))
+    }
+
+    @Test
+    fun rejectsUnknownTimeZoneIds() {
+        assertFalse(isSupportedTimeZoneId("Africa/Definitely_Not_A_Timezone"))
+    }
+
 }
