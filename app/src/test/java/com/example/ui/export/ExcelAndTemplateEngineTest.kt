@@ -214,6 +214,14 @@ class ExcelAndTemplateEngineTest {
         val usdWords = NumberToWordsConverter.toCurrencyWords(12550L, "USD")
         assertEquals("One Hundred Twenty Five US Dollars and Fifty Cents Only", usdWords)
 
+        val zeroWords = NumberToWordsConverter.toCurrencyWords(0L, "TZS")
+        assertEquals("Zero Tanzanian Shillings Only", zeroWords)
+        val minimumLongWords = NumberToWordsConverter.toCurrencyWords(Long.MIN_VALUE, "TZS")
+        assertTrue("Minimum Long amount must be handled without overflow", minimumLongWords.startsWith("Minus "))
+        assertTrue("Large amounts must use the correct quintillion scale", minimumLongWords.contains("Quintillion"))
+        val maximumLongWords = NumberToWordsConverter.toCurrencyWords(Long.MAX_VALUE, "TZS")
+        assertTrue("Maximum Long amount must be handled without overflow", maximumLongWords.contains("Quintillion"))
+
         assertEquals(13, VyaparInvoiceTemplateStyle.entries.size)
         assertEquals(3, InvoiceTemplateCategory.entries.size)
         assertTrue("Accent palette should offer at least twelve distinct choices", VYAPAR_ACCENT_PRESETS.size >= 12)
