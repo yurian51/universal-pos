@@ -111,6 +111,7 @@ import com.example.domain.settings.AuditRecordView
 import com.example.domain.settings.exportAuditRecordsCsv
 import com.example.domain.settings.filterAuditRecords
 import com.example.domain.settings.parseAuditDateBounds
+import com.example.domain.settings.parseTaxRateBasisPoints
 import com.example.domain.settings.resolveIntegrationStatusAfterEdit
 import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
@@ -1413,6 +1414,7 @@ private fun BusinessSettingsEditor(
     var maxDiscPct by remember(biz.id) { mutableStateOf(biz.profitAlertMaxDiscountPct.toString()) }
     var minMarginPct by remember(biz.id) { mutableStateOf(biz.profitAlertMinMarginPct.toString()) }
     var cashVarLimit by remember(biz.id) { mutableStateOf(biz.profitAlertCashVarianceMinor.toString()) }
+    val taxRateResult = remember(taxPct) { parseTaxRateBasisPoints(taxPct) }
 
     val logoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -1605,7 +1607,20 @@ private fun BusinessSettingsEditor(
                     OutlinedTextField(
                     enabled = canManageSettings,value = timezone, onValueChange = { timezone = it }, label = { Text("Timezone") }, singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(
-                    enabled = canManageSettings,value = taxPct, onValueChange = { taxPct = it }, label = { Text("VAT / Tax %") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
+                        enabled = canManageSettings,
+                        value = taxPct,
+                        onValueChange = { value -> taxPct = value.filter { it.isDigit() || it == '.' } },
+                        label = { Text("VAT / Tax %") },
+                        isError = !taxRateResult.isSuccess,
+                        supportingText = {
+                            if (!taxRateResult.isSuccess) {
+                                Text(taxRateResult.exceptionOrNull()?.message ?: "Enter a tax rate from 0% to 50%.")
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
                 Text("Regional display & quantity precision", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1835,9 +1850,9 @@ private fun BusinessSettingsEditor(
             }
         }
         Button(
-            enabled = canManageSettings,
+            enabled = canManageSettings && name.isNotBlank() && taxRateResult.isSuccess,
             onClick = {
-                val bps = ((taxPct.toDoubleOrNull() ?: 18.0) * 100.0).toLong().coerceIn(0L, 5000L)
+                val bps = taxRateResult.getOrElse { return@Button }
                 onSave(
                     biz.copy(
                         name = name.trim(),
