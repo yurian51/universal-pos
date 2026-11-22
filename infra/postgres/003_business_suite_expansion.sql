@@ -246,7 +246,7 @@ CREATE TABLE IF NOT EXISTS document_sequences (
     next_number         BIGINT NOT NULL DEFAULT 1 CHECK (next_number > 0),
     padding             SMALLINT NOT NULL DEFAULT 5 CHECK (padding BETWEEN 1 AND 12),
     reset_rule          VARCHAR(16) NOT NULL DEFAULT 'NEVER' CHECK (reset_rule IN ('NEVER','YEARLY','MONTHLY')),
-    UNIQUE (business_id, branch_id, financial_year_id, document_type)
+    UNIQUE NULLS NOT DISTINCT (business_id, branch_id, financial_year_id, document_type)
 );
 
 CREATE TABLE IF NOT EXISTS print_profiles (
@@ -877,6 +877,9 @@ ALTER TABLE bank_statement_lines
 -- ---------------------------------------------------------------------------
 -- 10. Query indexes and tenant isolation
 -- ---------------------------------------------------------------------------
+CREATE INDEX IF NOT EXISTS idx_product_categories_parent ON product_categories (business_id, parent_id, name);
+CREATE INDEX IF NOT EXISTS idx_party_groups_type ON party_groups (business_id, party_type, name);
+CREATE INDEX IF NOT EXISTS idx_product_variants_product ON product_variants (business_id, product_id, is_active);
 CREATE INDEX IF NOT EXISTS idx_sales_lines_sale ON sales_lines (business_id, sale_id);
 CREATE INDEX IF NOT EXISTS idx_purchase_lines_purchase ON purchase_lines (business_id, purchase_id);
 CREATE INDEX IF NOT EXISTS idx_sale_documents_date ON sale_documents (business_id, issue_date DESC, document_type);
