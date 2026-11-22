@@ -1,8 +1,12 @@
 package com.example.ui
 
+import android.content.Context
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.export.FirestoreDataExportService
+import com.example.data.export.FirestoreExportSummary
 import com.example.data.local.CachedProductEntity
 import com.example.data.local.OfflineSaleQueueEntity
 import com.example.data.local.ParkedCartEntity
@@ -10,6 +14,7 @@ import com.example.data.local.Product as LocalProduct
 import com.example.data.local.ProductDao
 import com.example.data.remote.PosRepository
 import com.example.data.remote.SaleSubmissionResult
+import com.example.ui.export.ExportReportSelection
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
@@ -44,9 +49,12 @@ import com.example.domain.model.PosStrings
 import com.example.domain.model.Product
 import com.example.domain.model.PurchaseOrder
 import com.example.domain.model.RefundRecord
+import com.example.domain.model.ReturnLineItem
 import com.example.domain.model.RolePermissionMatrix
 import com.example.domain.model.Sale
+import com.example.domain.model.SaleDocument
 import com.example.domain.model.StockMovement
+import com.example.domain.model.StoreOrder
 import com.example.domain.model.Supplier
 import com.example.domain.model.UserProfile
 import com.example.domain.model.Warehouse
@@ -54,6 +62,7 @@ import com.example.domain.settings.InvoiceTemplateDefinition
 import com.example.domain.settings.IntegrationConnection
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -66,6 +75,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.time.ZoneId
 import java.util.Calendar
@@ -106,7 +116,10 @@ data class PosLocalState(
     val selectedCustomer: Customer? = null,
     val cartDiscountMinor: Long = 0L,
     val cartDiscountPercent: Int = 0,
+    val loyaltyPointsRedeemed: Long = 0L,
     val loadedQuotationId: String? = null,
+    val sourceSaleDocId: String? = null,
+    val sourceStoreOrderId: String? = null,
     val lastCompletedSale: Sale? = null,
     val snackbarMessage: String? = null,
     val errorMessage: String? = null
@@ -153,6 +166,9 @@ data class PosUiState(
     val selectedCustomer: Customer? = null,
     val cartDiscountMinor: Long = 0L,
     val cartDiscountPercent: Int = 0,
+    val loyaltyPointsRedeemed: Long = 0L,
+    val sourceSaleDocId: String? = null,
+    val sourceStoreOrderId: String? = null,
     val cartTotals: SaleTotals = PosCalculator.calculateSaleTotals(emptyList()),
     val lastCompletedSale: Sale? = null,
     val dashboard: DashboardMetrics = DashboardMetrics()
@@ -206,6 +222,7 @@ private data class LedgerBusinessData(
 class PosViewModel @AssistedInject constructor(
     private val repository: PosRepository,
     private val productDao: ProductDao,
+    private val firestoreExportService: FirestoreDataExportService,
     @Assisted("currentUserId") private val currentUserId: String,
     @Assisted("userDisplayName") private val userDisplayName: String,
     @Assisted("userEmail") private val userEmail: String
@@ -460,6 +477,9 @@ class PosViewModel @AssistedInject constructor(
             selectedCustomer = local.selectedCustomer,
             cartDiscountMinor = local.cartDiscountMinor,
             cartDiscountPercent = local.cartDiscountPercent,
+            loyaltyPointsRedeemed = local.loyaltyPointsRedeemed,
+            sourceSaleDocId = local.sourceSaleDocId,
+            sourceStoreOrderId = local.sourceStoreOrderId,
             cartTotals = totals,
             lastCompletedSale = local.lastCompletedSale,
             dashboard = metrics
@@ -477,6 +497,87 @@ class PosViewModel @AssistedInject constructor(
         baseStateFlow = uiState,
         notifyFn = { notify(it) }
     )
+
+    val vyapar = VyaparViewModelDelegate(
+        scope = viewModelScope,
+        repository = repository,
+        activeBizIdFlow = activeBizIdFlow,
+        baseStateFlow = uiState,
+        notifyFn = { notify(it) }
+    )
+
+    // -------------------------------------------------------------------------
+    // Firestore Collection -> Excel (.xlsx) & Financial Statements (.pdf) Export
+    // -------------------------------------------------------------------------
+    fun exportFirestoreWorkbookToUri(
+        context: Context,
+        uri: Uri,
+        selection: ExportReportSelection = ExportReportSelection.ALL,
+        branchFilterId: String? = null,
+        onComplete: (Result<FirestoreExportSummary>) -> Unit
+    ) {
+        val current = uiState.value
+        val businessId = current.activeBusiness?.id ?: localState.value.activeBusinessId
+        if (businessId.isBlank()) {
+            onComplete(Result.failure(IllegalStateException("No active business workspace selected.")))
+            return
+        }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                firestoreExportService.exportFirestoreToXlsxUri(
+                    context = context,
+                    uri = uri,
+                    businessId = businessId,
+                    branchFilterId = branchFilterId,
+                    selection = selection,
+                    fallbackState = current,
+                    fallbackVyapar = vyapar.state.value
+                )
+            }
+            result.onSuccess { summary ->
+                val src = if (summary.fetchedFromCloud) "Firestore cloud" else "synced workspace"
+                notify("Exported ${summary.sheetCount} Excel sheets from $src (${summary.salesCount} sales, ${summary.productsCount} SKUs)")
+            }.onFailure { err ->
+                notify("Firestore Excel export failed: ${err.message}")
+            }
+            onComplete(result)
+        }
+    }
+
+    fun exportFinancialStatementsPdfToUri(
+        context: Context,
+        uri: Uri,
+        selection: ExportReportSelection = ExportReportSelection.ALL,
+        branchFilterId: String? = null,
+        onComplete: (Result<FirestoreExportSummary>) -> Unit
+    ) {
+        val current = uiState.value
+        val businessId = current.activeBusiness?.id ?: localState.value.activeBusinessId
+        if (businessId.isBlank()) {
+            onComplete(Result.failure(IllegalStateException("No active business workspace selected.")))
+            return
+        }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                firestoreExportService.exportFirestoreToPdfUri(
+                    context = context,
+                    uri = uri,
+                    businessId = businessId,
+                    branchFilterId = branchFilterId,
+                    selection = selection,
+                    fallbackState = current,
+                    fallbackVyapar = vyapar.state.value
+                )
+            }
+            result.onSuccess { summary ->
+                val src = if (summary.fetchedFromCloud) "Firestore cloud" else "synced workspace"
+                notify("Generated ${summary.sheetCount}-section Financial Statements PDF from $src")
+            }.onFailure { err ->
+                notify("Financial Statements PDF export failed: ${err.message}")
+            }
+            onComplete(result)
+        }
+    }
 
     // -------------------------------------------------------------------------
     // Local Room Product Catalog Actions (via Hilt-injected ProductDao)
@@ -789,7 +890,14 @@ class PosViewModel @AssistedInject constructor(
     }
 
     fun selectCustomer(customer: Customer?) {
-        localState.update { it.copy(selectedCustomer = customer) }
+        localState.update { it.copy(selectedCustomer = customer, loyaltyPointsRedeemed = 0L) }
+    }
+
+    fun setLoyaltyPointsRedeemed(points: Long) {
+        val state = uiState.value
+        val available = state.selectedCustomer?.loyaltyPoints ?: 0L
+        val capped = points.coerceIn(0L, available)
+        localState.update { it.copy(loyaltyPointsRedeemed = capped) }
     }
 
     fun clearCart() {
@@ -799,7 +907,10 @@ class PosViewModel @AssistedInject constructor(
                 selectedCustomer = null,
                 cartDiscountMinor = 0L,
                 cartDiscountPercent = 0,
-                loadedQuotationId = null
+                loyaltyPointsRedeemed = 0L,
+                loadedQuotationId = null,
+                sourceSaleDocId = null,
+                sourceStoreOrderId = null
             )
         }
     }
@@ -943,6 +1054,9 @@ class PosViewModel @AssistedInject constructor(
         val actorName = state.activeMember?.displayName ?: userDisplayName
         val actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
         val sourceQuoteId = localState.value.loadedQuotationId
+        val sourceDocId = localState.value.sourceSaleDocId
+        val sourceStoreId = localState.value.sourceStoreOrderId
+        val redeemPts = localState.value.loyaltyPointsRedeemed
         val requestFingerprint = checkoutRequestFingerprint(
             businessId = biz.id,
             branchId = branch.id,
@@ -955,7 +1069,7 @@ class PosViewModel @AssistedInject constructor(
             notes = notes,
             prescriptionRef = prescriptionRef,
             tableName = tableName,
-            sourceQuotationId = sourceQuoteId,
+            sourceQuotationId = sourceQuoteId ?: sourceDocId ?: sourceStoreId,
             cashSessionId = state.openCashSession?.id
         )
         val idempotencyKey = checkoutRequestKeys.getOrPut(requestFingerprint) {
@@ -985,7 +1099,10 @@ class PosViewModel @AssistedInject constructor(
                     isOfflineMode = state.isOfflineMode,
                     prescriptionRef = prescriptionRef,
                     tableName = tableName,
-                    sourceQuotationId = sourceQuoteId
+                    sourceQuotationId = sourceQuoteId,
+                    loyaltyPointsRedeemed = redeemPts,
+                    sourceSaleDocId = sourceDocId,
+                    sourceStoreOrderId = sourceStoreId
                 )
                 res.onSuccess { sub ->
                     checkoutRequestKeys.remove(requestFingerprint)
@@ -1057,7 +1174,10 @@ class PosViewModel @AssistedInject constructor(
                             selectedCustomer = if (cartUnchanged) null else current.selectedCustomer,
                             cartDiscountMinor = if (cartUnchanged) 0L else current.cartDiscountMinor,
                             cartDiscountPercent = if (cartUnchanged) 0 else current.cartDiscountPercent,
+                            loyaltyPointsRedeemed = if (cartUnchanged) 0L else current.loyaltyPointsRedeemed,
                             loadedQuotationId = if (cartUnchanged) null else current.loadedQuotationId,
+                            sourceSaleDocId = if (cartUnchanged) null else current.sourceSaleDocId,
+                            sourceStoreOrderId = if (cartUnchanged) null else current.sourceStoreOrderId,
                             lastCompletedSale = receiptSale,
                             snackbarMessage = when (sub) {
                                 is SaleSubmissionResult.Synchronized -> "Sale ${sub.receiptNumber} completed & posted to ledger"
@@ -1139,7 +1259,94 @@ class PosViewModel @AssistedInject constructor(
                 cartDiscountMinor = remainingCartDiscount,
                 cartDiscountPercent = 0,
                 loadedQuotationId = quote.id,
+                sourceSaleDocId = null,
+                sourceStoreOrderId = null,
                 snackbarMessage = "Loaded quotation ${quote.receiptNumber} into POS cart"
+            )
+        }
+    }
+
+    fun loadSaleDocumentToCart(doc: SaleDocument) {
+        val state = uiState.value
+        if (!state.hasPermission(PosPermission.CREATE_SALES)) {
+            notify("Permission denied: CREATE_SALES required")
+            return
+        }
+        val loadedItems = doc.items.mapNotNull { m ->
+            val pid = m["productId"] as? String ?: return@mapNotNull null
+            val prod = state.products.firstOrNull { it.id == pid }
+            val qty = (m["qty"] as? Number)?.toLong() ?: 1L
+            val price = (m["unitPriceMinor"] as? Number)?.toLong() ?: (prod?.sellingPriceMinor ?: 0L)
+            CartItem(
+                productId = pid,
+                name = m["name"] as? String ?: prod?.name ?: "Item",
+                sku = m["sku"] as? String ?: prod?.sku ?: "",
+                unit = prod?.unit ?: "Pcs",
+                qty = qty,
+                availableStock = prod?.stockQty ?: qty,
+                unitCostMinor = (m["unitCostMinor"] as? Number)?.toLong() ?: prod?.purchasePriceMinor ?: 0L,
+                unitPriceMinor = price,
+                lineDiscountMinor = (m["lineDiscountMinor"] as? Number)?.toLong() ?: 0L,
+                taxRateBps = (m["taxRateBps"] as? Number)?.toLong() ?: prod?.taxRateBps ?: 1800L,
+                requiresPrescription = prod?.requiresPrescription ?: false,
+                expiryDateIso = prod?.expiryDateIso ?: ""
+            )
+        }
+        val customer = state.customers.firstOrNull { it.id == doc.customerId }
+        localState.update {
+            it.copy(
+                cartItems = loadedItems,
+                selectedCustomer = customer,
+                cartDiscountMinor = doc.discountMinor.coerceAtLeast(0L),
+                cartDiscountPercent = 0,
+                loyaltyPointsRedeemed = 0L,
+                loadedQuotationId = null,
+                sourceSaleDocId = doc.id,
+                sourceStoreOrderId = null,
+                snackbarMessage = "Loaded ${doc.docNumber} into POS cart"
+            )
+        }
+    }
+
+    fun loadStoreOrderToCart(order: StoreOrder) {
+        val state = uiState.value
+        if (!state.hasPermission(PosPermission.CREATE_SALES)) {
+            notify("Permission denied: CREATE_SALES required")
+            return
+        }
+        val loadedItems = order.items.mapNotNull { m ->
+            val pid = m["productId"] as? String ?: return@mapNotNull null
+            val prod = state.products.firstOrNull { it.id == pid }
+            val qty = (m["qty"] as? Number)?.toLong() ?: 1L
+            val price = (m["unitPriceMinor"] as? Number)?.toLong() ?: (prod?.sellingPriceMinor ?: 0L)
+            CartItem(
+                productId = pid,
+                name = m["name"] as? String ?: prod?.name ?: "Item",
+                sku = m["sku"] as? String ?: prod?.sku ?: "",
+                unit = prod?.unit ?: "Pcs",
+                qty = qty,
+                availableStock = prod?.stockQty ?: qty,
+                unitCostMinor = prod?.purchasePriceMinor ?: 0L,
+                unitPriceMinor = price,
+                taxRateBps = prod?.taxRateBps ?: 1800L,
+                requiresPrescription = prod?.requiresPrescription ?: false,
+                expiryDateIso = prod?.expiryDateIso ?: ""
+            )
+        }
+        val customer = state.customers.firstOrNull {
+            it.phone.isNotBlank() && it.phone == order.customerPhone
+        }
+        localState.update {
+            it.copy(
+                cartItems = loadedItems,
+                selectedCustomer = customer,
+                cartDiscountMinor = 0L,
+                cartDiscountPercent = 0,
+                loyaltyPointsRedeemed = 0L,
+                loadedQuotationId = null,
+                sourceSaleDocId = null,
+                sourceStoreOrderId = order.id,
+                snackbarMessage = "Loaded online order ${order.orderNumber} into POS cart"
             )
         }
     }
@@ -1195,7 +1402,8 @@ class PosViewModel @AssistedInject constructor(
         amountMinor: Long,
         reason: String,
         isExchange: Boolean,
-        restoreInventory: Boolean
+        restoreInventory: Boolean,
+        returnedItems: List<ReturnLineItem> = emptyList()
     ) {
         val state = uiState.value
         val biz = state.activeBusiness ?: return
@@ -1204,12 +1412,15 @@ class PosViewModel @AssistedInject constructor(
             return
         }
 
+        val itemSig = returnedItems.filter { it.returnedQty > 0L }
+            .joinToString(",") { "${it.productId}:${it.returnedQty}:${it.disposition}" }
         val requestFingerprint = listOf(
             sale.id,
             amountMinor.toString(),
             reason.trim(),
             isExchange.toString(),
-            restoreInventory.toString()
+            restoreInventory.toString(),
+            itemSig
         ).joinToString("|")
         val requestIdempotencyKey = refundRequestKeys.getOrPut(requestFingerprint) {
             UUID.randomUUID().toString()
@@ -1232,10 +1443,11 @@ class PosViewModel @AssistedInject constructor(
                     actorName = state.activeMember?.displayName ?: userDisplayName,
                     actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name,
                     activeCashSessionId = state.openCashSession?.id,
-                    idempotencyKey = requestIdempotencyKey
+                    idempotencyKey = requestIdempotencyKey,
+                    returnedItems = returnedItems
                 ).onSuccess {
                     refundRequestKeys.remove(requestFingerprint)
-                    notify(if (isExchange) "Exchange processed" else "Refund processed")
+                    notify(if (isExchange) "Exchange / Credit Note processed" else "Credit Note / Refund processed")
                 }.onFailure {
                     // Keep the same request key so a retry after a lost response cannot duplicate a refund.
                     notify(it.message ?: "Refund failed")

@@ -266,6 +266,16 @@ fun PosTerminalScreen(
             hasCustomer = state.selectedCustomer != null,
             requiresPrescription = pharmacyEnabled && state.cartItems.any { it.requiresPrescription },
             tableNames = if (restaurantEnabled) state.diningTables.map { it.name } else emptyList(),
+            selectedCustomer = state.selectedCustomer,
+            loyaltyPointsRedeemed = state.loyaltyPointsRedeemed,
+            currentCartDiscountMinor = state.cartDiscountMinor,
+            onRedeemLoyaltyPoints = { pts, newDiscMinor ->
+                viewModel.setLoyaltyPointsRedeemed(pts)
+                viewModel.applyCartDiscount(newDiscMinor, state.cartDiscountPercent)
+            },
+            onApplyPromoDiscount = { discMinor, discPct, _ ->
+                viewModel.applyCartDiscount(discMinor, discPct)
+            },
             onDismiss = { showCheckoutDialog = false },
             onConfirmSale = { payments, note, rxRef, tableName ->
                 viewModel.submitSale(payments, note, rxRef, tableName)
@@ -456,8 +466,8 @@ fun PosTerminalScreen(
             sale = target,
             currency = currency,
             onDismiss = { refundTargetSale = null },
-            onConfirm = { amt, reason, isExchange, restore ->
-                viewModel.processRefund(target, amt, reason, isExchange, restore)
+            onConfirm = { amt, reason, isExchange, restore, lines ->
+                viewModel.processRefund(target, amt, reason, isExchange, restore, lines)
                 refundTargetSale = null
             }
         )

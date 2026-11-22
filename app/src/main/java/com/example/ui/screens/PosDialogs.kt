@@ -17,10 +17,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -29,7 +35,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,6 +62,7 @@ import com.example.domain.finance.SplitPaymentEntry
 import com.example.domain.model.Branch
 import com.example.domain.model.Business
 import com.example.domain.model.Customer
+import com.example.domain.model.ReturnLineItem
 import com.example.domain.model.Sale
 import com.example.ui.components.BusinessLogoBadge
 import com.example.ui.components.BusinessLogoUtils
@@ -73,10 +82,16 @@ fun CheckoutDialog(
     hasCustomer: Boolean,
     requiresPrescription: Boolean = false,
     tableNames: List<String> = emptyList(),
+    selectedCustomer: Customer? = null,
+    loyaltyPointsRedeemed: Long = 0L,
+    currentCartDiscountMinor: Long = 0L,
+    onRedeemLoyaltyPoints: (points: Long, discountMinor: Long) -> Unit = { _, _ -> },
+    onApplyPromoDiscount: (discountMinor: Long, discountPercent: Int, codeLabel: String) -> Unit = { _, _, _ -> },
     onDismiss: () -> Unit,
     onConfirmSale: (payments: List<SplitPaymentEntry>, note: String, prescriptionRef: String, tableName: String) -> Unit
 ) {
     var selectedMethod by remember { mutableStateOf(PaymentMethod.CASH) }
+    var amountEditedManually by remember { mutableStateOf(false) }
     var amountInput by remember {
         mutableStateOf(
             if (MoneyFormatter.isTwoDecimalCurrency(currency)) "%.2f".format(totalMinor / 100.0)
@@ -85,9 +100,19 @@ fun CheckoutDialog(
     }
     var refInput by remember { mutableStateOf("") }
     var noteInput by remember { mutableStateOf("") }
+    var promoInput by remember { mutableStateOf("") }
+    var promoStatus by remember { mutableStateOf<String?>(null) }
+    var pointsToRedeemInput by remember { mutableStateOf(if (loyaltyPointsRedeemed > 0L) loyaltyPointsRedeemed.toString() else "") }
     var prescriptionRef by remember { mutableStateOf("") }
     var selectedTable by remember { mutableStateOf("") }
     val splitEntries = remember { mutableStateListOf<SplitPaymentEntry>() }
+
+    LaunchedEffect(totalMinor) {
+        if (!amountEditedManually && splitEntries.isEmpty()) {
+            amountInput = if (MoneyFormatter.isTwoDecimalCurrency(currency)) "%.2f".format(totalMinor / 100.0)
+            else totalMinor.toString()
+        }
+    }
 
     val activeTotalPaid = if (splitEntries.isEmpty()) {
         MoneyFormatter.parseInputToMinor(amountInput, currency)
@@ -195,9 +220,97 @@ fun CheckoutDialog(
                     }
                 }
 
+                if (selectedCustomer != null && selectedCustomer.loyaltyPoints > 0L) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "${selectedCustomer.name} • Loyalty: ${selectedCustomer.loyaltyPoints} pts (1 pt = ${MoneyFormatter.format(100L, currency)})",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedTextField(
+                                    value = pointsToRedeemInput,
+                                    onValueChange = { pointsToRedeemInput = it.filter { ch -> ch.isDigit() } },
+                                    label = { Text("Redeem pts") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f).testTag("checkout_loyalty_input")
+                                )
+                                OutlinedButton(
+                                    onClick = {
+                                        val pts = (pointsToRedeemInput.toLongOrNull() ?: 0L)
+                                            .coerceIn(0L, selectedCustomer.loyaltyPoints)
+                                        val discValue = pts * 100L
+                                        amountEditedManually = false
+                                        onRedeemLoyaltyPoints(pts, currentCartDiscountMinor + discValue)
+                                    },
+                                    modifier = Modifier.testTag("checkout_apply_loyalty_button")
+                                ) {
+                                    Text("Redeem")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedTextField(
+                        value = promoInput,
+                        onValueChange = { promoInput = it.uppercase() },
+                        label = { Text("Promo / Coupon (SAVE5, VIP10)") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("checkout_promo_input")
+                    )
+                    OutlinedButton(
+                        enabled = promoInput.isNotBlank(),
+                        onClick = {
+                            val code = promoInput.trim().uppercase()
+                            amountEditedManually = false
+                            when (code) {
+                                "SAVE5" -> {
+                                    onApplyPromoDiscount(currentCartDiscountMinor, 5, code)
+                                    promoStatus = "5% promo applied"
+                                }
+                                "VIP10" -> {
+                                    onApplyPromoDiscount(currentCartDiscountMinor, 10, code)
+                                    promoStatus = "10% VIP discount applied"
+                                }
+                                "FLAT1000" -> {
+                                    onApplyPromoDiscount(currentCartDiscountMinor + 1000L, 0, code)
+                                    promoStatus = "Flat ${MoneyFormatter.format(1000L, currency)} applied"
+                                }
+                                else -> {
+                                    promoStatus = "Unknown code ($code). Try SAVE5, VIP10, FLAT1000."
+                                }
+                            }
+                        },
+                        modifier = Modifier.testTag("checkout_apply_promo_button")
+                    ) {
+                        Text("Apply")
+                    }
+                }
+                promoStatus?.let {
+                    Text(it, style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue)
+                }
+
                 OutlinedTextField(
                     value = amountInput,
-                    onValueChange = { amountInput = it },
+                    onValueChange = {
+                        amountEditedManually = true
+                        amountInput = it
+                    },
                     label = { Text("Amount ($currency)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
@@ -488,6 +601,21 @@ fun ReceiptPreviewDialog(
                         },
                         modifier = Modifier.testTag("receipt_escpos_print_button")
                     ) { Text("BT/USB ESC-POS") }
+                    OutlinedButton(
+                        onClick = {
+                            ReceiptAndExportHelper.shareWhatsAppOrReminder(
+                                context = context,
+                                phone = "",
+                                subject = "Receipt ${sale.receiptNumber}",
+                                message = receiptText
+                            )
+                        },
+                        modifier = Modifier.testTag("receipt_share_button")
+                    ) {
+                        Icon(Icons.Filled.Share, contentDescription = null)
+                        Spacer(Modifier.width(4.dp))
+                        Text("Share")
+                    }
                 }
             }
         },
@@ -560,14 +688,39 @@ fun CustomerPickerDialog(
     )
 }
 
+private data class EditableReturnRow(
+    val productId: String,
+    val name: String,
+    val sku: String,
+    val soldQty: Long,
+    val unitPriceMinor: Long,
+    val unitCostMinor: Long,
+    val returnedQty: Long = 0L,
+    val disposition: String = "SELLABLE"
+)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RefundDialog(
     sale: Sale,
     currency: String,
     onDismiss: () -> Unit,
-    onConfirm: (Long, String, Boolean, Boolean) -> Unit
+    onConfirm: (Long, String, Boolean, Boolean, List<ReturnLineItem>) -> Unit
 ) {
     val maxRefundable = PosCalculator.maxRefundableAmount(sale.totalMinor, sale.refundedMinor)
+    val initialLines = remember(sale.id) {
+        sale.items.mapNotNull { m ->
+            val pid = m["productId"] as? String ?: return@mapNotNull null
+            val name = m["name"] as? String ?: "Item"
+            val sku = m["sku"] as? String ?: ""
+            val qty = (m["qty"] as? Number)?.toLong() ?: 1L
+            val price = (m["unitPriceMinor"] as? Number)?.toLong() ?: 0L
+            val cost = (m["unitCostMinor"] as? Number)?.toLong() ?: 0L
+            EditableReturnRow(pid, name, sku, qty, price, cost, returnedQty = 0L, disposition = "SELLABLE")
+        }
+    }
+    var returnRows by remember(sale.id) { mutableStateOf(initialLines) }
+    var amountEditedManually by remember { mutableStateOf(false) }
     var amountInput by remember {
         mutableStateOf(
             if (MoneyFormatter.isTwoDecimalCurrency(currency)) "%.2f".format(maxRefundable / 100.0)
@@ -578,45 +731,150 @@ fun RefundDialog(
     var isExchange by remember { mutableStateOf(false) }
     var restoreInventory by remember { mutableStateOf(true) }
 
+    val selectedReturnLines = remember(returnRows) {
+        returnRows.filter { it.returnedQty > 0L }.map {
+            ReturnLineItem(
+                productId = it.productId,
+                name = it.name,
+                sku = it.sku,
+                soldQty = it.soldQty,
+                returnedQty = it.returnedQty,
+                unitPriceMinor = it.unitPriceMinor,
+                unitCostMinor = it.unitCostMinor,
+                disposition = it.disposition
+            )
+        }
+    }
+    val lineComputedTotal = remember(selectedReturnLines, maxRefundable) {
+        selectedReturnLines.sumOf { it.lineRefundMinor }.coerceAtMost(maxRefundable)
+    }
+    LaunchedEffect(lineComputedTotal, selectedReturnLines.size) {
+        if (!amountEditedManually && selectedReturnLines.isNotEmpty()) {
+            amountInput = if (MoneyFormatter.isTwoDecimalCurrency(currency)) "%.2f".format(lineComputedTotal / 100.0)
+            else lineComputedTotal.toString()
+        }
+    }
+
     val parsedAmt = MoneyFormatter.parseInputToMinor(amountInput, currency)
     val isValid = PosCalculator.isRefundValid(parsedAmt, sale.totalMinor, sale.refundedMinor) && reason.trim().length >= 2
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Refund / Exchange ${sale.receiptNumber}") },
+        title = { Text("Credit Note / Return ${sale.receiptNumber}") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text("Max refundable: ${MoneyFormatter.format(maxRefundable, currency)}", style = MaterialTheme.typography.bodySmall)
+                if (returnRows.isNotEmpty()) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Item-level Partial Return", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                        TextButton(onClick = {
+                            amountEditedManually = false
+                            val allSelected = returnRows.all { it.returnedQty == it.soldQty }
+                            returnRows = returnRows.map { r ->
+                                r.copy(returnedQty = if (allSelected) 0L else r.soldQty)
+                            }
+                        }) {
+                            Text(if (returnRows.all { it.returnedQty == it.soldQty }) "Clear All" else "Select All")
+                        }
+                    }
+                    returnRows.forEachIndexed { idx, row ->
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(row.name, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                        Text("Sold: ${row.soldQty} × ${MoneyFormatter.format(row.unitPriceMinor, currency)}", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = {
+                                                if (row.returnedQty > 0L) {
+                                                    amountEditedManually = false
+                                                    returnRows = returnRows.toMutableList().also {
+                                                        it[idx] = row.copy(returnedQty = row.returnedQty - 1L)
+                                                    }
+                                                }
+                                            }
+                                        ) { Icon(Icons.Filled.Remove, contentDescription = "Decrease return qty") }
+                                        Text("${row.returnedQty}", fontWeight = FontWeight.Bold)
+                                        IconButton(
+                                            onClick = {
+                                                if (row.returnedQty < row.soldQty) {
+                                                    amountEditedManually = false
+                                                    returnRows = returnRows.toMutableList().also {
+                                                        it[idx] = row.copy(returnedQty = row.returnedQty + 1L)
+                                                    }
+                                                }
+                                            }
+                                        ) { Icon(Icons.Filled.Add, contentDescription = "Increase return qty") }
+                                    }
+                                }
+                                if (row.returnedQty > 0L) {
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        listOf("SELLABLE", "DAMAGED", "EXPIRED", "NO_RESTOCK").forEach { disp ->
+                                            FilterChip(
+                                                selected = row.disposition == disp,
+                                                onClick = {
+                                                    returnRows = returnRows.toMutableList().also {
+                                                        it[idx] = row.copy(disposition = disp)
+                                                    }
+                                                },
+                                                label = { Text(disp, style = MaterialTheme.typography.labelSmall) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = amountInput,
-                    onValueChange = { amountInput = it },
+                    onValueChange = {
+                        amountEditedManually = true
+                        amountInput = it
+                    },
                     label = { Text("Refund Amount ($currency)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().testTag("refund_amount_input")
                 )
                 OutlinedTextField(
                     value = reason,
                     onValueChange = { reason = it },
                     label = { Text("Reason (required)") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().testTag("refund_reason_input")
                 )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Mark as Exchange")
                     Switch(checked = isExchange, onCheckedChange = { isExchange = it })
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Restore Stock to Inventory")
-                    Switch(checked = restoreInventory, onCheckedChange = { restoreInventory = it })
+                if (selectedReturnLines.isEmpty()) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Restore Stock to Inventory")
+                        Switch(checked = restoreInventory, onCheckedChange = { restoreInventory = it })
+                    }
                 }
             }
         },
         confirmButton = {
             Button(
                 enabled = isValid,
-                onClick = { onConfirm(parsedAmt, reason.trim(), isExchange, restoreInventory) }
-            ) { Text("Process") }
+                modifier = Modifier.testTag("confirm_refund_button"),
+                onClick = { onConfirm(parsedAmt, reason.trim(), isExchange, restoreInventory, selectedReturnLines) }
+            ) { Text("Process Credit Note") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }

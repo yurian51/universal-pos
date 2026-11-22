@@ -241,7 +241,7 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
                 idempotencyKey = refundRequestKey
             ).getOrThrow()
         }
-        val mismatchedReplay = repo.processRefundAtomic(
+        val mismatchedRefundReplay = repo.processRefundAtomic(
             business = business,
             sale = alreadyRefundedSale,
             refundAmountMinor = alreadyRefundedSale.totalMinor,
@@ -252,9 +252,9 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
             actorRole = "BUSINESS_OWNER",
             idempotencyKey = refundRequestKey
         )
-        assertTrue(mismatchedReplay.isFailure)
+        assertTrue(mismatchedRefundReplay.isFailure)
         assertTrue(
-            mismatchedReplay.exceptionOrNull()?.message.orEmpty()
+            mismatchedRefundReplay.exceptionOrNull()?.message.orEmpty()
                 .contains("reused for a different request", ignoreCase = true)
         )
 

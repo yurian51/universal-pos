@@ -62,6 +62,7 @@ fun AutomationCenterScreen(
     var importJsonInput by remember(state.exportedJsonPreview) {
         mutableStateOf(state.exportedJsonPreview)
     }
+    var importCustomName by remember { mutableStateOf("") }
 
     Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
         Row(
@@ -269,13 +270,26 @@ fun AutomationCenterScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Import / Export n8n Workflow JSON", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             OutlinedTextField(
+                                value = importCustomName,
+                                onValueChange = { importCustomName = it },
+                                label = { Text("Workflow Name (optional, auto-uniqued)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("n8n_import_custom_name_input")
+                            )
+                            OutlinedTextField(
                                 value = importJsonInput,
                                 onValueChange = { importJsonInput = it },
                                 label = { Text("n8n Workflow JSON") },
                                 modifier = Modifier.fillMaxWidth().height(240.dp).testTag("n8n_json_editor")
                             )
                             Button(
-                                onClick = { automationViewModel.importRawJson(actor, importJsonInput) },
+                                onClick = {
+                                    automationViewModel.importRawJson(
+                                        actor = actor,
+                                        json = importJsonInput,
+                                        customName = importCustomName.trim().takeIf { it.isNotBlank() }
+                                    )
+                                },
                                 modifier = Modifier.testTag("n8n_import_json_button")
                             ) { Text("Validate & Import into n8n") }
                         }

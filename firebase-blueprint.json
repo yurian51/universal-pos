@@ -537,6 +537,27 @@
     },
     "/businesses/{businessId}/integration_connections/{connectionId}": {
       "description": "Universal POS Marketplace integration configurations and sandbox logs"
+    },
+    "/businesses/{businessId}/sale_documents/{docId}": {
+      "description": "Vyapar Sales Documents: Sale Orders, Pro-forma Invoices, Delivery Challans, and Recurring Invoices"
+    },
+    "/businesses/{businessId}/party_payments/{paymentId}": {
+      "description": "Vyapar Party Payment-In (customer receipts) and Payment-Out (supplier payouts)"
+    },
+    "/businesses/{businessId}/purchase_returns/{returnId}": {
+      "description": "Vyapar Purchase Returns and supplier Debit Notes"
+    },
+    "/businesses/{businessId}/bank_accounts/{accountId}": {
+      "description": "Vyapar business bank accounts for deposits, withdrawals, and contra transfers"
+    },
+    "/businesses/{businessId}/cheque_entries/{chequeId}": {
+      "description": "Vyapar received and issued cheque clearing register"
+    },
+    "/businesses/{businessId}/other_incomes/{incomeId}": {
+      "description": "Vyapar non-POS other income entries"
+    },
+    "/businesses/{businessId}/store_orders/{orderId}": {
+      "description": "Vyapar Online Store / Digital Catalogue orders and fulfilment pipeline"
     }
   }
 }

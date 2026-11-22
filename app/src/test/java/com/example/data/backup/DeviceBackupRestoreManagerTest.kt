@@ -109,10 +109,10 @@ class DeviceBackupRestoreManagerTest {
     fun latestScheduledBackup_canBeStagedWithoutExportingItFirst() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val source = File(context.cacheDir, "scheduled-restore-source.db")
-        createValidDatabase(source)
+        createValidDatabase(context, source)
         val encoded = Base64.encodeToString(source.readBytes(), Base64.NO_WRAP)
         val envelope = AndroidKeystoreVault.sealBackupEnvelope(
-            DeviceOperationalBackupWorker.DEVICE_SCOPE_ID,
+            PortableBackupArchive.ownerScopeId("test-user-1"),
             "Scheduled device backup",
             encoded
         )
@@ -141,7 +141,7 @@ class DeviceBackupRestoreManagerTest {
     fun portablePasswordArchive_isAuthenticatedAndStaged() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val source = File(context.cacheDir, "portable-restore-source.db")
-        createValidDatabase(source)
+        createValidDatabase(context, source)
         val password = "Portable-Backup-2026!".toCharArray()
         val archive = PortableBackupArchive.seal(
             businessId = PortableBackupArchive.ownerScopeId("test-user-1"),
@@ -209,7 +209,7 @@ class DeviceBackupRestoreManagerTest {
     fun backupForAnotherScopeIsRejected() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val source = File(context.cacheDir, "wrong-scope.db")
-        createValidDatabase(source)
+        createValidDatabase(context, source)
         val encoded = Base64.encodeToString(source.readBytes(), Base64.NO_WRAP)
         val envelope = AndroidKeystoreVault.sealBackupEnvelope(PortableBackupArchive.ownerScopeId("different-user"), "Wrong scope", encoded)
 

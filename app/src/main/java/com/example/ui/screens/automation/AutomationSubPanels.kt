@@ -222,10 +222,19 @@ fun AutomationTemplatesPanel(
     onPreviewJson: (String) -> Unit
 ) {
     var domainFilter by remember { mutableStateOf("ALL") }
+    var customNamePrefix by remember { mutableStateOf("") }
     val domains = listOf("ALL", "SALES", "PAYMENTS", "INVENTORY", "CUSTOMERS", "ACCOUNTING", "LOCALIZATION", "AI_AND_MONITORING")
     val filtered = templates.filter { domainFilter == "ALL" || it.domain == domainFilter }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        OutlinedTextField(
+            value = customNamePrefix,
+            onValueChange = { customNamePrefix = it },
+            label = { Text("Custom Workflow Name Prefix (optional)") },
+            supportingText = { Text("Each n8n deploy automatically appends a unique tenant & instance ID.") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("n8n_custom_workflow_name_input")
+        )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             domains.forEach { d ->
                 FilterChip(selected = domainFilter == d, onClick = { domainFilter = d }, label = { Text(d) })
@@ -241,7 +250,10 @@ fun AutomationTemplatesPanel(
                     Text("Output: ${tpl.outputContract}", style = MaterialTheme.typography.bodySmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
-                            onClick = { viewModel.deployTemplate(actor, tpl) },
+                            onClick = {
+                                val resolvedName = customNamePrefix.trim().takeIf { it.isNotBlank() }?.let { "$it - ${tpl.code}" }
+                                viewModel.deployTemplate(actor, tpl, customName = resolvedName)
+                            },
                             modifier = Modifier.testTag("deploy_tpl_${tpl.code}")
                         ) {
                             Text("Deploy to n8n")

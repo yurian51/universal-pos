@@ -1,6 +1,7 @@
 package com.example.ui.export
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
@@ -15,6 +16,7 @@ import com.example.domain.model.Branch
 import com.example.domain.model.Business
 import com.example.domain.model.Product
 import com.example.domain.model.Sale
+import com.example.domain.model.SaleDocument
 
 object ReceiptAndExportHelper {
 
@@ -172,14 +174,21 @@ object ReceiptAndExportHelper {
         isA4Invoice: Boolean
     ) {
         val html = buildReceiptHtml(business, branch, sale, isA4Invoice)
+        printHtmlDocument(context, "${business.name} - ${sale.receiptNumber}", html, isA4Invoice)
+    }
 
+    fun printHtmlDocument(
+        context: Context,
+        jobName: String,
+        html: String,
+        isA4: Boolean = true
+    ) {
         val webView = WebView(context)
         webView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView, url: String) {
                 val printManager = context.getSystemService(Context.PRINT_SERVICE) as PrintManager
-                val jobName = "${business.name} - ${sale.receiptNumber}"
                 val adapter = view.createPrintDocumentAdapter(jobName)
-                val attrs = if (isA4Invoice) {
+                val attrs = if (isA4) {
                     PrintAttributes.Builder().setMediaSize(PrintAttributes.MediaSize.ISO_A4).build()
                 } else {
                     PrintAttributes.Builder().setMediaSize(PrintAttributes.MediaSize.NA_INDEX_3X5).build()
@@ -539,6 +548,501 @@ object ReceiptAndExportHelper {
         }
         writeAscii("trailer\n<< /Size ${offsets.size + 1} /Root 1 0 R >>\nstartxref\n$xrefPos\n%%EOF\n")
         return out.toByteArray()
+    }
+
+    fun shareTextViaIntent(context: Context, subject: String, text: String) {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        val chooser = Intent.createChooser(intent, subject).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(chooser) }
+    }
+
+    fun shareWhatsAppOrReminder(context: Context, phone: String, subject: String, message: String) {
+        val digits = phone.filter { it.isDigit() }
+        if (digits.length >= 7) {
+            val encoded = Uri.encode(message)
+            val waIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$digits?text=$encoded")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val started = runCatching { context.startActivity(waIntent) }.isSuccess
+            if (started) return
+        }
+        shareTextViaIntent(context, subject, message)
+    }
+
+    fun buildSaleDocumentText(business: Business, doc: SaleDocument): String {
+        val currency = business.currency.ifBlank { "TZS" }
+        val docLabel = when (doc.docType) {
+            "SALE_ORDER" -> "SALE ORDER"
+            "PROFORMA" -> "PRO-FORMA INVOICE"
+            "DELIVERY_CHALLAN" -> "DELIVERY CHALLAN"
+            else -> "RECURRING INVOICE"
+        }
+        val sb = StringBuilder()
+        sb.appendLine("${business.name.uppercase()} — $docLabel")
+        sb.appendLine("Doc #: ${doc.docNumber} | Status: ${doc.status}")
+        sb.appendLine("Customer: ${doc.customerName.ifBlank { "Walk-in" }} ${if (doc.customerPhone.isNotBlank()) "(${doc.customerPhone})" else ""}")
+        if (doc.shippingAddress.isNotBlank()) sb.appendLine("Address: ${doc.shippingAddress}")
+        if (doc.driverName.isNotBlank() || doc.vehicleNumber.isNotBlank()) {
+            sb.appendLine("Dispatch: ${doc.driverName} ${doc.vehicleNumber}".trim())
+        }
+        if (doc.dueDateIso.isNotBlank()) sb.appendLine("Due / Delivery: ${doc.dueDateIso}")
+        sb.appendLine("----------------------------------------")
+        doc.items.forEach { m ->
+            val name = m["name"] as? String ?: "Item"
+            val qty = (m["qty"] as? Number)?.toLong() ?: 1L
+            val price = (m["unitPriceMinor"] as? Number)?.toLong() ?: 0L
+            val net = (m["netLineMinor"] as? Number)?.toLong() ?: (qty * price)
+            sb.appendLine("$name: $qty x ${MoneyFormatter.format(price, currency)} = ${MoneyFormatter.format(net, currency)}")
+        }
+        sb.appendLine("----------------------------------------")
+        sb.appendLine("Total: ${MoneyFormatter.format(doc.totalMinor, currency)}")
+        if (doc.advancePaidMinor > 0L) {
+            sb.appendLine("Advance Paid: ${MoneyFormatter.format(doc.advancePaidMinor, currency)}")
+        }
+        if (doc.notes.isNotBlank()) sb.appendLine("Notes: ${doc.notes}")
+        return sb.toString()
+    }
+
+    fun buildSaleDocumentHtml(business: Business, doc: SaleDocument): String {
+        val currency = business.currency.ifBlank { "TZS" }
+        val docLabel = when (doc.docType) {
+            "SALE_ORDER" -> "SALE ORDER"
+            "PROFORMA" -> "PRO-FORMA INVOICE"
+            "DELIVERY_CHALLAN" -> "DELIVERY CHALLAN"
+            else -> "RECURRING INVOICE"
+        }
+        val rows = doc.items.joinToString("") { m ->
+            val name = escapeHtml(m["name"] as? String ?: "Item")
+            val qty = (m["qty"] as? Number)?.toLong() ?: 1L
+            val price = (m["unitPriceMinor"] as? Number)?.toLong() ?: 0L
+            val net = (m["netLineMinor"] as? Number)?.toLong() ?: (qty * price)
+            "<tr><td>$name</td><td style='text-align:right;'>$qty</td><td style='text-align:right;'>${escapeHtml(MoneyFormatter.format(price, currency))}</td><td style='text-align:right;'>${escapeHtml(MoneyFormatter.format(net, currency))}</td></tr>"
+        }
+        return """
+            <!doctype html><html><head><meta charset='utf-8'/>
+            <style>body{font-family:sans-serif;max-width:740px;margin:20px auto;color:#0f172a;}
+            table{width:100%;border-collapse:collapse;margin-top:14px;}
+            th,td{border-bottom:1px solid #cbd5e1;padding:6px;font-size:12px;}
+            th{background:#f1f5f9;text-align:left;}</style></head><body>
+            <h2>${escapeHtml(business.name)} — $docLabel</h2>
+            <p><strong>No:</strong> ${escapeHtml(doc.docNumber)} | <strong>Status:</strong> ${escapeHtml(doc.status)}<br/>
+            <strong>Customer:</strong> ${escapeHtml(doc.customerName)} ${escapeHtml(doc.customerPhone)}<br/>
+            ${if (doc.shippingAddress.isNotBlank()) "<strong>Delivery:</strong> ${escapeHtml(doc.shippingAddress)}<br/>" else ""}
+            ${if (doc.dueDateIso.isNotBlank()) "<strong>Due Date:</strong> ${escapeHtml(doc.dueDateIso)}" else ""}</p>
+            <table><thead><tr><th>Item</th><th style='text-align:right;'>Qty</th><th style='text-align:right;'>Rate</th><th style='text-align:right;'>Amount</th></tr></thead>
+            <tbody>$rows</tbody></table>
+            <h3 style='text-align:right;'>Total: ${escapeHtml(MoneyFormatter.format(doc.totalMinor, currency))}</h3>
+            ${if (doc.notes.isNotBlank()) "<p><em>${escapeHtml(doc.notes)}</em></p>" else ""}
+            </body></html>
+        """.trimIndent()
+    }
+
+    fun printBarcodeLabels(
+        context: Context,
+        business: Business,
+        products: List<Product>,
+        copiesEach: Int = 1
+    ) {
+        val currency = business.currency.ifBlank { "TZS" }
+        val labelsHtml = buildString {
+            products.forEach { prod ->
+                val codeVal = prod.barcode.ifBlank { prod.sku }.ifBlank { prod.id.takeLast(8) }
+                val qrSvg = CommerceIdentityEngine.encodeQrSvg(
+                    CommerceIdentityEngine.buildProductProvenancePayload(prod, currency),
+                    modulePx = 2,
+                    quietZoneModules = 1
+                )
+                repeat(copiesEach.coerceIn(1, 20)) {
+                    append(
+                        """
+                        <div class='label'>
+                          <div class='biz'>${escapeHtml(business.name.take(24))}</div>
+                          <div class='pname'>${escapeHtml(prod.name.take(28))}</div>
+                          <div class='mid'>
+                            <div class='qr'>$qrSvg</div>
+                            <div class='meta'>
+                              <div class='price'>${escapeHtml(MoneyFormatter.format(prod.sellingPriceMinor, currency))}</div>
+                              <div class='code'>${escapeHtml(codeVal)}</div>
+                              <div class='sku'>SKU: ${escapeHtml(prod.sku)}</div>
+                            </div>
+                          </div>
+                        </div>
+                        """.trimIndent()
+                    )
+                }
+            }
+        }
+        val html = """
+            <!doctype html><html><head><meta charset='utf-8'/>
+            <style>
+              body{font-family:sans-serif;margin:8px;}
+              .grid{display:flex;flex-wrap:wrap;gap:8px;}
+              .label{width:210px;border:1px dashed #64748b;border-radius:6px;padding:8px;page-break-inside:avoid;}
+              .biz{font-size:9px;color:#475569;text-transform:uppercase;letter-spacing:0.5px;}
+              .pname{font-size:12px;font-weight:700;margin:2px 0 6px;color:#0f172a;}
+              .mid{display:flex;align-items:center;gap:8px;}
+              .qr svg{width:54px;height:54px;}
+              .price{font-size:13px;font-weight:800;color:#0f172a;}
+              .code{font-family:monospace;font-size:10px;margin-top:2px;}
+              .sku{font-size:9px;color:#64748b;}
+            </style></head>
+            <body><div class='grid'>$labelsHtml</div></body></html>
+        """.trimIndent()
+        printHtmlDocument(context, "Labels_${business.name}", html, isA4 = true)
+    }
+
+    fun writeTabularReportPdfToUri(
+        context: Context,
+        uri: Uri,
+        businessName: String,
+        businessMeta: String,
+        title: String,
+        subtitle: String,
+        kpis: List<Pair<String, String>>,
+        headers: List<String>,
+        rows: List<List<String>>,
+        totalsRow: List<String> = emptyList(),
+        rightAlignedColumns: Set<Int> = emptySet()
+    ): Result<Unit> {
+        return try {
+            val isLandscape = headers.size >= 6
+            val pageW = if (isLandscape) 842 else 595
+            val pageH = if (isLandscape) 595 else 842
+            val margin = 28f
+            val tableW = pageW - (margin * 2f)
+
+            val pdfBytesResult = runCatching {
+                val doc = PdfDocument()
+                try {
+                    val bannerBg = Paint().apply { color = android.graphics.Color.rgb(15, 23, 42); style = Paint.Style.FILL }
+                    val thBg = Paint().apply { color = android.graphics.Color.rgb(30, 41, 59); style = Paint.Style.FILL }
+                    val zebraBg = Paint().apply { color = android.graphics.Color.rgb(248, 250, 252); style = Paint.Style.FILL }
+                    val totalBg = Paint().apply { color = android.graphics.Color.rgb(226, 232, 240); style = Paint.Style.FILL }
+                    val kpiBg = Paint().apply { color = android.graphics.Color.rgb(238, 242, 255); style = Paint.Style.FILL }
+                    val borderPaint = Paint().apply {
+                        color = android.graphics.Color.rgb(203, 213, 225)
+                        style = Paint.Style.STROKE
+                        strokeWidth = 0.8f
+                    }
+                    val totalRulePaint = Paint().apply {
+                        color = android.graphics.Color.rgb(30, 41, 59)
+                        style = Paint.Style.STROKE
+                        strokeWidth = 1.4f
+                    }
+                    val bannerTitlePaint = Paint().apply {
+                        color = android.graphics.Color.WHITE
+                        textSize = 14f
+                        isFakeBoldText = true
+                    }
+                    val bannerSubPaint = Paint().apply {
+                        color = android.graphics.Color.rgb(203, 213, 225)
+                        textSize = 8.5f
+                    }
+                    val thTextPaint = Paint().apply {
+                        color = android.graphics.Color.WHITE
+                        textSize = 8.5f
+                        isFakeBoldText = true
+                    }
+                    val cellTextPaint = Paint().apply {
+                        color = android.graphics.Color.rgb(15, 23, 42)
+                        textSize = 8.2f
+                    }
+                    val totalTextPaint = Paint().apply {
+                        color = android.graphics.Color.rgb(15, 23, 42)
+                        textSize = 8.5f
+                        isFakeBoldText = true
+                    }
+                    val kpiLabelPaint = Paint().apply {
+                        color = android.graphics.Color.rgb(71, 85, 105)
+                        textSize = 7.5f
+                    }
+                    val kpiValPaint = Paint().apply {
+                        color = android.graphics.Color.rgb(15, 23, 42)
+                        textSize = 10f
+                        isFakeBoldText = true
+                    }
+                    val footerPaint = Paint().apply {
+                        color = android.graphics.Color.rgb(100, 116, 139)
+                        textSize = 7.8f
+                    }
+
+                    // Proportional column widths based on max text lengths
+                    val colCount = headers.size.coerceAtLeast(1)
+                    val weights = FloatArray(colCount) { c ->
+                        val maxLen = maxOf(
+                            headers.getOrElse(c) { "" }.length,
+                            rows.take(80).maxOfOrNull { it.getOrElse(c) { "" }.length } ?: 0,
+                            totalsRow.getOrElse(c) { "" }.length
+                        ).coerceIn(6, 28)
+                        maxLen.toFloat()
+                    }
+                    val weightSum = weights.sum().coerceAtLeast(1f)
+                    val colWidths = FloatArray(colCount) { c -> (weights[c] / weightSum) * tableW }
+
+                    fun clipTextToWidth(text: String, paint: Paint, maxPx: Float): String {
+                        if (paint.measureText(text) <= maxPx) return text
+                        var len = text.length
+                        while (len > 1 && paint.measureText(text.substring(0, len) + "..") > maxPx) {
+                            len--
+                        }
+                        return if (len <= 1) text.take(1) else text.substring(0, len) + ".."
+                    }
+
+                    fun drawBanner(c: android.graphics.Canvas, pageNum: Int): Float {
+                        c.drawRect(margin, margin, margin + tableW, margin + 48f, bannerBg)
+                        c.drawText(clipTextToWidth("$businessName — $title", bannerTitlePaint, tableW - 24f), margin + 12f, margin + 21f, bannerTitlePaint)
+                        val metaLine = listOfNotNull(businessMeta.takeIf { it.isNotBlank() }, subtitle.takeIf { it.isNotBlank() }).joinToString("  |  ")
+                        c.drawText(clipTextToWidth(metaLine, bannerSubPaint, tableW - 24f), margin + 12f, margin + 38f, bannerSubPaint)
+                        return margin + 56f
+                    }
+
+                    fun drawTableHeaders(c: android.graphics.Canvas, topY: Float): Float {
+                        val rowH = 22f
+                        c.drawRect(margin, topY, margin + tableW, topY + rowH, thBg)
+                        var x = margin
+                        for (col in 0 until colCount) {
+                            val w = colWidths[col]
+                            val isRight = col in rightAlignedColumns
+                            val label = clipTextToWidth(headers[col].uppercase(), thTextPaint, w - 10f)
+                            if (isRight) {
+                                val tw = thTextPaint.measureText(label)
+                                c.drawText(label, x + w - 5f - tw, topY + 14.5f, thTextPaint)
+                            } else {
+                                c.drawText(label, x + 5f, topY + 14.5f, thTextPaint)
+                            }
+                            c.drawRect(x, topY, x + w, topY + rowH, borderPaint)
+                            x += w
+                        }
+                        return topY + rowH
+                    }
+
+                    fun drawFooter(c: android.graphics.Canvas, pageNum: Int) {
+                        c.drawText(
+                            "${AppBrand.APP_NAME} | ${AppBrand.FOOTER_LINE} | Page $pageNum",
+                            margin,
+                            pageH - 14f,
+                            footerPaint
+                        )
+                    }
+
+                    var pageNum = 1
+                    var page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
+                    var canvas = page.canvas
+                    var y = drawBanner(canvas, pageNum)
+
+                    // Draw KPI strip on Page 1
+                    if (kpis.isNotEmpty()) {
+                        val shownKpis = kpis.take(4)
+                        val gap = 6f
+                        val boxW = (tableW - gap * (shownKpis.size - 1)) / shownKpis.size.toFloat()
+                        val boxH = 34f
+                        shownKpis.forEachIndexed { idx, (k, v) ->
+                            val bx = margin + idx * (boxW + gap)
+                            canvas.drawRect(bx, y, bx + boxW, y + boxH, kpiBg)
+                            canvas.drawRect(bx, y, bx + boxW, y + boxH, borderPaint)
+                            canvas.drawText(clipTextToWidth(k, kpiLabelPaint, boxW - 10f), bx + 6f, y + 12f, kpiLabelPaint)
+                            canvas.drawText(clipTextToWidth(v, kpiValPaint, boxW - 10f), bx + 6f, y + 26f, kpiValPaint)
+                        }
+                        y += boxH + 10f
+                    }
+
+                    y = drawTableHeaders(canvas, y)
+                    val rowH = 19f
+                    val maxBottomY = pageH - 34f
+
+                    rows.forEachIndexed { rowIdx, row ->
+                        if (y + rowH > maxBottomY) {
+                            drawFooter(canvas, pageNum)
+                            doc.finishPage(page)
+                            pageNum++
+                            page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
+                            canvas = page.canvas
+                            y = drawBanner(canvas, pageNum)
+                            y = drawTableHeaders(canvas, y)
+                        }
+                        if (rowIdx % 2 == 1) {
+                            canvas.drawRect(margin, y, margin + tableW, y + rowH, zebraBg)
+                        }
+                        var x = margin
+                        for (col in 0 until colCount) {
+                            val w = colWidths[col]
+                            val valStr = row.getOrElse(col) { "" }
+                            val isRight = col in rightAlignedColumns
+                            val clipped = clipTextToWidth(valStr, cellTextPaint, w - 10f)
+                            if (isRight) {
+                                val tw = cellTextPaint.measureText(clipped)
+                                canvas.drawText(clipped, x + w - 5f - tw, y + 13f, cellTextPaint)
+                            } else {
+                                canvas.drawText(clipped, x + 5f, y + 13f, cellTextPaint)
+                            }
+                            canvas.drawRect(x, y, x + w, y + rowH, borderPaint)
+                            x += w
+                        }
+                        y += rowH
+                    }
+
+                    if (totalsRow.isNotEmpty()) {
+                        val totalH = 22f
+                        if (y + totalH > maxBottomY) {
+                            drawFooter(canvas, pageNum)
+                            doc.finishPage(page)
+                            pageNum++
+                            page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
+                            canvas = page.canvas
+                            y = drawBanner(canvas, pageNum)
+                            y = drawTableHeaders(canvas, y)
+                        }
+                        canvas.drawRect(margin, y, margin + tableW, y + totalH, totalBg)
+                        var x = margin
+                        for (col in 0 until colCount) {
+                            val w = colWidths[col]
+                            val valStr = totalsRow.getOrElse(col) { "" }
+                            val isRight = col in rightAlignedColumns
+                            val clipped = clipTextToWidth(valStr, totalTextPaint, w - 10f)
+                            if (isRight) {
+                                val tw = totalTextPaint.measureText(clipped)
+                                canvas.drawText(clipped, x + w - 5f - tw, y + 14.5f, totalTextPaint)
+                            } else {
+                                canvas.drawText(clipped, x + 5f, y + 14.5f, totalTextPaint)
+                            }
+                            canvas.drawRect(x, y, x + w, y + totalH, borderPaint)
+                            x += w
+                        }
+                        canvas.drawLine(margin, y, margin + tableW, y, totalRulePaint)
+                        canvas.drawLine(margin, y + totalH, margin + tableW, y + totalH, totalRulePaint)
+                        canvas.drawLine(margin, y + totalH + 2f, margin + tableW, y + totalH + 2f, totalRulePaint)
+                    }
+
+                    drawFooter(canvas, pageNum)
+                    doc.finishPage(page)
+
+                    val baos = java.io.ByteArrayOutputStream()
+                    doc.writeTo(baos)
+                    baos.toByteArray()
+                } finally {
+                    runCatching { doc.close() }
+                }
+            }
+
+            val bytes = pdfBytesResult.getOrElse { err ->
+                if (err is IllegalStateException || err is UnsatisfiedLinkError) {
+                    val fallbackLines = buildList {
+                        add(businessName)
+                        if (businessMeta.isNotBlank()) add(businessMeta)
+                        kpis.forEach { (k, v) -> add("$k: $v") }
+                        add(headers.joinToString(" | "))
+                        rows.forEach { add(it.joinToString(" | ")) }
+                        if (totalsRow.isNotEmpty()) add(totalsRow.joinToString(" | "))
+                    }
+                    buildMinimalPdfWithQrBytes(title, fallbackLines, null, null)
+                } else {
+                    throw err
+                }
+            }
+
+            val outStream = if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
+                val target = java.io.File(uri.path!!)
+                target.parentFile?.mkdirs()
+                target.outputStream()
+            } else {
+                context.contentResolver.openOutputStream(uri)
+                    ?: error("Unable to open output stream for $uri")
+            }
+            outStream.use { it.write(bytes) }
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun buildTabularReportHtml(
+        businessName: String,
+        businessMeta: String,
+        title: String,
+        subtitle: String,
+        kpis: List<Pair<String, String>>,
+        headers: List<String>,
+        rows: List<List<String>>,
+        totalsRow: List<String> = emptyList(),
+        rightAlignedColumns: Set<Int> = emptySet()
+    ): String {
+        val kpiCards = kpis.joinToString("") { (k, v) ->
+            "<div class='kpi'><div class='kl'>${escapeHtml(k)}</div><div class='kv'>${escapeHtml(v)}</div></div>"
+        }
+        val thHtml = headers.mapIndexed { idx, h ->
+            val align = if (idx in rightAlignedColumns) "right" else "left"
+            "<th style='text-align:$align;'>${escapeHtml(h)}</th>"
+        }.joinToString("")
+        val bodyHtml = rows.joinToString("") { row ->
+            val tds = headers.indices.joinToString("") { idx ->
+                val align = if (idx in rightAlignedColumns) "right" else "left"
+                "<td style='text-align:$align;'>${escapeHtml(row.getOrElse(idx) { "" })}</td>"
+            }
+            "<tr>$tds</tr>"
+        }
+        val tfootHtml = if (totalsRow.isNotEmpty()) {
+            val tds = headers.indices.joinToString("") { idx ->
+                val align = if (idx in rightAlignedColumns) "right" else "left"
+                "<td style='text-align:$align;'>${escapeHtml(totalsRow.getOrElse(idx) { "" })}</td>"
+            }
+            "<tfoot><tr>$tds</tr></tfoot>"
+        } else ""
+
+        return """
+            <!doctype html><html><head><meta charset='utf-8'/>
+            <style>
+              body{font-family:sans-serif;margin:18px;color:#0f172a;font-size:12px;}
+              .hdr{background:#0f172a;color:#fff;padding:14px 16px;border-radius:8px;margin-bottom:12px;}
+              .hdr h2{margin:0;font-size:16px;}
+              .hdr p{margin:4px 0 0;font-size:10px;color:#cbd5e1;}
+              .kpis{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;}
+              .kpi{flex:1 1 130px;background:#eef2ff;border:1px solid #cbd5e1;border-radius:6px;padding:8px 10px;}
+              .kl{font-size:9px;color:#475569;text-transform:uppercase;}
+              .kv{font-size:13px;font-weight:700;margin-top:2px;}
+              table{width:100%;border-collapse:collapse;font-size:11px;}
+              th{background:#1e293b;color:#fff;padding:7px 8px;border:1px solid #334155;font-size:10px;text-transform:uppercase;}
+              td{padding:6px 8px;border:1px solid #cbd5e1;font-variant-numeric:tabular-nums;}
+              tbody tr:nth-child(even){background:#f8fafc;}
+              tfoot td{background:#e2e8f0;font-weight:700;border-top:2px solid #1e293b;border-bottom:3px double #1e293b;}
+              .foot{margin-top:14px;font-size:9px;color:#64748b;}
+            </style></head><body>
+              <div class='hdr'>
+                <h2>${escapeHtml(businessName)} — ${escapeHtml(title)}</h2>
+                <p>${escapeHtml(businessMeta)} | ${escapeHtml(subtitle)}</p>
+              </div>
+              <div class='kpis'>$kpiCards</div>
+              <table>
+                <thead><tr>$thHtml</tr></thead>
+                <tbody>$bodyHtml</tbody>
+                $tfootHtml
+              </table>
+              <div class='foot'>${escapeHtml(AppBrand.APP_NAME)} | ${escapeHtml(AppBrand.FOOTER_LINE)}</div>
+            </body></html>
+        """.trimIndent()
+    }
+
+    fun buildGenericCsv(
+        title: String,
+        headers: List<String>,
+        rows: List<List<String>>,
+        totalsRow: List<String> = emptyList()
+    ): String {
+        val sb = StringBuilder()
+        sb.appendLine("# ${AppBrand.APP_NAME} - $title | ${AppBrand.FOOTER_LINE}")
+        sb.appendLine(headers.joinToString(",") { csvCell(it) })
+        rows.forEach { row ->
+            sb.appendLine(row.joinToString(",") { csvCell(it) })
+        }
+        if (totalsRow.isNotEmpty()) {
+            sb.appendLine(totalsRow.joinToString(",") { csvCell(it) })
+        }
+        return sb.toString()
     }
 
     private fun csvCell(raw: String): String = "\"${raw.replace("\"", "\"\"")}\""

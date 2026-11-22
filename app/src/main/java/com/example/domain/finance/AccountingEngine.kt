@@ -58,11 +58,13 @@ object AccountingEngine {
     val DEFAULT_ACCOUNTS = listOf(
         AccountSpec("1010", "Cash on Hand & Drawer", "ASSET", "DEBIT"),
         AccountSpec("1020", "Bank & Mobile Money Clearing", "ASSET", "DEBIT"),
+        AccountSpec("1025", "Cheques in Hand", "ASSET", "DEBIT"),
         AccountSpec("1200", "Accounts Receivable", "ASSET", "DEBIT"),
         AccountSpec("1300", "Inventory Asset", "ASSET", "DEBIT"),
         AccountSpec("2010", "Accounts Payable", "LIABILITY", "CREDIT"),
         AccountSpec("2100", "Output VAT Payable", "LIABILITY", "CREDIT"),
         AccountSpec("4000", "Sales Revenue", "REVENUE", "CREDIT"),
+        AccountSpec("4100", "Other Income", "REVENUE", "CREDIT"),
         AccountSpec("5000", "Cost of Goods Sold", "EXPENSE", "DEBIT"),
         AccountSpec("6000", "Operating Expenses", "EXPENSE", "DEBIT")
     )
@@ -264,6 +266,141 @@ object AccountingEngine {
                 JournalLineInput("6000", "Operating Expenses", debitMinor = amountMinor),
                 JournalLineInput(creditCode, creditName, creditMinor = amountMinor)
             )
+        )
+    }
+
+    fun buildPartyPaymentJournal(
+        paymentId: String,
+        direction: String,
+        partyName: String,
+        amountMinor: Long,
+        method: String
+    ): BuiltJournalPayload {
+        val settleCode = when {
+            method.equals("CASH", ignoreCase = true) -> "1010" to "Cash on Hand & Drawer"
+            method.equals("CHEQUE", ignoreCase = true) -> "1025" to "Cheques in Hand"
+            else -> "1020" to "Bank & Mobile Money Clearing"
+        }
+        return if (direction == "IN") {
+            buildValidatedJournal(
+                entryNumber = "JRN-PI-${paymentId.takeLast(6)}",
+                sourceType = "ADJUSTMENT",
+                sourceId = paymentId,
+                description = "Payment-In from $partyName ($method)",
+                rawLines = listOf(
+                    JournalLineInput(settleCode.first, settleCode.second, debitMinor = amountMinor),
+                    JournalLineInput("1200", "Accounts Receivable", creditMinor = amountMinor)
+                )
+            )
+        } else {
+            buildValidatedJournal(
+                entryNumber = "JRN-POU-${paymentId.takeLast(6)}",
+                sourceType = "ADJUSTMENT",
+                sourceId = paymentId,
+                description = "Payment-Out to $partyName ($method)",
+                rawLines = listOf(
+                    JournalLineInput("2010", "Accounts Payable", debitMinor = amountMinor),
+                    JournalLineInput(settleCode.first, settleCode.second, creditMinor = amountMinor)
+                )
+            )
+        }
+    }
+
+    fun buildPurchaseReturnJournal(
+        returnId: String,
+        returnNumber: String,
+        supplierName: String,
+        totalAmountMinor: Long,
+        refundCashMinor: Long
+    ): BuiltJournalPayload {
+        val cashRecv = refundCashMinor.coerceIn(0L, totalAmountMinor)
+        val apReduce = max(0L, totalAmountMinor - cashRecv)
+        val lines = mutableListOf<JournalLineInput>()
+        if (cashRecv > 0L) {
+            lines.add(JournalLineInput("1010", "Cash on Hand & Drawer", debitMinor = cashRecv))
+        }
+        if (apReduce > 0L) {
+            lines.add(JournalLineInput("2010", "Accounts Payable", debitMinor = apReduce))
+        }
+        lines.add(JournalLineInput("1300", "Inventory Asset", creditMinor = totalAmountMinor))
+        return buildValidatedJournal(
+            entryNumber = "JRN-PR-${returnNumber.takeLast(6)}",
+            sourceType = "PURCHASE",
+            sourceId = returnId,
+            description = "Debit Note $returnNumber ($supplierName)",
+            rawLines = lines
+        )
+    }
+
+    fun buildOtherIncomeJournal(
+        incomeId: String,
+        title: String,
+        amountMinor: Long,
+        paymentMethod: String
+    ): BuiltJournalPayload {
+        val debitCode = if (paymentMethod.equals("CASH", ignoreCase = true)) "1010" else "1020"
+        val debitName = if (debitCode == "1010") "Cash on Hand & Drawer" else "Bank & Mobile Money Clearing"
+        return buildValidatedJournal(
+            entryNumber = "JRN-OI-${incomeId.takeLast(6)}",
+            sourceType = "ADJUSTMENT",
+            sourceId = incomeId,
+            description = "Other Income: $title",
+            rawLines = listOf(
+                JournalLineInput(debitCode, debitName, debitMinor = amountMinor),
+                JournalLineInput("4100", "Other Income", creditMinor = amountMinor)
+            )
+        )
+    }
+
+    fun buildContraTransferJournal(
+        transferId: String,
+        fromCashToBank: Boolean,
+        bankName: String,
+        amountMinor: Long
+    ): BuiltJournalPayload {
+        val lines = if (fromCashToBank) {
+            listOf(
+                JournalLineInput("1020", "Bank & Mobile Money Clearing", debitMinor = amountMinor),
+                JournalLineInput("1010", "Cash on Hand & Drawer", creditMinor = amountMinor)
+            )
+        } else {
+            listOf(
+                JournalLineInput("1010", "Cash on Hand & Drawer", debitMinor = amountMinor),
+                JournalLineInput("1020", "Bank & Mobile Money Clearing", creditMinor = amountMinor)
+            )
+        }
+        return buildValidatedJournal(
+            entryNumber = "JRN-CT-${transferId.takeLast(6)}",
+            sourceType = "ADJUSTMENT",
+            sourceId = transferId,
+            description = if (fromCashToBank) "Contra Deposit: Cash -> $bankName" else "Contra Withdrawal: $bankName -> Cash",
+            rawLines = lines
+        )
+    }
+
+    fun buildChequeClearJournal(
+        chequeId: String,
+        chequeNumber: String,
+        direction: String,
+        amountMinor: Long
+    ): BuiltJournalPayload {
+        val lines = if (direction == "RECEIVED") {
+            listOf(
+                JournalLineInput("1020", "Bank & Mobile Money Clearing", debitMinor = amountMinor),
+                JournalLineInput("1025", "Cheques in Hand", creditMinor = amountMinor)
+            )
+        } else {
+            listOf(
+                JournalLineInput("2010", "Accounts Payable", debitMinor = amountMinor),
+                JournalLineInput("1020", "Bank & Mobile Money Clearing", creditMinor = amountMinor)
+            )
+        }
+        return buildValidatedJournal(
+            entryNumber = "JRN-CHQ-${chequeId.takeLast(6)}",
+            sourceType = "ADJUSTMENT",
+            sourceId = chequeId,
+            description = "Cheque Cleared #$chequeNumber ($direction)",
+            rawLines = lines
         )
     }
 

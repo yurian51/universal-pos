@@ -257,30 +257,61 @@ class N8nAutomationRepository(
         return wfRes.map { }.recoverCatching { throw it }
     }
 
+    fun buildUniqueWorkflowName(orgId: String, baseName: String): String {
+        val stripped = baseName.trim()
+            .replace(Regex("\\s*\\[[^\\[\\]]+\\]$"), "")
+            .trim()
+            .ifBlank { "Universal POS Workflow" }
+            .take(80)
+        val orgSlug = orgId.replace(Regex("[^a-zA-Z0-9_-]"), "")
+            .takeLast(8)
+            .ifBlank { "tenant" }
+        val existingNames = workflowsByTenant.values
+            .flatten()
+            .map { it.name.lowercase() }
+            .toHashSet()
+        repeat(12) {
+            val token = UUID.randomUUID().toString().replace("-", "").take(6)
+            val candidate = "$stripped [$orgSlug-$token]"
+            if (!existingNames.contains(candidate.lowercase())) {
+                return candidate
+            }
+        }
+        return "$stripped [$orgSlug-${System.currentTimeMillis()}]"
+    }
+
     suspend fun importWorkflowJson(
         actor: BusinessMember?,
         orgId: String,
         rawJson: String,
-        summaryNote: String = "Imported JSON workflow"
+        summaryNote: String = "Imported JSON workflow",
+        customWorkflowName: String? = null
     ): Result<N8nWorkflowSummary> {
         requirePermission(actor, PosPermission.MANAGE_MARKETPLACE, orgId, "IMPORT_WORKFLOW")
             .onFailure { return Result.failure(it) }
         val validated = apiClient.validateWorkflowJsonForImport(rawJson).getOrElse { return Result.failure(it) }
+        val jsonObj = JSONObject(validated)
+        val requestedBase = customWorkflowName?.takeIf { it.isNotBlank() } ?: jsonObj.optString("name", "Universal POS Workflow")
+        val uniqueName = buildUniqueWorkflowName(orgId, requestedBase)
+        jsonObj.put("name", uniqueName)
+        val uniquedJson = jsonObj.toString()
+
         val config = getConnectionConfig(orgId)
         val apiKey = loadSecret(orgId, "n8n_api_key")
         if (config.baseUrl.isBlank() || apiKey.isBlank()) {
             return Result.failure(IllegalStateException("Connect an n8n instance before importing workflows"))
         }
-        val created = apiClient.createOrImportWorkflow(config, apiKey, validated)
+        val created = apiClient.createOrImportWorkflow(config, apiKey, uniquedJson)
         created.onSuccess { wf ->
+            val savedWf = if (wf.name.isBlank()) wf.copy(name = uniqueName) else wf
             val list = workflowsByTenant.getOrPut(orgId) { mutableListOf() }
-            list.removeAll { it.id == wf.id }
-            list.add(0, wf)
-            appendVersion(orgId, wf.id, actor?.userId ?: "", summaryNote, wf.rawJson.ifBlank { validated })
-            recordAudit(orgId, actor?.userId ?: "", "IMPORT_WORKFLOW", "WORKFLOW", wf.id, "SUCCESS", "Imported ${wf.name}")
+            list.removeAll { it.id == savedWf.id }
+            list.add(0, savedWf)
+            appendVersion(orgId, savedWf.id, actor?.userId ?: "", summaryNote, savedWf.rawJson.ifBlank { uniquedJson })
+            recordAudit(orgId, actor?.userId ?: "", "IMPORT_WORKFLOW", "WORKFLOW", savedWf.id, "SUCCESS", "Imported ${savedWf.name}")
             bump()
         }
-        return created
+        return created.map { wf -> if (wf.name.isBlank()) wf.copy(name = uniqueName) else wf }
     }
 
     suspend fun exportWorkflowJson(actor: BusinessMember?, orgId: String, workflowId: String): Result<String> {

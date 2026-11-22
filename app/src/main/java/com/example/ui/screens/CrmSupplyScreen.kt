@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -17,15 +16,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.AssignmentReturn
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -48,16 +49,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.example.ui.components.PosPageHeader
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.finance.MoneyFormatter
 import com.example.domain.model.Customer
+import com.example.domain.model.PurchaseOrder
 import com.example.domain.model.Supplier
+import com.example.domain.reports.VyaparReportBuilder
 import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
+import com.example.ui.components.PosPageHeader
+import com.example.ui.components.PosStatusBadge
+import com.example.ui.export.ReceiptAndExportHelper
 import com.example.ui.theme.LocalPosColors
 
 @Composable
@@ -65,6 +72,8 @@ fun CrmSupplyScreen(
     state: PosUiState,
     viewModel: PosViewModel
 ) {
+    val vyaparState by viewModel.vyapar.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
     var search by remember { mutableStateOf("") }
     var showCustomerDialog by remember { mutableStateOf(false) }
@@ -74,11 +83,17 @@ fun CrmSupplyScreen(
 
     var showSupplierDialog by remember { mutableStateOf(false) }
     var editingSupplier by remember { mutableStateOf<Supplier?>(null) }
+    var supplierPayTarget by remember { mutableStateOf<Supplier?>(null) }
+    var supplierStatementTarget by remember { mutableStateOf<Supplier?>(null) }
+
     var showPoDialog by remember { mutableStateOf(false) }
+    var returnPurchaseTarget by remember { mutableStateOf<PurchaseOrder?>(null) }
+    var showRemindersDialog by remember { mutableStateOf(false) }
 
     val currency = state.activeBusiness?.currency ?: "TZS"
     val tz = state.activeBusiness?.timezone ?: "Africa/Dar_es_Salaam"
     val posColors = LocalPosColors.current
+    val isSwahili = state.language == "sw"
 
     Scaffold(
         floatingActionButton = {
@@ -102,7 +117,7 @@ fun CrmSupplyScreen(
         ) {
             PosPageHeader(
                 title = state.strings.contacts,
-                subtitle = if (state.language == "sw") "${state.customers.size} wateja • ${state.suppliers.size} wasambazaji" else "${state.customers.size} customers • ${state.suppliers.size} suppliers"
+                subtitle = if (isSwahili) "${state.customers.size} wateja • ${state.suppliers.size} wasambazaji" else "${state.customers.size} customers • ${state.suppliers.size} suppliers"
             )
             TabRow(selectedTabIndex = selectedTab) {
                 Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("${state.strings.customers} (${state.customers.size})") })
@@ -110,13 +125,29 @@ fun CrmSupplyScreen(
                 Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("${state.strings.purchases} (${state.purchases.size})") })
             }
 
-            OutlinedTextField(
-                value = search,
-                onValueChange = { search = it },
-                label = { Text("Search name, phone, PO#...") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    label = { Text(if (isSwahili) "Tafuta jina, simu, PO#..." else "Search name, phone, PO#...") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                if (selectedTab == 0) {
+                    OutlinedButton(
+                        onClick = { showRemindersDialog = true },
+                        modifier = Modifier.testTag("open_reminders_button")
+                    ) {
+                        Icon(Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(state.strings.reminders)
+                    }
+                }
+            }
 
             when (selectedTab) {
                 0 -> {
@@ -125,6 +156,9 @@ fun CrmSupplyScreen(
                     }
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(filtered, key = { it.id }) { cust ->
+                            val ageing = remember(cust, state.sales) {
+                                VyaparReportBuilder.computeCustomerAgeing(cust, state.sales)
+                            }
                             Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -144,6 +178,13 @@ fun CrmSupplyScreen(
                                             color = if (cust.outstandingBalanceMinor > 0) posColors.warning else posColors.mutedText
                                         )
                                     }
+                                    if (cust.outstandingBalanceMinor > 0L) {
+                                        Text(
+                                            text = "Ageing: 0-30d ${MoneyFormatter.format(ageing.days0To30Minor, currency)} | 31-60d ${MoneyFormatter.format(ageing.days31To60Minor, currency)} | 61+d ${MoneyFormatter.format(ageing.days61To90Minor + ageing.days90PlusMinor, currency)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (ageing.days61To90Minor + ageing.days90PlusMinor > 0L) posColors.danger else posColors.warning
+                                        )
+                                    }
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         IconButton(onClick = { editingCustomer = cust; showCustomerDialog = true }) {
                                             Icon(Icons.Filled.Edit, contentDescription = "Edit customer")
@@ -151,13 +192,13 @@ fun CrmSupplyScreen(
                                         OutlinedButton(onClick = { statementTarget = cust }) {
                                             Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(4.dp))
-                                            Text("Statement")
+                                            Text(if (isSwahili) "Taarifa" else "Statement")
                                         }
                                         if (cust.outstandingBalanceMinor > 0L) {
                                             Button(onClick = { creditPayTarget = cust }) {
                                                 Icon(Icons.Filled.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
                                                 Spacer(Modifier.width(4.dp))
-                                                Text("Pay Credit")
+                                                Text(state.strings.paymentIn)
                                             }
                                         }
                                     }
@@ -172,6 +213,9 @@ fun CrmSupplyScreen(
                     }
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(filtered, key = { it.id }) { sup ->
+                            val ageing = remember(sup, state.purchases) {
+                                VyaparReportBuilder.computeSupplierAgeing(sup, state.purchases)
+                            }
                             Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -191,6 +235,33 @@ fun CrmSupplyScreen(
                                             color = if (sup.outstandingBalanceMinor > 0) posColors.danger else posColors.mutedText
                                         )
                                     }
+                                    if (sup.outstandingBalanceMinor > 0L) {
+                                        Text(
+                                            text = "Ageing: 0-30d ${MoneyFormatter.format(ageing.days0To30Minor, currency)} | 31+d ${MoneyFormatter.format(ageing.days31To60Minor + ageing.days61To90Minor + ageing.days90PlusMinor, currency)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = posColors.warning
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(
+                                            onClick = { supplierStatementTarget = sup },
+                                            modifier = Modifier.testTag("supplier_statement_${sup.id}")
+                                        ) {
+                                            Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(if (isSwahili) "Taarifa" else "Statement")
+                                        }
+                                        if (sup.outstandingBalanceMinor > 0L) {
+                                            Button(
+                                                onClick = { supplierPayTarget = sup },
+                                                modifier = Modifier.testTag("pay_supplier_${sup.id}")
+                                            ) {
+                                                Icon(Icons.Filled.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(state.strings.paymentOut)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -207,27 +278,57 @@ fun CrmSupplyScreen(
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                         Column(Modifier.weight(1f)) {
                                             Text("${po.poNumber} • ${po.supplierName}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                            Text("Invoice: ${po.invoiceNumber.ifBlank { "Pending" }} • ${MoneyFormatter.formatTimestamp(po.createdAt, tz)}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                            Text("Invoice: ${po.invoiceNumber.ifBlank { "Pending" }} • ${po.items.size} items • ${MoneyFormatter.formatTimestamp(po.createdAt, tz)}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                                         }
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = if (po.status == "RECEIVED") posColors.successContainer else posColors.warningContainer
-                                        ) {
-                                            Text(
-                                                text = po.status,
-                                                color = if (po.status == "RECEIVED") posColors.success else posColors.warning,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                            )
-                                        }
+                                        PosStatusBadge(
+                                            label = po.status,
+                                            foreground = if (po.status == "RECEIVED") posColors.success else posColors.warning,
+                                            container = if (po.status == "RECEIVED") posColors.successContainer else posColors.warningContainer
+                                        )
                                     }
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                         Text("Total: ${MoneyFormatter.format(po.totalCostMinor, currency)} • Paid: ${MoneyFormatter.format(po.paidAmountMinor, currency)}", style = MaterialTheme.typography.bodySmall)
-                                        if (po.status != "RECEIVED") {
-                                            Button(onClick = { viewModel.receivePendingPurchase(po) }) {
-                                                Text("Receive GRN")
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            if (po.status != "RECEIVED") {
+                                                Button(onClick = { viewModel.receivePendingPurchase(po) }) {
+                                                    Text("Receive GRN")
+                                                }
+                                            } else {
+                                                OutlinedButton(
+                                                    onClick = { returnPurchaseTarget = po },
+                                                    modifier = Modifier.testTag("debit_note_${po.poNumber}")
+                                                ) {
+                                                    Icon(Icons.AutoMirrored.Filled.AssignmentReturn, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text(state.strings.debitNotes)
+                                                }
                                             }
                                         }
+                                    }
+                                }
+                            }
+                        }
+                        if (vyaparState.purchaseReturns.isNotEmpty()) {
+                            item {
+                                Text(
+                                    text = "${state.strings.debitNotes} (${vyaparState.purchaseReturns.size})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(top = 8.dp)
+                                )
+                            }
+                            items(vyaparState.purchaseReturns, key = { it.id }) { dn ->
+                                Card(shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text("${dn.returnNumber} • ${dn.supplierName}", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                                            Text("PO: ${dn.poNumber} • ${dn.reason}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                        }
+                                        Text(MoneyFormatter.format(dn.totalAmountMinor, currency), fontWeight = FontWeight.Bold, color = posColors.accentBlue)
                                     }
                                 }
                             }
@@ -248,35 +349,60 @@ fun CrmSupplyScreen(
     }
 
     creditPayTarget?.let { cust ->
-        var amountStr by remember { mutableStateOf(cust.outstandingBalanceMinor.toString()) }
-        AlertDialog(
-            onDismissRequest = { creditPayTarget = null },
-            title = { Text("Record Credit Payment: ${cust.name}") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Outstanding: ${MoneyFormatter.format(cust.outstandingBalanceMinor, currency)}")
-                    OutlinedTextField(
-                        value = amountStr,
-                        onValueChange = { amountStr = it },
-                        label = { Text("Amount ($currency)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true
-                    )
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    val amt = MoneyFormatter.parseInputToMinor(amountStr, currency)
-                    if (amt > 0L) viewModel.recordCustomerCreditPayment(cust, amt)
-                    creditPayTarget = null
-                }) { Text("Record Payment") }
-            },
-            dismissButton = { TextButton(onClick = { creditPayTarget = null }) { Text("Cancel") } }
+        PartyPaymentDialog(
+            direction = "IN",
+            partyName = cust.name,
+            outstandingMinor = cust.outstandingBalanceMinor,
+            currency = currency,
+            bankAccounts = vyaparState.bankAccounts,
+            isSwahili = isSwahili,
+            onDismiss = { creditPayTarget = null },
+            onConfirm = { amt, method, bankId, ref, notes ->
+                viewModel.vyapar.recordPartyPayment(
+                    direction = "IN",
+                    partyType = "CUSTOMER",
+                    partyId = cust.id,
+                    partyName = cust.name,
+                    amountMinor = amt,
+                    method = method,
+                    bankAccountId = bankId,
+                    referenceNo = ref,
+                    notes = notes
+                )
+                creditPayTarget = null
+            }
+        )
+    }
+
+    supplierPayTarget?.let { sup ->
+        PartyPaymentDialog(
+            direction = "OUT",
+            partyName = sup.name,
+            outstandingMinor = sup.outstandingBalanceMinor,
+            currency = currency,
+            bankAccounts = vyaparState.bankAccounts,
+            isSwahili = isSwahili,
+            onDismiss = { supplierPayTarget = null },
+            onConfirm = { amt, method, bankId, ref, notes ->
+                viewModel.vyapar.recordPartyPayment(
+                    direction = "OUT",
+                    partyType = "SUPPLIER",
+                    partyId = sup.id,
+                    partyName = sup.name,
+                    amountMinor = amt,
+                    method = method,
+                    bankAccountId = bankId,
+                    referenceNo = ref,
+                    notes = notes
+                )
+                supplierPayTarget = null
+            }
         )
     }
 
     statementTarget?.let { cust ->
         val custSales = state.sales.filter { it.customerId == cust.id }
+        val custPayments = vyaparState.partyPayments.filter { it.partyId == cust.id && it.direction == "IN" }
         AlertDialog(
             onDismissRequest = { statementTarget = null },
             title = { Text("Statement: ${cust.name}") },
@@ -286,19 +412,56 @@ fun CrmSupplyScreen(
                     Text("Outstanding Balance: ${MoneyFormatter.format(cust.outstandingBalanceMinor, currency)}", fontWeight = FontWeight.Bold)
                     Text("Loyalty Points: ${cust.loyaltyPoints}")
                     HorizontalDivider()
-                    if (custSales.isEmpty()) {
-                        Text("No recorded purchases for this customer yet.")
+                    if (custSales.isEmpty() && custPayments.isEmpty()) {
+                        Text("No recorded purchases or payments for this customer yet.")
                     } else {
-                        custSales.take(15).forEach { s ->
+                        custSales.take(12).forEach { s ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text("${s.receiptNumber} (${s.paymentSummary})", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                                 Text(MoneyFormatter.format(s.totalMinor, currency), style = MaterialTheme.typography.labelSmall)
                             }
                         }
+                        custPayments.take(10).forEach { pp ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Pay-In ${pp.receiptNumber} (${pp.method})", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                Text("-${MoneyFormatter.format(pp.amountMinor, currency)}", style = MaterialTheme.typography.labelSmall, color = posColors.success)
+                            }
+                        }
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { statementTarget = null }) { Text("Close") } }
+            confirmButton = {
+                OutlinedButton(
+                    onClick = {
+                        val text = buildString {
+                            appendLine("${state.activeBusiness?.name ?: "Universal POS"} — Customer Statement: ${cust.name}")
+                            appendLine("Balance Due: ${MoneyFormatter.format(cust.outstandingBalanceMinor, currency)}")
+                            custSales.take(10).forEach { s -> appendLine("Inv ${s.receiptNumber}: ${MoneyFormatter.format(s.totalMinor, currency)}") }
+                            custPayments.take(10).forEach { pp -> appendLine("Paid ${pp.receiptNumber}: -${MoneyFormatter.format(pp.amountMinor, currency)}") }
+                        }
+                        ReceiptAndExportHelper.shareWhatsAppOrReminder(context, cust.phone, "Statement: ${cust.name}", text)
+                    }
+                ) {
+                    Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Share")
+                }
+            },
+            dismissButton = { TextButton(onClick = { statementTarget = null }) { Text("Close") } }
+        )
+    }
+
+    supplierStatementTarget?.let { sup ->
+        SupplierStatementDialog(
+            supplier = sup,
+            purchases = state.purchases,
+            partyPayments = vyaparState.partyPayments,
+            purchaseReturns = vyaparState.purchaseReturns,
+            businessName = state.activeBusiness?.name ?: "Universal POS",
+            currency = currency,
+            tz = tz,
+            isSwahili = isSwahili,
+            onDismiss = { supplierStatementTarget = null }
         )
     }
 
@@ -311,15 +474,52 @@ fun CrmSupplyScreen(
     }
 
     if (showPoDialog) {
-        PurchaseOrderDialog(
+        MultiItemPurchaseOrderDialog(
             suppliers = state.suppliers,
             products = state.products,
             currency = currency,
+            isSwahili = isSwahili,
             onDismiss = { showPoDialog = false },
-            onCreate = { sup, prod, qty, unitCost, paid, inv, receiveNow ->
-                viewModel.createPurchaseOrder(sup, prod, qty, unitCost, paid, inv, receiveNow)
+            onCreate = { sup, lines, paid, inv, notes, receiveNow ->
+                viewModel.vyapar.createMultiItemPurchase(sup, lines, paid, inv, notes, receiveNow)
                 showPoDialog = false
             }
+        )
+    }
+
+    returnPurchaseTarget?.let { po ->
+        PurchaseReturnDialog(
+            purchase = po,
+            suppliers = state.suppliers,
+            products = state.products,
+            currency = currency,
+            isSwahili = isSwahili,
+            onDismiss = { returnPurchaseTarget = null },
+            onSubmit = { sup, pid, pname, qty, unitCost, cashRefund, reason ->
+                viewModel.vyapar.createPurchaseReturn(
+                    purchaseId = po.id,
+                    poNumber = po.poNumber,
+                    supplier = sup,
+                    productId = pid,
+                    productName = pname,
+                    returnQty = qty,
+                    unitCostMinor = unitCost,
+                    refundReceivedMinor = cashRefund,
+                    reason = reason
+                )
+                returnPurchaseTarget = null
+            }
+        )
+    }
+
+    if (showRemindersDialog) {
+        BulkPaymentRemindersDialog(
+            customers = state.customers,
+            sales = state.sales,
+            businessName = state.activeBusiness?.name ?: "Universal POS",
+            currency = currency,
+            isSwahili = isSwahili,
+            onDismiss = { showRemindersDialog = false }
         )
     }
 }
@@ -400,81 +600,3 @@ private fun SupplierEditorDialog(existing: Supplier?, onDismiss: () -> Unit, onS
     )
 }
 
-@Composable
-private fun PurchaseOrderDialog(
-    suppliers: List<Supplier>,
-    products: List<com.example.domain.model.Product>,
-    currency: String,
-    onDismiss: () -> Unit,
-    onCreate: (Supplier, com.example.domain.model.Product, Long, Long, Long, String, Boolean) -> Unit
-) {
-    var selectedSupplier by remember { mutableStateOf(suppliers.firstOrNull()) }
-    var selectedProduct by remember { mutableStateOf(products.firstOrNull()) }
-    var qtyStr by remember { mutableStateOf("10") }
-    var costStr by remember { mutableStateOf(selectedProduct?.purchasePriceMinor?.toString() ?: "0") }
-    var paidStr by remember { mutableStateOf("0") }
-    var invoice by remember { mutableStateOf("") }
-    var receiveNow by remember { mutableStateOf(true) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("New Purchase Order / GRN") },
-        text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (suppliers.isEmpty() || products.isEmpty()) {
-                    Text("Create at least one supplier and one product first.")
-                } else {
-                    Text("Supplier", style = MaterialTheme.typography.labelMedium)
-                    suppliers.take(6).forEach { sup ->
-                        FilterChip(selected = selectedSupplier?.id == sup.id, onClick = { selectedSupplier = sup }, label = { Text(sup.name) })
-                    }
-                    Text("Product", style = MaterialTheme.typography.labelMedium)
-                    products.take(6).forEach { prod ->
-                        FilterChip(
-                            selected = selectedProduct?.id == prod.id,
-                            onClick = {
-                                selectedProduct = prod
-                                costStr = prod.purchasePriceMinor.toString()
-                            },
-                            label = { Text("${prod.name} (${prod.stockQty})") }
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(value = qtyStr, onValueChange = { qtyStr = it.filter { c -> c.isDigit() } }, label = { Text("Qty") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
-                        OutlinedTextField(value = costStr, onValueChange = { costStr = it }, label = { Text("Unit Cost ($currency)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(value = paidStr, onValueChange = { paidStr = it }, label = { Text("Paid ($currency)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
-                        OutlinedTextField(value = invoice, onValueChange = { invoice = it }, label = { Text("Supplier Invoice #") }, singleLine = true, modifier = Modifier.weight(1f))
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = receiveNow, onCheckedChange = { receiveNow = it })
-                        Text("Receive inventory immediately (GRN)", style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            val s = selectedSupplier
-            val p = selectedProduct
-            val q = qtyStr.toLongOrNull() ?: 0L
-            Button(
-                enabled = s != null && p != null && q > 0L,
-                onClick = {
-                    if (s != null && p != null) {
-                        onCreate(
-                            s,
-                            p,
-                            q,
-                            MoneyFormatter.parseInputToMinor(costStr, currency),
-                            MoneyFormatter.parseInputToMinor(paidStr, currency),
-                            invoice.trim(),
-                            receiveNow
-                        )
-                    }
-                }
-            ) { Text("Create PO") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
-    )
-}

@@ -1,6 +1,12 @@
 package com.example.ui.screens
 
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.TimeZone
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,20 +15,25 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -42,18 +53,26 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.finance.MoneyFormatter
-import com.example.ui.components.PosPageHeader
-import com.example.ui.components.PosStatusBadge
-import com.example.domain.finance.PosCalculator
 import com.example.domain.model.PaymentRecord
 import com.example.domain.model.PosPermission
+import com.example.domain.reports.VyaparReportBuilder
 import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
+import com.example.ui.components.HybridExportToolbar
+import com.example.ui.components.PosPageHeader
+import com.example.ui.components.PosStatusBadge
+import com.example.ui.components.ProfessionalLedgerTable
+import com.example.ui.export.ExcelSheetData
+import com.example.ui.export.ExcelWorkbookExporter
+import com.example.ui.export.ExportReportSelection
+import com.example.ui.export.ReceiptAndExportHelper
 import com.example.ui.theme.LocalPosColors
 
 @Composable
@@ -61,6 +80,8 @@ fun FinanceScreen(
     state: PosUiState,
     viewModel: PosViewModel
 ) {
+    val context = LocalContext.current
+    val vyaparState by viewModel.vyapar.state.collectAsStateWithLifecycle()
     val posColors = LocalPosColors.current
     if (!state.hasPermission(PosPermission.ACCESS_FINANCIALS)) {
         Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
@@ -76,10 +97,156 @@ fun FinanceScreen(
     var cashInOutMode by remember { mutableStateOf<Boolean?>(null) }
     var showExpenseDialog by remember { mutableStateOf(false) }
     var reconcileTarget by remember { mutableStateOf<PaymentRecord?>(null) }
+    var selectedLedgerAccountCode by remember { mutableStateOf("ALL") }
+    var isExportingPacket by remember { mutableStateOf(false) }
+    var financeBanner by remember { mutableStateOf<String?>(null) }
 
     val currency = state.activeBusiness?.currency ?: "TZS"
+    val bizName = state.activeBusiness?.name ?: "Universal POS"
+    val dateFormat = state.activeBusiness?.dateFormat ?: "DD/MM/YYYY"
     val tz = state.activeBusiness?.timezone?.takeIf { it.isNotBlank() } ?: TimeZone.getDefault().id
+    val bizMeta = buildString {
+        append("Currency: $currency")
+        state.activeBranch?.let { append(" | Branch: ${it.name}") }
+        state.activeBusiness?.tinNumber?.takeIf { it.isNotBlank() }?.let { append(" | TIN: $it") }
+    }
     val openSession = state.openCashSession
+
+    val plTable = remember(state, vyaparState, currency) {
+        VyaparReportBuilder.buildProfitAndLossStatementTable(state, vyaparState, currency)
+    }
+    val trialBalanceTable = remember(state.trialBalance, currency) {
+        VyaparReportBuilder.buildTrialBalanceTable(state, currency)
+    }
+    val generalLedgerTable = remember(state.journalEntries, selectedLedgerAccountCode, currency, tz, dateFormat) {
+        VyaparReportBuilder.buildGeneralLedgerTable(
+            journalEntries = state.journalEntries,
+            selectedAccountCode = selectedLedgerAccountCode,
+            currency = currency,
+            timezone = tz,
+            dateFormat = dateFormat
+        )
+    }
+    val activeAccountingExport = if (selectedTab == 7) plTable else generalLedgerTable
+
+    val excelLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    ) { uri ->
+        if (uri != null) {
+            val res = ExcelWorkbookExporter.writeWorkbookToUri(
+                context = context,
+                uri = uri,
+                businessName = bizName,
+                sheets = listOf(
+                    ExcelSheetData(
+                        sheetName = "General Ledger",
+                        title = generalLedgerTable.title,
+                        subtitle = generalLedgerTable.subtitle,
+                        kpis = generalLedgerTable.kpis,
+                        headers = generalLedgerTable.headers,
+                        rows = generalLedgerTable.rows,
+                        totalsRow = generalLedgerTable.totalsRow,
+                        rightAlignedColumns = generalLedgerTable.rightAlignedColumns
+                    ),
+                    ExcelSheetData(
+                        sheetName = "Trial Balance",
+                        title = trialBalanceTable.title,
+                        subtitle = trialBalanceTable.subtitle,
+                        kpis = trialBalanceTable.kpis,
+                        headers = trialBalanceTable.headers,
+                        rows = trialBalanceTable.rows,
+                        totalsRow = trialBalanceTable.totalsRow,
+                        rightAlignedColumns = trialBalanceTable.rightAlignedColumns
+                    ),
+                    ExcelSheetData(
+                        sheetName = "P&L & Position",
+                        title = plTable.title,
+                        subtitle = plTable.subtitle,
+                        kpis = plTable.kpis,
+                        headers = plTable.headers,
+                        rows = plTable.rows,
+                        totalsRow = plTable.totalsRow,
+                        rightAlignedColumns = plTable.rightAlignedColumns
+                    )
+                )
+            )
+            financeBanner = if (res.isSuccess) "Accounting Workbook (.xlsx) exported with 3 sheets" else "Excel export failed: ${res.exceptionOrNull()?.message}"
+        }
+    }
+
+    val pdfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        if (uri != null) {
+            val res = ReceiptAndExportHelper.writeTabularReportPdfToUri(
+                context = context,
+                uri = uri,
+                businessName = bizName,
+                businessMeta = bizMeta,
+                title = activeAccountingExport.title,
+                subtitle = activeAccountingExport.subtitle,
+                kpis = activeAccountingExport.kpis,
+                headers = activeAccountingExport.headers,
+                rows = activeAccountingExport.rows,
+                totalsRow = activeAccountingExport.totalsRow,
+                rightAlignedColumns = activeAccountingExport.rightAlignedColumns
+            )
+            financeBanner = if (res.isSuccess) "${activeAccountingExport.title} PDF exported" else "PDF export failed"
+        }
+    }
+
+    val csvLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        if (uri != null) {
+            val csv = ReceiptAndExportHelper.buildGenericCsv(
+                title = activeAccountingExport.title,
+                headers = activeAccountingExport.headers,
+                rows = activeAccountingExport.rows,
+                totalsRow = activeAccountingExport.totalsRow
+            )
+            context.contentResolver.openOutputStream(uri)?.use { it.write(csv.toByteArray()) }
+            financeBanner = "${activeAccountingExport.title} exported to CSV"
+        }
+    }
+
+    val firestoreWorkbookLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    ) { uri ->
+        if (uri != null) {
+            isExportingPacket = true
+            viewModel.exportFirestoreWorkbookToUri(
+                context = context,
+                uri = uri,
+                selection = ExportReportSelection.ALL
+            ) { res ->
+                isExportingPacket = false
+                financeBanner = res.fold(
+                    onSuccess = { s ->
+                        val src = if (s.fetchedFromCloud) "Firestore" else "Workspace"
+                        "Exported ${s.sheetCount}-sheet Firestore Workbook (${s.salesCount} sales, ${s.journalEntriesCount} journals) from $src"
+                    },
+                    onFailure = { err -> "Firestore Excel export failed: ${err.message}" }
+                )
+            }
+        }
+    }
+
+    val financialPacketPdfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        if (uri != null) {
+            isExportingPacket = true
+            viewModel.exportFinancialStatementsPdfToUri(
+                context = context,
+                uri = uri,
+                selection = ExportReportSelection.FINANCIAL_STATEMENTS
+            ) { res ->
+                isExportingPacket = false
+                financeBanner = res.fold(
+                    onSuccess = { s ->
+                        val src = if (s.fetchedFromCloud) "Firestore" else "Workspace"
+                        "Generated ${s.sheetCount}-section Financial Statements PDF (P&L, Balance Sheet, Trial Balance, GL) from $src"
+                    },
+                    onFailure = { err -> "Financial Statements PDF failed: ${err.message}" }
+                )
+            }
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -92,9 +259,13 @@ fun FinanceScreen(
         ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
             Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text(state.strings.cashDrawer) })
             Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("${state.strings.expenses} (${state.expenses.size})") })
-            Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Payments (${state.payments.size})") })
-            Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("P&L & Tax") })
-            Tab(selected = selectedTab == 4, onClick = { selectedTab = 4 }, text = { Text("Ledger (${state.journalEntries.size})") })
+            Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Pay In/Out (${vyaparState.partyPayments.size})") })
+            Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("${state.strings.bankAndContra} (${vyaparState.bankAccounts.size})") })
+            Tab(selected = selectedTab == 4, onClick = { selectedTab = 4 }, text = { Text("${state.strings.cheques} (${vyaparState.chequeEntries.size})") })
+            Tab(selected = selectedTab == 5, onClick = { selectedTab = 5 }, text = { Text("${state.strings.otherIncome} (${vyaparState.otherIncomes.size})") })
+            Tab(selected = selectedTab == 6, onClick = { selectedTab = 6 }, text = { Text("Gateway (${state.payments.size})") })
+            Tab(selected = selectedTab == 7, onClick = { selectedTab = 7 }, text = { Text("P&L & Tax") })
+            Tab(selected = selectedTab == 8, onClick = { selectedTab = 8 }, text = { Text("Ledger (${state.journalEntries.size})") })
         }
 
         when (selectedTab) {
@@ -156,6 +327,12 @@ fun FinanceScreen(
                 }
             }
             1 -> {
+                val categoryTotals = remember(state.expenses) {
+                    state.expenses.groupBy { it.category.ifBlank { "Operations" } }
+                        .mapValues { (_, list) -> list.sumOf { it.amountMinor } }
+                        .entries
+                        .sortedByDescending { it.value }
+                }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Total Expenses: ${MoneyFormatter.format(state.dashboard.totalExpensesMinor, currency)}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Button(onClick = { showExpenseDialog = true }, modifier = Modifier.testTag("record_expense_button")) {
@@ -165,6 +342,19 @@ fun FinanceScreen(
                     }
                 }
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (categoryTotals.isNotEmpty()) {
+                        item {
+                            Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("Category Breakdown", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    HorizontalDivider()
+                                    categoryTotals.forEach { (cat, sum) ->
+                                        FinanceLine(cat, MoneyFormatter.format(sum, currency))
+                                    }
+                                }
+                            }
+                        }
+                    }
                     items(state.expenses, key = { it.id }) { exp ->
                         Card(shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                             Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -178,7 +368,11 @@ fun FinanceScreen(
                     }
                 }
             }
-            2 -> {
+            2 -> PartyPaymentsRegisterTab(state, vyaparState, currency, tz, viewModel)
+            3 -> BankAndContraTab(state, vyaparState, currency, viewModel)
+            4 -> ChequesRegisterTab(state, vyaparState, currency, viewModel)
+            5 -> OtherIncomeTab(state, vyaparState, currency, tz, viewModel)
+            6 -> {
                 Surface(color = posColors.warningContainer, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
                     Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Filled.Warning, contentDescription = null, tint = posColors.warning)
@@ -225,117 +419,266 @@ fun FinanceScreen(
                     }
                 }
             }
-            3 -> {
-                val totalRev = state.sales.filter { it.status != "QUOTATION" }.sumOf { it.totalMinor }
-                val totalRefunded = state.sales.sumOf { it.refundedMinor }
-                val totalTax = state.sales.filter { it.status != "QUOTATION" }.sumOf { it.taxMinor }
-                val totalCogs = state.sales.filter { it.status != "QUOTATION" }.sumOf { it.costOfGoodsMinor }
-                val grossProfit = PosCalculator.grossProfit(totalRev, totalCogs, totalRefunded)
-                val netProfit = PosCalculator.netProfit(grossProfit, state.dashboard.totalExpensesMinor)
-                val arTotal = state.customers.sumOf { it.outstandingBalanceMinor }
-                val apTotal = state.suppliers.sumOf { it.outstandingBalanceMinor }
+            7 -> {
+                val stamp = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    item {
+                        HybridExportToolbar(
+                            onExportExcel = { excelLauncher.launch("accounting_pl_ledger_$stamp.xlsx") },
+                            onExportPdf = { pdfLauncher.launch("profit_loss_statement_$stamp.pdf") },
+                            onExportCsv = { csvLauncher.launch("profit_loss_statement_$stamp.csv") },
+                            onPrintA4 = {
+                                val html = ReceiptAndExportHelper.buildTabularReportHtml(
+                                    businessName = bizName,
+                                    businessMeta = bizMeta,
+                                    title = plTable.title,
+                                    subtitle = plTable.subtitle,
+                                    kpis = plTable.kpis,
+                                    headers = plTable.headers,
+                                    rows = plTable.rows,
+                                    totalsRow = plTable.totalsRow,
+                                    rightAlignedColumns = plTable.rightAlignedColumns
+                                )
+                                ReceiptAndExportHelper.printHtmlDocument(context, plTable.title, html, isA4 = true)
+                            },
+                            onShare = {
+                                val text = buildString {
+                                    appendLine("$bizName — ${plTable.title}")
+                                    plTable.kpis.forEach { (k, v) -> appendLine("$k: $v") }
+                                    appendLine("----------------")
+                                    plTable.rows.forEach { appendLine(it.joinToString(" | ")) }
+                                    if (plTable.totalsRow.isNotEmpty()) appendLine(plTable.totalsRow.joinToString(" | "))
+                                }
+                                ReceiptAndExportHelper.shareTextViaIntent(context, plTable.title, text)
+                            }
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = { firestoreWorkbookLauncher.launch("firestore_accounting_workbook_$stamp.xlsx") },
+                                enabled = !isExportingPacket,
+                                modifier = Modifier.testTag("finance_firestore_xlsx_button")
+                            ) {
+                                if (isExportingPacket) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                }
+                                Spacer(Modifier.width(6.dp))
+                                Text("Firestore Full Workbook (.xlsx)")
+                            }
+                            OutlinedButton(
+                                onClick = { financialPacketPdfLauncher.launch("financial_statements_$stamp.pdf") },
+                                enabled = !isExportingPacket,
+                                modifier = Modifier.testTag("finance_financial_statements_pdf_button")
+                            ) {
+                                Icon(Icons.Filled.Description, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Financial Statements (.pdf)")
+                            }
+                        }
+                        financeBanner?.let { banner ->
+                            Surface(
+                                color = posColors.successContainer,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                            ) {
+                                Text(banner, style = MaterialTheme.typography.bodySmall, color = posColors.success, modifier = Modifier.padding(10.dp))
+                            }
+                        }
+                    }
 
-                Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Profit & Loss & Tax Statement", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        HorizontalDivider()
-                        FinanceLine("Gross Sales Revenue", MoneyFormatter.format(totalRev, currency))
-                        FinanceLine("Refunds & Returns", "-${MoneyFormatter.format(totalRefunded, currency)}")
-                        FinanceLine("Cost of Goods Sold (COGS)", "-${MoneyFormatter.format(totalCogs, currency)}")
-                        FinanceLine("Gross Profit", MoneyFormatter.format(grossProfit, currency), bold = true)
-                        FinanceLine("Operating Expenses", "-${MoneyFormatter.format(state.dashboard.totalExpensesMinor, currency)}")
-                        FinanceLine("Net Profit", MoneyFormatter.format(netProfit, currency), bold = true)
-                        HorizontalDivider()
-                        FinanceLine("Output VAT / Tax Collected", MoneyFormatter.format(totalTax, currency))
-                        FinanceLine("Accounts Receivable (Customer Credit)", MoneyFormatter.format(arTotal, currency))
-                        FinanceLine("Accounts Payable (Supplier Dues)", MoneyFormatter.format(apTotal, currency))
+                    item {
+                        Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(plTable.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text(plTable.subtitle, style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                                ProfessionalLedgerTable(
+                                    headers = plTable.headers,
+                                    rows = plTable.rows,
+                                    totalsRow = plTable.totalsRow,
+                                    rightAlignedColumns = plTable.rightAlignedColumns,
+                                    modifier = Modifier.testTag("finance_pl_ledger_table")
+                                )
+                            }
+                        }
                     }
                 }
             }
             else -> {
                 val bs = state.balanceSheet
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val stamp = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+                val bsRows = listOf(
+                    listOf("ASSETS", "Total Business Assets (Cash + Bank + AR + Stock)", MoneyFormatter.format(bs.totalAssetsMinor, currency)),
+                    listOf("LIABILITIES", "Total Payables & Tax Obligations", MoneyFormatter.format(bs.totalLiabilitiesMinor, currency)),
+                    listOf("EQUITY", "Retained Earnings (Net Profit / Loss)", MoneyFormatter.format(bs.retainedEarningsMinor, currency))
+                )
+                val bsTotals = listOf(
+                    "POSITION",
+                    if (bs.isBalanced) "ASSETS = LIAB + EQUITY (BALANCED)" else "ACCOUNTING IMBALANCE",
+                    MoneyFormatter.format(bs.totalLiabilitiesAndEquityMinor, currency)
+                )
+
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    item {
+                        HybridExportToolbar(
+                            onExportExcel = { excelLauncher.launch("accounting_ledger_$stamp.xlsx") },
+                            onExportPdf = { pdfLauncher.launch("general_ledger_$stamp.pdf") },
+                            onExportCsv = { csvLauncher.launch("general_ledger_$stamp.csv") },
+                            onPrintA4 = {
+                                val html = ReceiptAndExportHelper.buildTabularReportHtml(
+                                    businessName = bizName,
+                                    businessMeta = bizMeta,
+                                    title = generalLedgerTable.title,
+                                    subtitle = generalLedgerTable.subtitle,
+                                    kpis = generalLedgerTable.kpis,
+                                    headers = generalLedgerTable.headers,
+                                    rows = generalLedgerTable.rows,
+                                    totalsRow = generalLedgerTable.totalsRow,
+                                    rightAlignedColumns = generalLedgerTable.rightAlignedColumns
+                                )
+                                ReceiptAndExportHelper.printHtmlDocument(context, generalLedgerTable.title, html, isA4 = true)
+                            },
+                            onShare = {
+                                val text = buildString {
+                                    appendLine("$bizName — ${generalLedgerTable.title}")
+                                    generalLedgerTable.kpis.forEach { (k, v) -> appendLine("$k: $v") }
+                                    appendLine("----------------")
+                                    generalLedgerTable.rows.take(25).forEach { appendLine(it.joinToString(" | ")) }
+                                }
+                                ReceiptAndExportHelper.shareTextViaIntent(context, generalLedgerTable.title, text)
+                            }
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = { firestoreWorkbookLauncher.launch("firestore_accounting_workbook_$stamp.xlsx") },
+                                enabled = !isExportingPacket,
+                                modifier = Modifier.testTag("finance_ledgers_firestore_xlsx_button")
+                            ) {
+                                if (isExportingPacket) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                }
+                                Spacer(Modifier.width(6.dp))
+                                Text("Firestore Full Workbook (.xlsx)")
+                            }
+                            OutlinedButton(
+                                onClick = { financialPacketPdfLauncher.launch("financial_statements_$stamp.pdf") },
+                                enabled = !isExportingPacket,
+                                modifier = Modifier.testTag("finance_ledgers_financial_statements_pdf_button")
+                            ) {
+                                Icon(Icons.Filled.Description, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Financial Statements (.pdf)")
+                            }
+                        }
+                        financeBanner?.let { banner ->
+                            Surface(
+                                color = posColors.successContainer,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                            ) {
+                                Text(banner, style = MaterialTheme.typography.bodySmall, color = posColors.success, modifier = Modifier.padding(10.dp))
+                            }
+                        }
+                    }
+
                     item {
                         Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Text("Balance Sheet Integrity", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                    Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = if (bs.isBalanced) posColors.successContainer else posColors.dangerContainer
-                                    ) {
-                                        Text(
-                                            text = if (bs.isBalanced) "ASSETS = LIAB + EQUITY" else "IMBALANCE",
-                                            color = if (bs.isBalanced) posColors.success else posColors.danger,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    PosStatusBadge(
+                                        label = if (bs.isBalanced) "ASSETS = LIAB + EQUITY" else "IMBALANCE",
+                                        foreground = if (bs.isBalanced) posColors.success else posColors.danger,
+                                        container = if (bs.isBalanced) posColors.successContainer else posColors.dangerContainer
+                                    )
+                                }
+                                ProfessionalLedgerTable(
+                                    headers = listOf("Category", "Ledger Group", "Amount"),
+                                    rows = bsRows,
+                                    totalsRow = bsTotals,
+                                    rightAlignedColumns = setOf(2),
+                                    modifier = Modifier.testTag("finance_balance_sheet_table")
+                                )
+                            }
+                        }
+                    }
+
+                    item {
+                        Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Trial Balance (${state.trialBalance.size} Accounts)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                ProfessionalLedgerTable(
+                                    headers = trialBalanceTable.headers,
+                                    rows = trialBalanceTable.rows,
+                                    totalsRow = trialBalanceTable.totalsRow,
+                                    rightAlignedColumns = trialBalanceTable.rightAlignedColumns,
+                                    emptyMessage = "No chart of accounts balances posted yet.",
+                                    modifier = Modifier.testTag("finance_trial_balance_table")
+                                )
+                            }
+                        }
+                    }
+
+                    item {
+                        Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(generalLedgerTable.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text(generalLedgerTable.subtitle, style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    FilterChip(
+                                        selected = selectedLedgerAccountCode == "ALL",
+                                        onClick = { selectedLedgerAccountCode = "ALL" },
+                                        label = { Text("All Accounts") }
+                                    )
+                                    state.trialBalance.forEach { acct ->
+                                        FilterChip(
+                                            selected = selectedLedgerAccountCode == acct.accountCode,
+                                            onClick = { selectedLedgerAccountCode = acct.accountCode },
+                                            label = { Text("${acct.accountCode} ${acct.accountName}") }
                                         )
                                     }
                                 }
-                                FinanceLine("Total Assets", MoneyFormatter.format(bs.totalAssetsMinor, currency), bold = true)
-                                FinanceLine("Total Liabilities", MoneyFormatter.format(bs.totalLiabilitiesMinor, currency))
-                                FinanceLine("Retained Earnings (Net P&L)", MoneyFormatter.format(bs.retainedEarningsMinor, currency))
-                                FinanceLine("Liabilities + Equity", MoneyFormatter.format(bs.totalLiabilitiesAndEquityMinor, currency), bold = true)
+                                ProfessionalLedgerTable(
+                                    headers = generalLedgerTable.headers,
+                                    rows = generalLedgerTable.rows,
+                                    totalsRow = generalLedgerTable.totalsRow,
+                                    rightAlignedColumns = generalLedgerTable.rightAlignedColumns,
+                                    emptyMessage = "No double-entry journal postings match this account filter.",
+                                    maxVisibleRows = 200,
+                                    modifier = Modifier.testTag("finance_general_ledger_table")
+                                )
                             }
                         }
                     }
 
                     item {
-                        Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("Trial Balance (${state.trialBalance.size} Accounts)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                HorizontalDivider()
-                                state.trialBalance.forEach { row ->
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                        Column(Modifier.weight(1f)) {
-                                            Text("${row.accountCode} • ${row.accountName}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
-                                            Text("${row.accountType} | Dr: ${MoneyFormatter.format(row.debitTotalMinor, currency)} Cr: ${MoneyFormatter.format(row.creditTotalMinor, currency)}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
-                                        }
-                                        Text(MoneyFormatter.format(row.netBalanceMinor, currency), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                                    }
-                                    HorizontalDivider()
-                                }
-                            }
-                        }
+                        Text("Voucher Audit Trail (${state.journalEntries.size} entries)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     }
 
-                    item {
-                        Text("Immutable General Ledger (${state.journalEntries.size} entries)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    }
-
-                    items(state.journalEntries.take(40), key = { it.id }) { jrn ->
+                    items(state.journalEntries.take(25), key = { it.id }) { jrn ->
                         val balanced = jrn.totalDebitMinor == jrn.totalCreditMinor && jrn.totalDebitMinor > 0L
                         Card(shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Text("${jrn.entryNumber} • ${jrn.sourceType}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                    Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = if (balanced) posColors.successContainer else posColors.dangerContainer
-                                    ) {
-                                        Text(
-                                            text = if (balanced) "DR=CR ${MoneyFormatter.format(jrn.totalDebitMinor, currency)}" else "UNBALANCED",
-                                            color = if (balanced) posColors.success else posColors.danger,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                        )
-                                    }
+                                    PosStatusBadge(
+                                        label = if (balanced) "DR=CR ${MoneyFormatter.format(jrn.totalDebitMinor, currency)}" else "UNBALANCED",
+                                        foreground = if (balanced) posColors.success else posColors.danger,
+                                        container = if (balanced) posColors.successContainer else posColors.dangerContainer
+                                    )
                                 }
-                                Text("${jrn.description} • ${MoneyFormatter.formatTimestamp(jrn.createdAt, tz, state.activeBusiness?.dateFormat ?: "DD/MM/YYYY")}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
-                                jrn.lines.forEach { line ->
-                                    val code = line["accountCode"] as? String ?: ""
-                                    val name = line["accountName"] as? String ?: ""
-                                    val dr = (line["debitMinor"] as? Number)?.toLong() ?: 0L
-                                    val cr = (line["creditMinor"] as? Number)?.toLong() ?: 0L
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text("  $code $name", style = MaterialTheme.typography.labelSmall)
-                                        Text(
-                                            text = if (dr > 0L) "DR ${MoneyFormatter.format(dr, currency)}" else "CR ${MoneyFormatter.format(cr, currency)}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Medium
-                                        )
-                                    }
-                                }
+                                Text("${jrn.description} • ${MoneyFormatter.formatTimestamp(jrn.createdAt, tz, dateFormat)}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                             }
                         }
                     }

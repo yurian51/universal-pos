@@ -681,8 +681,9 @@ fun GlobalCommandSearchDialog(
                     modifier = Modifier.fillMaxWidth().testTag("global_search_input")
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(selected = false, onClick = { onJumpToRoute("DOCUMENTS"); onDismiss() }, label = { Text("Bills") })
+                    FilterChip(selected = false, onClick = { onJumpToRoute("ONLINE_STORE"); onDismiss() }, label = { Text("Store") })
                     FilterChip(selected = false, onClick = { onJumpToRoute("INTELLIGENCE"); onDismiss() }, label = { Text("BI Intel") })
-                    FilterChip(selected = false, onClick = { onJumpToRoute("DIGITAL_TWIN"); onDismiss() }, label = { Text("Twin") })
                     FilterChip(selected = false, onClick = { onJumpToRoute("PROFIT_PROTECTION"); onDismiss() }, label = { Text("Risks") })
                 }
                 if (matchedProducts.isNotEmpty()) {

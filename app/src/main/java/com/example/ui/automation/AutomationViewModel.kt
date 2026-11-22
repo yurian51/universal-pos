@@ -221,20 +221,20 @@ class AutomationViewModel @Inject constructor(
         }
     }
 
-    fun deployTemplate(actor: BusinessMember?, template: N8nTemplateSpec) {
+    fun deployTemplate(actor: BusinessMember?, template: N8nTemplateSpec, customName: String? = null) {
         val orgId = boundOrgId.ifBlank { return }
         viewModelScope.launch {
-            repository.importWorkflowJson(actor, orgId, template.workflowJson, "Deployed ${template.code}")
+            repository.importWorkflowJson(actor, orgId, template.workflowJson, "Deployed ${template.code}", customWorkflowName = customName)
                 .onSuccess { wf -> _uiState.update { it.copy(statusBanner = "Deployed '${wf.name}' to n8n") } }
                 .onFailure { err -> _uiState.update { it.copy(statusBanner = err.message, exportedJsonPreview = template.workflowJson) } }
             refreshLocalSnapshot()
         }
     }
 
-    fun importRawJson(actor: BusinessMember?, json: String) {
+    fun importRawJson(actor: BusinessMember?, json: String, customName: String? = null) {
         val orgId = boundOrgId.ifBlank { return }
         viewModelScope.launch {
-            repository.importWorkflowJson(actor, orgId, json, "Manual JSON import")
+            repository.importWorkflowJson(actor, orgId, json, "Manual JSON import", customWorkflowName = customName)
                 .onSuccess { wf -> _uiState.update { it.copy(statusBanner = "Imported '${wf.name}'") } }
                 .onFailure { err -> _uiState.update { it.copy(statusBanner = err.message) } }
             refreshLocalSnapshot()

@@ -24,6 +24,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FactCheck
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -36,6 +38,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -51,6 +54,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -67,8 +71,10 @@ import androidx.compose.ui.unit.dp
 import com.example.domain.engines.CommerceIdentityEngine
 import com.example.domain.engines.ScannedCodeParser
 import com.example.domain.finance.MoneyFormatter
+import com.example.domain.model.Business
 import com.example.domain.model.PosPermission
 import com.example.domain.model.Product
+import com.example.domain.model.StockCountLineInput
 import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
 import com.example.ui.export.ReceiptAndExportHelper
@@ -97,6 +103,7 @@ fun InventoryScreen(
     var qrPreviewProduct by remember { mutableStateOf<Product?>(null) }
     var showSearchScanner by remember { mutableStateOf(false) }
     var showScanAndLoadScanner by remember { mutableStateOf(false) }
+    var showStockCountDialog by remember { mutableStateOf(false) }
     val launchSearchScanner = rememberCameraPermissionForScanner(
         onLaunchScanner = { showSearchScanner = true }
     )
@@ -200,6 +207,27 @@ fun InventoryScreen(
                             Spacer(Modifier.width(6.dp))
                             Text("Scan & Load QR/Barcode")
                         }
+                        OutlinedButton(
+                            onClick = { showStockCountDialog = true },
+                            modifier = Modifier.testTag("inventory_stock_count_button")
+                        ) {
+                            Icon(Icons.Filled.FactCheck, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(state.strings.stockCount)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val biz = state.activeBusiness ?: Business(name = "Universal POS")
+                            if (state.products.isNotEmpty()) {
+                                ReceiptAndExportHelper.printBarcodeLabels(context, biz, state.products.take(30), copiesEach = 1)
+                            }
+                        },
+                        modifier = Modifier.testTag("inventory_print_labels_button")
+                    ) {
+                        Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Print Labels")
                     }
                     OutlinedButton(onClick = { exportCsvLauncher.launch("universal_pos_products.csv") }) {
                         Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -543,18 +571,107 @@ fun InventoryScreen(
     qrPreviewProduct?.let { prod ->
         ProductQrPreviewDialog(
             product = prod,
+            business = state.activeBusiness,
             currency = currency,
             onDismiss = { qrPreviewProduct = null }
+        )
+    }
+
+    if (showStockCountDialog) {
+        StockCountDialog(
+            products = state.products,
+            isSwahili = state.language == "sw",
+            onDismiss = { showStockCountDialog = false },
+            onSubmit = { lines, reason ->
+                viewModel.vyapar.performStockCount(lines, reason)
+                showStockCountDialog = false
+            }
         )
     }
 }
 
 @Composable
+private fun StockCountDialog(
+    products: List<Product>,
+    isSwahili: Boolean,
+    onDismiss: () -> Unit,
+    onSubmit: (List<StockCountLineInput>, String) -> Unit
+) {
+    val countedMap = remember(products) {
+        mutableStateMapOf<String, String>().apply {
+            products.forEach { put(it.id, it.stockQty.toString()) }
+        }
+    }
+    var reason by remember { mutableStateOf("Cycle physical stock count") }
+    val changedLines = remember(countedMap.toMap(), products) {
+        products.mapNotNull { prod ->
+            val entered = countedMap[prod.id]?.toLongOrNull() ?: prod.stockQty
+            if (entered != prod.stockQty) StockCountLineInput(prod.id, entered) else null
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (isSwahili) "Hesabu Halisi ya Stoo" else "Physical Stock Count (${changedLines.size} changes)") },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = reason,
+                    onValueChange = { reason = it },
+                    label = { Text("Audit Reason*") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                HorizontalDivider()
+                products.take(30).forEach { prod ->
+                    val entered = countedMap[prod.id]?.toLongOrNull() ?: prod.stockQty
+                    val diff = entered - prod.stockQty
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(prod.name, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "Book: ${prod.stockQty} • Diff: ${if (diff > 0) "+$diff" else "$diff"}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (diff == 0L) LocalPosColors.current.mutedText else if (diff > 0) LocalPosColors.current.success else LocalPosColors.current.danger
+                            )
+                        }
+                        OutlinedTextField(
+                            value = countedMap[prod.id] ?: prod.stockQty.toString(),
+                            onValueChange = { raw -> countedMap[prod.id] = raw.filter { it.isDigit() } },
+                            label = { Text("Counted") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.width(104.dp)
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = changedLines.isNotEmpty() && reason.trim().length >= 2,
+                modifier = Modifier.testTag("confirm_stock_count_button"),
+                onClick = { onSubmit(changedLines, reason.trim()) }
+            ) {
+                Text(if (isSwahili) "Sahihisha Stoo (${changedLines.size})" else "Reconcile (${changedLines.size})")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
 private fun ProductQrPreviewDialog(
     product: Product,
+    business: Business?,
     currency: String,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val posColors = LocalPosColors.current
     val payload = remember(product, currency) {
@@ -603,12 +720,24 @@ private fun ProductQrPreviewDialog(
             }
         },
         confirmButton = {
-            OutlinedButton(
-                onClick = {
-                    clipboard.setText(AnnotatedString(payload))
-                    copied = true
-                }
-            ) { Text("Copy QR Data") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        ReceiptAndExportHelper.printBarcodeLabels(
+                            context = context,
+                            business = business ?: Business(name = "Universal POS"),
+                            products = listOf(product),
+                            copiesEach = 4
+                        )
+                    }
+                ) { Text("Print Sticker") }
+                OutlinedButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(payload))
+                        copied = true
+                    }
+                ) { Text("Copy QR Data") }
+            }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Close") }

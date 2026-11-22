@@ -154,6 +154,58 @@ class AutomationIntegrationRobolectricTest {
     }
 
     @Test
+    fun `deploying same template repeatedly or across tenants generates strictly unique workflow names`() = runTest {
+        val postedBodies = mutableListOf<JSONObject>()
+        var seq = 1
+        transport.handler = { method, url, _, body ->
+            when {
+                method == "POST" && url.endsWith("/api/v1/workflows") -> {
+                    val obj = JSONObject(body!!)
+                    postedBodies.add(obj)
+                    obj.put("id", "wf_${seq++}")
+                    obj.put("versionId", "v1")
+                    N8nHttpResponse(201, obj.toString())
+                }
+                else -> N8nHttpResponse(200, """{"data":[]}""")
+            }
+        }
+
+        repo.configureAndSaveConnection(
+            actor = ownerOrgA,
+            orgId = "org_a",
+            mode = N8nDeploymentMode.SELF_HOSTED,
+            baseUrl = "https://n8n.altavox.example",
+            allowInsecureLocalHttp = false,
+            webhookEnvironment = N8nWebhookEnvironment.PRODUCTION,
+            apiKey = "n8n_api_test_key",
+            webhookSecret = "whsec_test_123456"
+        ).getOrThrow()
+
+        repo.configureAndSaveConnection(
+            actor = ownerOrgB,
+            orgId = "org_b",
+            mode = N8nDeploymentMode.SELF_HOSTED,
+            baseUrl = "https://n8n.altavox.example",
+            allowInsecureLocalHttp = false,
+            webhookEnvironment = N8nWebhookEnvironment.PRODUCTION,
+            apiKey = "n8n_api_test_key_b",
+            webhookSecret = "whsec_test_b"
+        ).getOrThrow()
+
+        val spec = N8nWorkflowTemplateCatalog.allTemplates.first()
+        val firstA = repo.importWorkflowJson(ownerOrgA, "org_a", spec.workflowJson).getOrThrow()
+        val secondA = repo.importWorkflowJson(ownerOrgA, "org_a", spec.workflowJson).getOrThrow()
+        val firstB = repo.importWorkflowJson(ownerOrgB, "org_b", spec.workflowJson, customWorkflowName = "Custom Flow").getOrThrow()
+
+        val names = setOf(firstA.name, secondA.name, firstB.name)
+        assertEquals(3, names.size)
+        assertTrue(firstA.name.contains("org_a"))
+        assertTrue(firstB.name.startsWith("Custom Flow [org_b-"))
+        assertEquals(3, postedBodies.size)
+        assertEquals(names, postedBodies.map { it.getString("name") }.toSet())
+    }
+
+    @Test
     fun `offline queued sales use a dedicated non-completed workflow event`() {
         val template = N8nWorkflowTemplateCatalog.allTemplates.first {
             it.eventType == AutomationEventTypes.SALE_QUEUED_OFFLINE

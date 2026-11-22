@@ -1,10 +1,13 @@
 package com.example.ui.screens
 
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,15 +19,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -37,22 +42,47 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.ui.components.PosPageHeader
+import com.example.data.export.FirestoreExportSummary
 import com.example.domain.finance.MoneyFormatter
 import com.example.domain.finance.PosCalculator
+import com.example.domain.model.Business
+import com.example.domain.model.Customer
 import com.example.domain.model.PosPermission
+import com.example.domain.model.Supplier
+import com.example.domain.reports.VyaparReportBuilder
+import com.example.domain.reports.VyaparReportType
 import com.example.ui.PosUiState
+import com.example.ui.VyaparUiState
+import com.example.ui.components.HybridExportToolbar
+import com.example.ui.components.PosPageHeader
+import com.example.ui.components.ProfessionalLedgerTable
+import com.example.ui.export.ExcelSheetData
+import com.example.ui.export.ExcelWorkbookExporter
+import com.example.ui.export.ExportReportSelection
+import com.example.ui.export.FinancialStatementExportModule
 import com.example.ui.export.ReceiptAndExportHelper
+import com.example.ui.export.StoredTransactionsSnapshot
 import com.example.ui.theme.LocalPosColors
 import java.util.Calendar
 import java.util.Date
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ReportsScreen(state: PosUiState) {
+fun ReportsScreen(
+    state: PosUiState,
+    vyaparState: VyaparUiState = VyaparUiState(),
+    onExportFirestoreWorkbook: ((Uri, ExportReportSelection, String?, (Result<FirestoreExportSummary>) -> Unit) -> Unit)? = null,
+    onExportFinancialStatementsPdf: ((Uri, ExportReportSelection, String?, (Result<FirestoreExportSummary>) -> Unit) -> Unit)? = null
+) {
     val context = LocalContext.current
     val posColors = LocalPosColors.current
+    val isSwahili = state.language == "sw"
     if (!state.hasPermission(PosPermission.VIEW_REPORTS)) {
-        Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            Modifier.fillMaxSize().padding(24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             Text("Access Denied", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Text("VIEW_REPORTS permission is required.", color = posColors.mutedText)
         }
@@ -60,9 +90,23 @@ fun ReportsScreen(state: PosUiState) {
     }
 
     val currency = state.activeBusiness?.currency ?: "TZS"
+    val bizName = state.activeBusiness?.name ?: "Universal POS"
+    val bizMeta = buildString {
+        append("Currency: $currency")
+        state.activeBranch?.let { append(" | Branch: ${it.name}") }
+        state.activeBusiness?.tinNumber?.takeIf { it.isNotBlank() }?.let { append(" | TIN: $it") }
+        state.activeBusiness?.vatNumber?.takeIf { it.isNotBlank() }?.let { append(" | VAT: $it") }
+    }
+
     var dateRange by remember { mutableStateOf("MONTH") } // TODAY, 7D, MONTH, ALL
     var branchFilter by remember { mutableStateOf("ALL") }
     var methodFilter by remember { mutableStateOf("ALL") }
+    var selectedCategory by remember { mutableStateOf("All") }
+    var selectedReportType by remember { mutableStateOf(VyaparReportType.DAY_BOOK) }
+    var selectedCustomer by remember { mutableStateOf<Customer?>(state.customers.firstOrNull()) }
+    var selectedSupplier by remember { mutableStateOf<Supplier?>(null) }
+    var exportScope by remember { mutableStateOf(ExportReportSelection.ALL) }
+    var isExportingFirestore by remember { mutableStateOf(false) }
     var statusBanner by remember { mutableStateOf<String?>(null) }
 
     val now = System.currentTimeMillis()
@@ -86,45 +130,185 @@ fun ReportsScreen(state: PosUiState) {
         }
     }
 
-    val grossSales = filteredSales.sumOf { it.totalMinor }
-    val refunds = filteredSales.sumOf { it.refundedMinor }
-    val cogs = filteredSales.sumOf { it.costOfGoodsMinor }
-    val taxTotal = filteredSales.sumOf { it.taxMinor }
-    val grossProfit = PosCalculator.grossProfit(grossSales, cogs, refunds)
-    val filteredExpenses = state.expenses.filter { branchFilter == "ALL" || it.branchId == branchFilter }
-    val expenseTotal = filteredExpenses.sumOf { it.amountMinor }
-    val netProfit = PosCalculator.netProfit(grossProfit, expenseTotal)
+    val activeReport = remember(selectedReportType, state, vyaparState, filteredSales, selectedCustomer, selectedSupplier, isSwahili) {
+        VyaparReportBuilder.buildReport(
+            type = selectedReportType,
+            state = state,
+            vyapar = vyaparState,
+            filteredSales = filteredSales,
+            selectedPartyCustomer = selectedCustomer,
+            selectedPartySupplier = selectedSupplier,
+            isSwahili = isSwahili
+        )
+    }
+
+    val plTable = remember(state, vyaparState, currency) {
+        VyaparReportBuilder.buildProfitAndLossStatementTable(state, vyaparState, currency)
+    }
+
+    val excelLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    ) { uri ->
+        if (uri != null) {
+            val res = ExcelWorkbookExporter.writeWorkbookToUri(
+                context = context,
+                uri = uri,
+                businessName = bizName,
+                sheets = listOf(
+                    ExcelSheetData(
+                        sheetName = activeReport.title,
+                        title = activeReport.title,
+                        subtitle = "${activeReport.subtitle} | Filter: $dateRange / $branchFilter / $methodFilter",
+                        kpis = activeReport.kpis,
+                        headers = activeReport.headers,
+                        rows = activeReport.rows,
+                        totalsRow = activeReport.totalsRow,
+                        rightAlignedColumns = activeReport.rightAlignedColumns
+                    ),
+                    ExcelSheetData(
+                        sheetName = "KPI Summary",
+                        title = "${activeReport.title} — Summary Metrics",
+                        subtitle = bizMeta,
+                        headers = listOf("Metric", "Value"),
+                        rows = activeReport.kpis.map { listOf(it.first, it.second) },
+                        rightAlignedColumns = setOf(1)
+                    ),
+                    ExcelSheetData(
+                        sheetName = "P&L Statement",
+                        title = plTable.title,
+                        subtitle = plTable.subtitle,
+                        kpis = plTable.kpis,
+                        headers = plTable.headers,
+                        rows = plTable.rows,
+                        totalsRow = plTable.totalsRow,
+                        rightAlignedColumns = plTable.rightAlignedColumns
+                    )
+                )
+            )
+            statusBanner = if (res.isSuccess) "${activeReport.title} exported to Excel (.xlsx)" else "Excel export failed: ${res.exceptionOrNull()?.message}"
+        }
+    }
 
     val csvLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
-        if (uri != null && state.activeBusiness != null) {
-            val csv = ReceiptAndExportHelper.exportSalesCsv(state.activeBusiness, filteredSales)
+        if (uri != null) {
+            val csv = ReceiptAndExportHelper.buildGenericCsv(
+                title = activeReport.title,
+                headers = activeReport.headers,
+                rows = activeReport.rows,
+                totalsRow = activeReport.totalsRow
+            )
             context.contentResolver.openOutputStream(uri)?.use { it.write(csv.toByteArray()) }
-            statusBanner = "Sales report exported to CSV"
+            statusBanner = "${activeReport.title} exported to CSV"
         }
     }
 
     val pdfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
         if (uri != null) {
-            val lines = buildList {
-                add("Business: ${state.activeBusiness?.name ?: "Universal POS"}")
-                add("Range: $dateRange | Branch: $branchFilter | Method: $methodFilter")
-                add("Transactions: ${filteredSales.size}")
-                add("Gross Sales: ${MoneyFormatter.format(grossSales, currency)}")
-                add("Refunds: ${MoneyFormatter.format(refunds, currency)}")
-                add("COGS: ${MoneyFormatter.format(cogs, currency)}")
-                add("Gross Profit: ${MoneyFormatter.format(grossProfit, currency)}")
-                add("Expenses: ${MoneyFormatter.format(expenseTotal, currency)}")
-                add("Net Profit: ${MoneyFormatter.format(netProfit, currency)}")
-                add("Tax / VAT Collected: ${MoneyFormatter.format(taxTotal, currency)}")
-                add("------------------------------------------------------------")
-                filteredSales.take(35).forEach { s ->
-                    add("${s.receiptNumber} | ${s.cashierName} | ${s.paymentSummary} | ${MoneyFormatter.format(s.totalMinor, currency)}")
-                }
-            }
-            val res = ReceiptAndExportHelper.writeReportPdfToUri(context, uri, "Universal POS Financial Report", lines)
-            statusBanner = if (res.isSuccess) "PDF report exported" else "PDF export failed"
+            val res = ReceiptAndExportHelper.writeTabularReportPdfToUri(
+                context = context,
+                uri = uri,
+                businessName = bizName,
+                businessMeta = bizMeta,
+                title = activeReport.title,
+                subtitle = "${activeReport.subtitle} | $dateRange",
+                kpis = activeReport.kpis,
+                headers = activeReport.headers,
+                rows = activeReport.rows,
+                totalsRow = activeReport.totalsRow,
+                rightAlignedColumns = activeReport.rightAlignedColumns
+            )
+            statusBanner = if (res.isSuccess) "${activeReport.title} PDF exported" else "PDF export failed"
         }
     }
+
+    val firestoreXlsxLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    ) { uri ->
+        if (uri != null) {
+            val activeBranchFilter = branchFilter.takeIf { it != "ALL" }
+            if (onExportFirestoreWorkbook != null) {
+                isExportingFirestore = true
+                onExportFirestoreWorkbook(uri, exportScope, activeBranchFilter) { result ->
+                    isExportingFirestore = false
+                    statusBanner = result.fold(
+                        onSuccess = { s ->
+                            val src = if (s.fetchedFromCloud) "Firestore" else "Workspace"
+                            "Exported ${s.sheetCount} sheets from $src (${s.salesCount} sales, ${s.productsCount} SKUs, ${s.journalEntriesCount} ledgers)"
+                        },
+                        onFailure = { err -> "Firestore Excel export failed: ${err.message}" }
+                    )
+                }
+            } else {
+                val snap = StoredTransactionsSnapshot(
+                    business = state.activeBusiness ?: Business(name = bizName, currency = currency),
+                    branchName = if (activeBranchFilter == null) "All Branches" else (state.branches.firstOrNull { it.id == activeBranchFilter }?.name ?: activeBranchFilter),
+                    branchFilterId = activeBranchFilter,
+                    sales = state.sales,
+                    products = state.products,
+                    stockMovements = state.stockMovements,
+                    journalEntries = state.journalEntries,
+                    ledgerAccounts = state.ledgerAccounts,
+                    expenses = state.expenses,
+                    customers = state.customers,
+                    suppliers = state.suppliers,
+                    purchases = state.purchases,
+                    otherIncomes = vyaparState.otherIncomes,
+                    bankAccounts = vyaparState.bankAccounts,
+                    cashSessions = state.cashSessions,
+                    fetchedFromCloud = false
+                )
+                val res = FinancialStatementExportModule.writeWorkbookToUri(context, uri, snap, exportScope)
+                statusBanner = if (res.isSuccess) "Financial & Transaction Workbook (.xlsx) exported" else "Excel export failed: ${res.exceptionOrNull()?.message}"
+            }
+        }
+    }
+
+    val financialPacketPdfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        if (uri != null) {
+            val activeBranchFilter = branchFilter.takeIf { it != "ALL" }
+            if (onExportFinancialStatementsPdf != null) {
+                isExportingFirestore = true
+                onExportFinancialStatementsPdf(uri, exportScope, activeBranchFilter) { result ->
+                    isExportingFirestore = false
+                    statusBanner = result.fold(
+                        onSuccess = { s ->
+                            val src = if (s.fetchedFromCloud) "Firestore" else "Workspace"
+                            "Exported ${s.sheetCount}-section Financial Statements PDF from $src"
+                        },
+                        onFailure = { err -> "Financial Statements PDF failed: ${err.message}" }
+                    )
+                }
+            } else {
+                val snap = StoredTransactionsSnapshot(
+                    business = state.activeBusiness ?: Business(name = bizName, currency = currency),
+                    branchName = if (activeBranchFilter == null) "All Branches" else (state.branches.firstOrNull { it.id == activeBranchFilter }?.name ?: activeBranchFilter),
+                    branchFilterId = activeBranchFilter,
+                    sales = state.sales,
+                    products = state.products,
+                    stockMovements = state.stockMovements,
+                    journalEntries = state.journalEntries,
+                    ledgerAccounts = state.ledgerAccounts,
+                    expenses = state.expenses,
+                    customers = state.customers,
+                    suppliers = state.suppliers,
+                    purchases = state.purchases,
+                    otherIncomes = vyaparState.otherIncomes,
+                    bankAccounts = vyaparState.bankAccounts,
+                    cashSessions = state.cashSessions,
+                    fetchedFromCloud = false
+                )
+                val res = FinancialStatementExportModule.writeFinancialStatementsPacketPdfToUri(context, uri, snap, exportScope)
+                statusBanner = if (res.isSuccess) "Financial Statements Packet (.pdf) exported" else "PDF export failed: ${res.exceptionOrNull()?.message}"
+            }
+        }
+    }
+
+    val categories = remember { listOf("All", "Transaction", "Party", "Tax", "Stock", "Finance") }
+    val reportChoices = remember(selectedCategory) {
+        VyaparReportType.entries.filter { selectedCategory == "All" || it.categoryEn == selectedCategory }
+    }
+
+    val filteredExpenses = state.expenses.filter { branchFilter == "ALL" || it.branchId == branchFilter }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -133,26 +317,158 @@ fun ReportsScreen(state: PosUiState) {
         item {
             PosPageHeader(
                 title = state.strings.reports,
-                subtitle = if (state.language == "sw") "${filteredSales.size} mauzo • ${filteredExpenses.size} matumizi • ${currency}" else "${filteredSales.size} sales • ${filteredExpenses.size} expenses • ${currency}"
+                subtitle = if (isSwahili) "${filteredSales.size} mauzo • ${filteredExpenses.size} matumizi • $currency" else "${filteredSales.size} sales • ${filteredExpenses.size} expenses • $currency"
             )
         }
         item {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { csvLauncher.launch("pos_sales_report.csv") }, modifier = Modifier.testTag("export_csv_report_button")) {
-                        Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("CSV")
+            HybridExportToolbar(
+                onExportExcel = { excelLauncher.launch("${selectedReportType.name.lowercase()}_report.xlsx") },
+                onExportPdf = { pdfLauncher.launch("${selectedReportType.name.lowercase()}_report.pdf") },
+                onExportCsv = { csvLauncher.launch("${selectedReportType.name.lowercase()}_report.csv") },
+                onPrintA4 = {
+                    val html = ReceiptAndExportHelper.buildTabularReportHtml(
+                        businessName = bizName,
+                        businessMeta = bizMeta,
+                        title = activeReport.title,
+                        subtitle = activeReport.subtitle,
+                        kpis = activeReport.kpis,
+                        headers = activeReport.headers,
+                        rows = activeReport.rows,
+                        totalsRow = activeReport.totalsRow,
+                        rightAlignedColumns = activeReport.rightAlignedColumns
+                    )
+                    ReceiptAndExportHelper.printHtmlDocument(context, activeReport.title, html, isA4 = true)
+                },
+                onShare = {
+                    val summary = buildString {
+                        appendLine("$bizName — ${activeReport.title}")
+                        activeReport.kpis.forEach { (k, v) -> appendLine("$k: $v") }
+                        appendLine("----------------")
+                        activeReport.printableLines.take(25).forEach { appendLine(it) }
                     }
-                    OutlinedButton(onClick = { pdfLauncher.launch("pos_financial_report.pdf") }, modifier = Modifier.testTag("export_pdf_report_button")) {
-                        Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("PDF")
+                    ReceiptAndExportHelper.shareTextViaIntent(context, activeReport.title, summary)
+                }
+            )
+            statusBanner?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = posColors.success)
+            }
+        }
+
+        item {
+            Card(
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (isSwahili) "Pakua Ripoti za Firestore & Taarifa za Fedha" else "Cloud Firestore Data Export & Financial Statements",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            ExportReportSelection.ALL to "All (7 Sheets)",
+                            ExportReportSelection.FINANCIAL_STATEMENTS to "Statements",
+                            ExportReportSelection.SALES to "Sales",
+                            ExportReportSelection.INVENTORY to "Inventory",
+                            ExportReportSelection.LEDGER to "Ledgers"
+                        ).forEach { (sel, label) ->
+                            FilterChip(
+                                selected = exportScope == sel,
+                                onClick = { exportScope = sel },
+                                label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.testTag("export_scope_${sel.name}")
+                            )
+                        }
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                firestoreXlsxLauncher.launch("firestore_${exportScope.name.lowercase()}_workbook.xlsx")
+                            },
+                            enabled = !isExportingFirestore,
+                            modifier = Modifier.testTag("export_firestore_xlsx_button")
+                        ) {
+                            if (isExportingFirestore) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Text("Firestore Excel (.xlsx)")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                financialPacketPdfLauncher.launch("financial_statements_${exportScope.name.lowercase()}.pdf")
+                            },
+                            enabled = !isExportingFirestore,
+                            modifier = Modifier.testTag("export_financial_statements_pdf_button")
+                        ) {
+                            Icon(Icons.Filled.Description, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Financial Packet (.pdf)")
+                        }
                     }
                 }
             }
-            statusBanner?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = posColors.success)
+        }
+
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    if (isSwahili) "Kundi la Ripoti (Vyapar)" else "Report Category",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    categories.forEach { cat ->
+                        FilterChip(
+                            selected = selectedCategory == cat,
+                            onClick = { selectedCategory = cat },
+                            label = { Text(cat) }
+                        )
+                    }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    reportChoices.forEach { rt ->
+                        FilterChip(
+                            selected = selectedReportType == rt,
+                            onClick = { selectedReportType = rt },
+                            label = { Text(if (isSwahili) rt.titleSw else rt.titleEn, style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.testTag("report_type_${rt.name}")
+                        )
+                    }
+                }
+            }
+        }
+
+        if (selectedReportType == VyaparReportType.PARTY_STATEMENT) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(if (isSwahili) "Chagua Mteja au Msambazaji" else "Select Party", style = MaterialTheme.typography.labelMedium)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        state.customers.take(10).forEach { c ->
+                            FilterChip(
+                                selected = selectedCustomer?.id == c.id,
+                                onClick = { selectedCustomer = c; selectedSupplier = null },
+                                label = { Text("${c.name} (Cust)") }
+                            )
+                        }
+                        state.suppliers.take(10).forEach { s ->
+                            FilterChip(
+                                selected = selectedSupplier?.id == s.id,
+                                onClick = { selectedSupplier = s; selectedCustomer = null },
+                                label = { Text("${s.name} (Sup)") }
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -177,17 +493,60 @@ fun ReportsScreen(state: PosUiState) {
 
         item {
             Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Filtered Financial Summary (${filteredSales.size} sales)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    HorizontalDivider()
-                    ReportRow("Gross Sales", MoneyFormatter.format(grossSales, currency))
-                    ReportRow("Refunds", "-${MoneyFormatter.format(refunds, currency)}")
-                    ReportRow("Cost of Goods", "-${MoneyFormatter.format(cogs, currency)}")
-                    ReportRow("Gross Profit", MoneyFormatter.format(grossProfit, currency), bold = true)
-                    ReportRow("Expenses", "-${MoneyFormatter.format(expenseTotal, currency)}")
-                    ReportRow("Net Profit", MoneyFormatter.format(netProfit, currency), bold = true)
-                    ReportRow("VAT / Tax Collected", MoneyFormatter.format(taxTotal, currency))
-                    ReportRow("Inventory Valuation", MoneyFormatter.format(state.dashboard.inventoryValuationMinor, currency))
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(activeReport.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(activeReport.subtitle, style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        activeReport.kpis.forEach { (label, valStr) ->
+                            Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+                                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                    Text(label, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                    Text(valStr, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                    ProfessionalLedgerTable(
+                        headers = activeReport.headers,
+                        rows = activeReport.rows,
+                        totalsRow = activeReport.totalsRow,
+                        rightAlignedColumns = activeReport.rightAlignedColumns,
+                        emptyMessage = if (isSwahili) "Hakuna kumbukumbu kwa kichujio hiki." else "No records match the current filter."
+                    )
+                }
+            }
+        }
+
+        item {
+            val grossSales = filteredSales.sumOf { it.totalMinor }
+            val refunds = filteredSales.sumOf { it.refundedMinor }
+            val cogs = filteredSales.sumOf { it.costOfGoodsMinor }
+            val taxTotal = filteredSales.sumOf { it.taxMinor }
+            val grossProfit = PosCalculator.grossProfit(grossSales, cogs, refunds)
+            val expenseTotal = filteredExpenses.sumOf { it.amountMinor }
+            val netProfit = PosCalculator.netProfit(grossProfit, expenseTotal)
+
+            Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Filtered Financial Summary (${filteredSales.size} sales)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    ProfessionalLedgerTable(
+                        headers = listOf("Line Item", "Classification", "Debit / Outflow", "Credit / Inflow"),
+                        rows = listOf(
+                            listOf("Gross Sales", "Revenue", "-", MoneyFormatter.format(grossSales, currency)),
+                            listOf("Refunds & Credit Notes", "Contra-Revenue", MoneyFormatter.format(refunds, currency), "-"),
+                            listOf("Cost of Goods Sold", "Direct Cost", MoneyFormatter.format(cogs, currency), "-"),
+                            listOf("Gross Profit", "Subtotal", "-", MoneyFormatter.format(grossProfit, currency)),
+                            listOf("Operating Expenses", "Expense", MoneyFormatter.format(expenseTotal, currency), "-"),
+                            listOf("VAT / Tax Collected", "Tax Liability", "-", MoneyFormatter.format(taxTotal, currency)),
+                            listOf("Inventory Valuation", "Asset", MoneyFormatter.format(state.dashboard.inventoryValuationMinor, currency), "-")
+                        ),
+                        totalsRow = listOf("NET PROFIT", if (netProfit >= 0) "PROFIT" else "LOSS", MoneyFormatter.format(cogs + refunds + expenseTotal, currency), MoneyFormatter.format(netProfit, currency)),
+                        rightAlignedColumns = setOf(2, 3)
+                    )
                 }
             }
         }
@@ -195,39 +554,28 @@ fun ReportsScreen(state: PosUiState) {
         item {
             val byCashier = filteredSales.groupBy { it.cashierName.ifBlank { "Unknown" } }
             Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Cashier Performance", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    if (byCashier.isEmpty()) {
-                        Text("No transactions in selected filter.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
-                    } else {
-                        byCashier.forEach { (cashier, list) ->
-                            val sum = list.sumOf { it.totalMinor - it.refundedMinor }
-                            ReportRow("$cashier (${list.size} tx)", MoneyFormatter.format(sum, currency))
-                        }
+                    val cashierRows = byCashier.entries.map { (cashier, list) ->
+                        val gross = list.sumOf { it.totalMinor }
+                        val ref = list.sumOf { it.refundedMinor }
+                        listOf(cashier, "${list.size}", MoneyFormatter.format(gross, currency), MoneyFormatter.format(ref, currency), MoneyFormatter.format(gross - ref, currency))
                     }
+                    ProfessionalLedgerTable(
+                        headers = listOf("Cashier", "Receipts", "Gross Sales", "Refunds", "Net Sales"),
+                        rows = cashierRows,
+                        totalsRow = listOf(
+                            "TOTAL",
+                            "${filteredSales.size}",
+                            MoneyFormatter.format(filteredSales.sumOf { it.totalMinor }, currency),
+                            MoneyFormatter.format(filteredSales.sumOf { it.refundedMinor }, currency),
+                            MoneyFormatter.format(filteredSales.sumOf { it.totalMinor - it.refundedMinor }, currency)
+                        ),
+                        rightAlignedColumns = setOf(1, 2, 3, 4),
+                        emptyMessage = "No transactions in selected filter."
+                    )
                 }
             }
         }
-
-        item {
-            val byCategory = state.products.groupBy { it.category.ifBlank { "General" } }
-            Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Inventory Valuation by Category", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    byCategory.forEach { (cat, list) ->
-                        val valMinor = list.sumOf { it.stockQty * it.purchasePriceMinor }
-                        ReportRow("$cat (${list.size} SKUs)", MoneyFormatter.format(valMinor, currency))
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ReportRow(label: String, value: String, bold: Boolean = false) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal)
-        Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium)
     }
 }

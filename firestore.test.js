@@ -921,3 +921,132 @@ test("Engine collections enforce tenant isolation, RBAC permissions, and immutab
   await assertFails(bobDb.collection("businesses").doc("biz_1").collection("integration_connections").doc("mpesa_daraja").get());
 });
 
+test("Vyapar collections enforce tenant isolation and role/schema invariants", async () => {
+  await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc("biz_1").collection("sale_documents").doc("doc_so_1").set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID],
+      docType: "SALE_ORDER",
+      docNumber: "SO-1001",
+      branchId: "br_1",
+      createdByUid: ALICE_UID,
+      createdByName: "Alice Owner",
+      customerId: "cust_1",
+      customerName: "Juma Traders",
+      customerPhone: "+255712345678",
+      shippingAddress: "Kariakoo",
+      driverName: "",
+      vehicleNumber: "",
+      dueDateIso: "2026-12-01",
+      recurrenceDays: 0,
+      status: "OPEN",
+      convertedSaleId: "",
+      subtotalMinor: 50000,
+      discountMinor: 0,
+      taxMinor: 9000,
+      totalMinor: 59000,
+      advancePaidMinor: 10000,
+      items: [{ productId: "prod_1", name: "Rice 5kg", qty: 2, unitPriceMinor: 25000 }],
+      notes: "Deliver morning",
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc("biz_1").collection("party_payments").doc("pp_1").set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID],
+      direction: "IN",
+      partyType: "CUSTOMER",
+      partyId: "cust_1",
+      partyName: "Juma Traders",
+      branchId: "br_1",
+      receiptNumber: "PI-1001",
+      method: "CASH",
+      bankAccountId: "",
+      referenceNo: "INV-10",
+      linkedDocId: "",
+      amountMinor: 20000,
+      notes: "Partial receipt",
+      recordedByUid: ALICE_UID,
+      recordedByName: "Alice Owner",
+      createdAt: nowTs(),
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc("biz_1").collection("bank_accounts").doc("bank_1").set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID],
+      bankName: "CRDB Bank",
+      accountName: "Operating Account",
+      accountNumber: "0150123456700",
+      branchName: "Kariakoo",
+      balanceMinor: 500000,
+      isDefault: true,
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc("biz_1").collection("cheque_entries").doc("chq_1").set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID],
+      chequeNumber: "CHQ-88421",
+      direction: "RECEIVED",
+      partyName: "Juma Traders",
+      partyId: "cust_1",
+      bankName: "CRDB Bank",
+      bankAccountId: "bank_1",
+      amountMinor: 120000,
+      dueDateIso: "2026-12-05",
+      status: "PENDING",
+      notes: "",
+      recordedByUid: ALICE_UID,
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc("biz_1").collection("store_orders").doc("so_web_1").set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID],
+      orderNumber: "WEB-1001",
+      branchId: "br_1",
+      customerName: "Amina Hassan",
+      customerPhone: "+255755112233",
+      deliveryAddress: "Mikocheni B",
+      fulfilmentType: "DELIVERY",
+      status: "NEW",
+      convertedSaleId: "",
+      items: [{ productId: "prod_1", name: "Rice 5kg", qty: 1, unitPriceMinor: 25000 }],
+      totalMinor: 25000,
+      paymentNote: "Pay on delivery",
+      notes: "",
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    })
+  );
+
+  // Immutable party_payments & other_incomes cannot be updated
+  await assertFails(
+    aliceDb.collection("businesses").doc("biz_1").collection("party_payments").doc("pp_1").update({ amountMinor: 1 })
+  );
+
+  // Rival Bob cannot read or write any Vyapar collection
+  await assertFails(bobDb.collection("businesses").doc("biz_1").collection("sale_documents").doc("doc_so_1").get());
+  await assertFails(bobDb.collection("businesses").doc("biz_1").collection("bank_accounts").doc("bank_1").get());
+  await assertFails(bobDb.collection("businesses").doc("biz_1").collection("store_orders").doc("so_web_1").get());
+});

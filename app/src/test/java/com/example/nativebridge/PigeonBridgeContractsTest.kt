@@ -428,6 +428,11 @@ class PigeonBridgeContractsTest {
         override fun observeQueue(businessId: String): Flow<List<OfflineSaleQueueEntity>> = flowOf(items)
         override suspend fun getPendingItems(businessId: String): List<OfflineSaleQueueEntity> =
             items.filter { it.businessId == businessId }
+        override suspend fun findByIdempotencyKey(
+            businessId: String,
+            idempotencyKey: String
+        ): OfflineSaleQueueEntity? =
+            items.firstOrNull { it.businessId == businessId && it.idempotencyKey == idempotencyKey }
         override suspend fun upsert(item: OfflineSaleQueueEntity) {
             items.removeAll { it.localId == item.localId }
             items.add(item)

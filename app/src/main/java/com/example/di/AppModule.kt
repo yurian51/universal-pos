@@ -7,6 +7,7 @@ import com.example.data.automation.N8nApiClient
 import com.example.data.automation.N8nAutomationRepository
 import com.example.data.automation.N8nClientManager
 import com.example.data.automation.OkHttpN8nTransport
+import com.example.data.export.FirestoreDataExportService
 import com.example.data.local.EventDao
 import com.example.data.local.OutboxEventDao
 import com.example.data.local.PosDatabase
@@ -103,4 +104,11 @@ object AppModule {
         outboxEventDao = outboxEventDao,
         apiClient = apiClient
     )
+
+    @Provides
+    @Singleton
+    fun provideFirestoreDataExportService(
+        db: FirebaseFirestore,
+        auth: FirebaseAuth
+    ): FirestoreDataExportService = FirestoreDataExportService(db = db, auth = auth)
 }

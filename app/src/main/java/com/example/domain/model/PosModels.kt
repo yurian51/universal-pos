@@ -304,6 +304,7 @@ data class RefundRecord(
     val isExchange: Boolean = false,
     val restoreInventory: Boolean = false,
     val idempotencyKey: String = "",
+    val returnedItems: List<Map<String, Any>> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 

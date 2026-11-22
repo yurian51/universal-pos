@@ -34,6 +34,7 @@ import com.example.domain.model.PosRole
 import com.example.domain.model.Product
 import com.example.domain.model.PurchaseOrder
 import com.example.domain.model.RefundRecord
+import com.example.domain.model.ReturnLineItem
 import com.example.domain.model.RolePermissionMatrix
 import com.example.domain.model.Sale
 import com.example.domain.model.StockMovement
@@ -102,6 +103,10 @@ class PosRepository(
 
     val engineRepo: EngineRepository by lazy {
         EngineRepository(db = db, localDb = localDb, auth = auth)
+    }
+
+    val vyaparRepo: VyaparRepository by lazy {
+        VyaparRepository(db = db, auth = auth)
     }
 
     private fun requireUserId(): String =
@@ -1779,7 +1784,10 @@ class PosRepository(
         receiptNumberOverride: String? = null,
         prescriptionRef: String = "",
         tableName: String = "",
-        sourceQuotationId: String? = null
+        sourceQuotationId: String? = null,
+        loyaltyPointsRedeemed: Long = 0L,
+        sourceSaleDocId: String? = null,
+        sourceStoreOrderId: String? = null
     ): Result<SaleSubmissionResult> {
         val uid = try {
             requireUserId()
@@ -1951,11 +1959,25 @@ class PosRepository(
                 }
                 val sessionSnap = sessionRef?.let { tx.get(it) }
 
-                // 3b. Read linked quotation if converting a quotation at checkout
+                // 3b. Read linked quotation / Vyapar sale document / online store order if converting
                 val quoteRef = sourceQuotationId?.takeIf { it.isNotBlank() }?.let {
                     bizRef.collection("sales").document(it)
                 }
                 val quoteSnap = quoteRef?.let { tx.get(it) }
+                val saleDocRef = sourceSaleDocId?.takeIf { it.isNotBlank() }?.let {
+                    bizRef.collection("sale_documents").document(it)
+                }
+                val saleDocSnap = saleDocRef?.let { tx.get(it) }
+                if (saleDocSnap != null && saleDocSnap.exists() && saleDocSnap.getString("status") == "CONVERTED") {
+                    throw IllegalStateException("This sales document has already been converted to an invoice.")
+                }
+                val storeOrderRef = sourceStoreOrderId?.takeIf { it.isNotBlank() }?.let {
+                    bizRef.collection("store_orders").document(it)
+                }
+                val storeOrderSnap = storeOrderRef?.let { tx.get(it) }
+                if (storeOrderSnap != null && storeOrderSnap.exists() && storeOrderSnap.getString("status") == "CONVERTED") {
+                    throw IllegalStateException("This online store order has already been converted to a sale.")
+                }
 
                 // 4. Write stock deductions & movements
                 for ((item, pair) in productSnaps) {
@@ -2004,13 +2026,17 @@ class PosRepository(
                         throw IllegalStateException("Customer credit limit exceeded ($newBalance > $creditLimit).")
                     }
                     val curLoyalty = customerSnap.getLong("loyaltyPoints") ?: 0L
+                    val redeemPts = loyaltyPointsRedeemed.coerceAtLeast(0L)
+                    if (redeemPts > curLoyalty) {
+                        throw IllegalStateException("Customer only has $curLoyalty loyalty points available.")
+                    }
                     val earnedPoints = (totals.totalMinor / 1000L).coerceAtLeast(1L)
                     val curSpent = customerSnap.getLong("totalSpentMinor") ?: 0L
                     tx.update(
                         customerRef,
                         mapOf(
                             "outstandingBalanceMinor" to newBalance,
-                            "loyaltyPoints" to (curLoyalty + earnedPoints),
+                            "loyaltyPoints" to (curLoyalty - redeemPts + earnedPoints).coerceAtLeast(0L),
                             "totalSpentMinor" to (curSpent + totals.totalMinor),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
@@ -2034,13 +2060,33 @@ class PosRepository(
                     )
                 }
 
-                // 6b. Atomically close converted quotation if applicable
+                // 6b. Atomically close converted quotation / sale document / online store order if applicable
                 if (quoteRef != null && quoteSnap != null && quoteSnap.exists() && quoteSnap.getString("status") == "QUOTATION") {
                     tx.update(
                         quoteRef,
                         mapOf(
                             "status" to "CANCELLED",
                             "notes" to "Converted to sale $receiptNumber".take(300),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                if (saleDocRef != null && saleDocSnap != null && saleDocSnap.exists()) {
+                    tx.update(
+                        saleDocRef,
+                        mapOf(
+                            "status" to "CONVERTED",
+                            "convertedSaleId" to saleId,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                if (storeOrderRef != null && storeOrderSnap != null && storeOrderSnap.exists()) {
+                    tx.update(
+                        storeOrderRef,
+                        mapOf(
+                            "status" to "CONVERTED",
+                            "convertedSaleId" to saleId,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )
@@ -2596,7 +2642,8 @@ class PosRepository(
         actorName: String,
         actorRole: String,
         activeCashSessionId: String? = null,
-        idempotencyKey: String = UUID.randomUUID().toString()
+        idempotencyKey: String = UUID.randomUUID().toString(),
+        returnedItems: List<ReturnLineItem> = emptyList()
     ): Result<Unit> {
         return try {
             val uid = requireUserId()
@@ -2607,6 +2654,7 @@ class PosRepository(
             val refundId = "ref_${sanitizeId(idempotencyKey)}"
             val refundRef = bizRef.collection("refunds").document(refundId)
             val normalizedReason = reason.ifBlank { "Customer return" }.take(240)
+            val activeReturnLines = returnedItems.filter { it.returnedQty > 0L }
 
             val refundCreated = db.runTransaction { tx ->
                 val snap = tx.get(saleRef)
@@ -2634,16 +2682,13 @@ class PosRepository(
                 val taxMinor = snap.getLong("taxMinor") ?: 0L
                 val cogsMinor = snap.getLong("costOfGoodsMinor") ?: 0L
                 val alreadyRefunded = snap.getLong("refundedMinor") ?: 0L
-                // The current refund contract has no item-level returned quantities.
-                // Restocking the original basket for a partial refund would overstate inventory.
-                // Until item-level return lines are implemented, only a first full-sale refund
-                // may restore the complete original basket.
-                if (restoreInventory && (alreadyRefunded > 0L || refundAmountMinor != totalMinor)) {
+
+                if (activeReturnLines.isEmpty() && restoreInventory && (alreadyRefunded > 0L || refundAmountMinor != totalMinor)) {
                     throw IllegalArgumentException(
-                        "Inventory can only be restored for a first full-sale refund. " +
-                            "For a partial refund, disable stock restoration until returned item quantities are recorded."
+                        "Select returned item quantities to restore stock on a partial refund, or process a first full-sale refund."
                     )
                 }
+
                 val authBranchId = snap.getString("branchId") ?: sale.branchId
                 val authReceiptNumber = snap.getString("receiptNumber") ?: sale.receiptNumber
                 val authPaymentSummary = snap.getString("paymentSummary") ?: sale.paymentSummary
@@ -2651,11 +2696,6 @@ class PosRepository(
                     .split("+")
                     .map { it.trim().uppercase() }
                     .filter { it.isNotBlank() }
-                if (recordedPaymentMethods.size > 1) {
-                    throw IllegalArgumentException(
-                        "Refunds for split-payment sales are blocked until tender allocation is supported."
-                    )
-                }
                 if (recordedPaymentMethods.isEmpty()) {
                     throw IllegalArgumentException(
                         "Refund is blocked because the original sale payment method is missing."
@@ -2671,8 +2711,15 @@ class PosRepository(
                 val newRefunded = alreadyRefunded + refundAmountMinor
                 val newStatus = if (newRefunded >= totalMinor) "REFUNDED" else "PARTIALLY_REFUNDED"
 
-                // Read products first if restoring stock
-                val productReads = if (restoreInventory) {
+                // Read products first before any writes
+                val itemLevelReads = if (activeReturnLines.isNotEmpty()) {
+                    activeReturnLines.map { line ->
+                        val pRef = bizRef.collection("products").document(line.productId)
+                        line to (pRef to tx.get(pRef))
+                    }
+                } else emptyList()
+
+                val fullBasketReads = if (activeReturnLines.isEmpty() && restoreInventory) {
                     authItems.mapNotNull { itemMap ->
                         val pid = itemMap["productId"] as? String ?: return@mapNotNull null
                         val qty = (itemMap["qty"] as? Number)?.toLong() ?: 0L
@@ -2682,10 +2729,10 @@ class PosRepository(
                     }
                 } else emptyList()
 
-                val singlePaymentMethod = recordedPaymentMethods.single()
-                val isCashRefund = singlePaymentMethod == PaymentMethod.CASH.name ||
-                    singlePaymentMethod == PaymentMethod.CASH.label.uppercase()
-                val isCreditRefund = singlePaymentMethod.contains("CREDIT")
+                val singleMethod = recordedPaymentMethods.singleOrNull()
+                val isCashRefund = singleMethod == PaymentMethod.CASH.name ||
+                    singleMethod == PaymentMethod.CASH.label.uppercase()
+                val isCreditRefund = singleMethod?.contains("CREDIT") == true
                 val sessionRef = activeCashSessionId?.takeIf { it.isNotBlank() && isCashRefund }?.let {
                     bizRef.collection("cash_sessions").document(it)
                 }
@@ -2713,41 +2760,135 @@ class PosRepository(
                         "reason" to normalizedReason,
                         "amountMinor" to refundAmountMinor,
                         "isExchange" to isExchange,
-                        "restoreInventory" to restoreInventory,
+                        "restoreInventory" to (restoreInventory || activeReturnLines.any { it.disposition == "SELLABLE" }),
                         "idempotencyKey" to idempotencyKey,
+                        "returnedItems" to activeReturnLines.map { it.toMap() },
                         "createdAt" to FieldValue.serverTimestamp()
                     )
                 )
 
-                for ((triple, prodSnap) in productReads) {
-                    val (pRef, qty, name) = triple
-                    if (prodSnap.exists() && qty > 0L) {
-                        val prevQty = prodSnap.getLong("stockQty") ?: 0L
-                        val nextQty = prevQty + qty
-                        tx.update(pRef, mapOf("stockQty" to nextQty, "updatedAt" to FieldValue.serverTimestamp()))
-                        tx.set(
-                            bizRef.collection("stock_movements").document(newDocId("mov")),
-                            mapOf(
-                                "businessId" to business.id,
-                                "ownerId" to business.ownerId,
-                                "memberUids" to business.memberUids,
-                                "productId" to pRef.id,
-                                "productName" to name,
-                                "branchId" to authBranchId,
-                                "warehouseId" to (prodSnap.getString("warehouseId") ?: ""),
-                                "targetBranchId" to "",
-                                "type" to "REFUND",
-                                "quantityDelta" to qty,
-                                "previousQty" to prevQty,
-                                "newQty" to nextQty,
-                                "reason" to "Refund for $authReceiptNumber: $reason".take(240),
-                                "referenceId" to refundId,
-                                "batchNumber" to (prodSnap.getString("batchNumber") ?: ""),
-                                "performedByUid" to uid,
-                                "performedByName" to actorName.take(100),
-                                "createdAt" to FieldValue.serverTimestamp()
+                if (activeReturnLines.isNotEmpty()) {
+                    for ((line, pair) in itemLevelReads) {
+                        val (pRef, prodSnap) = pair
+                        if (!prodSnap.exists() || line.returnedQty <= 0L) continue
+                        val prevStock = prodSnap.getLong("stockQty") ?: 0L
+                        val prevDamaged = prodSnap.getLong("damagedQty") ?: 0L
+                        val prevExpired = prodSnap.getLong("expiredQty") ?: 0L
+                        when (line.disposition) {
+                            "SELLABLE" -> {
+                                val nextStock = prevStock + line.returnedQty
+                                tx.update(pRef, mapOf("stockQty" to nextStock, "updatedAt" to FieldValue.serverTimestamp()))
+                                tx.set(
+                                    bizRef.collection("stock_movements").document(newDocId("mov")),
+                                    mapOf(
+                                        "businessId" to business.id,
+                                        "ownerId" to business.ownerId,
+                                        "memberUids" to business.memberUids,
+                                        "productId" to pRef.id,
+                                        "productName" to line.name.take(160),
+                                        "branchId" to authBranchId,
+                                        "warehouseId" to (prodSnap.getString("warehouseId") ?: ""),
+                                        "targetBranchId" to "",
+                                        "type" to "REFUND",
+                                        "quantityDelta" to line.returnedQty,
+                                        "previousQty" to prevStock,
+                                        "newQty" to nextStock,
+                                        "reason" to "Credit Note $authReceiptNumber (Sellable): $normalizedReason".take(240),
+                                        "referenceId" to refundId,
+                                        "batchNumber" to (prodSnap.getString("batchNumber") ?: ""),
+                                        "performedByUid" to uid,
+                                        "performedByName" to actorName.take(100),
+                                        "createdAt" to FieldValue.serverTimestamp()
+                                    )
+                                )
+                            }
+                            "DAMAGED" -> {
+                                val nextDamaged = prevDamaged + line.returnedQty
+                                tx.update(pRef, mapOf("damagedQty" to nextDamaged, "updatedAt" to FieldValue.serverTimestamp()))
+                                tx.set(
+                                    bizRef.collection("stock_movements").document(newDocId("mov")),
+                                    mapOf(
+                                        "businessId" to business.id,
+                                        "ownerId" to business.ownerId,
+                                        "memberUids" to business.memberUids,
+                                        "productId" to pRef.id,
+                                        "productName" to line.name.take(160),
+                                        "branchId" to authBranchId,
+                                        "warehouseId" to (prodSnap.getString("warehouseId") ?: ""),
+                                        "targetBranchId" to "",
+                                        "type" to "DAMAGED",
+                                        "quantityDelta" to line.returnedQty,
+                                        "previousQty" to prevDamaged,
+                                        "newQty" to nextDamaged,
+                                        "reason" to "Credit Note $authReceiptNumber (Damaged): $normalizedReason".take(240),
+                                        "referenceId" to refundId,
+                                        "batchNumber" to (prodSnap.getString("batchNumber") ?: ""),
+                                        "performedByUid" to uid,
+                                        "performedByName" to actorName.take(100),
+                                        "createdAt" to FieldValue.serverTimestamp()
+                                    )
+                                )
+                            }
+                            "EXPIRED" -> {
+                                val nextExpired = prevExpired + line.returnedQty
+                                tx.update(pRef, mapOf("expiredQty" to nextExpired, "updatedAt" to FieldValue.serverTimestamp()))
+                                tx.set(
+                                    bizRef.collection("stock_movements").document(newDocId("mov")),
+                                    mapOf(
+                                        "businessId" to business.id,
+                                        "ownerId" to business.ownerId,
+                                        "memberUids" to business.memberUids,
+                                        "productId" to pRef.id,
+                                        "productName" to line.name.take(160),
+                                        "branchId" to authBranchId,
+                                        "warehouseId" to (prodSnap.getString("warehouseId") ?: ""),
+                                        "targetBranchId" to "",
+                                        "type" to "EXPIRED",
+                                        "quantityDelta" to line.returnedQty,
+                                        "previousQty" to prevExpired,
+                                        "newQty" to nextExpired,
+                                        "reason" to "Credit Note $authReceiptNumber (Expired): $normalizedReason".take(240),
+                                        "referenceId" to refundId,
+                                        "batchNumber" to (prodSnap.getString("batchNumber") ?: ""),
+                                        "performedByUid" to uid,
+                                        "performedByName" to actorName.take(100),
+                                        "createdAt" to FieldValue.serverTimestamp()
+                                    )
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    for ((triple, prodSnap) in fullBasketReads) {
+                        val (pRef, qty, name) = triple
+                        if (prodSnap.exists() && qty > 0L) {
+                            val prevQty = prodSnap.getLong("stockQty") ?: 0L
+                            val nextQty = prevQty + qty
+                            tx.update(pRef, mapOf("stockQty" to nextQty, "updatedAt" to FieldValue.serverTimestamp()))
+                            tx.set(
+                                bizRef.collection("stock_movements").document(newDocId("mov")),
+                                mapOf(
+                                    "businessId" to business.id,
+                                    "ownerId" to business.ownerId,
+                                    "memberUids" to business.memberUids,
+                                    "productId" to pRef.id,
+                                    "productName" to name,
+                                    "branchId" to authBranchId,
+                                    "warehouseId" to (prodSnap.getString("warehouseId") ?: ""),
+                                    "targetBranchId" to "",
+                                    "type" to "REFUND",
+                                    "quantityDelta" to qty,
+                                    "previousQty" to prevQty,
+                                    "newQty" to nextQty,
+                                    "reason" to "Refund for $authReceiptNumber: $reason".take(240),
+                                    "referenceId" to refundId,
+                                    "batchNumber" to (prodSnap.getString("batchNumber") ?: ""),
+                                    "performedByUid" to uid,
+                                    "performedByName" to actorName.take(100),
+                                    "createdAt" to FieldValue.serverTimestamp()
+                                )
                             )
-                        )
+                        }
                     }
                 }
 
@@ -2766,7 +2907,9 @@ class PosRepository(
                     )
                 }
 
-                val cogsRestore = if (restoreInventory && totalMinor > 0L) {
+                val cogsRestore = if (activeReturnLines.isNotEmpty()) {
+                    activeReturnLines.sumOf { it.lineCogsRestoreMinor }
+                } else if (restoreInventory && totalMinor > 0L) {
                     ((cogsMinor.toDouble() * refundAmountMinor.toDouble()) / totalMinor.toDouble()).toLong().coerceAtLeast(0L)
                 } else 0L
                 val (creditCode, creditName) = when {

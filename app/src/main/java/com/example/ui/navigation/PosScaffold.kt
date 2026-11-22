@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -41,6 +42,7 @@ import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.QrCode2
@@ -50,6 +52,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Store
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerValue
@@ -87,6 +90,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -108,9 +112,11 @@ import com.example.ui.screens.CrmSupplyScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.FinanceScreen
 import com.example.ui.screens.InventoryScreen
+import com.example.ui.screens.OnlineStoreScreen
 import com.example.ui.screens.PosTerminalScreen
 import com.example.ui.screens.ReceiptPreviewDialog
 import com.example.ui.screens.ReportsScreen
+import com.example.ui.screens.SaleDocumentsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.automation.AutomationCenterScreen
 import com.example.ui.screens.engines.CommandCenterScreen
@@ -143,6 +149,8 @@ enum class PosNavDestination(
     DASHBOARD(Icons.Filled.Dashboard, NavGroup.WORKSPACE, "Home"),
     POS(Icons.Filled.PointOfSale, NavGroup.COMMERCE, "POS"),
     SCAN_CHECKOUT(Icons.Filled.QrCodeScanner, NavGroup.COMMERCE, "Scan & Sell"),
+    DOCUMENTS(Icons.AutoMirrored.Filled.ReceiptLong, NavGroup.COMMERCE, "Bills & Orders"),
+    ONLINE_STORE(Icons.Filled.Storefront, NavGroup.COMMERCE, "Online Store"),
     INVENTORY(Icons.Filled.Inventory2, NavGroup.OPERATIONS, "Stock"),
     OPERATIONS_HUB(Icons.Filled.Factory, NavGroup.OPERATIONS, "BOM & Restock"),
     CRM_SUPPLY(Icons.Filled.Groups, NavGroup.OPERATIONS, "CRM & Supply"),
@@ -172,8 +180,8 @@ fun PosAppScaffold(
     onSignOut: () -> Unit
 ) {
     var activeDest by remember { mutableStateOf(PosNavDestination.DASHBOARD) }
-    var showBusinessMenu by remember { mutableStateOf(false) }
-    var showBranchMenu by remember { mutableStateOf(false) }
+    var showWorkspaceMenu by remember { mutableStateOf(false) }
+    var showHeaderMoreMenu by remember { mutableStateOf(false) }
     var showSyncQueueDialog by remember { mutableStateOf(false) }
     var showNotificationsDialog by remember { mutableStateOf(false) }
     var showVoiceDialog by remember { mutableStateOf(false) }
@@ -185,9 +193,11 @@ fun PosAppScaffold(
     )
 
     val engineState by viewModel.engines.state.collectAsStateWithLifecycle()
+    val vyaparState by viewModel.vyapar.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val posColors = LocalPosColors.current
 
     if (activeDest != PosNavDestination.DASHBOARD) {
@@ -205,6 +215,8 @@ fun PosAppScaffold(
     fun labelFor(dest: PosNavDestination): String = when (dest) {
         PosNavDestination.DASHBOARD -> state.strings.dashboard
         PosNavDestination.POS -> state.strings.pos
+        PosNavDestination.DOCUMENTS -> state.strings.documents
+        PosNavDestination.ONLINE_STORE -> state.strings.onlineStore
         PosNavDestination.INVENTORY -> state.strings.inventory
         PosNavDestination.CRM_SUPPLY -> state.strings.contacts
         PosNavDestination.FINANCE -> state.strings.finance
@@ -217,6 +229,8 @@ fun PosAppScaffold(
         activeDest = when (route.uppercase()) {
             "POS" -> PosNavDestination.POS
             "SCAN_CHECKOUT", "BARCODE_CHECKOUT" -> PosNavDestination.SCAN_CHECKOUT
+            "DOCUMENTS", "SALE_ORDERS", "BILLS" -> PosNavDestination.DOCUMENTS
+            "ONLINE_STORE", "STORE" -> PosNavDestination.ONLINE_STORE
             "INVENTORY" -> PosNavDestination.INVENTORY
             "OPERATIONS_HUB" -> PosNavDestination.OPERATIONS_HUB
             "CRM_SUPPLY" -> PosNavDestination.CRM_SUPPLY
@@ -286,155 +300,224 @@ fun PosAppScaffold(
                         }
                     },
                     title = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            // Business Switcher
-                            Box {
-                                Surface(
-                                    onClick = { showBusinessMenu = true },
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                    modifier = Modifier.testTag("business_switcher_button")
+                        Box {
+                            Surface(
+                                onClick = { showWorkspaceMenu = true },
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.testTag("workspace_switcher_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                    ) {
-                                        val bizLogo = state.activeBusiness?.logoBase64.orEmpty()
-                                        if (bizLogo.isNotBlank()) {
-                                            BusinessLogoBadge(
-                                                logoBase64 = bizLogo,
-                                                businessName = state.activeBusiness?.name ?: "Business",
-                                                sizeDp = 18.dp,
-                                                cornerRadius = 4.dp
-                                            )
-                                        } else {
-                                            Icon(Icons.Filled.Business, contentDescription = "Business", modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onPrimary)
-                                        }
+                                    val bizLogo = state.activeBusiness?.logoBase64.orEmpty()
+                                    if (bizLogo.isNotBlank()) {
+                                        BusinessLogoBadge(
+                                            logoBase64 = bizLogo,
+                                            businessName = state.activeBusiness?.name ?: "Business",
+                                            sizeDp = 20.dp,
+                                            cornerRadius = 5.dp
+                                        )
+                                    } else {
+                                        Icon(
+                                            Icons.Filled.Business,
+                                            contentDescription = "Business workspace",
+                                            modifier = Modifier.size(16.dp),
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    Column {
                                         Text(
-                                            text = (state.activeBusiness?.name ?: "Business").take(14),
+                                            text = (state.activeBusiness?.name ?: "Universal POS").take(20),
                                             style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.onSurface,
                                             maxLines = 1
                                         )
-                                    }
-                                }
-                                DropdownMenu(expanded = showBusinessMenu, onDismissRequest = { showBusinessMenu = false }) {
-                                    state.businesses.forEach { b ->
-                                        DropdownMenuItem(
-                                            text = { Text("${b.name} (${b.currency})") },
-                                            onClick = {
-                                                viewModel.switchBusiness(b.id)
-                                                showBusinessMenu = false
-                                            }
+                                        Text(
+                                            text = (state.activeBranch?.name ?: "Main Branch").take(18),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = posColors.mutedText,
+                                            maxLines = 1
                                         )
                                     }
                                 }
                             }
-                            // Branch Switcher
-                            Box {
-                                Surface(
-                                    onClick = { showBranchMenu = true },
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                    modifier = Modifier.testTag("branch_switcher_button")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(Icons.Filled.Store, contentDescription = "Branch", modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurface)
-                                        Text(
-                                            text = (state.activeBranch?.name ?: "Branch").take(12),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1
-                                        )
-                                    }
+                            DropdownMenu(
+                                expanded = showWorkspaceMenu,
+                                onDismissRequest = { showWorkspaceMenu = false }
+                            ) {
+                                Text(
+                                    text = "BUSINESSES",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = posColors.mutedText,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                )
+                                state.businesses.forEach { b ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                "${b.name} (${b.currency})",
+                                                fontWeight = if (b.id == state.activeBusiness?.id) FontWeight.Bold else FontWeight.Normal
+                                            )
+                                        },
+                                        leadingIcon = { Icon(Icons.Filled.Business, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                        onClick = {
+                                            viewModel.switchBusiness(b.id)
+                                            showWorkspaceMenu = false
+                                        },
+                                        modifier = Modifier.testTag("business_switcher_button_${b.id}")
+                                    )
                                 }
-                                DropdownMenu(expanded = showBranchMenu, onDismissRequest = { showBranchMenu = false }) {
-                                    state.branches.forEach { branch ->
-                                        DropdownMenuItem(
-                                            text = { Text("${branch.name} (${branch.code})") },
-                                            onClick = {
-                                                viewModel.switchBranch(branch.id)
-                                                showBranchMenu = false
-                                            }
-                                        )
-                                    }
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                                Text(
+                                    text = "BRANCHES",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = posColors.mutedText,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                )
+                                state.branches.forEach { branch ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                "${branch.name} (${branch.code})",
+                                                fontWeight = if (branch.id == state.activeBranch?.id) FontWeight.Bold else FontWeight.Normal
+                                            )
+                                        },
+                                        leadingIcon = { Icon(Icons.Filled.Store, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                        onClick = {
+                                            viewModel.switchBranch(branch.id)
+                                            showWorkspaceMenu = false
+                                        },
+                                        modifier = Modifier.testTag("branch_switcher_button_${branch.id}")
+                                    )
                                 }
                             }
                         }
                     },
                     actions = {
-                        IconButton(onClick = { showSearchDialog = true }, modifier = Modifier.testTag("global_search_button")) {
+                        IconButton(
+                            onClick = { showSearchDialog = true },
+                            modifier = Modifier.testTag("global_search_button")
+                        ) {
                             Icon(Icons.Filled.Search, contentDescription = "Global command search")
                         }
-                        IconButton(onClick = { showVoiceDialog = true }, modifier = Modifier.testTag("voice_commerce_button")) {
-                            Icon(Icons.Filled.Mic, contentDescription = "Voice commerce")
-                        }
-                        Surface(
-                            onClick = { showSyncQueueDialog = true },
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (state.isOfflineMode) posColors.warningContainer else MaterialTheme.colorScheme.surface.copy(alpha = 0.14f),
-                            modifier = Modifier.testTag("sync_status_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (state.isOfflineMode || !hasInternet) Icons.Filled.CloudOff else Icons.Filled.CloudQueue,
-                                    contentDescription = "Sync status",
-                                    tint = if (state.isOfflineMode || !hasInternet) posColors.warning else posColors.success,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Text(
-                                    text = if (pendingSyncCount + pendingOutboxCount > 0) "${pendingSyncCount + pendingOutboxCount}" else if (state.isOfflineMode) "Off" else if (!hasInternet) "No net" else "Sync",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (state.isOfflineMode || !hasInternet) posColors.warning else MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(4.dp))
                         Surface(
                             onClick = { showNotificationsDialog = true },
                             shape = RoundedCornerShape(8.dp),
                             color = if (state.notifications.any { it.severity == NotificationSeverity.CRITICAL }) {
                                 posColors.dangerContainer
                             } else {
-                                MaterialTheme.colorScheme.surface.copy(alpha = 0.14f)
+                                MaterialTheme.colorScheme.surface
                             },
                             modifier = Modifier.testTag("notifications_button")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
-                                Icon(Icons.Filled.Notifications, contentDescription = "Notifications", modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurface)
-                                Text(text = "${state.notifications.size}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
+                                Icon(
+                                    Icons.Filled.Notifications,
+                                    contentDescription = "Notifications",
+                                    modifier = Modifier.size(20.dp),
+                                    tint = if (state.notifications.any { it.severity == NotificationSeverity.CRITICAL }) {
+                                        posColors.danger
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    }
+                                )
+                                if (state.notifications.isNotEmpty()) {
+                                    Text(
+                                        text = "${state.notifications.size}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (state.notifications.any { it.severity == NotificationSeverity.CRITICAL }) {
+                                            posColors.danger
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        }
+                                    )
+                                }
                             }
                         }
-                        IconButton(onClick = onToggleDarkTheme, modifier = Modifier.testTag("theme_toggle_button")) {
-                            Icon(
-                                imageVector = if (isDarkTheme) Icons.Filled.LightMode else Icons.Filled.DarkMode,
-                                contentDescription = if (isDarkTheme) "Switch to light theme" else "Switch to dark theme"
-                            )
-                        }
-                        TextButton(
-                            onClick = { viewModel.switchLanguage(if (state.language == "en") "sw" else "en") },
-                            modifier = Modifier.testTag("language_toggle_button")
-                        ) {
-                            Text(text = state.language.uppercase(), color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
-                        }
-                        IconButton(onClick = onSignOut, modifier = Modifier.testTag("sign_out_button")) {
-                            Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Sign out")
+                        Box {
+                            IconButton(
+                                onClick = { showHeaderMoreMenu = true },
+                                modifier = Modifier.testTag("dashboard_header_more_menu")
+                            ) {
+                                Icon(Icons.Filled.MoreVert, contentDescription = "More workspace actions")
+                            }
+                            DropdownMenu(
+                                expanded = showHeaderMoreMenu,
+                                onDismissRequest = { showHeaderMoreMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Voice Commerce") },
+                                    leadingIcon = { Icon(Icons.Filled.Mic, contentDescription = null) },
+                                    onClick = {
+                                        showHeaderMoreMenu = false
+                                        showVoiceDialog = true
+                                    },
+                                    modifier = Modifier.testTag("voice_commerce_button")
+                                )
+                                val syncCount = pendingSyncCount + pendingOutboxCount
+                                val syncLabel = when {
+                                    syncCount > 0 -> "Sync Queue ($syncCount pending)"
+                                    state.isOfflineMode -> "Sync: Offline Mode"
+                                    !hasInternet -> "Sync: No Internet"
+                                    else -> "Sync Status: Connected"
+                                }
+                                DropdownMenuItem(
+                                    text = { Text(syncLabel) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = if (state.isOfflineMode || !hasInternet) Icons.Filled.CloudOff else Icons.Filled.CloudQueue,
+                                            contentDescription = null,
+                                            tint = if (state.isOfflineMode || !hasInternet) posColors.warning else posColors.success
+                                        )
+                                    },
+                                    onClick = {
+                                        showHeaderMoreMenu = false
+                                        showSyncQueueDialog = true
+                                    },
+                                    modifier = Modifier.testTag("sync_status_button")
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (isDarkTheme) "Switch to Light Theme" else "Switch to Dark Theme") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = if (isDarkTheme) Icons.Filled.LightMode else Icons.Filled.DarkMode,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    onClick = {
+                                        showHeaderMoreMenu = false
+                                        onToggleDarkTheme()
+                                    },
+                                    modifier = Modifier.testTag("theme_toggle_button")
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Language: ${state.language.uppercase()} -> ${if (state.language == "en") "SW" else "EN"}") },
+                                    onClick = {
+                                        showHeaderMoreMenu = false
+                                        viewModel.switchLanguage(if (state.language == "en") "sw" else "en")
+                                    },
+                                    modifier = Modifier.testTag("language_toggle_button")
+                                )
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                                DropdownMenuItem(
+                                    text = { Text("Sign Out", color = posColors.danger) },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, tint = posColors.danger) },
+                                    onClick = {
+                                        showHeaderMoreMenu = false
+                                        onSignOut()
+                                    },
+                                    modifier = Modifier.testTag("sign_out_button")
+                                )
+                            }
                         }
                     }
                 )
@@ -492,6 +575,18 @@ fun PosAppScaffold(
                                 viewModel = viewModel,
                                 onOpenFullPos = { activeDest = PosNavDestination.POS }
                             )
+                            PosNavDestination.DOCUMENTS -> SaleDocumentsScreen(
+                                state = state,
+                                vyaparState = vyaparState,
+                                viewModel = viewModel,
+                                onNavigateToPos = { activeDest = PosNavDestination.POS }
+                            )
+                            PosNavDestination.ONLINE_STORE -> OnlineStoreScreen(
+                                state = state,
+                                vyaparState = vyaparState,
+                                viewModel = viewModel,
+                                onNavigateToPos = { activeDest = PosNavDestination.POS }
+                            )
                             PosNavDestination.INVENTORY -> InventoryScreen(state = state, viewModel = viewModel)
                             PosNavDestination.OPERATIONS_HUB -> OperationsHubScreen(
                                 posState = state,
@@ -501,7 +596,16 @@ fun PosAppScaffold(
                             )
                             PosNavDestination.CRM_SUPPLY -> CrmSupplyScreen(state = state, viewModel = viewModel)
                             PosNavDestination.FINANCE -> FinanceScreen(state = state, viewModel = viewModel)
-                            PosNavDestination.REPORTS -> ReportsScreen(state = state)
+                            PosNavDestination.REPORTS -> ReportsScreen(
+                                state = state,
+                                vyaparState = vyaparState,
+                                onExportFirestoreWorkbook = { uri, selection, branchId, cb ->
+                                    viewModel.exportFirestoreWorkbookToUri(context, uri, selection, branchId, cb)
+                                },
+                                onExportFinancialStatementsPdf = { uri, selection, branchId, cb ->
+                                    viewModel.exportFinancialStatementsPdfToUri(context, uri, selection, branchId, cb)
+                                }
+                            )
                             PosNavDestination.INTELLIGENCE -> IntelligenceScreen(
                                 posState = state,
                                 engineState = engineState,

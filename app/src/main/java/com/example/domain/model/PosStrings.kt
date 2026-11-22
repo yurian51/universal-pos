@@ -46,7 +46,22 @@ data class PosStrings(
     val cashDrawer: String,
     val auditLogs: String,
     val employees: String,
-    val branches: String
+    val branches: String,
+    val documents: String = "Bills & Orders",
+    val onlineStore: String = "Online Store",
+    val paymentIn: String = "Payment-In",
+    val paymentOut: String = "Payment-Out",
+    val saleOrders: String = "Sale Orders",
+    val deliveryChallans: String = "Delivery Challans",
+    val proformaInvoices: String = "Pro-forma",
+    val creditNotes: String = "Credit Notes",
+    val debitNotes: String = "Debit Notes",
+    val bankAndContra: String = "Bank & Contra",
+    val cheques: String = "Cheques",
+    val otherIncome: String = "Other Income",
+    val stockCount: String = "Stock Count",
+    val reminders: String = "Reminders",
+    val convertToSale: String = "Convert to Sale"
 )
 
 object PosLocalization {
@@ -96,7 +111,22 @@ object PosLocalization {
         cashDrawer = "Cash Drawer",
         auditLogs = "Audit Trail",
         employees = "Staff & Roles",
-        branches = "Branches"
+        branches = "Branches",
+        documents = "Bills & Orders",
+        onlineStore = "Online Store",
+        paymentIn = "Payment-In",
+        paymentOut = "Payment-Out",
+        saleOrders = "Sale Orders",
+        deliveryChallans = "Delivery Challans",
+        proformaInvoices = "Pro-forma",
+        creditNotes = "Credit Notes",
+        debitNotes = "Debit Notes",
+        bankAndContra = "Bank & Contra",
+        cheques = "Cheques",
+        otherIncome = "Other Income",
+        stockCount = "Stock Count",
+        reminders = "Reminders",
+        convertToSale = "Convert to Sale"
     )
 
     val swahili = PosStrings(
@@ -145,7 +175,22 @@ object PosLocalization {
         cashDrawer = "Droo ya Fedha",
         auditLogs = "Kumbukumbu za Ukaguzi",
         employees = "Wafanyakazi",
-        branches = "Matawi"
+        branches = "Matawi",
+        documents = "Nyaraka & Oda",
+        onlineStore = "Duka Mtandaoni",
+        paymentIn = "Malipo Pokezi",
+        paymentOut = "Malipo ya Nje",
+        saleOrders = "Oda za Mauzo",
+        deliveryChallans = "Hati za Uwasilishaji",
+        proformaInvoices = "Ankara Awali",
+        creditNotes = "Hati za Marejesho",
+        debitNotes = "Marejesho Manunuzi",
+        bankAndContra = "Benki & Contra",
+        cheques = "Hundi (Cheques)",
+        otherIncome = "Mapato Mengine",
+        stockCount = "Kuhesabu Stoo",
+        reminders = "Vikumbusho",
+        convertToSale = "Geuza Kuwa Mauzo"
     )
 
     private val dynamicPacks = mutableMapOf<String, Map<String, String>>()
