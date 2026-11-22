@@ -71,7 +71,7 @@ object UniversalPosOfficialReportModule {
                 listOf("Date Format", snapshot.business.dateFormat),
                 listOf("Brand Accent", snapshot.business.invoiceAccentColorHex),
                 listOf("Invoice Template", snapshot.business.invoiceTemplateStyle),
-                listOf("Business Logo", if (snapshot.business.logoBase64.isNotBlank()) "Uploaded and embedded in workbook" else "Not uploaded — business initials branding used"),
+                listOf("Business Logo", if (snapshot.business.logoBase64.isNotBlank()) "Uploaded and embedded in workbook" else "Not uploaded — business name branding used"),
                 listOf("Receipt Logo Enabled", snapshot.business.showLogoOnReceipt.toString()),
                 listOf("QR on Receipt", snapshot.business.showQrOnReceipt.toString()),
                 listOf("Invoice Tax Table", snapshot.business.invoiceShowTaxTable.toString()),
