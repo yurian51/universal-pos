@@ -1667,6 +1667,41 @@ class PosViewModel @AssistedInject constructor(
         }
     }
 
+    /**
+     * Applies one low-stock alert threshold to a filtered set of active products.
+     */
+    fun bulkSetMinimumStockLevel(products: List<Product>, minimumStockLevel: Long) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
+            notify("Permission denied: MANAGE_INVENTORY required")
+            return
+        }
+        if (minimumStockLevel !in 0L..1_000_000_000L) {
+            notify("Minimum stock level must be between 0 and 1,000,000,000")
+            return
+        }
+        val targets = products.distinctBy { it.id }.filter { it.isActive }
+        if (targets.isEmpty()) {
+            notify("No active products match the current filters")
+            return
+        }
+        viewModelScope.launch {
+            var updated = 0
+            var failed = 0
+            targets.forEach { product ->
+                val result = repository.saveProduct(
+                    business = biz,
+                    product = product.copy(minStockLevel = minimumStockLevel),
+                    actorName = state.activeMember?.displayName ?: userDisplayName,
+                    actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+                )
+                if (result.isSuccess) updated++ else failed++
+            }
+            notify("Bulk stock alert update: $updated updated, $failed failed")
+        }
+    }
+
     fun importProducts(products: List<Product>) {
         val state = uiState.value
         val biz = state.activeBusiness ?: return
