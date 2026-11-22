@@ -61,10 +61,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -88,7 +86,6 @@ import androidx.credentials.CredentialManager
 import com.example.data.backup.DatabaseSnapshotExporter
 import com.example.data.backup.DeviceBackupRestoreManager
 import com.example.data.backup.DeviceOperationalBackupScheduler
-import com.example.data.backup.DeviceOperationalBackupWorker
 import com.example.data.local.AppDatabase
 import com.example.data.security.AndroidKeystoreVault
 import com.example.data.security.PortableBackupArchive
@@ -120,7 +117,6 @@ import com.example.ui.auth.reauthenticateWithGoogle
 import com.example.ui.auth.reauthenticateWithPassword
 import com.example.ui.auth.signOutUser
 import com.example.ui.components.BusinessLogoBadge
-import com.example.ui.components.PosPageHeader
 import com.example.ui.components.BusinessLogoUtils
 import com.example.ui.export.ExcelWorkbookEngine
 import com.example.ui.export.VYAPAR_ACCENT_PRESETS
@@ -139,7 +135,6 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.TimeZone
-import org.json.JSONObject
 
 @Composable
 fun SettingsScreen(
