@@ -884,6 +884,8 @@ private fun ProductEditorDialog(
     var unit by remember { mutableStateOf(seed?.unit?.takeIf { it.isNotBlank() } ?: "Pcs") }
     var buyPrice by remember { mutableStateOf(seed?.purchasePriceMinor?.takeIf { it > 0L }?.toString() ?: "") }
     var sellPrice by remember { mutableStateOf(seed?.sellingPriceMinor?.takeIf { it > 0L }?.toString() ?: "") }
+    var taxKind by remember { mutableStateOf(seed?.taxCalculationType?.takeIf { it == "FIXED_AMOUNT" } ?: "PERCENTAGE") }
+    var fixedTaxText by remember { mutableStateOf(seed?.fixedTaxMinorPerUnit?.takeIf { it > 0L }?.let { MoneyFormatter.format(it, currency) } ?: "") }
     var wholesalePrice by remember { mutableStateOf(seed?.wholesalePriceMinor?.takeIf { it > 0L }?.toString() ?: "") }
     var stockQty by remember { mutableStateOf(seed?.stockQty?.toString() ?: "0") }
     var minStock by remember { mutableStateOf(seed?.minStockLevel?.takeIf { it > 0L }?.toString() ?: "5") }
@@ -953,6 +955,24 @@ private fun ProductEditorDialog(
                     OutlinedTextField(value = buyPrice, onValueChange = { buyPrice = it }, label = { Text("Cost ($currency)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = sellPrice, onValueChange = { sellPrice = it }, label = { Text("Sell ($currency)*") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
                 }
+                Text("Product tax calculation", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = taxKind == "PERCENTAGE", onClick = { taxKind = "PERCENTAGE" }, label = { Text("Percentage (%)") })
+                    FilterChip(selected = taxKind == "FIXED_AMOUNT", onClick = { taxKind = "FIXED_AMOUNT" }, label = { Text("Fixed amount / unit") })
+                }
+                if (taxKind == "FIXED_AMOUNT") {
+                    OutlinedTextField(
+                        value = fixedTaxText,
+                        onValueChange = { fixedTaxText = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } },
+                        label = { Text("Fixed tax per unit ($currency)") },
+                        supportingText = { Text("Charged once for each unit sold; this is not a percentage.") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    Text("Percentage tax uses the business default (${String.format(java.util.Locale.US, "%.1f%%", defaultTaxBps / 100.0)}).", style = MaterialTheme.typography.bodySmall)
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = wholesalePrice, onValueChange = { wholesalePrice = it }, label = { Text("Wholesale") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = unit, onValueChange = { unit = it }, label = { Text("Unit") }, singleLine = true, modifier = Modifier.weight(1f))
@@ -1006,6 +1026,8 @@ private fun ProductEditorDialog(
                             sellingPriceMinor = sell,
                             wholesalePriceMinor = whole,
                             taxRateBps = existing?.taxRateBps ?: defaultTaxBps,
+                            taxCalculationType = taxKind,
+                            fixedTaxMinorPerUnit = if (taxKind == "FIXED_AMOUNT") MoneyFormatter.parseInputToMinor(fixedTaxText, currency).coerceAtLeast(0L) else 0L,
                             stockQty = existing?.stockQty ?: (stockQty.toLongOrNull() ?: 0L),
                             minStockLevel = minStock.toLongOrNull() ?: 5L,
                             batchNumber = batch.trim(),
