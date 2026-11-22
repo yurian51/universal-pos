@@ -976,6 +976,7 @@ private fun ProductQrPreviewDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ProductEditorDialog(
     existing: Product?,
