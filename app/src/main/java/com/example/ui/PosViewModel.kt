@@ -1752,6 +1752,28 @@ class PosViewModel @AssistedInject constructor(
         }
     }
 
+    fun restoreProduct(product: Product) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
+            notify("Permission denied: MANAGE_INVENTORY required")
+            return
+        }
+        if (product.isActive) {
+            notify("Product is not in the recycle bin")
+            return
+        }
+        viewModelScope.launch {
+            repository.restoreProductWithAudit(
+                biz,
+                product,
+                state.activeMember?.displayName ?: userDisplayName,
+                state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+            ).onSuccess { notify("Product restored to active inventory") }
+                .onFailure { notify(it.message ?: "Could not restore product") }
+        }
+    }
+
     fun adjustStock(productId: String, type: String, delta: Long, reason: String) {
         val state = uiState.value
         val biz = state.activeBusiness ?: return
