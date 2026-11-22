@@ -34,7 +34,6 @@ object TallyXmlExportEngine {
                 return@mapNotNull null
             }
             val normalized = entry.lines.map { line ->
-                val code = (line["accountCode"] as? String).orEmpty().trim()
                 val name = (line["accountName"] as? String).orEmpty().trim()
                 val debit = (line["debitMinor"] as? Number)?.toLong() ?: 0L
                 val credit = (line["creditMinor"] as? Number)?.toLong() ?: 0L
