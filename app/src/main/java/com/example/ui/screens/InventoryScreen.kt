@@ -111,6 +111,8 @@ fun InventoryScreen(
     var showStockCountDialog by remember { mutableStateOf(false) }
     var showBarcodeBatchDialog by remember { mutableStateOf(false) }
     var showBulkPriceDialog by remember { mutableStateOf(false) }
+    var showBulkCategoryDialog by remember { mutableStateOf(false) }
+    var bulkCategoryName by remember { mutableStateOf("") }
     var bulkPricePercent by remember { mutableStateOf("5") }
     var stickerScope by remember { mutableStateOf("ALL") }
     var stickerCopies by remember { mutableIntStateOf(1) }
@@ -407,8 +409,16 @@ fun InventoryScreen(
                         color = posColors.mutedText
                     )
                     if (canManage && filtered.any { it.isActive }) {
-                        TextButton(onClick = { showBulkPriceDialog = true }, modifier = Modifier.testTag("inventory_bulk_price_button")) {
-                            Text(if (state.language == "sw") "Badili bei kwa pamoja" else "Bulk price update")
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(onClick = { showBulkPriceDialog = true }, modifier = Modifier.testTag("inventory_bulk_price_button")) {
+                                Text(if (state.language == "sw") "Badili bei" else "Bulk prices")
+                            }
+                            TextButton(onClick = {
+                                bulkCategoryName = if (selectedCategory == "ALL") "" else selectedCategory
+                                showBulkCategoryDialog = true
+                            }, modifier = Modifier.testTag("inventory_bulk_category_button")) {
+                                Text(if (state.language == "sw") "Badili kundi" else "Bulk category")
+                            }
                         }
                     }
                 }
@@ -623,6 +633,56 @@ fun InventoryScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showBulkPriceDialog = false }) { Text(if (state.language == "sw") "Ghairi" else "Cancel") }
+            }
+        )
+    }
+
+    if (showBulkCategoryDialog) {
+        val targets = state.products.filter { product ->
+            product.isActive &&
+                (selectedCategory == "ALL" || product.category.equals(selectedCategory, ignoreCase = true)) &&
+                (selectedUnit == "ALL" || product.unit.equals(selectedUnit, ignoreCase = true)) &&
+                (search.isBlank() || product.name.contains(search, true) || product.sku.contains(search, true) || product.barcode.contains(search, true))
+        }
+        val normalizedCategory = bulkCategoryName.trim().replace(Regex("\\s+"), " ")
+        val validCategory = normalizedCategory.isNotBlank() && normalizedCategory.length <= 80
+        AlertDialog(
+            onDismissRequest = { showBulkCategoryDialog = false },
+            title = { Text(if (state.language == "sw") "Badili kundi la bidhaa" else "Bulk category assignment") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (state.language == "sw")
+                            "Bidhaa hai ${targets.size} zenye vichujio vya sasa zitahamishwa kwenda kundi jipya."
+                        else
+                            "${targets.size} active products matching the current filters will be assigned to the new category."
+                    )
+                    OutlinedTextField(
+                        value = bulkCategoryName,
+                        onValueChange = { bulkCategoryName = it.take(100) },
+                        label = { Text(if (state.language == "sw") "Jina la kundi" else "New category name") },
+                        supportingText = { Text("1–80 characters. Existing category names can be reused.") },
+                        singleLine = true,
+                        isError = !validCategory,
+                        modifier = Modifier.fillMaxWidth().testTag("bulk_category_name_input")
+                    )
+                    if (targets.isNotEmpty()) {
+                        Text("Preview: ${targets.take(3).joinToString { it.name }}${if (targets.size > 3) " + ${targets.size - 3} more" else ""}", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = validCategory && targets.isNotEmpty(),
+                    onClick = {
+                        viewModel.bulkAssignProductCategory(targets, normalizedCategory)
+                        showBulkCategoryDialog = false
+                    },
+                    modifier = Modifier.testTag("confirm_bulk_category_update")
+                ) { Text(if (state.language == "sw") "Tekeleza" else "Apply category") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBulkCategoryDialog = false }) { Text(if (state.language == "sw") "Ghairi" else "Cancel") }
             }
         )
     }
