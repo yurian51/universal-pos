@@ -538,4 +538,36 @@ class PosDatabaseMigrationTest {
         assertEquals(6, refreshedLow?.minStockLevel)
         assertTrue(db.productDao().observeLowStock().first().isEmpty())
     }
+    @Test
+    fun cachedProduct_fixedTaxConfiguration_survivesRoomPersistence() = runBlocking {
+        val product = CachedProductEntity(
+            id = "fixed_tax_product",
+            businessId = "biz_tax",
+            branchId = "branch_tax",
+            name = "Bottle with fixed levy",
+            sku = "FIX-500",
+            barcode = "620000000500",
+            category = "Beverages",
+            brand = "",
+            variantName = "",
+            unit = "Bottle",
+            purchasePriceMinor = 4000L,
+            sellingPriceMinor = 10000L,
+            wholesalePriceMinor = 8000L,
+            taxRateBps = 1800L,
+            taxCalculationType = "FIXED_AMOUNT",
+            fixedTaxMinorPerUnit = 500L,
+            stockQty = 8L,
+            minStockLevel = 2L,
+            batchNumber = "",
+            expiryDateIso = "",
+            isActive = true
+        )
+        db.productCacheDao().upsertAll(listOf(product))
+
+        val restored = db.productCacheDao().observeProducts("biz_tax").first().single()
+        assertEquals("FIXED_AMOUNT", restored.taxCalculationType)
+        assertEquals(500L, restored.fixedTaxMinorPerUnit)
+    }
+
 }
