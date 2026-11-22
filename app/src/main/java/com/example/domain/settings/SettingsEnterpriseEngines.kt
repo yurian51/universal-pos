@@ -161,6 +161,28 @@ data class InvoiceTemplateDefinition(
 
 enum class IntegrationStatus { DISABLED, NEEDS_CONFIGURATION, UNVERIFIED, CONNECTED, DEGRADED }
 
+/**
+ * Resolve the client-side status after an integration is edited.
+ * Only a server-side provider adapter may establish CONNECTED evidence.
+ */
+internal fun resolveIntegrationStatusAfterEdit(
+    existing: IntegrationConnection?,
+    providerCode: String,
+    credentialReference: String,
+    isActive: Boolean
+): IntegrationStatus {
+    if (!isActive) return IntegrationStatus.DISABLED
+    if (credentialReference.isBlank()) return IntegrationStatus.NEEDS_CONFIGURATION
+
+    val configurationChanged = existing == null ||
+        existing.providerCode != providerCode ||
+        existing.credentialReference != credentialReference ||
+        !existing.isActive
+
+    return if (configurationChanged) IntegrationStatus.UNVERIFIED
+    else existing.status
+}
+
 data class IntegrationConnection(
     val id: String,
     val businessId: String,
