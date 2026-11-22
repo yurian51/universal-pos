@@ -92,6 +92,19 @@ class SettingsEventBusAndReceiptRobolectricTest {
         .build()
 
     @Test
+    fun `general preferences can switch between explicit and system theme`() = runTest {
+        val store = PosPreferencesStore(context)
+        store.setDarkTheme(true)
+        assertEquals(true, store.preferencesFlow.first().darkTheme)
+
+        store.setDarkTheme(false)
+        assertEquals(false, store.preferencesFlow.first().darkTheme)
+
+        store.useSystemTheme()
+        assertEquals(null, store.preferencesFlow.first().darkTheme)
+    }
+
+    @Test
     fun `okhttp n8n client manager sends pat headers enforces tls and maps typed errors`() = runTest {
         val mgr = N8nClientManager(testOkHttpClient())
         val cfg = N8nConnectionConfig(
