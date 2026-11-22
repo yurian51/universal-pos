@@ -118,6 +118,39 @@ class PosCalculatorTest {
     }
 
     @Test
+    fun calculateSaleTotals_fixedTax_scalesWithCartDiscountForBothPricingModes() {
+        val item = CartItem(
+            productId = "p-fixed-discount",
+            name = "Fixed levy item",
+            sku = "FIX-DISC",
+            unit = "Piece",
+            qty = 2L,
+            availableStock = 10L,
+            unitCostMinor = 4000L,
+            unitPriceMinor = 10000L,
+            taxCalculationType = TaxCalculationType.FIXED_AMOUNT,
+            fixedTaxMinorPerUnit = 500L
+        )
+
+        val exclusive = PosCalculator.calculateSaleTotals(
+            items = listOf(item),
+            cartDiscountMinor = 2000L,
+            taxInclusivePricing = false
+        )
+        assertEquals(900L, exclusive.taxMinor)
+        assertEquals(18900L, exclusive.totalMinor)
+
+        val inclusive = PosCalculator.calculateSaleTotals(
+            items = listOf(item),
+            cartDiscountMinor = 2000L,
+            taxInclusivePricing = true
+        )
+        assertEquals(900L, inclusive.taxMinor)
+        assertEquals(18000L, inclusive.totalMinor)
+        assertEquals(17100L, inclusive.taxableAmountMinor)
+    }
+
+    @Test
     fun calculateSaleTotals_largeQuantities_saturateInsteadOfWrappingNegative() {
         val item = CartItem(
             productId = "p-overflow",
