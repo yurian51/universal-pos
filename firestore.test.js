@@ -227,7 +227,67 @@ test("Rival user cannot query or read another business's products or sales", asy
   );
 });
 
-// 5. Privilege escalation guard on members
+// 5. Product tax, HSN and MRP configuration validation
+test("Owner can create and update a product with fixed tax, HSN code and MRP", async () => {
+  await seedBusiness();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const productRef = aliceDb
+    .collection("businesses")
+    .doc("biz_1")
+    .collection("products")
+    .doc("fixed_tax_product");
+
+  await assertSucceeds(productRef.set({
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID],
+    branchId: "branch_main",
+    warehouseId: "",
+    name: "Beverage with fixed levy",
+    sku: "FIX-500",
+    barcode: "620000000500",
+    hsnCode: "2202.10",
+    mrpMinor: 12000,
+    category: "Beverages",
+    brand: "Karibu",
+    variantName: "",
+    size: "",
+    color: "",
+    weightOrMeasure: "",
+    unit: "Bottle",
+    purchasePriceMinor: 4000,
+    sellingPriceMinor: 10000,
+    wholesalePriceMinor: 8000,
+    taxRateBps: 1800,
+    taxCalculationType: "FIXED_AMOUNT",
+    fixedTaxMinorPerUnit: 500,
+    stockQty: 8,
+    minStockLevel: 2,
+    damagedQty: 0,
+    expiredQty: 0,
+    batchNumber: "",
+    serialNumber: "",
+    warrantyMonths: 0,
+    expiryDateIso: "",
+    requiresPrescription: false,
+    manufacturer: "",
+    registrationRef: "",
+    isQuarantined: false,
+    isActive: true,
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+
+  await assertSucceeds(productRef.update({
+    hsnCode: "2202.90",
+    mrpMinor: 12500,
+    taxCalculationType: "PERCENTAGE",
+    fixedTaxMinorPerUnit: 0,
+    updatedAt: nowTs(),
+  }));
+});
+
+// 6. Privilege escalation guard on members
 test("Non-owner staff cannot self-assign or escalate role in members collection", async () => {
   await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
   const cashierDb = testEnv.authenticatedContext(CASHIER_UID).firestore();
