@@ -159,7 +159,60 @@ data class InvoiceTemplateDefinition(
     companion object { const val A4_WIDTH_MM = 210 }
 }
 
+internal fun isSupportedTimeZoneId(value: String): Boolean =
+    value.isBlank() || java.util.TimeZone.getAvailableIDs().contains(value.trim())
+
+internal fun parseLongInRange(value: String, minimum: Long, maximum: Long): Result<Long> = runCatching {
+    require(minimum <= maximum) { "Invalid numeric range." }
+    val normalized = value.trim()
+    require(normalized.matches(Regex("\\d{1,19}"))) { "Enter a whole number." }
+    val parsed = normalized.toLongOrNull() ?: error("Number is too large.")
+    require(parsed in minimum..maximum) { "Value must be between $minimum and $maximum." }
+    parsed
+}
+
+internal fun isSupportedCurrencyCode(value: String): Boolean =
+    value.trim().matches(Regex("[A-Z]{3}"))
+
+internal fun isSupportedSeparatorPair(decimal: String, grouping: String): Boolean =
+    decimal in setOf(".", ",") && grouping in setOf(",", " ", "'") && decimal != grouping
+
+internal fun parseTaxRateBasisPoints(value: String): Result<Long> = runCatching {
+    val normalized = value.trim()
+    require(normalized.matches(Regex("\\d{1,2}(?:\\.\\d{1,2})?"))) {
+        "Enter a valid tax rate with up to two decimal places."
+    }
+    val percentage = normalized.toDouble()
+    require(percentage.isFinite() && percentage in 0.0..50.0) {
+        "Tax rate must be between 0% and 50%."
+    }
+    kotlin.math.round(percentage * 100.0).toLong()
+}
+
 enum class IntegrationStatus { DISABLED, NEEDS_CONFIGURATION, UNVERIFIED, CONNECTED, DEGRADED }
+
+/**
+ * Resolve the client-side status after an integration is edited.
+ * Only a server-side provider adapter may establish CONNECTED evidence.
+ */
+internal fun resolveIntegrationStatusAfterEdit(
+    existing: IntegrationConnection?,
+    providerCode: String,
+    credentialReference: String,
+    isActive: Boolean
+): IntegrationStatus {
+    if (!isActive) return IntegrationStatus.DISABLED
+    if (credentialReference.isBlank()) return IntegrationStatus.NEEDS_CONFIGURATION
+
+    val current = existing ?: return IntegrationStatus.UNVERIFIED
+    val configurationChanged =
+        current.providerCode != providerCode ||
+            current.credentialReference != credentialReference ||
+            !current.isActive
+
+    return if (configurationChanged) IntegrationStatus.UNVERIFIED
+    else current.status
+}
 
 data class IntegrationConnection(
     val id: String,

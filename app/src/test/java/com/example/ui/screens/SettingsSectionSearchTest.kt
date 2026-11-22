@@ -14,6 +14,11 @@ class SettingsSectionSearchTest {
     }
 
     @Test
+    fun overviewSearchRoutesToCommandCenter() {
+        assertEquals(listOf(SettingsSection.OVERVIEW), searchSettingsSections("muhtasari"))
+    }
+
+    @Test
     fun taxSearchRoutesToBusinessSettings() {
         assertEquals(
             listOf(SettingsSection.BUSINESS),
@@ -48,4 +53,37 @@ class SettingsSectionSearchTest {
     fun unknownSearchDoesNotInventDestinations() {
         assertTrue(searchSettingsSections("quantum settings").isEmpty())
     }
+    @Test
+    fun swahiliBusinessProfileSearchRoutesToBusinessOs() {
+        assertEquals(listOf(SettingsSection.BUSINESS), searchSettingsSections("kodi"))
+        assertEquals(listOf(SettingsSection.BUSINESS), searchSettingsSections("nembo"))
+    }
+
+    @Test
+    fun swahiliPeopleSearchRoutesToPeopleAndAccess() {
+        assertEquals(listOf(SettingsSection.PEOPLE), searchSettingsSections("mtumiaji"))
+        assertEquals(listOf(SettingsSection.PEOPLE), searchSettingsSections("ruhusa"))
+    }
+
+    @Test
+    fun swahiliBackupAndPrinterSearchRoutesToSecurity() {
+        assertEquals(listOf(SettingsSection.SECURITY_DEVICES), searchSettingsSections("nakala"))
+        assertEquals(listOf(SettingsSection.SECURITY_DEVICES), searchSettingsSections("printa"))
+    }
+
+    @Test
+    fun swahiliPaymentSearchRoutesToIntegrations() {
+        assertEquals(listOf(SettingsSection.INTEGRATIONS), searchSettingsSections("malipo"))
+    }
+
+    @Test
+    fun accountDeletionSearchRoutesToSecurity() {
+        assertEquals(listOf(SettingsSection.SECURITY_DEVICES), searchSettingsSections("account deletion"))
+    }
+
+    @Test
+    fun businessModuleSearchRoutesToBusinessOs() {
+        assertEquals(listOf(SettingsSection.BUSINESS), searchSettingsSections("restaurant module"))
+    }
+
 }

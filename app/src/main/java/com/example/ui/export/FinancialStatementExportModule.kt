@@ -1,6 +1,8 @@
 package com.example.ui.export
 
 import android.content.Context
+import android.graphics.BitmapFactory
+import android.graphics.RectF
 import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
@@ -113,7 +115,9 @@ object FinancialStatementExportModule {
         val sheets = buildAllSheets(snapshot, selection)
         return ExcelWorkbookExporter.buildWorkbookBytes(
             sheets = sheets,
-            businessName = bizName
+            businessName = bizName,
+            businessLogoBase64 = snapshot.business.logoBase64,
+            accentColorHex = snapshot.business.invoiceAccentColorHex
         )
     }
 
@@ -129,7 +133,9 @@ object FinancialStatementExportModule {
             context = context,
             uri = uri,
             sheets = sheets,
-            businessName = bizName
+            businessName = bizName,
+            businessLogoBase64 = snapshot.business.logoBase64,
+            accentColorHex = snapshot.business.invoiceAccentColorHex
         )
     }
 
@@ -723,9 +729,23 @@ object FinancialStatementExportModule {
         val currency = snapshot.business.currency.ifBlank { "TZS" }
         val meta = buildString {
             append("Currency: $currency | Branch: ${snapshot.branchName}")
+            snapshot.business.address.takeIf { it.isNotBlank() }?.let { append(" | $it") }
+            snapshot.business.phone.takeIf { it.isNotBlank() }?.let { append(" | Tel: $it") }
             snapshot.business.tinNumber.takeIf { it.isNotBlank() }?.let { append(" | TIN: $it") }
             snapshot.business.vatNumber.takeIf { it.isNotBlank() }?.let { append(" | VAT: $it") }
+            snapshot.business.fiscalPeriodLabel.takeIf { it.isNotBlank() }?.let { append(" | $it") }
         }
+
+        val logoBitmap = runCatching {
+            val encoded = snapshot.business.logoBase64
+            if (encoded.isBlank()) null else {
+                val imageBytes = java.util.Base64.getDecoder().decode(encoded)
+                BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
+            }
+        }.getOrNull()
+        val brandColor = runCatching {
+            android.graphics.Color.parseColor(snapshot.business.invoiceAccentColorHex)
+        }.getOrDefault(android.graphics.Color.rgb(29, 78, 216))
 
         val androidPdfResult = runCatching {
             val doc = PdfDocument()
@@ -735,9 +755,9 @@ object FinancialStatementExportModule {
                 val margin = 28f
                 val contentW = pageW - (margin * 2f)
 
-                val bannerBg = Paint().apply { color = android.graphics.Color.rgb(15, 23, 42); style = Paint.Style.FILL }
+                val bannerBg = Paint().apply { color = brandColor; style = Paint.Style.FILL }
                 val secBannerBg = Paint().apply { color = android.graphics.Color.rgb(224, 231, 255); style = Paint.Style.FILL }
-                val thBg = Paint().apply { color = android.graphics.Color.rgb(30, 41, 59); style = Paint.Style.FILL }
+                val thBg = Paint().apply { color = brandColor; style = Paint.Style.FILL }
                 val zebraBg = Paint().apply { color = android.graphics.Color.rgb(248, 250, 252); style = Paint.Style.FILL }
                 val totalBg = Paint().apply { color = android.graphics.Color.rgb(226, 232, 240); style = Paint.Style.FILL }
                 val kpiBg = Paint().apply { color = android.graphics.Color.rgb(238, 242, 255); style = Paint.Style.FILL }
@@ -791,7 +811,11 @@ object FinancialStatementExportModule {
                     canvas = c
                     c.drawRect(margin, margin, margin + contentW, margin + 42f, bannerBg)
                     c.drawText(clip("$bizName — $sectionHeader", bannerTitlePaint, contentW - 20f), margin + 10f, margin + 18f, bannerTitlePaint)
-                    c.drawText(clip(meta, bannerSubPaint, contentW - 20f), margin + 10f, margin + 33f, bannerSubPaint)
+                    c.drawText(clip(meta, bannerSubPaint, contentW - 92f), margin + 10f, margin + 33f, bannerSubPaint)
+                    logoBitmap?.let { bitmap ->
+                        val logoRect = RectF(margin + contentW - 58f, margin + 5f, margin + contentW - 8f, margin + 37f)
+                        c.drawBitmap(bitmap, null, logoRect, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+                    }
                     return margin + 52f
                 }
 
@@ -934,6 +958,7 @@ object FinancialStatementExportModule {
             }
         }
 
+        logoBitmap?.recycle()
         return androidPdfResult.getOrElse { err ->
             val msg = err.message.orEmpty()
             val isJvmStub = err is IllegalStateException ||

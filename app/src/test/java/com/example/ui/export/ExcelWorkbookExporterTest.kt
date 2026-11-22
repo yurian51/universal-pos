@@ -8,6 +8,50 @@ import java.util.zip.ZipInputStream
 
 class ExcelWorkbookExporterTest {
 
+
+    @Test
+    fun `business logo and workspace accent are embedded into every official report sheet`() {
+        // Valid 1x1 transparent PNG. The exporter preserves the uploaded logo bytes.
+        val logoBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/pS8AAAAASUVORK5CYII="
+        val bytes = ExcelWorkbookExporter.buildWorkbookBytes(
+            businessName = "Mwangaza Stores",
+            businessLogoBase64 = logoBase64,
+            accentColorHex = "#16A34A",
+            sheets = listOf(
+                ExcelSheetData(
+                    sheetName = "Report Cover",
+                    title = "OFFICIAL REPORT",
+                    headers = listOf("Field", "Value"),
+                    rows = listOf(listOf("Organisation", "Mwangaza Stores"))
+                ),
+                ExcelSheetData(
+                    sheetName = "Sales Report",
+                    title = "SALES REPORT",
+                    headers = listOf("Date", "Total"),
+                    rows = listOf(listOf("22/11/2026", "25000"))
+                )
+            )
+        )
+
+        val entries = mutableMapOf<String, ByteArray>()
+        ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
+            var entry = zis.nextEntry
+            while (entry != null) {
+                entries[entry.name] = zis.readBytes()
+                zis.closeEntry()
+                entry = zis.nextEntry
+            }
+        }
+
+        assertTrue(entries.containsKey("xl/media/business-logo.png"))
+        assertTrue(entries.containsKey("xl/drawings/drawing1.xml"))
+        assertTrue(entries.containsKey("xl/drawings/drawing2.xml"))
+        assertTrue(entries.containsKey("xl/worksheets/_rels/sheet1.xml.rels"))
+        assertTrue(entries.containsKey("xl/worksheets/_rels/sheet2.xml.rels"))
+        assertTrue(entries.getValue("xl/worksheets/sheet1.xml").toString(Charsets.UTF_8).contains("drawing r:id"))
+        assertTrue(entries.getValue("xl/styles.xml").toString(Charsets.UTF_8).contains("FF16A34A"))
+    }
+
     @Test
     fun `buildWorkbookBytes produces valid multi-sheet xlsx archive with headers rows and totals`() {
         val bytes = ExcelWorkbookExporter.buildWorkbookBytes(

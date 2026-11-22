@@ -35,11 +35,13 @@ object ExcelWorkbookExporter {
         context: Context,
         uri: Uri,
         sheets: List<ExcelSheetData>,
-        businessName: String = AppBrand.APP_NAME
+        businessName: String = AppBrand.APP_NAME,
+        businessLogoBase64: String = "",
+        accentColorHex: String = "#1D4ED8"
     ): Result<Unit> {
         return try {
             require(sheets.isNotEmpty()) { "At least one worksheet is required." }
-            val bytes = buildWorkbookBytes(sheets, businessName)
+            val bytes = buildWorkbookBytes(sheets, businessName, businessLogoBase64, accentColorHex)
             val outStream = if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
                 val target = File(uri.path!!)
                 target.parentFile?.mkdirs()
@@ -57,7 +59,9 @@ object ExcelWorkbookExporter {
 
     fun buildWorkbookBytes(
         sheets: List<ExcelSheetData>,
-        businessName: String = AppBrand.APP_NAME
+        businessName: String = AppBrand.APP_NAME,
+        businessLogoBase64: String = "",
+        accentColorHex: String = "#1D4ED8"
     ): ByteArray {
         val sanitizedSheets = sheets.mapIndexed { idx, s ->
             val cleanName = s.sheetName
@@ -80,19 +84,31 @@ object ExcelWorkbookExporter {
             }
         }
 
+        val logoBytes = decodeLogoBytes(businessLogoBase64)
+        val logoExtension = logoBytes?.let { if (it.first == "jpeg") "jpg" else "png" }
         val baos = ByteArrayOutputStream()
         ZipOutputStream(baos).use { zip ->
-            writeZipEntry(zip, "[Content_Types].xml", buildContentTypesXml(sanitizedSheets.size))
+            writeZipEntry(zip, "[Content_Types].xml", buildContentTypesXml(sanitizedSheets.size, logoExtension))
             writeZipEntry(zip, "_rels/.rels", buildRootRelsXml())
             writeZipEntry(zip, "xl/workbook.xml", buildWorkbookXml(sanitizedSheets))
             writeZipEntry(zip, "xl/_rels/workbook.xml.rels", buildWorkbookRelsXml(sanitizedSheets.size))
-            writeZipEntry(zip, "xl/styles.xml", buildStylesXml())
+            writeZipEntry(zip, "xl/styles.xml", buildStylesXml(accentColorHex))
             sanitizedSheets.forEachIndexed { idx, sheet ->
                 writeZipEntry(
                     zip,
                     "xl/worksheets/sheet${idx + 1}.xml",
-                    buildWorksheetXml(sheet, businessName)
+                    buildWorksheetXml(sheet, businessName, logoBytes != null)
                 )
+                if (logoBytes != null) {
+                    writeZipEntry(zip, "xl/worksheets/_rels/sheet${idx + 1}.xml.rels", buildWorksheetDrawingRels(idx + 1))
+                    writeZipEntry(zip, "xl/drawings/drawing${idx + 1}.xml", buildDrawingXml(sanitizedSheets[idx].headers.size.coerceAtLeast(2)))
+                    writeZipEntry(zip, "xl/drawings/_rels/drawing${idx + 1}.xml.rels", buildDrawingImageRels(logoExtension!!))
+                }
+            }
+            if (logoBytes != null && logoExtension != null) {
+                zip.putNextEntry(ZipEntry("xl/media/business-logo.$logoExtension"))
+                zip.write(logoBytes.second)
+                zip.closeEntry()
             }
         }
         return baos.toByteArray()
@@ -104,15 +120,22 @@ object ExcelWorkbookExporter {
         zip.closeEntry()
     }
 
-    private fun buildContentTypesXml(sheetCount: Int): String = buildString {
+    private fun buildContentTypesXml(sheetCount: Int, logoExtension: String?): String = buildString {
         append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
         append("""<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">""")
         append("""<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>""")
         append("""<Default Extension="xml" ContentType="application/xml"/>""")
+        if (logoExtension != null) {
+            val imageType = if (logoExtension == "jpg") "image/jpeg" else "image/png"
+            append("""<Default Extension="$logoExtension" ContentType="$imageType"/>""")
+        }
         append("""<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>""")
         append("""<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>""")
         for (i in 1..sheetCount) {
             append("""<Override PartName="/xl/worksheets/sheet$i.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>""")
+            if (logoExtension != null) {
+                append("""<Override PartName="/xl/drawings/drawing$i.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>""")
+            }
         }
         append("</Types>")
     }
@@ -158,7 +181,9 @@ object ExcelWorkbookExporter {
      * 11 = KPI value bold right (#FFFFFF) + border
      * 12 = Statement section banner (#E0E7FF bold navy) + border
      */
-    private fun buildStylesXml(): String = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    private fun buildStylesXml(accentColorHex: String): String {
+        val accent = "FF" + accentColorHex.removePrefix("#").takeIf { it.matches(Regex("(?i)^[0-9a-f]{6}$")) }.orEmpty().ifBlank { "1D4ED8" }.uppercase(Locale.US)
+        return """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
   <fonts count="5">
     <font><sz val="10"/><name val="Calibri"/><color rgb="FF0F172A"/></font>
@@ -170,7 +195,7 @@ object ExcelWorkbookExporter {
   <fills count="7">
     <fill><patternFill patternType="none"/></fill>
     <fill><patternFill patternType="gray125"/></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FF1E293B"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="$accent"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFF8FAFC"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFE2E8F0"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFEEF2FF"/></patternFill></fill>
@@ -187,8 +212,8 @@ object ExcelWorkbookExporter {
     <border>
       <left style="thin"><color rgb="FF94A3B8"/></left>
       <right style="thin"><color rgb="FF94A3B8"/></right>
-      <top style="medium"><color rgb="FF1E293B"/></top>
-      <bottom style="double"><color rgb="FF1E293B"/></bottom>
+      <top style="medium"><color rgb="$accent"/></top>
+      <bottom style="double"><color rgb="$accent"/></bottom>
     </border>
   </borders>
   <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
@@ -208,8 +233,52 @@ object ExcelWorkbookExporter {
     <xf numFmtId="0" fontId="4" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
   </cellXfs>
 </styleSheet>""".trimIndent()
+    }
 
-    private fun buildWorksheetXml(sheet: ExcelSheetData, businessName: String): String {
+
+    private fun decodeLogoBytes(base64: String): Pair<String, ByteArray>? {
+        if (base64.isBlank()) return null
+        return runCatching {
+            val bytes = java.util.Base64.getDecoder().decode(base64)
+            require(bytes.isNotEmpty()) { "Business logo is empty" }
+            val isJpeg = bytes.size >= 3 &&
+                bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()
+            val isPng = bytes.size >= 8 &&
+                bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() &&
+                bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte()
+            require(isJpeg || isPng) { "Business logo must be a PNG or JPEG image" }
+            (if (isJpeg) "jpeg" else "png") to bytes
+        }.getOrNull()
+    }
+
+    private fun buildWorksheetDrawingRels(sheetNumber: Int): String = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing$sheetNumber.xml"/>
+</Relationships>""".trimIndent()
+
+    private fun buildDrawingImageRels(logoExtension: String): String = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/business-logo.$logoExtension"/>
+</Relationships>""".trimIndent()
+
+    private fun buildDrawingXml(columnCount: Int): String {
+        val startColumn = (columnCount - 1).coerceAtLeast(1)
+        return """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+  <xdr:twoCellAnchor editAs="oneCell">
+    <xdr:from><xdr:col>$startColumn</xdr:col><xdr:colOff>25000</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>25000</xdr:rowOff></xdr:from>
+    <xdr:to><xdr:col>${startColumn + 1}</xdr:col><xdr:colOff>90000</xdr:colOff><xdr:row>2</xdr:row><xdr:rowOff>90000</xdr:rowOff></xdr:to>
+    <xdr:pic>
+      <xdr:nvPicPr><xdr:cNvPr id="1" name="Business Logo" descr="Business logo"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>
+      <xdr:blipFill><a:blip r:embed="rId1" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>
+      <xdr:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr>
+    </xdr:pic>
+    <xdr:clientData/>
+  </xdr:twoCellAnchor>
+</xdr:wsDr>""".trimIndent()
+    }
+
+    private fun buildWorksheetXml(sheet: ExcelSheetData, businessName: String, hasLogo: Boolean): String {
         val colCount = maxOf(
             sheet.headers.size,
             sheet.rows.maxOfOrNull { it.size } ?: 0,
@@ -293,7 +362,7 @@ object ExcelWorkbookExporter {
 
         val sb = StringBuilder()
         sb.append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
-        sb.append("""<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">""")
+        sb.append("""<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">""")
         sb.append("""<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>""")
         if (sheet.freezeHeader && headerRowNum > 0) {
             val topLeftRow = headerRowNum + 1
@@ -308,6 +377,7 @@ object ExcelWorkbookExporter {
         sb.append(sheetDataXml)
         sb.append("</sheetData>")
         sb.append("""<pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0"/>""")
+        if (hasLogo) sb.append("""<drawing r:id="rId1"/>""")
         sb.append("</worksheet>")
         return sb.toString()
     }

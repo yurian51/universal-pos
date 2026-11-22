@@ -9,14 +9,14 @@ internal enum class SettingsSection(
     val title: String,
     private val keywords: Set<String>
 ) {
-    OVERVIEW(0, "Command Center", setOf("home", "overview", "dashboard", "muhtasari", "nyumbani")),
-    BUSINESS(1, "Business OS", setOf("business", "biashara", "tax", "vat", "tin", "ushuru", "currency", "sarafu", "receipt", "risiti", "logo", "fiscal", "timezone", "date", "date format", "decimal", "precision", "separator", "locale")),
-    BRANCHES(2, "Branches & Warehouses", setOf("branch", "branches", "matawi", "warehouse", "warehouses", "ghala", "location", "store")),
-    PEOPLE(3, "People & Access", setOf("staff", "employee", "employees", "wafanyakazi", "team", "role", "roles", "permission", "permissions", "ruhusa")),
-    AUDIT(4, "Audit Trail", setOf("audit", "logs", "activity", "history", "ukaguzi", "rekodi")),
-    SECURITY_DEVICES(5, "Security & Devices", setOf("security", "usalama", "printer", "print", "kichapishi", "device", "devices", "vifaa", "backup", "restore", "keystore", "session", "diagnostics", "scanner")),
-    INVOICE_TEMPLATES(6, "Invoice Templates", setOf("invoice", "template", "templates", "receipt design", "paper width", "thermal", "a4", "risiti")),
-    INTEGRATIONS(7, "Integrations", setOf("integration", "provider", "payment gateway", "mpesa", "airtel money", "mixx", "halopesa", "azampesa", "vault", "credential reference", "connection status"));
+    OVERVIEW(0, "Command Center", setOf("home", "overview", "dashboard", "muhtasari", "nyumbani", "kituo")),
+    BUSINESS(1, "Business OS", setOf("business", "biashara", "profile", "wasifu", "tax", "vat", "tin", "ushuru", "kodi", "currency", "sarafu", "receipt", "risiti", "logo", "nembo", "brand", "fiscal", "timezone", "date", "date format", "decimal", "precision", "separator", "locale", "address", "anwani", "phone", "simu", "industry", "restaurant", "pharmacy", "module", "inclusive", "profit", "margin", "discount")),
+    BRANCHES(2, "Branches & Warehouses", setOf("branch", "branches", "matawi", "tawi", "warehouse", "warehouses", "ghala", "maghala", "location", "store", "duka")),
+    PEOPLE(3, "People & Access", setOf("staff", "employee", "employees", "wafanyakazi", "mfanyakazi", "team", "timu", "user", "users", "mtumiaji", "role", "roles", "permission", "permissions", "ruhusa", "access", "ufikiaji")),
+    AUDIT(4, "Audit Trail", setOf("audit", "logs", "activity", "history", "ukaguzi", "rekodi", "matukio", "mabadiliko")),
+    SECURITY_DEVICES(5, "Security & Devices", setOf("security", "usalama", "printer", "print", "kichapishi", "printa", "device", "devices", "vifaa", "backup", "nakala", "restore", "rejesha", "keystore", "session", "diagnostics", "scanner", "skana", "bluetooth", "nfc", "biometric", "account", "delete", "deletion", "password", "cash drawer", "sync", "synchronization", "offline queue", "biometric")),
+    INVOICE_TEMPLATES(6, "Invoice Templates", setOf("invoice", "invoices", "ankara", "template", "templates", "muundo", "receipt design", "receipt template", "paper width", "thermal", "a4", "risiti", "printer layout", "qr", "footer")),
+    INTEGRATIONS(7, "Integrations", setOf("integration", "integrations", "miunganisho", "muunganisho", "provider", "mtoa huduma", "payment", "payments", "malipo", "payment gateway", "mpesa", "airtel money", "mixx", "yas", "halopesa", "azampesa", "vault", "credential reference", "connection status", "api"));
 
     companion object {
         fun search(query: String): List<SettingsSection> {
@@ -25,13 +25,14 @@ internal enum class SettingsSection(
             val queryTokens = normalized.split(Regex("\\s+")).filter { it.isNotBlank() }
             return entries.filter { section ->
                 val searchableFields = listOf(section.title.lowercase()) + section.keywords.map { it.lowercase() }
-                searchableFields.any { field -> field.contains(normalized) } ||
+                searchableFields.any { field ->
+                    field.split(Regex("\\s+")).any { word -> word.startsWith(normalized) }
+                } ||
                     (queryTokens.isNotEmpty() && queryTokens.all { token ->
                         searchableFields.any { field ->
-                            field.contains(token) ||
-                                field.split(Regex("\\s+")).any { word ->
-                                    word.length >= 3 && token.startsWith(word)
-                                }
+                            field.split(Regex("\\s+")).any { word ->
+                                word.startsWith(token) || (word.length >= 3 && token.startsWith(word))
+                            }
                         }
                     })
             }
