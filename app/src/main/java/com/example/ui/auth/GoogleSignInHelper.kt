@@ -24,6 +24,12 @@ import kotlinx.coroutines.withContext
 
 private const val AUTH_TAG = "UniversalPosAuth"
 
+private fun resolveDefaultWebClientId(context: Context): String? = try {
+    context.getString(R.string.default_web_client_id).takeIf { it.isNotBlank() }
+} catch (_: Exception) {
+    null
+}
+
 fun attemptAutoSignIn(
     context: Context,
     credentialManager: CredentialManager,
@@ -35,9 +41,7 @@ fun attemptAutoSignIn(
         onAuthSuccess()
         return
     }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
+    val clientId = resolveDefaultWebClientId(context) ?: run {
         onUnauthenticated()
         return
     }
@@ -78,9 +82,7 @@ fun onGoogleSignInClicked(
     scope: CoroutineScope,
     onAuthCancelled: () -> Unit = {}
 ) {
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
+    val clientId = resolveDefaultWebClientId(context) ?: run {
         onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
         return
     }
@@ -145,9 +147,7 @@ fun reauthenticateWithGoogle(
         onReauthError("No active authenticated session found.")
         return
     }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
+    val clientId = resolveDefaultWebClientId(context) ?: run {
         onReauthError("Google Sign-In configuration missing: default_web_client_id not found")
         return
     }

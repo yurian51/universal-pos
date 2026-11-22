@@ -802,10 +802,10 @@ class PosRepository(
                     "fxRatesSummary" to business.fxRatesSummary.take(200),
                     "fiscalPeriodLabel" to business.fiscalPeriodLabel.take(40),
                     "timezone" to business.timezone.take(80),
-                    "dateFormat" to business.dateFormat.takeIf { it in setOf("DD/MM/YYYY", "MM/DD/YYYY", "YYYY-MM-DD") } ?: "DD/MM/YYYY",
+                    "dateFormat" to (business.dateFormat.takeIf { it in setOf("DD/MM/YYYY", "MM/DD/YYYY", "YYYY-MM-DD") } ?: "DD/MM/YYYY"),
                     "quantityDecimalPlaces" to business.quantityDecimalPlaces.coerceIn(0L, 4L),
-                    "decimalSeparator" to business.decimalSeparator.takeIf { it in setOf(".", ",") } ?: ".",
-                    "groupingSeparator" to business.groupingSeparator.takeIf { it in setOf(".", ",", " ", "'") } ?: ",",
+                    "decimalSeparator" to (business.decimalSeparator.takeIf { it in setOf(".", ",") } ?: "."),
+                    "groupingSeparator" to (business.groupingSeparator.takeIf { it in setOf(".", ",", " ", "'") } ?: ","),
                     "taxRateBps" to business.taxRateBps.coerceIn(0L, 5000L),
                     "tinNumber" to business.tinNumber.take(60),
                     "vatNumber" to business.vatNumber.take(60),
@@ -1037,11 +1037,32 @@ class PosRepository(
             val templateRef = templatesRef.document(validated.id)
             val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
 
+            val currentDefaultRefs = if (validated.isDefault) {
+                templatesRef.whereEqualTo("isDefault", true).get().await().documents
+                    .map { it.reference }
+                    .filter { it.id != validated.id }
+            } else {
+                emptyList()
+            }
+            val activeTemplateRefs = if (!validated.isDefault) {
+                templatesRef.whereEqualTo("isActive", true).get().await().documents
+                    .map { it.reference }
+                    .filter { it.id != validated.id }
+            } else {
+                emptyList()
+            }
+
             db.runTransaction { tx ->
                 val existing = tx.get(templateRef)
+                val currentDefaults = currentDefaultRefs.map { tx.get(it) }
+                val activeAlternatives = if (!validated.isDefault && existing.getBoolean("isDefault") == true) {
+                    activeTemplateRefs.map { tx.get(it) }.filter { it.exists() && it.getBoolean("isActive") == true }
+                } else {
+                    emptyList()
+                }
                 if (validated.isDefault) {
-                    tx.get(templatesRef.whereEqualTo("isDefault", true))
-                        .documents.filter { it.id != validated.id }
+                    currentDefaults
+                        .filter { it.exists() && it.getBoolean("isDefault") == true }
                         .forEach {
                             tx.update(
                                 it.reference,
@@ -1049,13 +1070,11 @@ class PosRepository(
                             )
                         }
                 } else if (existing.getBoolean("isDefault") == true) {
-                    val alternatives = tx.get(templatesRef.whereEqualTo("isActive", true))
-                        .documents.filter { it.id != validated.id }
-                    require(alternatives.isNotEmpty()) {
+                    require(activeAlternatives.isNotEmpty()) {
                         "The only default invoice template cannot be unset. Create another active template first."
                     }
                     tx.update(
-                        alternatives.first().reference,
+                        activeAlternatives.first().reference,
                         mapOf("isDefault" to true, "updatedAt" to FieldValue.serverTimestamp())
                     )
                 }
@@ -1157,8 +1176,16 @@ class PosRepository(
             val warehouseRef = warehousesRef.document(warehouseId)
             val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
 
+            val existingDefaultWarehouseRefs = if (makeDefault) {
+                warehousesRef.whereEqualTo("branchId", branchId).whereEqualTo("isDefault", true)
+                    .get().await().documents.map { it.reference }
+            } else {
+                emptyList()
+            }
+
             db.runTransaction { tx ->
                 val branch = tx.get(branchRef)
+                val existingDefaults = existingDefaultWarehouseRefs.map { tx.get(it) }
                 require(
                     branch.exists() &&
                         branch.getString("businessId") == business.id &&
@@ -1167,8 +1194,9 @@ class PosRepository(
                     "Destination branch is unavailable or does not belong to this business."
                 }
                 if (makeDefault) {
-                    tx.get(warehousesRef.whereEqualTo("branchId", branchId).whereEqualTo("isDefault", true))
-                        .documents.forEach { tx.update(it.reference, "isDefault", false) }
+                    existingDefaults
+                        .filter { it.exists() && it.getBoolean("isDefault") == true }
+                        .forEach { tx.update(it.reference, "isDefault", false) }
                 }
                 tx.set(
                     warehouseRef,
@@ -1222,9 +1250,15 @@ class PosRepository(
             val warehousesRef = bizRef.collection("warehouses")
             val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
 
+            val peerWarehouseRefs = warehousesRef.whereEqualTo("branchId", branchId)
+                .get().await().documents
+                .map { it.reference }
+                .filter { it.id != warehouseId }
+
             db.runTransaction { tx ->
                 val warehouse = tx.get(warehouseRef)
                 val branch = tx.get(branchRef)
+                val peerWarehouses = peerWarehouseRefs.map { tx.get(it) }
                 require(warehouse.exists() && warehouse.getString("businessId") == business.id) {
                     "Warehouse does not belong to this business."
                 }
@@ -1239,17 +1273,15 @@ class PosRepository(
                     "Warehouse reassignment is not supported. Create a destination warehouse and use a stock transfer."
                 }
                 if (warehouse.getBoolean("isDefault") == true && !makeDefault) {
-                    val replacementWarehouses = tx.get(
-                        warehousesRef.whereEqualTo("branchId", branchId)
-                    ).documents.filter { it.id != warehouseId }
+                    val replacementWarehouses = peerWarehouses.filter { it.exists() }
                     require(replacementWarehouses.isNotEmpty()) {
                         "The only default warehouse cannot be unset. Create another warehouse first."
                     }
                     tx.update(replacementWarehouses.first().reference, "isDefault", true)
                 }
                 if (makeDefault) {
-                    tx.get(warehousesRef.whereEqualTo("branchId", branchId).whereEqualTo("isDefault", true))
-                        .documents.filter { it.id != warehouseId }
+                    peerWarehouses
+                        .filter { it.exists() && it.getBoolean("isDefault") == true }
                         .forEach { tx.update(it.reference, "isDefault", false) }
                 }
                 tx.update(
@@ -2838,8 +2870,21 @@ class PosRepository(
             val paymentRef = bizRef.collection("payments").document(payment.id)
             val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
 
+            val candidateDuplicateRefs = if (normalizedProviderTxId.isNotBlank()) {
+                bizRef.collection("payments")
+                    .whereEqualTo("providerTxId", normalizedProviderTxId)
+                    .get()
+                    .await()
+                    .documents
+                    .map { it.reference }
+                    .filter { it.id != payment.id }
+            } else {
+                emptyList()
+            }
+
             db.runTransaction { tx ->
                 val paymentSnap = tx.get(paymentRef)
+                val duplicateCandidates = candidateDuplicateRefs.map { tx.get(it) }
                 if (!paymentSnap.exists()) {
                     throw IllegalStateException("Payment ${payment.id} was not found.")
                 }
@@ -2872,12 +2917,10 @@ class PosRepository(
                 }
 
                 if (normalizedProviderTxId.isNotBlank()) {
-                    val duplicateQuery = bizRef.collection("payments")
-                        .whereEqualTo("method", paymentMethod)
-                        .whereEqualTo("providerTxId", normalizedProviderTxId)
-                    val duplicateSnapshot = tx.get(duplicateQuery)
-                    val duplicate = duplicateSnapshot.documents.firstOrNull {
-                        it.id != payment.id
+                    val duplicate = duplicateCandidates.firstOrNull {
+                        it.exists() &&
+                            it.getString("method").orEmpty() == paymentMethod &&
+                            it.getString("providerTxId").orEmpty() == normalizedProviderTxId
                     }
                     if (duplicate != null) {
                         throw IllegalStateException(

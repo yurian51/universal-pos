@@ -153,7 +153,7 @@ object DeviceBackupRestoreManager {
         }
         val expectedOwnerScope = PortableBackupArchive.ownerScopeId(ownerUid)
 
-        try {
+        return try {
             DataInputStream(FileInputStream(pending)).use { input ->
                 val stagedOwnerScope = input.readUTF()
                 require(stagedOwnerScope == expectedOwnerScope) {

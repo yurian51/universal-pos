@@ -295,7 +295,7 @@ fun filterAuditRecords(records: List<AuditRecordView>, filter: AuditRecordFilter
 fun exportAuditRecordsCsv(records: List<AuditRecordView>): String {
     fun escape(value: String): String {
         val first = value.firstOrNull()
-        val safe = if (first != null && first in setOf('=', '+', '-', '@', '\\t', '\\r')) "'$value" else value
+        val safe = if (first != null && first in setOf('=', '+', '-', '@', '\t', '\r')) "'$value" else value
         return "\"" + safe.replace("\"", "\"\"") + "\""
     }
     val header = listOf("id", "action", "entity_type", "details", "actor_name", "actor_role", "actor_uid", "created_at_epoch_ms")

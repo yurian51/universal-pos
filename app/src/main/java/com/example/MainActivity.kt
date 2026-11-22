@@ -6,6 +6,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -56,8 +57,12 @@ import com.example.ui.navigation.PosAppScaffold
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalPosColors
 import com.example.ui.theme.UniversalPosTheme
+import com.google.firebase.FirebaseApp
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 
 @AndroidEntryPoint
@@ -178,15 +183,20 @@ private fun SplashScreenView(onDismiss: () -> Unit) {
 
 @Composable
 fun AppNavigation(
-    authViewModel: AuthViewModel = hiltViewModel(),
     isDarkTheme: Boolean = false,
     prefs: PosLocalPreferences = PosLocalPreferences(),
     prefsStore: PosPreferencesStore? = null,
     onToggleDarkTheme: () -> Unit = {},
     hasInternet: Boolean = false
 ) {
-    val authState by authViewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val isFirebaseInitialized = remember(context) { FirebaseApp.getApps(context).isNotEmpty() }
+    if (!isFirebaseInitialized) {
+        MissingFirebaseConfigScreen()
+        return
+    }
+    val authViewModel: AuthViewModel = hiltViewModel()
+    val authState by authViewModel.uiState.collectAsStateWithLifecycle()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     val signedInUser = authState.currentUser
@@ -239,6 +249,79 @@ fun AppNavigation(
                     }
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun MissingFirebaseConfigScreen() {
+    val posColors = LocalPosColors.current
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .safeDrawingPadding()
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = AppBrand.APP_NAME,
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "Firebase configuration required",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = "Add app/google-services.json or provision Firebase in AI Studio to enable Google Sign-In, Firestore cloud sync, and AI features.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = posColors.mutedText
+            )
+        }
+    }
+}
+
+private fun Context.networkConnectivityFlow(): Flow<Boolean> = callbackFlow {
+    val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    fun isOnline(): Boolean {
+        val active = cm?.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(active) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+    trySend(isOnline())
+    if (cm == null) {
+        close()
+        return@callbackFlow
+    }
+    val callback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            trySend(isOnline())
+        }
+
+        override fun onLost(network: Network) {
+            trySend(isOnline())
+        }
+
+        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+            trySend(isOnline())
+        }
+    }
+    val registered = runCatching {
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+        cm.registerNetworkCallback(request, callback)
+    }.isSuccess
+    awaitClose {
+        if (registered) {
+            runCatching { cm.unregisterNetworkCallback(callback) }
         }
     }
 }

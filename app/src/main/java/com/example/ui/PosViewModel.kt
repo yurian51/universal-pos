@@ -75,7 +75,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 import java.util.TimeZone
-import java.util.UUID
 
 data class DailyChartPoint(val label: String, val salesMinor: Long, val profitMinor: Long)
 data class BranchMetric(val branchId: String, val branchName: String, val salesMinor: Long, val txCount: Int)
@@ -1663,7 +1662,7 @@ class PosViewModel @AssistedInject constructor(
                 business = business,
                 connection = connection,
                 actorName = state.userProfile?.displayName ?: userDisplayName,
-                actorRole = state.activeMember?.role?.name ?: PosRole.BUSINESS_OWNER.name
+                actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
             ).onSuccess { notify("Integration configuration saved; provider verification is still required") }
                 .onFailure { notify(it.message ?: "Failed to save integration configuration") }
         }
@@ -1681,7 +1680,7 @@ class PosViewModel @AssistedInject constructor(
                 business = business,
                 connectionId = connectionId,
                 actorName = state.userProfile?.displayName ?: userDisplayName,
-                actorRole = state.activeMember?.role?.name ?: PosRole.BUSINESS_OWNER.name
+                actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
             ).onSuccess { notify("Integration removed") }
                 .onFailure { notify(it.message ?: "Failed to remove integration") }
         }
@@ -1699,7 +1698,7 @@ class PosViewModel @AssistedInject constructor(
                 business = business,
                 template = template,
                 actorName = state.userProfile?.displayName ?: userDisplayName,
-                actorRole = state.activeMember?.role?.name ?: PosRole.BUSINESS_OWNER.name
+                actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
             ).onSuccess { notify("Invoice template saved") }
                 .onFailure { notify(it.message ?: "Failed to save invoice template") }
         }
@@ -1717,7 +1716,7 @@ class PosViewModel @AssistedInject constructor(
                 business = business,
                 templateId = templateId,
                 actorName = state.userProfile?.displayName ?: userDisplayName,
-                actorRole = state.activeMember?.role?.name ?: PosRole.BUSINESS_OWNER.name
+                actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
             ).onSuccess { notify("Invoice template deleted") }
                 .onFailure { notify(it.message ?: "Failed to delete invoice template") }
         }
@@ -1737,8 +1736,8 @@ class PosViewModel @AssistedInject constructor(
                 name = name,
                 location = location,
                 makeDefault = makeDefault,
-                actorName = state.userProfile?.displayName ?: auth.currentUser?.displayName ?: "Unknown",
-                actorRole = state.activeMember?.role?.name ?: PosRole.BUSINESS_OWNER.name
+                actorName = state.userProfile?.displayName ?: userDisplayName,
+                actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
             ).onSuccess { notify("Warehouse $name created") }
                 .onFailure { notify(it.message ?: "Failed to create warehouse") }
         }
@@ -1765,8 +1764,8 @@ class PosViewModel @AssistedInject constructor(
                 name = name,
                 location = location,
                 makeDefault = makeDefault,
-                actorName = state.userProfile?.displayName ?: auth.currentUser?.displayName ?: "Unknown",
-                actorRole = state.activeMember?.role?.name ?: PosRole.BUSINESS_OWNER.name
+                actorName = state.userProfile?.displayName ?: userDisplayName,
+                actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
             ).onSuccess { notify("Warehouse $name updated") }
                 .onFailure { notify(it.message ?: "Failed to update warehouse") }
         }

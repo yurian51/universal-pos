@@ -130,6 +130,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.TimeZone
 import org.json.JSONObject
 
 @Composable
@@ -1133,97 +1134,6 @@ private fun BusinessSettingsEditor(
 
     val posColors = LocalPosColors.current
 
-    val portableExportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                val password = portableBackupPassword.toCharArray()
-                portableBackupPassword = ""
-                statusText = "Creating a portable password-protected database archive..."
-                runCatching {
-                    withContext(Dispatchers.IO) {
-                        val tempDirectory = File(context.cacheDir, "upos-portable-export")
-                        check(tempDirectory.isDirectory || tempDirectory.mkdirs())
-                        val snapshot = File.createTempFile("upos-portable-", ".db", tempDirectory)
-                        check(snapshot.delete()) { "Unable to prepare the portable snapshot destination." }
-                        try {
-                            DatabaseSnapshotExporter.export(
-                                database = AppDatabase.getInstance(context).openHelper.writableDatabase,
-                                destination = snapshot,
-                                privateStorageRoot = context.cacheDir
-                            )
-                            check(snapshot.length() in 1..(128L * 1024L * 1024L)) {
-                                "Database exceeds the supported 128 MiB portable backup limit."
-                            }
-                            val archive = PortableBackupArchive.seal(
-                                businessId = PortableBackupArchive.ownerScopeId(Firebase.auth.currentUser?.uid ?: error("Sign in before creating a portable backup.")),
-                                schemaVersion = 6,
-                                payload = snapshot.readBytes(),
-                                password = password
-                            )
-                            context.contentResolver.openOutputStream(uri)?.use {
-                                it.write(archive)
-                                it.flush()
-                            } ?: error("Unable to open the selected portable backup destination.")
-                        } finally {
-                            snapshot.delete()
-                        }
-                    }
-                }.onSuccess {
-                    statusText = "Portable backup exported. Keep the password safe; compatible devices can restore this archive."
-                }.onFailure { error ->
-                    statusText = "Portable backup export failed: ${error.message}"
-                }
-                password.fill('\u0000')
-            }
-        } else {
-            portableBackupPassword = ""
-        }
-    }
-
-    val portableRestoreLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                val password = portableBackupPassword.toCharArray()
-                portableBackupPassword = ""
-                statusText = "Authenticating portable backup and validating database..."
-                runCatching {
-                    withContext(Dispatchers.IO) {
-                        val archive = context.contentResolver.openInputStream(uri)?.use { input ->
-                            val output = ByteArrayOutputStream()
-                            val buffer = ByteArray(8 * 1024)
-                            var totalBytes = 0
-                            while (true) {
-                                val count = input.read(buffer)
-                                if (count < 0) break
-                                totalBytes += count
-                                require(totalBytes <= 128 * 1024 * 1024 + 4096) {
-                                    "Portable backup exceeds the supported size limit."
-                                }
-                                output.write(buffer, 0, count)
-                            }
-                            require(totalBytes > 0) { "Portable backup file is empty." }
-                            output.toByteArray()
-                        } ?: error("Unable to read the selected portable backup.")
-                        val ownerUid = Firebase.auth.currentUser?.uid
-                            ?: error("Sign in to the same account that created this portable backup.")
-                        DeviceBackupRestoreManager.stagePortableRestore(context, archive, password, ownerUid).getOrThrow()
-                    }
-                }.onSuccess {
-                    statusText = "Portable backup authenticated and staged. Close and reopen Universal POS to apply it."
-                }.onFailure { error ->
-                    statusText = "Portable restore failed: ${error.message}"
-                }
-                password.fill('\u0000')
-            }
-        } else {
-            portableBackupPassword = ""
-        }
-    }
-
     val cardBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
 
     Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1740,6 +1650,97 @@ private fun SecurityPrinterBackupTab(
                     statusText = "Restore validation failed: ${error.message}"
                 }
             }
+        }
+    }
+
+    val portableExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val password = portableBackupPassword.toCharArray()
+                portableBackupPassword = ""
+                statusText = "Creating a portable password-protected database archive..."
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        val tempDirectory = File(context.cacheDir, "upos-portable-export")
+                        check(tempDirectory.isDirectory || tempDirectory.mkdirs())
+                        val snapshot = File.createTempFile("upos-portable-", ".db", tempDirectory)
+                        check(snapshot.delete()) { "Unable to prepare the portable snapshot destination." }
+                        try {
+                            DatabaseSnapshotExporter.export(
+                                database = AppDatabase.getInstance(context).openHelper.writableDatabase,
+                                destination = snapshot,
+                                privateStorageRoot = context.cacheDir
+                            )
+                            check(snapshot.length() in 1..(128L * 1024L * 1024L)) {
+                                "Database exceeds the supported 128 MiB portable backup limit."
+                            }
+                            val archive = PortableBackupArchive.seal(
+                                businessId = PortableBackupArchive.ownerScopeId(Firebase.auth.currentUser?.uid ?: error("Sign in before creating a portable backup.")),
+                                schemaVersion = 6,
+                                payload = snapshot.readBytes(),
+                                password = password
+                            )
+                            context.contentResolver.openOutputStream(uri)?.use {
+                                it.write(archive)
+                                it.flush()
+                            } ?: error("Unable to open the selected portable backup destination.")
+                        } finally {
+                            snapshot.delete()
+                        }
+                    }
+                }.onSuccess {
+                    statusText = "Portable backup exported. Keep the password safe; compatible devices can restore this archive."
+                }.onFailure { error ->
+                    statusText = "Portable backup export failed: ${error.message}"
+                }
+                password.fill('\u0000')
+            }
+        } else {
+            portableBackupPassword = ""
+        }
+    }
+
+    val portableRestoreLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val password = portableBackupPassword.toCharArray()
+                portableBackupPassword = ""
+                statusText = "Authenticating portable backup and validating database..."
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        val archive = context.contentResolver.openInputStream(uri)?.use { input ->
+                            val output = ByteArrayOutputStream()
+                            val buffer = ByteArray(8 * 1024)
+                            var totalBytes = 0
+                            while (true) {
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                totalBytes += count
+                                require(totalBytes <= 128 * 1024 * 1024 + 4096) {
+                                    "Portable backup exceeds the supported size limit."
+                                }
+                                output.write(buffer, 0, count)
+                            }
+                            require(totalBytes > 0) { "Portable backup file is empty." }
+                            output.toByteArray()
+                        } ?: error("Unable to read the selected portable backup.")
+                        val ownerUid = Firebase.auth.currentUser?.uid
+                            ?: error("Sign in to the same account that created this portable backup.")
+                        DeviceBackupRestoreManager.stagePortableRestore(context, archive, password, ownerUid).getOrThrow()
+                    }
+                }.onSuccess {
+                    statusText = "Portable backup authenticated and staged. Close and reopen Universal POS to apply it."
+                }.onFailure { error ->
+                    statusText = "Portable restore failed: ${error.message}"
+                }
+                password.fill('\u0000')
+            }
+        } else {
+            portableBackupPassword = ""
         }
     }
 
