@@ -369,6 +369,7 @@ fun SettingsScreen(
                                     SettingsSection.SECURITY_DEVICES -> "Usalama na vifaa"
                                     SettingsSection.INVOICE_TEMPLATES -> "Templeti za ankara"
                                     SettingsSection.INTEGRATIONS -> "Miunganisho"
+                                    SettingsSection.GENERAL -> "Mipangilio ya Jumla"
                                     SettingsSection.OVERVIEW -> "Muhtasari"
                                 } else section.title
                             ) },
