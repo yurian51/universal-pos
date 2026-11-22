@@ -133,7 +133,9 @@ object FinancialStatementExportModule {
             context = context,
             uri = uri,
             sheets = sheets,
-            businessName = bizName
+            businessName = bizName,
+            businessLogoBase64 = snapshot.business.logoBase64,
+            accentColorHex = snapshot.business.invoiceAccentColorHex
         )
     }
 
