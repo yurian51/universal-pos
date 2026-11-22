@@ -1958,8 +1958,17 @@ class PosViewModel @AssistedInject constructor(
             return
         }
         viewModelScope.launch {
-            repository.recordExpense(biz, branch.id, title, category, amountMinor, method, notes)
-                .onSuccess { notify("Expense recorded") }
+            repository.recordExpense(
+                biz,
+                branch.id,
+                title,
+                category,
+                amountMinor,
+                method,
+                notes,
+                state.activeMember?.displayName ?: userDisplayName,
+                state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+            ).onSuccess { notify("Expense recorded") }
                 .onFailure { notify(it.message ?: "Failed to record expense") }
         }
     }
