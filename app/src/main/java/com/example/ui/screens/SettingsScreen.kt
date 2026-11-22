@@ -357,7 +357,18 @@ fun SettingsScreen(
                         FilterChip(
                             selected = selectedTab == section.tabIndex,
                             onClick = { selectedTab = section.tabIndex },
-                            label = { Text(section.title) },
+                            label = { Text(
+                                if (state.language == "sw") when (section) {
+                                    SettingsSection.BUSINESS -> "Biashara"
+                                    SettingsSection.BRANCHES -> "Matawi na maghala"
+                                    SettingsSection.PEOPLE -> "Watumiaji na ruhusa"
+                                    SettingsSection.AUDIT -> "Rekodi za ukaguzi"
+                                    SettingsSection.SECURITY_DEVICES -> "Usalama na vifaa"
+                                    SettingsSection.INVOICE_TEMPLATES -> "Templeti za ankara"
+                                    SettingsSection.INTEGRATIONS -> "Miunganisho"
+                                    SettingsSection.OVERVIEW -> "Muhtasari"
+                                } else section.title
+                            ) },
                             modifier = Modifier.testTag("settings_search_result_${section.name.lowercase()}")
                         )
                     }
@@ -429,12 +440,12 @@ fun SettingsScreen(
                         }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        SettingsMetricCard("Businesses", state.businesses.size.toString(), "Loaded workspaces", Modifier.weight(1f))
-                        SettingsMetricCard("Branches", state.branches.size.toString(), "Current workspace", Modifier.weight(1f))
+                        SettingsMetricCard(if (state.language == "sw") "Biashara" else "Businesses", state.businesses.size.toString(), if (state.language == "sw") "Biashara zilizopakiwa" else "Loaded workspaces", Modifier.weight(1f))
+                        SettingsMetricCard(if (state.language == "sw") "Matawi" else "Branches", state.branches.size.toString(), if (state.language == "sw") "Biashara ya sasa" else "Current workspace", Modifier.weight(1f))
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        SettingsMetricCard("Team members", state.members.size.toString(), "Workspace access", Modifier.weight(1f))
-                        SettingsMetricCard("Audit events", state.auditLogs.size.toString(), "Loaded activity records", Modifier.weight(1f))
+                        SettingsMetricCard(if (state.language == "sw") "Wafanyakazi" else "Team members", state.members.size.toString(), if (state.language == "sw") "Ufikiaji wa biashara" else "Workspace access", Modifier.weight(1f))
+                        SettingsMetricCard(if (state.language == "sw") "Matukio" else "Audit events", state.auditLogs.size.toString(), if (state.language == "sw") "Rekodi zilizopakiwa" else "Loaded activity records", Modifier.weight(1f))
                     }
                     Card(
                         modifier = Modifier.fillMaxWidth(),
@@ -443,18 +454,18 @@ fun SettingsScreen(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                     ) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Quick access", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text(if (state.language == "sw") "Ufikiaji wa haraka" else "Quick access", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                             Text(
-                                "Open a real settings area. Counts above come from the currently loaded POS state; they are not simulated health scores.",
+                                if (state.language == "sw") "Fungua eneo la mipangilio. Idadi hizi zinatokana na taarifa zilizopakiwa kwenye POS, si takwimu za kubuni." else "Open a real settings area. Counts above come from the currently loaded POS state; they are not simulated health scores.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = posColors.mutedText
                             )
                             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                FilterChip(selected = false, onClick = { selectedTab = 1 }, label = { Text("Business profile & tax") }, modifier = Modifier.testTag("settings_quick_business"))
-                                FilterChip(selected = false, onClick = { selectedTab = 2 }, label = { Text("Branches & warehouses") }, modifier = Modifier.testTag("settings_quick_branches"))
-                                FilterChip(selected = false, onClick = { selectedTab = 3 }, label = { Text("Staff & permissions") }, modifier = Modifier.testTag("settings_quick_people"))
-                                FilterChip(selected = false, onClick = { selectedTab = 4 }, label = { Text("Audit trail") }, modifier = Modifier.testTag("settings_quick_audit"))
-                                FilterChip(selected = false, onClick = { selectedTab = 5 }, label = { Text("Security & devices") }, modifier = Modifier.testTag("settings_quick_security"))
+                                FilterChip(selected = false, onClick = { selectedTab = 1 }, label = { Text(if (state.language == "sw") "Wasifu na kodi" else "Business profile & tax") }, modifier = Modifier.testTag("settings_quick_business"))
+                                FilterChip(selected = false, onClick = { selectedTab = 2 }, label = { Text(if (state.language == "sw") "Matawi na maghala" else "Branches & warehouses") }, modifier = Modifier.testTag("settings_quick_branches"))
+                                FilterChip(selected = false, onClick = { selectedTab = 3 }, label = { Text(if (state.language == "sw") "Wafanyakazi na ruhusa" else "Staff & permissions") }, modifier = Modifier.testTag("settings_quick_people"))
+                                FilterChip(selected = false, onClick = { selectedTab = 4 }, label = { Text(if (state.language == "sw") "Rekodi za ukaguzi" else "Audit trail") }, modifier = Modifier.testTag("settings_quick_audit"))
+                                FilterChip(selected = false, onClick = { selectedTab = 5 }, label = { Text(if (state.language == "sw") "Usalama na vifaa" else "Security & devices") }, modifier = Modifier.testTag("settings_quick_security"))
                             }
                         }
                     }
@@ -465,10 +476,10 @@ fun SettingsScreen(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                     ) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text("Workspace snapshot", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            Text("Offline queue: ${state.offlineQueue.size} pending item(s)", style = MaterialTheme.typography.bodySmall)
-                            Text("Products: ${state.products.size} • Sales: ${state.sales.size} • Customers: ${state.customers.size}", style = MaterialTheme.typography.bodySmall)
-                            Text("Snapshot reflects data currently loaded on this device.", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                            Text(if (state.language == "sw") "Muhtasari wa biashara" else "Workspace snapshot", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text(if (state.language == "sw") "Foleni ya nje ya mtandao: ${state.offlineQueue.size} kazi zinazosubiri" else "Offline queue: ${state.offlineQueue.size} pending item(s)", style = MaterialTheme.typography.bodySmall)
+                            Text(if (state.language == "sw") "Bidhaa: ${state.products.size} • Mauzo: ${state.sales.size} • Wateja: ${state.customers.size}" else "Products: ${state.products.size} • Sales: ${state.sales.size} • Customers: ${state.customers.size}", style = MaterialTheme.typography.bodySmall)
+                            Text(if (state.language == "sw") "Muhtasari unaonyesha taarifa zilizopo kwenye kifaa hiki kwa sasa." else "Snapshot reflects data currently loaded on this device.", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                         }
                     }
                 }
