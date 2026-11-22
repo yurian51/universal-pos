@@ -107,6 +107,51 @@ enum class VyaparInvoiceTemplateStyle(
         paperLabel = "A4 / PDF",
         defaultAccentHex = "#047857",
         category = InvoiceTemplateCategory.CLASSIC
+    ),
+    CORPORATE_CLASSIC(
+        code = "CORPORATE_CLASSIC",
+        displayName = "Corporate Classic",
+        swahiliName = "Korporate Klasiki",
+        description = "Refined business header, balanced party panels and a clear financial summary",
+        paperLabel = "A4 / PDF",
+        defaultAccentHex = "#173B73",
+        category = InvoiceTemplateCategory.PROFESSIONAL
+    ),
+    PREMIUM_GRADIENT(
+        code = "PREMIUM_GRADIENT",
+        displayName = "Premium Gradient",
+        swahiliName = "Gradient ya Premium",
+        description = "Bold branded masthead with high-contrast document identity",
+        paperLabel = "A4 / PDF",
+        defaultAccentHex = "#6D3CC8",
+        category = InvoiceTemplateCategory.PROFESSIONAL
+    ),
+    EXECUTIVE_DARK(
+        code = "EXECUTIVE_DARK",
+        displayName = "Executive Dark",
+        swahiliName = "Executive Nyeusi",
+        description = "Dark executive masthead with precise, high-contrast invoice sections",
+        paperLabel = "A4 / PDF",
+        defaultAccentHex = "#172033",
+        category = InvoiceTemplateCategory.PROFESSIONAL
+    ),
+    TEAL_WAVE(
+        code = "TEAL_WAVE",
+        displayName = "Modern Teal",
+        swahiliName = "Teal ya Kisasa",
+        description = "Contemporary teal identity with clean information hierarchy",
+        paperLabel = "A4 / PDF",
+        defaultAccentHex = "#087F8C",
+        category = InvoiceTemplateCategory.PROFESSIONAL
+    ),
+    PREMIUM_GOLD(
+        code = "PREMIUM_GOLD",
+        displayName = "Premium Gold",
+        swahiliName = "Dhahabu ya Premium",
+        description = "Luxury-inspired gold accents with restrained corporate typography",
+        paperLabel = "A4 / PDF",
+        defaultAccentHex = "#A66B16",
+        category = InvoiceTemplateCategory.PROFESSIONAL
     );
 
     companion object {
@@ -323,6 +368,11 @@ object VyaparInvoiceTemplateEngine {
             VyaparInvoiceTemplateStyle.MINIMAL_ELEGANT -> "border-top: 3px solid $accent; padding: 18px;"
             VyaparInvoiceTemplateStyle.EXECUTIVE_SIDEBAR -> "border: 1px solid #CBD5E1; border-left: 12px solid $accent; border-radius: 6px; padding: 16px;"
             VyaparInvoiceTemplateStyle.LANDSCAPE_PRO -> "border: 1px solid #CBD5E1; border-top: 6px solid $accent; border-radius: 6px; padding: 16px;"
+            VyaparInvoiceTemplateStyle.CORPORATE_CLASSIC -> "border: 1px solid #D7DFEA; border-top: 5px solid $accent; padding: 18px;"
+            VyaparInvoiceTemplateStyle.PREMIUM_GRADIENT -> "border: 1px solid #D9D2EA; border-radius: 10px; overflow: hidden; box-shadow: 0 8px 24px #6D3CC822;"
+            VyaparInvoiceTemplateStyle.EXECUTIVE_DARK -> "border: 1px solid #273449; border-radius: 8px; overflow: hidden;"
+            VyaparInvoiceTemplateStyle.TEAL_WAVE -> "border: 1px solid #B8DCDD; border-top: 7px solid $accent; border-radius: 8px; padding: 16px;"
+            VyaparInvoiceTemplateStyle.PREMIUM_GOLD -> "border: 1px solid #D8C29B; border-top: 4px solid $accent; padding: 18px;"
             else -> "border: 1px solid #CBD5E1; border-radius: 8px; overflow: hidden;"
         }
 
@@ -414,9 +464,18 @@ object VyaparInvoiceTemplateEngine {
             """<div>Party Due Balance: <strong>${MoneyFormatter.format(payload.customerOutstandingMinor, currency)}</strong></div>"""
         } else ""
 
-        val headerHtml = if (style == VyaparInvoiceTemplateStyle.MODERN_ACCENT) {
+        val headerHtml = if (style in setOf(
+                VyaparInvoiceTemplateStyle.MODERN_ACCENT,
+                VyaparInvoiceTemplateStyle.PREMIUM_GRADIENT,
+                VyaparInvoiceTemplateStyle.EXECUTIVE_DARK
+            )) {
+            val headerBackground = when (style) {
+                VyaparInvoiceTemplateStyle.PREMIUM_GRADIENT -> "linear-gradient(120deg, $accent, #312E81)"
+                VyaparInvoiceTemplateStyle.EXECUTIVE_DARK -> "linear-gradient(120deg, #111827, $accent)"
+                else -> accent
+            }
             """
-            <div style="background:$accent;color:#FFFFFF;padding:14px 18px;display:flex;justify-content:space-between;align-items:center;">
+            <div style="background:$headerBackground;color:#FFFFFF;padding:14px 18px;display:flex;justify-content:space-between;align-items:center;">
               <div style="display:flex;align-items:center;gap:12px;">
                 $logoHtml
                 <div>
@@ -453,7 +512,11 @@ object VyaparInvoiceTemplateEngine {
             """.trimIndent()
         }
 
-        val bodyPad = if (style == VyaparInvoiceTemplateStyle.MODERN_ACCENT) "padding:14px 18px;" else ""
+        val bodyPad = if (style in setOf(
+            VyaparInvoiceTemplateStyle.MODERN_ACCENT,
+            VyaparInvoiceTemplateStyle.PREMIUM_GRADIENT,
+            VyaparInvoiceTemplateStyle.EXECUTIVE_DARK
+        )) "padding:14px 18px;" else ""
         val termsText = business.invoiceTermsAndConditions.ifBlank { business.receiptFooter }
         val sigLabel = business.invoiceSignatureLabel.ifBlank { "Authorized Signatory" }
 
@@ -663,6 +726,16 @@ object VyaparInvoiceTemplateEngine {
                                 canvas.drawRect(24f, 24f, pageWidth - 24f, 30f, accentPaint)
                                 canvas.drawRect(24f, 24f, pageWidth - 24f, pageHeight - 24f, borderPaint)
                             }
+                            VyaparInvoiceTemplateStyle.CORPORATE_CLASSIC,
+                            VyaparInvoiceTemplateStyle.PREMIUM_GOLD,
+                            VyaparInvoiceTemplateStyle.TEAL_WAVE -> {
+                                canvas.drawRect(32f, 32f, pageWidth - 32f, 38f, accentPaint)
+                                canvas.drawRect(32f, 32f, pageWidth - 32f, pageHeight - 32f, borderPaint)
+                            }
+                            VyaparInvoiceTemplateStyle.PREMIUM_GRADIENT,
+                            VyaparInvoiceTemplateStyle.EXECUTIVE_DARK -> {
+                                canvas.drawRoundRect(RectF(32f, 32f, rightEdge, 108f), 6f, 6f, accentPaint)
+                            }
                             else -> Unit
                         }
                     }
@@ -676,7 +749,11 @@ object VyaparInvoiceTemplateEngine {
                         }.getOrNull()
                     } else null
 
-                    if (templateStyle == VyaparInvoiceTemplateStyle.MODERN_ACCENT) {
+                    if (templateStyle in setOf(
+                            VyaparInvoiceTemplateStyle.MODERN_ACCENT,
+                            VyaparInvoiceTemplateStyle.PREMIUM_GRADIENT,
+                            VyaparInvoiceTemplateStyle.EXECUTIVE_DARK
+                        )) {
                         canvas.drawRoundRect(RectF(32f, 32f, rightEdge, 108f), 6f, 6f, accentPaint)
                         var textStartX = 44f
                         if (logoBmp != null) {
