@@ -24,6 +24,7 @@ import com.example.domain.engines.ScannedCodeKind
 import com.example.domain.engines.ScannedCodeParser
 import com.example.domain.finance.AccountingEngine
 import com.example.domain.finance.BulkPriceAdjustmentEngine
+import com.example.domain.inventory.ProductImportValidationEngine
 import com.example.domain.finance.BalanceSheetSummary
 import com.example.domain.finance.CartItem
 import com.example.domain.finance.PosCalculator
@@ -1714,42 +1715,23 @@ class PosViewModel @AssistedInject constructor(
             return
         }
         viewModelScope.launch {
-            val knownSkus = state.products.mapNotNull { it.sku.trim().takeIf(String::isNotBlank)?.lowercase() }.toMutableSet()
-            val knownBarcodes = state.products.mapNotNull { it.barcode.trim().takeIf(String::isNotBlank)?.lowercase() }.toMutableSet()
-            val accepted = mutableListOf<Product>()
-            var skipped = 0
-            products.forEach { candidate ->
-                val sku = candidate.sku.trim()
-                val barcode = candidate.barcode.trim()
-                val valid = candidate.name.isNotBlank() && sku.isNotBlank()
-                val uniqueSku = sku.lowercase() !in knownSkus
-                val uniqueBarcode = barcode.isBlank() || barcode.lowercase() !in knownBarcodes
-                if (!valid || !uniqueSku || !uniqueBarcode) {
-                    skipped++
-                } else {
-                    knownSkus += sku.lowercase()
-                    if (barcode.isNotBlank()) knownBarcodes += barcode.lowercase()
-                    accepted += candidate.copy(
-                        name = candidate.name.trim(),
-                        sku = sku,
-                        barcode = barcode,
-                        category = candidate.category.trim().ifBlank { "General" },
-                        unit = candidate.unit.trim().ifBlank { "Pcs" },
-                        branchId = candidate.branchId.ifBlank { state.activeBranch?.id.orEmpty() }
-                    )
-                }
-            }
+            val preflight = ProductImportValidationEngine.validate(
+                incoming = products,
+                existing = state.products,
+                defaultBranchId = state.activeBranch?.id.orEmpty()
+            )
             var imported = 0
-            accepted.forEach { candidate ->
+            var failed = preflight.rejected.size
+            preflight.accepted.forEach { candidate ->
                 val result = repository.saveProduct(
                     business = biz,
                     product = candidate,
                     actorName = state.activeMember?.displayName ?: userDisplayName,
                     actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
                 )
-                if (result.isSuccess) imported++ else skipped++
+                if (result.isSuccess) imported++ else failed++
             }
-            notify("Import complete: $imported added, $skipped skipped (invalid or duplicate rows)")
+            notify("Import complete: $imported added, $failed skipped. Preflight rejected ${preflight.rejected.size} rows.")
         }
     }
 
