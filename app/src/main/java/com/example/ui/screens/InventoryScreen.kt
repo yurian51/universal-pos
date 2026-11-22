@@ -71,6 +71,8 @@ import androidx.compose.ui.unit.dp
 import com.example.domain.engines.CommerceIdentityEngine
 import com.example.domain.engines.ScannedCodeParser
 import com.example.domain.finance.MoneyFormatter
+import com.example.domain.inventory.ProductImportValidationEngine
+import com.example.domain.inventory.ProductImportValidationResult
 import com.example.domain.model.Business
 import com.example.domain.model.PosPermission
 import com.example.domain.model.Product
@@ -109,6 +111,8 @@ fun InventoryScreen(
     var showSearchScanner by remember { mutableStateOf(false) }
     var showScanAndLoadScanner by remember { mutableStateOf(false) }
     var showStockCountDialog by remember { mutableStateOf(false) }
+    var pendingImportProducts by remember { mutableStateOf<List<Product>>(emptyList()) }
+    var importPreview by remember { mutableStateOf<ProductImportValidationResult?>(null) }
     var showBarcodeBatchDialog by remember { mutableStateOf(false) }
     var showBulkPriceDialog by remember { mutableStateOf(false) }
     var showBulkCategoryDialog by remember { mutableStateOf(false) }
@@ -193,13 +197,25 @@ fun InventoryScreen(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0)
-            val branchId = state.activeBranch?.id ?: ""
-            val parsed = ExcelWorkbookEngine.parseProductsFromSpreadsheetBytes(bytes, branchId)
-            if (parsed.isNotEmpty()) {
-                viewModel.importProducts(parsed)
-            } else {
-                viewModel.notify("No valid rows found in Excel / CSV file")
+            val parsedResult = runCatching {
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw IllegalStateException("Could not read the selected spreadsheet")
+                require(bytes.isNotEmpty()) { "The selected file is empty" }
+                ExcelWorkbookEngine.parseProductsFromSpreadsheetBytes(bytes, state.activeBranch?.id.orEmpty())
+            }
+            parsedResult.onSuccess { parsed ->
+                if (parsed.isEmpty()) {
+                    viewModel.notify("No product rows found. Check the spreadsheet headers and data.")
+                } else {
+                    pendingImportProducts = parsed
+                    importPreview = ProductImportValidationEngine.validate(
+                        incoming = parsed,
+                        existing = state.products,
+                        defaultBranchId = state.activeBranch?.id.orEmpty()
+                    )
+                }
+            }.onFailure { error ->
+                viewModel.notify("Spreadsheet could not be read: ${error.message ?: "unknown error"}")
             }
         }
     }
@@ -987,6 +1003,73 @@ fun InventoryScreen(
             business = state.activeBusiness,
             currency = currency,
             onDismiss = { qrPreviewProduct = null }
+        )
+    }
+
+    if (importPreview != null) {
+        val preview = importPreview!!
+        AlertDialog(
+            onDismissRequest = {
+                importPreview = null
+                pendingImportProducts = emptyList()
+            },
+            title = { Text(if (state.language == "sw") "Hakiki kabla ya kuingiza bidhaa" else "Review product import") },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).testTag("product_import_preview"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        if (state.language == "sw")
+                            "Jumla: ${preview.totalRows} • Zimekubaliwa: ${preview.accepted.size} • Zimekataliwa: ${preview.rejected.size}"
+                        else "Rows: ${preview.totalRows} • Ready: ${preview.accepted.size} • Rejected: ${preview.rejected.size}",
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Text(
+                        if (state.language == "sw") "Hakiki hii haijahifadhi bidhaa bado. Unaweza kughairi au kuendelea na zilizo tayari." else "Nothing has been saved yet. Cancel or continue with the rows that passed validation.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    if (preview.accepted.isNotEmpty()) {
+                        Text(if (state.language == "sw") "Mifano ya bidhaa zitakazoingizwa" else "Ready to import", style = MaterialTheme.typography.titleSmall)
+                        preview.accepted.take(8).forEach { product ->
+                            Text("• ${product.name}  |  SKU: ${product.sku}  |  ${product.category}")
+                        }
+                        if (preview.accepted.size > 8) Text("…and ${preview.accepted.size - 8} more ready rows")
+                    }
+                    if (preview.rejected.isNotEmpty()) {
+                        HorizontalDivider()
+                        Text(if (state.language == "sw") "Safu zilizokataliwa" else "Rejected rows", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error)
+                        preview.rejected.take(12).forEach { rejected ->
+                            Text(
+                                "Row ${rejected.rowNumber}: ${rejected.product.name.ifBlank { "(unnamed)" }} — ${rejected.reasons.joinToString { it.name }}",
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        if (preview.rejected.size > 12) Text("…and ${preview.rejected.size - 12} more rejected rows")
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = preview.accepted.isNotEmpty(),
+                    modifier = Modifier.testTag("confirm_product_import"),
+                    onClick = {
+                        viewModel.importProducts(pendingImportProducts)
+                        importPreview = null
+                        pendingImportProducts = emptyList()
+                    }
+                ) { Text(if (state.language == "sw") "Ingiza zilizokubaliwa (${preview.accepted.size})" else "Import ready rows (${preview.accepted.size})") }
+            },
+            dismissButton = {
+                TextButton(
+                    modifier = Modifier.testTag("cancel_product_import"),
+                    onClick = {
+                        importPreview = null
+                        pendingImportProducts = emptyList()
+                    }
+                ) { Text(if (state.language == "sw") "Ghairi" else "Cancel") }
+            }
         )
     }
 
