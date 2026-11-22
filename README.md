@@ -100,3 +100,10 @@ Workflow: [`.github/workflows/android-release.yml`](.github/workflows/android-re
 ---
 
 **Developed by Altavox Tech** · [https://altavox.space](https://altavox.space)
+
+
+### Latest working utility workflows
+- Inventory spreadsheet import now includes a validation preview, accepted/rejected row counts, row-level rejection reasons and explicit confirmation before persistence.
+- Settings includes a read-only cross-module Data Verification scan and a Tally XML Journal voucher export with invalid-entry reporting.
+- Financial Year Close currently provides pre-close validation only; it does not post closing journals or lock the accounting period.
+- Detailed behavior and scope boundaries: [docs/IMPORT_VERIFICATION_AND_TALLY_EXPORT.md](docs/IMPORT_VERIFICATION_AND_TALLY_EXPORT.md).
