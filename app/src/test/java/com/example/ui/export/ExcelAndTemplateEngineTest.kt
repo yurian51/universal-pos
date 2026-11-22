@@ -289,6 +289,12 @@ class ExcelAndTemplateEngineTest {
         )
         val docPayload = VyaparInvoiceTemplateEngine.fromSaleDocument(biz, doc, customer)
         assertEquals("SALE ORDER", docPayload.docTitle)
+        val extremeBalancePayload = VyaparInvoiceTemplateEngine.fromSaleDocument(
+            biz,
+            doc.copy(totalMinor = Long.MIN_VALUE, advancePaidMinor = Long.MAX_VALUE),
+            customer
+        )
+        assertEquals("Document balance must not wrap on Long overflow", 0L, extremeBalancePayload.balanceMinor)
 
         val pdfFile = File(context.cacheDir, "test_vyapar_invoice.pdf")
         val pdfRes = VyaparInvoiceTemplateEngine.writeStyledInvoicePdfToUri(
