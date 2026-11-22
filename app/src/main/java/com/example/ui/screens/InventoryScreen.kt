@@ -97,6 +97,8 @@ fun InventoryScreen(
     val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
     var search by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf("ALL") }
+    var selectedUnit by remember { mutableStateOf("ALL") }
     var editingProduct by remember { mutableStateOf<Product?>(null) }
     var prefillDraft by remember { mutableStateOf<Product?>(null) }
     var showAddProduct by remember { mutableStateOf(false) }
@@ -305,11 +307,67 @@ fun InventoryScreen(
                 }
 
                 val pharmacyEnabled = state.activeBusiness?.enablePharmacyModule == true
-                val filtered = state.products.filter {
-                    search.isBlank() || it.name.contains(search, true) || it.sku.contains(search, true) || it.barcode.contains(search, true)
+                val categories = remember(state.products) {
+                    state.products.map { it.category.trim() }.filter { it.isNotBlank() }.distinct().sorted()
+                }
+                val units = remember(state.products) {
+                    state.products.map { it.unit.trim() }.filter { it.isNotBlank() }.distinct().sorted()
+                }
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    FilterChip(
+                        selected = selectedCategory == "ALL",
+                        onClick = { selectedCategory = "ALL" },
+                        label = { Text("All categories (${state.products.size})") }
+                    )
+                    categories.forEach { categoryName ->
+                        val count = state.products.count { it.category.equals(categoryName, ignoreCase = true) }
+                        FilterChip(
+                            selected = selectedCategory.equals(categoryName, ignoreCase = true),
+                            onClick = { selectedCategory = if (selectedCategory.equals(categoryName, true)) "ALL" else categoryName },
+                            label = { Text("$categoryName ($count)") }
+                        )
+                    }
+                }
+                if (units.size > 1) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        FilterChip(
+                            selected = selectedUnit == "ALL",
+                            onClick = { selectedUnit = "ALL" },
+                            label = { Text("All units") }
+                        )
+                        units.forEach { unitName ->
+                            FilterChip(
+                                selected = selectedUnit.equals(unitName, ignoreCase = true),
+                                onClick = { selectedUnit = if (selectedUnit.equals(unitName, true)) "ALL" else unitName },
+                                label = { Text(unitName) }
+                            )
+                        }
+                    }
+                }
+                val filtered = state.products.filter { product ->
+                    val matchesSearch = search.isBlank() || product.name.contains(search, true) ||
+                        product.sku.contains(search, true) || product.barcode.contains(search, true)
+                    val matchesCategory = selectedCategory == "ALL" ||
+                        product.category.equals(selectedCategory, ignoreCase = true)
+                    val matchesUnit = selectedUnit == "ALL" ||
+                        product.unit.equals(selectedUnit, ignoreCase = true)
+                    matchesSearch && matchesCategory && matchesUnit
                 }.let { list ->
                     if (pharmacyEnabled) list.sortedBy { it.expiryDateIso.ifBlank { "9999-12-31" } } else list
                 }
+                Text(
+                    text = if (state.language == "sw") "Bidhaa ${filtered.size} zimeonyeshwa" else "Showing ${filtered.size} products",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = posColors.mutedText
+                )
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(filtered, key = { it.id }) { prod ->
                         Card(
