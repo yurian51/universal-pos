@@ -35,7 +35,7 @@ object TallyXmlExportEngine {
             }
             val normalized = entry.lines.map { line ->
                 val code = (line["accountCode"] as? String).orEmpty().trim()
-                val name = (line["accountName"] as? String).orEmpty().trim().ifBlank { code }
+                val name = (line["accountName"] as? String).orEmpty().trim()
                 val debit = (line["debitMinor"] as? Number)?.toLong() ?: 0L
                 val credit = (line["creditMinor"] as? Number)?.toLong() ?: 0L
                 Triple(name, debit, credit)
@@ -87,7 +87,7 @@ object TallyXmlExportEngine {
                     <STATICVARIABLES>
                       <SVCURRENTCOMPANY>${xmlEscape(companyName)}</SVCURRENTCOMPANY>
                       <SVCURRENTDATE></SVCURRENTDATE>
-                      <SVEXPORTFORMAT>${'
+                      <SVEXPORTFORMAT>${'$'}${'$'}SysName:XML</SVEXPORTFORMAT>
                       <CURRENCYNAME>${xmlEscape(currency)}</CURRENCYNAME>
                     </STATICVARIABLES>
                   </REQUESTDESC>
@@ -155,7 +155,6 @@ object TallyXmlExportEngine {
         .replace("\"", "&quot;")
         .replace("'", "&apos;")
 }
-}SysName:XML</SVEXPORTFORMAT>
                       <CURRENCYNAME>${xmlEscape(currency)}</CURRENCYNAME>
                     </STATICVARIABLES>
                   </REQUESTDESC>
