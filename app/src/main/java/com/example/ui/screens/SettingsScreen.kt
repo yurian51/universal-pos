@@ -226,10 +226,10 @@ fun SettingsScreen(
     val tz = state.activeBusiness?.timezone?.takeIf { it.isNotBlank() } ?: TimeZone.getDefault().id
 
     val settingsTabTitles = if (state.language == "sw") listOf(
-        "Muhtasari", "Biashara", "Matawi", "Watumiaji", "Ukaguzi", "Usalama", "Ankara", "Miunganisho"
+        "Muhtasari", "Biashara", "Matawi", "Watumiaji", "Ukaguzi", "Usalama", "Ankara", "Miunganisho", "Mipangilio ya Jumla"
     ) else listOf(
         "Overview", "Business OS", state.strings.branches, "People & Access",
-        "Audit Trail", "Security & Devices", "Invoice Templates", "Integrations"
+        "Audit Trail", "Security & Devices", "Invoice Templates", "Integrations", "General Preferences"
     )
     val settingsTabDescriptions = listOf(
         if (state.language == "sw") "Muhtasari wa biashara, timu na shughuli zako." else "A clear snapshot of your workspace and activity.",
@@ -240,6 +240,7 @@ fun SettingsScreen(
         if (state.language == "sw") "Linda akaunti na kagua vifaa vilivyounganishwa." else "Protect access and review connected device capabilities.",
         if (state.language == "sw") "Sanidi muonekano wa ankara na nyaraka." else "Configure invoice layouts and document presentation.",
         if (state.language == "sw") "Simamia miunganisho ya huduma za nje." else "Manage connections to external services."
+        if (state.language == "sw") "Sanidi lugha, mandhari na mapendeleo ya matumizi." else "Set your app language, appearance and everyday preferences."
     )
 
     Column(
@@ -470,6 +471,7 @@ fun SettingsScreen(
                                 FilterChip(selected = false, onClick = { selectedTab = 5 }, label = { Text(if (state.language == "sw") "Usalama na vifaa" else "Security & devices") }, modifier = Modifier.testTag("settings_quick_security"))
                                 FilterChip(selected = false, onClick = { selectedTab = 6 }, label = { Text(if (state.language == "sw") "Templeti za ankara" else "Invoice templates") }, modifier = Modifier.testTag("settings_quick_templates"))
                                 FilterChip(selected = false, onClick = { selectedTab = 7 }, label = { Text(if (state.language == "sw") "Miunganisho" else "Integrations") }, modifier = Modifier.testTag("settings_quick_integrations"))
+                                FilterChip(selected = false, onClick = { selectedTab = 8 }, label = { Text(if (state.language == "sw") "Mipangilio ya jumla" else "General preferences") }, modifier = Modifier.testTag("settings_quick_general"))
                             }
                         }
                     }
@@ -931,6 +933,9 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
+            8 -> {
+                GeneralPreferencesTab(state, prefs, prefsStore, viewModel::switchLanguage)
             }
             else -> {
                 SecurityPrinterBackupTab(
