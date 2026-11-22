@@ -374,6 +374,7 @@ object VyaparInvoiceTemplateEngine {
         }
 
         val currency = business.currency.ifBlank { "TZS" }
+        val taxPricingLabel = if (business.taxInclusivePricing) "Inclusive — tax is already included in item prices" else "Exclusive — tax is added to item prices"
         val accent = safeColorHex(business.invoiceAccentColorHex, style.defaultAccentHex)
         val maxWidth = when (style) {
             VyaparInvoiceTemplateStyle.COMPACT_HALF_PAGE -> "540px"
@@ -447,14 +448,17 @@ object VyaparInvoiceTemplateEngine {
             val d = (item["lineDiscountMinor"] as? Number)?.toLong() ?: 0L
             val net = lineNetMinor(item, q, p, d)
             val bps = (item["taxRateBps"] as? Number)?.toLong() ?: business.taxRateBps
+            val safeRate = bps.coerceAtLeast(0L)
+            val denominator = if (business.taxInclusivePricing) 10_000L + safeRate else 10_000L
             val taxAmt = BigDecimal.valueOf(net)
-                .multiply(BigDecimal.valueOf(bps))
-                .divide(BigDecimal.valueOf(10_000L), 0, RoundingMode.HALF_UP)
+                .multiply(BigDecimal.valueOf(safeRate))
+                .divide(BigDecimal.valueOf(denominator), 0, RoundingMode.HALF_UP)
                 .toBigInteger()
-                .coerceIn(BigInteger.valueOf(Long.MIN_VALUE), BigInteger.valueOf(Long.MAX_VALUE))
+                .coerceIn(BigInteger.ZERO, BigInteger.valueOf(Long.MAX_VALUE))
                 .toLong()
-            val cur = slabMap[bps] ?: (0L to 0L)
-            slabMap[bps] = safeAddMinor(cur.first, net) to safeAddMinor(cur.second, taxAmt)
+            val taxableValue = if (business.taxInclusivePricing) (net - taxAmt).coerceAtLeast(0L) else net
+            val cur = slabMap[safeRate] ?: (0L to 0L)
+            slabMap[safeRate] = safeAddMinor(cur.first, taxableValue) to safeAddMinor(cur.second, taxAmt)
         }
 
         val taxTableHtml = if (business.invoiceShowTaxTable && slabMap.isNotEmpty()) {
@@ -464,6 +468,7 @@ object VyaparInvoiceTemplateEngine {
             """
             <div style="margin-top:10px;">
               <div style="font-size:11px;font-weight:700;color:$accent;margin-bottom:4px;">TAX / VAT BREAKDOWN</div>
+              <div style="font-size:10px;color:#475569;margin-bottom:4px;">Tax type: Percentage • Pricing: ${escapeHtml(if (business.taxInclusivePricing) "Inclusive (included in item prices)" else "Exclusive (added to item prices)")}</div>
               <table class="mini-tbl">
                 <tr><th>Rate Slab</th><th style='text-align:right;'>Taxable Value</th><th style='text-align:right;'>Tax Amount</th></tr>
                 $slabRows
@@ -620,9 +625,10 @@ object VyaparInvoiceTemplateEngine {
                       ${if (bankText.isNotBlank()) "<div class='words-box' style='margin-top:8px;'><strong style='color:$accent;'>Bank / Payment Details:</strong><br/>${escapeHtml(bankText)}</div>" else ""}
                     </div>
                     <div class="totals-card">
-                      <div class="tot-row"><span>Subtotal</span><span>${MoneyFormatter.format(payload.subtotalMinor, currency)}</span></div>
+                      <div class="tot-row"><span>${if (business.taxInclusivePricing) "Subtotal (tax inclusive)" else "Subtotal"}</span><span>${MoneyFormatter.format(payload.subtotalMinor, currency)}</span></div>
                       ${if (payload.discountMinor > 0L) "<div class='tot-row'><span>Discount</span><span>-${MoneyFormatter.format(payload.discountMinor, currency)}</span></div>" else ""}
-                      <div class="tot-row"><span>Tax / VAT</span><span>${MoneyFormatter.format(payload.taxMinor, currency)}</span></div>
+                      <div class="tot-row"><span>Tax / VAT (${if (business.taxInclusivePricing) "included" else "added"})</span><span>${MoneyFormatter.format(payload.taxMinor, currency)}</span></div>
+                      <div style="font-size:9px;color:#64748B;text-align:right;">Percentage-based tax • $taxPricingLabel</div>
                       <div class="tot-grand"><span>TOTAL</span><span>${MoneyFormatter.format(payload.totalMinor, currency)}</span></div>
                       <div class="tot-row" style="margin-top:4px;"><span>Paid</span><span>${MoneyFormatter.format(payload.paidMinor, currency)}</span></div>
                       <div class="tot-row"><span>Balance</span><span>${MoneyFormatter.format(payload.balanceMinor, currency)}</span></div>
@@ -652,6 +658,7 @@ object VyaparInvoiceTemplateEngine {
         payload: VyaparInvoiceRenderPayload
     ): String {
         val currency = business.currency.ifBlank { "TZS" }
+        val taxPricingLabel = if (business.taxInclusivePricing) "Tax included in item prices" else "Tax added to item prices"
         val printerWidth = if (business.printerWidthMm == 58L) 58 else 80
         val maxWidth = if (printerWidth == 58) "210px" else "300px"
         val pageWidth = "${printerWidth}mm"
@@ -711,9 +718,10 @@ object VyaparInvoiceTemplateEngine {
               <tbody>$rows</tbody>
             </table>
             <div class="totals">
-              <div>Subtotal: ${MoneyFormatter.format(payload.subtotalMinor, currency)}</div>
+              <div>${if (business.taxInclusivePricing) "Subtotal (tax inclusive)" else "Subtotal"}: ${MoneyFormatter.format(payload.subtotalMinor, currency)}</div>
               ${if (payload.discountMinor > 0L) "<div>Discount: -${MoneyFormatter.format(payload.discountMinor, currency)}</div>" else ""}
-              <div>Tax/VAT: ${MoneyFormatter.format(payload.taxMinor, currency)}</div>
+              <div>Tax/VAT (${if (business.taxInclusivePricing) "included" else "added"}): ${MoneyFormatter.format(payload.taxMinor, currency)}</div>
+              <div style="font-size:10px;">Tax type: Percentage • $taxPricingLabel</div>
               <div class="bold">GRAND TOTAL: ${MoneyFormatter.format(payload.totalMinor, currency)}</div>
               <div>Paid (${escapeHtml(payload.paymentSummary)}): ${MoneyFormatter.format(payload.paidMinor, currency)}</div>
               <div class="balance"><strong>Balance Due: ${MoneyFormatter.format(payload.balanceMinor, currency)}</strong></div>
@@ -921,16 +929,18 @@ object VyaparInvoiceTemplateEngine {
                     }
 
                     val summaryLeft = rightEdge - 220f
-                    canvas.drawRect(summaryLeft, y, rightEdge, y + 72f, borderPaint)
-                    canvas.drawText("Subtotal:", summaryLeft + 8f, y + 16f, bodyPaint)
-                    canvas.drawText(MoneyFormatter.format(payload.subtotalMinor, currency), summaryLeft + 100f, y + 16f, bodyPaint)
+                    canvas.drawRect(summaryLeft, y, rightEdge, y + 92f, borderPaint)
+                    canvas.drawText(if (business.taxInclusivePricing) "Subtotal (incl. tax):" else "Subtotal:", summaryLeft + 8f, y + 16f, bodyPaint)
+                    canvas.drawText(MoneyFormatter.format(payload.subtotalMinor, currency), summaryLeft + 112f, y + 16f, bodyPaint)
                     canvas.drawText("Discount:", summaryLeft + 8f, y + 31f, bodyPaint)
-                    canvas.drawText("-${MoneyFormatter.format(payload.discountMinor, currency)}", summaryLeft + 100f, y + 31f, bodyPaint)
-                    canvas.drawText("Tax/VAT:", summaryLeft + 8f, y + 46f, bodyPaint)
-                    canvas.drawText(MoneyFormatter.format(payload.taxMinor, currency), summaryLeft + 100f, y + 46f, bodyPaint)
-                    canvas.drawRect(summaryLeft, y + 52f, rightEdge, y + 72f, accentPaint)
-                    canvas.drawText("TOTAL:", summaryLeft + 8f, y + 66f, whiteSub.apply { isFakeBoldText = true })
-                    canvas.drawText(MoneyFormatter.format(payload.totalMinor, currency), summaryLeft + 92f, y + 66f, whiteSub)
+                    canvas.drawText("-${MoneyFormatter.format(payload.discountMinor, currency)}", summaryLeft + 112f, y + 31f, bodyPaint)
+                    canvas.drawText("Tax/VAT (${if (business.taxInclusivePricing) "incl." else "added"}):", summaryLeft + 8f, y + 46f, bodyPaint)
+                    canvas.drawText(MoneyFormatter.format(payload.taxMinor, currency), summaryLeft + 112f, y + 46f, bodyPaint)
+                    canvas.drawText("Tax type: Percentage", summaryLeft + 8f, y + 60f, mutedPaint)
+                    canvas.drawText(if (business.taxInclusivePricing) "Included in prices" else "Added to prices", summaryLeft + 112f, y + 60f, mutedPaint)
+                    canvas.drawRect(summaryLeft, y + 68f, rightEdge, y + 92f, accentPaint)
+                    canvas.drawText("TOTAL:", summaryLeft + 8f, y + 84f, whiteSub.apply { isFakeBoldText = true })
+                    canvas.drawText(MoneyFormatter.format(payload.totalMinor, currency), summaryLeft + 92f, y + 84f, whiteSub)
 
                     if (business.invoiceShowAmountInWords) {
                         val words = NumberToWordsConverter.toCurrencyWords(payload.totalMinor, currency)
@@ -941,7 +951,7 @@ object VyaparInvoiceTemplateEngine {
                     if (bankInfo.isNotBlank()) {
                         canvas.drawText("Bank: ${bankInfo.take(46)}", 38f, y + 58f, mutedPaint)
                     }
-                    y += 88f
+                    y += 108f
 
                     // Compact QR + Terms + Signatory
                     if (business.showQrOnReceipt && y < (pageHeight - 88f)) {
@@ -990,6 +1000,8 @@ object VyaparInvoiceTemplateEngine {
                             "Template: ${templateStyle.displayName}",
                             "Party: ${payload.customerName}",
                             "Subtotal: ${MoneyFormatter.format(payload.subtotalMinor, currency)}",
+                            "Tax type: Percentage",
+                            "Tax pricing: ${if (business.taxInclusivePricing) "Inclusive (included in item prices)" else "Exclusive (added to item prices)"}",
                             "Tax: ${MoneyFormatter.format(payload.taxMinor, currency)}",
                             "Total: ${MoneyFormatter.format(payload.totalMinor, currency)}"
                         ),
