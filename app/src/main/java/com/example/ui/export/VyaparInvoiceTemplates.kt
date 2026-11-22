@@ -399,10 +399,7 @@ object VyaparInvoiceTemplateEngine {
             else -> "border: 1px solid #CBD5E1; border-radius: 8px; overflow: hidden;"
         }
 
-        val logoHtml = if (business.showLogoOnReceipt && business.logoBase64.isNotBlank()) {
-            val mime = if (business.logoBase64.trimStart().startsWith("iVBOR")) "image/png" else "image/jpeg"
-            """<img src="data:$mime;base64,${business.logoBase64}" style="width:42px;height:42px;object-fit:contain;border-radius:6px;background:#FFFFFF;padding:2px;border:1px solid #E2E8F0;" alt="Logo" />"""
-        } else ""
+        val logoHtml = buildSafeLogoHtml(business, thermal = false)
 
         val bankText = business.invoiceBankDetails.ifBlank {
             (bankAccounts.firstOrNull { it.isDefault } ?: bankAccounts.firstOrNull())?.let { b ->
@@ -665,10 +662,7 @@ object VyaparInvoiceTemplateEngine {
         val qrSvg = if (business.showQrOnReceipt) {
             CommerceIdentityEngine.encodeQrSvg(payload.qrPayload, modulePx = qrModulePx, quietZoneModules = 1)
         } else ""
-        val logoHtml = if (business.showLogoOnReceipt && business.logoBase64.isNotBlank()) {
-            val mime = if (business.logoBase64.trimStart().startsWith("iVBOR")) "image/png" else "image/jpeg"
-            """<img src="data:$mime;base64,${business.logoBase64}" style="width:42px;height:42px;object-fit:contain;border-radius:6px;display:block;margin:0 auto 6px;border:1px solid #E2E8F0;background:#FFFFFF;padding:2px;" alt="Logo" />"""
-        } else ""
+        val logoHtml = buildSafeLogoHtml(business, thermal = true)
         val rows = payload.items.joinToString("") { item ->
             val name = escapeHtml(item["name"] as? String ?: "Item")
             val qty = (item["qty"] as? Number)?.toLong() ?: 1L
@@ -1029,6 +1023,27 @@ object VyaparInvoiceTemplateEngine {
         runCatching { android.graphics.Color.parseColor(hex) }
             .getOrDefault(android.graphics.Color.rgb(29, 78, 216))
 
+    private fun buildSafeLogoHtml(business: Business, thermal: Boolean): String {
+        if (!business.showLogoOnReceipt) return ""
+        // Only accept raw Base64 image data; never interpolate arbitrary stored text into an HTML attribute.
+        val encoded = business.logoBase64.filterNot(Char::isWhitespace)
+        if (encoded.isBlank() || encoded.length > 2_000_000 ||
+            !Regex("^[A-Za-z0-9+/]*={0,2}$").matches(encoded) ||
+            encoded.length % 4 != 0
+        ) return ""
+        val mime = if (encoded.startsWith("iVBOR")) "image/png" else "image/jpeg"
+        val style = if (thermal) {
+            "width:42px;height:42px;object-fit:contain;border-radius:6px;display:block;margin:0 auto 6px;border:1px solid #E2E8F0;background:#FFFFFF;padding:2px;"
+        } else {
+            "width:42px;height:42px;object-fit:contain;border-radius:6px;background:#FFFFFF;padding:2px;border:1px solid #E2E8F0;"
+        }
+        return """<img src="data:$mime;base64,$encoded" style="$style" alt="Logo" />"""
+    }
+
     private fun escapeHtml(raw: String): String =
-        raw.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        raw.replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace(34.toChar(), "&quot;")
+            .replace(39.toChar(), "&#39;")
 }
