@@ -442,7 +442,7 @@ fun SettingsScreen(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                     ) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Quick access", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                             Text(
                                 "Open a real settings area. Counts above come from the currently loaded POS state; they are not simulated health scores.",
@@ -464,7 +464,7 @@ fun SettingsScreen(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                     ) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             Text("Workspace snapshot", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                             Text("Offline queue: ${state.offlineQueue.size} pending item(s)", style = MaterialTheme.typography.bodySmall)
                             Text("Products: ${state.products.size} • Sales: ${state.sales.size} • Customers: ${state.customers.size}", style = MaterialTheme.typography.bodySmall)
@@ -516,7 +516,7 @@ fun SettingsScreen(
                     item { Text(if (state.language == "sw") "MTANDAO WA MATAWI" else "BRANCH NETWORK", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold) }
                     items(state.branches, key = { it.id }) { br ->
                         Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text("${br.name} (${br.code}) ${if (br.isMain) "• HQ" else ""}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                 Text("${br.address} • ${br.phone} • Mgr: ${br.managerName}", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
                             }
@@ -531,7 +531,7 @@ fun SettingsScreen(
                     item { Text(if (state.language == "sw") "MAENEO YA MAGHALA" else "WAREHOUSE LOCATIONS", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold) }
                     items(state.warehouses, key = { it.id }) { warehouse ->
                         Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                            Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                            Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     Text(warehouse.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                     Text("${state.branches.firstOrNull { it.id == warehouse.branchId }?.name ?: "Branch unavailable"} • ${warehouse.location}", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
@@ -572,7 +572,7 @@ fun SettingsScreen(
                     }
                     items(state.members, key = { it.id }) { m ->
                         Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                            Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text("${m.displayName} (${m.role})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                     Text("${m.email} • Active: ${m.isActive} • ${m.permissions.size} permissions", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
@@ -656,6 +656,22 @@ fun SettingsScreen(
                             FilterChip(selected = auditActionFilter == action, onClick = { auditActionFilter = action }, label = { Text(action) })
                         }
                     }
+                    if (auditSearch.isNotBlank() || auditActorFilter.isNotBlank() || auditFromDate.isNotBlank() ||
+                        auditToDate.isNotBlank() || auditActionFilter != "ALL"
+                    ) {
+                        TextButton(
+                            onClick = {
+                                auditSearch = ""
+                                auditActorFilter = ""
+                                auditFromDate = ""
+                                auditToDate = ""
+                                auditActionFilter = "ALL"
+                            },
+                            modifier = Modifier.align(Alignment.End).testTag("audit_clear_filters")
+                        ) {
+                            Text(if (state.language == "sw") "Futa vichujio" else "Clear filters")
+                        }
+                    }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("${auditRecords.size} of ${state.auditLogs.size} events", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -736,7 +752,7 @@ fun SettingsScreen(
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                         ) {
-                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
                                         Text(template.name, fontWeight = FontWeight.SemiBold)
@@ -826,7 +842,7 @@ fun SettingsScreen(
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                         ) {
-                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
                                         Text(connection.providerCode.replace('_', ' '), fontWeight = FontWeight.SemiBold)
@@ -1380,7 +1396,7 @@ private fun BusinessSettingsEditor(
     Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (!canManageSettings) {
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
@@ -1432,11 +1448,11 @@ private fun BusinessSettingsEditor(
 
         // Business Logo & Brand Identity Card (Zero-Permission Photo Picker + Auto-Scale)
         Card(
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             border = cardBorder
         ) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Filled.Business, contentDescription = null, tint = posColors.accentBlue)
                     Text("Business Logo & Brand Identity", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
@@ -1507,11 +1523,11 @@ private fun BusinessSettingsEditor(
 
         // Core Business Profile Card
         Card(
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             border = cardBorder
         ) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Registered Business Profile", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 OutlinedTextField(
                     enabled = canManageSettings,value = name, onValueChange = { name = it }, label = { Text("Business Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -1598,11 +1614,11 @@ private fun BusinessSettingsEditor(
 
         // Receipt Template & Compact QR Optimization Card
         Card(
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             border = cardBorder
         ) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, tint = posColors.accentBlue)
                     Text("Receipt Template & Compact QR Layout", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
@@ -1656,7 +1672,7 @@ private fun BusinessSettingsEditor(
 
                 // Live compact receipt badge preview
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                     border = cardBorder,
                     modifier = Modifier.fillMaxWidth()
@@ -1693,11 +1709,11 @@ private fun BusinessSettingsEditor(
 
         // Engine 04: Universal Business DNA (15 Simultaneous Industry Profiles)
         Card(
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             border = cardBorder
         ) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Universal Business DNA (${activeProfiles.size}/15 Active)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Text("Activate any combination of industry profiles simultaneously without hard-coded silos.", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1722,11 +1738,11 @@ private fun BusinessSettingsEditor(
 
         // Engine 03: Profit Protection Thresholds
         Card(
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             border = cardBorder
         ) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Profit Protection Guardrail Thresholds", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -1740,11 +1756,11 @@ private fun BusinessSettingsEditor(
         }
 
         Card(
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             border = cardBorder
         ) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Configurable Industry Modules", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Restaurant & Hospitality (Tables & KDS)", style = MaterialTheme.typography.bodySmall)
@@ -1844,11 +1860,11 @@ private fun VyaparInvoiceTemplateStudioCard(
     }
 
     Card(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
     ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(
@@ -1880,7 +1896,7 @@ private fun VyaparInvoiceTemplateStudioCard(
                     }.getOrDefault(posColors.accentBlue)
                     Surface(
                         onClick = { selectedStyle = tpl },
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = if (isSelected) previewColor.copy(alpha = 0.09f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
                         border = BorderStroke(if (isSelected) 2.dp else 1.dp, if (isSelected) previewColor else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                         modifier = Modifier.fillMaxWidth().testTag("vyapar_tpl_${tpl.code}")
@@ -2226,16 +2242,27 @@ private fun SecurityPrinterBackupTab(
         modifier = Modifier.verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        statusText?.let {
-            Text(it, style = MaterialTheme.typography.bodySmall, color = posColors.accentBlue)
+        statusText?.let { message ->
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Text(
+                    message,
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+            }
         }
 
         Card(
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             border = cardBorder
         ) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(Icons.Filled.Print, contentDescription = null, tint = posColors.accentBlue)
                     Text("Thermal Printer (Bluetooth & USB ESC/POS)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
@@ -2276,11 +2303,11 @@ private fun SecurityPrinterBackupTab(
         }
 
         Card(
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             border = cardBorder
         ) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(Icons.Filled.Security, contentDescription = null, tint = posColors.success)
                     Text("Android Keystore, Session & Device Backup", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
@@ -2377,11 +2404,11 @@ private fun SecurityPrinterBackupTab(
             it.syncStatus in setOf("CONFLICT", "CONFLICT_REQUIRES_REVIEW", "RECONCILIATION_REQUIRED")
         }
         Card(
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             border = cardBorder
         ) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = posColors.accentBlue)
                     Text("Current Device Sync", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
@@ -2424,11 +2451,11 @@ private fun SecurityPrinterBackupTab(
 
         // High-Security Danger Zone: Cascading Account & Workspace Deletion
         Card(
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.24f)),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f))
         ) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error)
                     Text(
@@ -2457,11 +2484,11 @@ private fun SecurityPrinterBackupTab(
         }
 
         Card(
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             border = cardBorder
         ) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(Icons.Filled.Info, contentDescription = null, tint = posColors.accentBlue)
                     Text("Developer & Application Information", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
@@ -2797,8 +2824,8 @@ private fun HybridBridgeDiagnosticsCard(queuedOfflineCount: Int) {
         mutableStateOf<String?>(null)
     }
 
-    Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 text = "Hybrid Kotlin Engine & Pigeon Bridges (${com.example.nativebridge.pigeon.PigeonChannelNames.allChannels.size} Channels)",
                 style = MaterialTheme.typography.titleSmall,
