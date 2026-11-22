@@ -81,7 +81,6 @@ object UniversalPosOfficialReportModule {
                 listOf("Printer Width (mm)", snapshot.business.printerWidthMm.toString()),
                 listOf("Receipt Header Note", snapshot.business.receiptHeaderNote),
                 listOf("Receipt Footer", snapshot.business.receiptFooter),
-                listOf("Invoice Bank Details", snapshot.business.invoiceBankDetails),
                 listOf("Invoice Terms", snapshot.business.invoiceTermsAndConditions),
                 listOf("Export Source", if (snapshot.fetchedFromCloud) "Firestore cloud snapshot" else "Synced workspace snapshot"),
                 listOf("Exported At", dateFormat.format(exportedAt)),
