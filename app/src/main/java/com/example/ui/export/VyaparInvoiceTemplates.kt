@@ -674,8 +674,13 @@ object VyaparInvoiceTemplateEngine {
             .totals { border-top: 1px dashed #64748B; margin-top: 6px; padding-top: 5px; }
             .balance { border: 1px solid #0F172A; padding: 5px; margin-top: 5px; }
             h2, p { margin: 2px 0; text-align: center; }
-            table { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 11px; }
-            th, td { padding: 3px 2px; border-bottom: 1px dashed #CBD5E1; text-align: left; }
+            table { width: 100%; table-layout: fixed; border-collapse: collapse; margin-top: 6px; font-size: 11px; }
+            thead { display: table-header-group; }
+            th, td { padding: 3px 2px; border-bottom: 1px dashed #CBD5E1; text-align: left; overflow-wrap: anywhere; }
+            th:first-child, td:first-child { width: 42%; }
+            th:nth-child(2), td:nth-child(2) { width: 10%; }
+            th:nth-child(3), td:nth-child(3) { width: 23%; }
+            th:nth-child(4), td:nth-child(4) { width: 25%; }
             .bold { font-weight: bold; font-size: 13px; }
             .qr-row { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 8px auto; padding: 5px; border: 1px solid #E2E8F0; border-radius: 5px; }
             @page { size: ${pageWidth} auto; margin: 2mm; }
@@ -696,8 +701,8 @@ object VyaparInvoiceTemplateEngine {
             ${if (payload.customerPhone.isNotBlank()) "<div class=\"meta\"><span>Phone</span><span>${escapeHtml(payload.customerPhone)}</span></div>" else ""}
             ${if (payload.cashierOrActor.isNotBlank()) "<div class=\"meta\"><span>Served by</span><span>${escapeHtml(payload.cashierOrActor)}</span></div>" else ""}
             <table>
-              <tr><th>Item</th><th style='text-align:right;'>Qty</th><th style='text-align:right;'>Price</th><th style='text-align:right;'>Total</th></tr>
-              $rows
+              <thead><tr><th>Item</th><th style='text-align:right;'>Qty</th><th style='text-align:right;'>Price</th><th style='text-align:right;'>Total</th></tr></thead>
+              <tbody>$rows</tbody>
             </table>
             <div class="totals">
               <div>Subtotal: ${MoneyFormatter.format(payload.subtotalMinor, currency)}</div>
