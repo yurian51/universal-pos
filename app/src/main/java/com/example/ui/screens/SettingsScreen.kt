@@ -108,6 +108,7 @@ import com.example.domain.settings.IntegrationStatus
 import com.example.domain.settings.AuditRecordView
 import com.example.domain.settings.exportAuditRecordsCsv
 import com.example.domain.settings.filterAuditRecords
+import com.example.domain.settings.isSupportedTimeZoneId
 import com.example.domain.settings.parseAuditDateBounds
 import com.example.domain.settings.parseTaxRateBasisPoints
 import com.example.domain.settings.resolveIntegrationStatusAfterEdit
@@ -1415,6 +1416,7 @@ private fun BusinessSettingsEditor(
     var minMarginPct by remember(biz.id) { mutableStateOf(biz.profitAlertMinMarginPct.toString()) }
     var cashVarLimit by remember(biz.id) { mutableStateOf(biz.profitAlertCashVarianceMinor.toString()) }
     val taxRateResult = remember(taxPct) { parseTaxRateBasisPoints(taxPct) }
+    val isTimezoneValid = remember(timezone) { isSupportedTimeZoneId(timezone) }
 
     val logoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -1605,7 +1607,17 @@ private fun BusinessSettingsEditor(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
-                    enabled = canManageSettings,value = timezone, onValueChange = { timezone = it }, label = { Text("Timezone") }, singleLine = true, modifier = Modifier.weight(1f))
+                        enabled = canManageSettings,
+                        value = timezone,
+                        onValueChange = { timezone = it },
+                        label = { Text("Timezone") },
+                        isError = !isTimezoneValid,
+                        supportingText = {
+                            if (!isTimezoneValid) Text("Use a valid IANA timezone, for example Africa/Dar_es_Salaam.")
+                        },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
                     OutlinedTextField(
                         enabled = canManageSettings,
                         value = taxPct,
@@ -1850,7 +1862,7 @@ private fun BusinessSettingsEditor(
             }
         }
         Button(
-            enabled = canManageSettings && name.isNotBlank() && taxRateResult.isSuccess,
+            enabled = canManageSettings && name.isNotBlank() && taxRateResult.isSuccess && isTimezoneValid,
             onClick = {
                 val bps = taxRateResult.getOrElse { return@Button }
                 onSave(
