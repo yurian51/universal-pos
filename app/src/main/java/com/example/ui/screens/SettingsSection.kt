@@ -10,12 +10,12 @@ internal enum class SettingsSection(
     private val keywords: Set<String>
 ) {
     OVERVIEW(0, "Command Center", setOf("home", "overview", "dashboard", "muhtasari", "nyumbani", "kituo")),
-    BUSINESS(1, "Business OS", setOf("business", "biashara", "profile", "wasifu", "tax", "vat", "tin", "ushuru", "kodi", "currency", "sarafu", "receipt", "risiti", "logo", "nembo", "brand", "fiscal", "timezone", "date", "date format", "decimal", "precision", "separator", "locale", "address", "anwani", "phone", "simu")),
+    BUSINESS(1, "Business OS", setOf("business", "biashara", "profile", "wasifu", "tax", "vat", "tin", "ushuru", "kodi", "currency", "sarafu", "receipt", "risiti", "logo", "nembo", "brand", "fiscal", "timezone", "date", "date format", "decimal", "precision", "separator", "locale", "address", "anwani", "phone", "simu", "industry", "restaurant", "pharmacy", "module", "inclusive", "profit", "margin", "discount")),
     BRANCHES(2, "Branches & Warehouses", setOf("branch", "branches", "matawi", "tawi", "warehouse", "warehouses", "ghala", "maghala", "location", "store", "duka")),
     PEOPLE(3, "People & Access", setOf("staff", "employee", "employees", "wafanyakazi", "mfanyakazi", "team", "timu", "user", "users", "mtumiaji", "role", "roles", "permission", "permissions", "ruhusa", "access", "ufikiaji")),
     AUDIT(4, "Audit Trail", setOf("audit", "logs", "activity", "history", "ukaguzi", "rekodi", "matukio", "mabadiliko")),
-    SECURITY_DEVICES(5, "Security & Devices", setOf("security", "usalama", "printer", "print", "kichapishi", "printa", "device", "devices", "vifaa", "backup", "nakala", "restore", "rejesha", "keystore", "session", "diagnostics", "scanner", "skana", "bluetooth", "nfc", "biometric", "biometric")),
-    INVOICE_TEMPLATES(6, "Invoice Templates", setOf("invoice", "invoices", "ankara", "template", "templates", "muundo", "receipt design", "paper width", "thermal", "a4", "risiti", "printer layout")),
+    SECURITY_DEVICES(5, "Security & Devices", setOf("security", "usalama", "printer", "print", "kichapishi", "printa", "device", "devices", "vifaa", "backup", "nakala", "restore", "rejesha", "keystore", "session", "diagnostics", "scanner", "skana", "bluetooth", "nfc", "biometric", "account", "delete", "deletion", "password", "cash drawer", "sync", "synchronization", "offline queue", "biometric")),
+    INVOICE_TEMPLATES(6, "Invoice Templates", setOf("invoice", "invoices", "ankara", "template", "templates", "muundo", "receipt design", "receipt template", "paper width", "thermal", "a4", "risiti", "printer layout", "qr", "footer")),
     INTEGRATIONS(7, "Integrations", setOf("integration", "integrations", "miunganisho", "muunganisho", "provider", "mtoa huduma", "payment", "payments", "malipo", "payment gateway", "mpesa", "airtel money", "mixx", "yas", "halopesa", "azampesa", "vault", "credential reference", "connection status", "api"));
 
     companion object {
