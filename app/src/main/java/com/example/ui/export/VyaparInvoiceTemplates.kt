@@ -168,7 +168,15 @@ val VYAPAR_ACCENT_PRESETS = listOf(
     InvoiceAccentColorPreset("#B91C1C", "Crimson"),
     InvoiceAccentColorPreset("#4338CA", "Indigo"),
     InvoiceAccentColorPreset("#0F172A", "Obsidian"),
-    InvoiceAccentColorPreset("#B45309", "Amber")
+    InvoiceAccentColorPreset("#B45309", "Amber"),
+    InvoiceAccentColorPreset("#173B73", "Corporate Navy"),
+    InvoiceAccentColorPreset("#6D3CC8", "Royal Violet"),
+    InvoiceAccentColorPreset("#087F8C", "Modern Teal"),
+    InvoiceAccentColorPreset("#A66B16", "Premium Gold"),
+    InvoiceAccentColorPreset("#BE185D", "Rose"),
+    InvoiceAccentColorPreset("#0E7490", "Ocean"),
+    InvoiceAccentColorPreset("#4D7C0F", "Olive"),
+    InvoiceAccentColorPreset("#475569", "Slate")
 )
 
 object NumberToWordsConverter {
@@ -541,6 +549,21 @@ object VyaparInvoiceTemplateEngine {
               .sig-box { text-align: center; min-width: 150px; padding-top: 26px; border-top: 1px solid #475569; font-size: 10px; font-weight: 600; color: #334155; }
               .qr-wrap { display: flex; align-items: center; gap: 8px; border: 1px solid #E2E8F0; border-radius: 6px; padding: 5px 8px; }
               .brand { margin-top: 10px; text-align: center; font-size: 9px; color: #64748B; }
+              .items tr, .box, .totals-card, .footer-grid, .qr-wrap { break-inside: avoid; page-break-inside: avoid; }
+              .items thead { display: table-header-group; }
+              @page { size: A4 portrait; margin: 10mm; }
+              @media screen and (max-width: 560px) {
+                body { padding: 4px; font-size: 11px; }
+                .grid-2, .split-bottom, .footer-grid { flex-direction: column; }
+                .totals-card { width: auto; }
+                table.items { font-size: 9px; }
+                table.items th, table.items td { padding: 4px 3px; }
+              }
+              @media print {
+                body { max-width: none; margin: 0; padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+                .frame { box-shadow: none !important; }
+                .items tr, .box, .totals-card, .footer-grid { break-inside: avoid; page-break-inside: avoid; }
+              }
             </style></head><body>
               <div class="frame">
                 $headerHtml
@@ -644,6 +667,11 @@ object VyaparInvoiceTemplateEngine {
             th, td { padding: 3px 2px; border-bottom: 1px dashed #CBD5E1; text-align: left; }
             .bold { font-weight: bold; font-size: 13px; }
             .qr-row { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 8px auto; padding: 5px; border: 1px solid #E2E8F0; border-radius: 5px; }
+            @page { margin: 2mm; }
+            @media print {
+              body { width: auto; max-width: none; margin: 0; padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+              table, tr, .qr-row { break-inside: avoid; page-break-inside: avoid; }
+            }
             </style></head><body>
             $logoHtml
             <h2>${escapeHtml(business.name)}</h2>
