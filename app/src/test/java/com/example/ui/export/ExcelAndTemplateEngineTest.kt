@@ -329,6 +329,73 @@ class ExcelAndTemplateEngineTest {
     }
 
     @Test
+    fun invoiceHtml_escapesUntrustedTextAndRejectsMalformedLogoData() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val unsafeBusiness = Business(
+            id = "biz_html",
+            name = """Acme <script>alert("x")</script> & Sons""",
+            currency = "TZS",
+            address = """1 Main St " onclick="alert(1)""",
+            invoiceBankDetails = """Bank & Co <img src=x onerror=alert(1)>""",
+            invoiceTermsAndConditions = """Terms 'quoted' & <b>bold</b>""",
+            showLogoOnReceipt = true,
+            logoBase64 = """AAAA" onerror="alert(1)"""
+        )
+        val branch = Branch(id = "br_html", name = """HQ <svg onload="alert(1)">""")
+        val payload = VyaparInvoiceRenderPayload(
+            docTitle = "TAX INVOICE",
+            docNumber = """INV-"<test>""",
+            status = "PAID",
+            dateText = "2026-11-22",
+            validUntilText = "",
+            deliveryAddress = "",
+            vehicleNumber = "",
+            cashierOrActor = "",
+            customerName = """Customer <script>alert(1)</script> & Co""",
+            customerPhone = "",
+            customerOutstandingMinor = null,
+            paymentSummary = "CASH",
+            subtotalMinor = 1000L,
+            discountMinor = 0L,
+            taxMinor = 0L,
+            totalMinor = 1000L,
+            paidMinor = 1000L,
+            balanceMinor = 0L,
+            items = listOf(mapOf("name" to """Item <img src=x onerror="x"> & 'quoted'""")),
+            notes = """Note <iframe src=x> & "quoted" 'single'""",
+            qrPayload = "safe-qr-payload",
+            upiCode = "SAFE-REF",
+            idempotencyRef = "SAFE-ID"
+        )
+
+        val html = VyaparInvoiceTemplateEngine.buildStyledHtml(
+            business = unsafeBusiness,
+            branch = branch,
+            payload = payload,
+            overrideStyle = VyaparInvoiceTemplateStyle.CORPORATE_CLASSIC
+        )
+        assertTrue(html.contains("&lt;script&gt;"))
+        assertTrue(html.contains("&lt;svg"))
+        assertTrue(html.contains("&lt;img"))
+        assertTrue(html.contains("&amp;"))
+        assertTrue(html.contains("&quot;"))
+        assertTrue(html.contains("&#39;"))
+        assertTrue("Untrusted script markup must never be emitted as HTML", !html.contains("<script>"))
+        assertTrue("Malformed logo data must not be interpolated into an image attribute", !html.contains("onerror="))
+        assertTrue("Invalid logo data should omit the logo element", !html.contains("<img src="))
+
+        val thermalHtml = VyaparInvoiceTemplateEngine.buildStyledHtml(
+            business = unsafeBusiness,
+            branch = branch,
+            payload = payload,
+            overrideStyle = VyaparInvoiceTemplateStyle.THERMAL_80MM
+        )
+        assertTrue(thermalHtml.contains("&lt;script&gt;"))
+        assertTrue(!thermalHtml.contains("<script>"))
+        assertTrue(!thermalHtml.contains("onerror="))
+    }
+
+    @Test
     fun otherIncomeJournal_isBalancedDoubleEntry() {
         val jrn = AccountingEngine.buildOtherIncomeJournal(
             incomeId = "inc_101",
