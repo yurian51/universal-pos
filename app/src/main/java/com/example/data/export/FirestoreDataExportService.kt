@@ -22,6 +22,8 @@ import com.example.ui.VyaparUiState
 import com.example.ui.export.ExportReportSelection
 import com.example.ui.export.FinancialStatementExportModule
 import com.example.ui.export.StoredTransactionsSnapshot
+import com.example.ui.export.UniversalPosOfficialReportModule
+import com.example.ui.export.ExcelWorkbookExporter
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
@@ -177,12 +179,12 @@ class FirestoreDataExportService @Inject constructor(
             fallbackVyapar = fallbackVyapar
         ).getOrElse { return Result.failure(it) }
 
-        val sheets = FinancialStatementExportModule.buildAllSheets(snapshot, selection)
-        FinancialStatementExportModule.writeWorkbookToUri(
+        val sheets = UniversalPosOfficialReportModule.buildAllSheets(snapshot, selection)
+        ExcelWorkbookExporter.writeWorkbookToUri(
             context = context,
             uri = uri,
-            snapshot = snapshot,
-            selection = selection
+            sheets = sheets,
+            businessName = snapshot.business.name.ifBlank { "Universal POS" }
         ).getOrElse { return Result.failure(it) }
 
         return Result.success(
@@ -237,7 +239,10 @@ class FirestoreDataExportService @Inject constructor(
         fun convertSnapshotToXlsxBytes(
             snapshot: StoredTransactionsSnapshot,
             selection: ExportReportSelection = ExportReportSelection.ALL
-        ): ByteArray = FinancialStatementExportModule.buildWorkbookBytes(snapshot, selection)
+        ): ByteArray = ExcelWorkbookExporter.buildWorkbookBytes(
+            sheets = UniversalPosOfficialReportModule.buildAllSheets(snapshot, selection),
+            businessName = snapshot.business.name.ifBlank { "Universal POS" }
+        )
 
         fun convertSnapshotToFinancialPdfBytes(
             snapshot: StoredTransactionsSnapshot,
