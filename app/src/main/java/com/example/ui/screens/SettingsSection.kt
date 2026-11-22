@@ -16,7 +16,8 @@ internal enum class SettingsSection(
     AUDIT(4, "Audit Trail", setOf("audit", "logs", "activity", "history", "ukaguzi", "rekodi", "matukio", "mabadiliko")),
     SECURITY_DEVICES(5, "Security & Devices", setOf("security", "usalama", "printer", "print", "kichapishi", "printa", "device", "devices", "vifaa", "backup", "nakala", "restore", "rejesha", "keystore", "session", "diagnostics", "scanner", "skana", "bluetooth", "nfc", "biometric", "account", "delete", "deletion", "password", "cash drawer", "sync", "synchronization", "offline queue", "biometric")),
     INVOICE_TEMPLATES(6, "Invoice Templates", setOf("invoice", "invoices", "ankara", "template", "templates", "muundo", "receipt design", "receipt template", "paper width", "thermal", "a4", "risiti", "printer layout", "qr", "footer")),
-    INTEGRATIONS(7, "Integrations", setOf("integration", "integrations", "miunganisho", "muunganisho", "provider", "mtoa huduma", "payment", "payments", "malipo", "payment gateway", "mpesa", "airtel money", "mixx", "yas", "halopesa", "azampesa", "vault", "credential reference", "connection status", "api"));
+    INTEGRATIONS(7, "Integrations", setOf("integration", "integrations", "miunganisho", "muunganisho", "provider", "mtoa huduma", "payment", "payments", "malipo", "payment gateway", "mpesa", "airtel money", "mixx", "yas", "halopesa", "azampesa", "vault", "credential reference", "connection status", "api")),
+    GENERAL(8, "General Preferences", setOf("general", "preferences", "language", "lugha", "theme", "appearance", "muonekano", "light", "dark", "system", "font", "date", "currency"));
 
     companion object {
         fun search(query: String): List<SettingsSection> {
