@@ -145,9 +145,6 @@ ALTER TABLE purchases
     ADD COLUMN IF NOT EXISTS round_off_minor BIGINT NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS due_date DATE;
 
-ALTER TABLE payments
-    ADD COLUMN IF NOT EXISTS account_id UUID REFERENCES bank_accounts(id) ON DELETE SET NULL;
-
 CREATE TABLE IF NOT EXISTS units (
     id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     business_id         UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
@@ -419,14 +416,6 @@ CREATE TABLE IF NOT EXISTS purchase_document_lines (
     batch_number        VARCHAR(64) NOT NULL DEFAULT '',
     expiry_date         DATE
 );
-
-ALTER TABLE document_sequences
-    ADD CONSTRAINT fk_document_sequences_financial_year
-    FOREIGN KEY (financial_year_id) REFERENCES financial_years(id) ON DELETE SET NULL;
-
-ALTER TABLE bank_statement_lines
-    ADD CONSTRAINT fk_bank_statement_reconciliation
-    FOREIGN KEY (reconciliation_id) REFERENCES bank_reconciliations(id) ON DELETE SET NULL;
 
 -- ---------------------------------------------------------------------------
 -- 6. Inventory control and warehouse operations
@@ -872,6 +861,18 @@ CREATE TABLE IF NOT EXISTS sync_conflicts (
     created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE (business_id, event_id)
 );
+
+-- Resolve references whose target tables are introduced later in this additive migration.
+ALTER TABLE payments
+    ADD COLUMN IF NOT EXISTS account_id UUID REFERENCES bank_accounts(id) ON DELETE SET NULL;
+
+ALTER TABLE document_sequences
+    ADD CONSTRAINT fk_document_sequences_financial_year
+    FOREIGN KEY (financial_year_id) REFERENCES financial_years(id) ON DELETE SET NULL;
+
+ALTER TABLE bank_statement_lines
+    ADD CONSTRAINT fk_bank_statement_reconciliation
+    FOREIGN KEY (reconciliation_id) REFERENCES bank_reconciliations(id) ON DELETE SET NULL;
 
 -- ---------------------------------------------------------------------------
 -- 10. Query indexes and tenant isolation
