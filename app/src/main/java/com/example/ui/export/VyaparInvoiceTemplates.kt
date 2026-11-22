@@ -443,33 +443,48 @@ object VyaparInvoiceTemplateEngine {
             """.trimIndent()
         }.joinToString("")
 
-        // Keep fixed-per-unit tax separate from percentage VAT slabs.
-        val slabMap = linkedMapOf<String, Pair<Long, Long>>()
-        payload.items.forEach { item ->
+        // Keep fixed-per-unit tax separate from percentage VAT slabs. Allocate the final
+        // transaction tax back across lines so rounding and cart discounts reconcile exactly.
+        val rawTaxRows = payload.items.map { item ->
             val q = ((item["qty"] as? Number)?.toLong() ?: 1L).coerceAtLeast(0L)
             val p = ((item["unitPriceMinor"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
             val d = ((item["lineDiscountMinor"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
             val net = lineNetMinor(item, q, p, d)
             val kind = (item["taxCalculationType"] as? String)?.uppercase(Locale.US) ?: "PERCENTAGE"
             val label: String
-            val taxAmt: Long
+            val rawTax: BigInteger
             if (kind == "FIXED_AMOUNT") {
                 val perUnit = ((item["fixedTaxMinorPerUnit"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
-                taxAmt = BigInteger.valueOf(perUnit).multiply(BigInteger.valueOf(q))
-                    .min(BigInteger.valueOf(Long.MAX_VALUE)).toLong()
+                rawTax = BigInteger.valueOf(perUnit).multiply(BigInteger.valueOf(q))
                 label = "Fixed ${MoneyFormatter.format(perUnit, currency)} / unit"
             } else {
                 val rate = ((item["taxRateBps"] as? Number)?.toLong() ?: business.taxRateBps).coerceAtLeast(0L)
                 val denominator = BigDecimal.valueOf(10_000L).add(BigDecimal.valueOf(if (business.taxInclusivePricing) rate else 0L))
-                taxAmt = BigDecimal.valueOf(net).multiply(BigDecimal.valueOf(rate))
-                    .divide(denominator, 0, RoundingMode.HALF_UP)
-                    .toBigInteger().coerceIn(BigInteger.ZERO, BigInteger.valueOf(Long.MAX_VALUE)).toLong()
+                rawTax = BigDecimal.valueOf(net).multiply(BigDecimal.valueOf(rate))
+                    .divide(denominator, 0, RoundingMode.HALF_UP).toBigInteger()
                 label = "VAT / Tax ${String.format(Locale.US, "%.1f%%", rate / 100.0)}"
             }
-            val appliedTax = if (business.taxInclusivePricing) taxAmt.coerceAtMost(net) else taxAmt
-            val taxableValue = if (business.taxInclusivePricing) (net - appliedTax).coerceAtLeast(0L) else net
-            val current = slabMap[label] ?: (0L to 0L)
-            slabMap[label] = safeAddMinor(current.first, taxableValue) to safeAddMinor(current.second, appliedTax)
+            Triple(label, net, rawTax.max(BigInteger.ZERO))
+        }
+        val rawTaxTotal = rawTaxRows.fold(BigInteger.ZERO) { sum, row -> sum.add(row.third) }
+        val slabMap = linkedMapOf<String, Pair<Long, Long>>()
+        var allocatedTax = 0L
+        rawTaxRows.forEachIndexed { index, row ->
+            val remainingTax = (payload.taxMinor - allocatedTax).coerceAtLeast(0L)
+            val lineTax = when {
+                remainingTax == 0L -> 0L
+                index == rawTaxRows.lastIndex -> remainingTax
+                rawTaxTotal <= BigInteger.ZERO -> 0L
+                else -> BigDecimal(row.third).multiply(BigDecimal.valueOf(payload.taxMinor.coerceAtLeast(0L)))
+                    .divide(BigDecimal(rawTaxTotal), 0, RoundingMode.HALF_UP)
+                    .toBigInteger().coerceIn(BigInteger.ZERO, BigInteger.valueOf(remainingTax)).toLong()
+            }
+            allocatedTax = safeAddMinor(allocatedTax, lineTax)
+            val taxableValue = if (business.taxInclusivePricing) {
+                (row.second - lineTax.coerceAtMost(row.second)).coerceAtLeast(0L)
+            } else row.second
+            val current = slabMap[row.first] ?: (0L to 0L)
+            slabMap[row.first] = safeAddMinor(current.first, taxableValue) to safeAddMinor(current.second, lineTax)
         }
 
         val taxTableHtml = if (business.invoiceShowTaxTable && slabMap.isNotEmpty()) {
