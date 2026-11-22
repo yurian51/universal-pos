@@ -71,4 +71,14 @@ class SettingsSectionSearchTest {
         assertEquals(listOf(SettingsSection.INTEGRATIONS), searchSettingsSections("malipo"))
     }
 
+    @Test
+    fun accountDeletionSearchRoutesToSecurity() {
+        assertEquals(listOf(SettingsSection.SECURITY_DEVICES), searchSettingsSections("account deletion"))
+    }
+
+    @Test
+    fun businessModuleSearchRoutesToBusinessOs() {
+        assertEquals(listOf(SettingsSection.BUSINESS), searchSettingsSections("restaurant module"))
+    }
+
 }
