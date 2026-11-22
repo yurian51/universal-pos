@@ -1553,10 +1553,38 @@ class PosViewModel @AssistedInject constructor(
             notify("Permission denied: MANAGE_INVENTORY required")
             return
         }
+        val sku = product.sku.trim()
+        val barcode = product.barcode.trim()
+        if (product.name.isBlank() || sku.isBlank()) {
+            notify("Product name and SKU are required")
+            return
+        }
+        val identityConflict = state.products.firstOrNull { current ->
+            current.id != product.id && (
+                current.sku.trim().equals(sku, ignoreCase = true) ||
+                    (barcode.isNotBlank() && current.barcode.trim().equals(barcode, ignoreCase = true))
+                )
+        }
+        if (identityConflict != null) {
+            notify(
+                if (identityConflict.sku.trim().equals(sku, ignoreCase = true)) {
+                    "SKU already belongs to ${identityConflict.name}"
+                } else {
+                    "Barcode already belongs to ${identityConflict.name}"
+                }
+            )
+            return
+        }
         viewModelScope.launch {
             repository.saveProduct(
                 business = biz,
-                product = product,
+                product = product.copy(
+                    name = product.name.trim(),
+                    sku = sku,
+                    barcode = barcode,
+                    category = product.category.trim().ifBlank { "General" },
+                    unit = product.unit.trim().ifBlank { "Pcs" }
+                ),
                 actorName = state.activeMember?.displayName ?: userDisplayName,
                 actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
             ).onSuccess { notify("Product saved") }
@@ -1571,18 +1599,47 @@ class PosViewModel @AssistedInject constructor(
             notify("Permission denied: MANAGE_INVENTORY required")
             return
         }
+        if (products.isEmpty()) {
+            notify("No product rows to import")
+            return
+        }
         viewModelScope.launch {
-            var count = 0
-            products.forEach { p ->
-                val res = repository.saveProduct(
+            val knownSkus = state.products.mapNotNull { it.sku.trim().takeIf(String::isNotBlank)?.lowercase() }.toMutableSet()
+            val knownBarcodes = state.products.mapNotNull { it.barcode.trim().takeIf(String::isNotBlank)?.lowercase() }.toMutableSet()
+            val accepted = mutableListOf<Product>()
+            var skipped = 0
+            products.forEach { candidate ->
+                val sku = candidate.sku.trim()
+                val barcode = candidate.barcode.trim()
+                val valid = candidate.name.isNotBlank() && sku.isNotBlank()
+                val uniqueSku = sku.lowercase() !in knownSkus
+                val uniqueBarcode = barcode.isBlank() || barcode.lowercase() !in knownBarcodes
+                if (!valid || !uniqueSku || !uniqueBarcode) {
+                    skipped++
+                } else {
+                    knownSkus += sku.lowercase()
+                    if (barcode.isNotBlank()) knownBarcodes += barcode.lowercase()
+                    accepted += candidate.copy(
+                        name = candidate.name.trim(),
+                        sku = sku,
+                        barcode = barcode,
+                        category = candidate.category.trim().ifBlank { "General" },
+                        unit = candidate.unit.trim().ifBlank { "Pcs" },
+                        branchId = candidate.branchId.ifBlank { state.activeBranch?.id.orEmpty() }
+                    )
+                }
+            }
+            var imported = 0
+            accepted.forEach { candidate ->
+                val result = repository.saveProduct(
                     business = biz,
-                    product = p,
+                    product = candidate,
                     actorName = state.activeMember?.displayName ?: userDisplayName,
                     actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
                 )
-                if (res.isSuccess) count++
+                if (result.isSuccess) imported++ else skipped++
             }
-            notify("Imported $count products")
+            notify("Import complete: $imported added, $skipped skipped (invalid or duplicate rows)")
         }
     }
 
