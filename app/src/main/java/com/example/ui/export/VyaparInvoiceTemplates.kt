@@ -644,7 +644,9 @@ object VyaparInvoiceTemplateEngine {
         payload: VyaparInvoiceRenderPayload
     ): String {
         val currency = business.currency.ifBlank { "TZS" }
-        val maxWidth = if (business.printerWidthMm == 58L) "210px" else "300px"
+        val printerWidth = if (business.printerWidthMm == 58L) 58 else 80
+        val maxWidth = if (printerWidth == 58) "210px" else "300px"
+        val pageWidth = "${printerWidth}mm"
         val qrModulePx = when (business.receiptQrSize.uppercase(Locale.US)) {
             "SMALL" -> 1
             "STANDARD" -> 2
@@ -666,16 +668,20 @@ object VyaparInvoiceTemplateEngine {
         }
         return """
             <html><head><style>
-            body { font-family: monospace; max-width: $maxWidth; margin: 0 auto; padding: 10px; color: #0F172A; font-size: 11px; }
+            * { box-sizing: border-box; }
+            body { font-family: monospace; width: 100%; max-width: $maxWidth; margin: 0 auto; padding: 8px; color: #0F172A; font-size: 11px; overflow-wrap: anywhere; }
+            .meta { display: flex; justify-content: space-between; gap: 6px; border-bottom: 1px dashed #94A3B8; padding: 3px 0; }
+            .totals { border-top: 1px dashed #64748B; margin-top: 6px; padding-top: 5px; }
+            .balance { border: 1px solid #0F172A; padding: 5px; margin-top: 5px; }
             h2, p { margin: 2px 0; text-align: center; }
             table { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 11px; }
             th, td { padding: 3px 2px; border-bottom: 1px dashed #CBD5E1; text-align: left; }
             .bold { font-weight: bold; font-size: 13px; }
             .qr-row { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 8px auto; padding: 5px; border: 1px solid #E2E8F0; border-radius: 5px; }
-            @page { margin: 2mm; }
+            @page { size: $pageWidth auto; margin: 2mm; }
             @media print {
-              body { width: auto; max-width: none; margin: 0; padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-              table, tr, .qr-row { break-inside: avoid; page-break-inside: avoid; }
+              html, body { width: $pageWidth; max-width: $pageWidth; margin: 0; padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+              table, tr, .qr-row, .totals, .balance { break-inside: avoid; page-break-inside: avoid; }
             }
             </style></head><body>
             $logoHtml
@@ -685,18 +691,24 @@ object VyaparInvoiceTemplateEngine {
             <p>Tel: ${escapeHtml(business.phone)} | TIN: ${escapeHtml(business.tinNumber)}</p>
             <hr/>
             <p class="bold">${escapeHtml(payload.docTitle)} #${escapeHtml(payload.docNumber)}</p>
-            <p>${escapeHtml(payload.dateText)} | ${escapeHtml(payload.customerName)}</p>
+            <p>${escapeHtml(payload.dateText)}</p>
+            <div class="meta"><span>Customer</span><strong>${escapeHtml(payload.customerName)}</strong></div>
+            ${if (payload.customerPhone.isNotBlank()) "<div class=\"meta\"><span>Phone</span><span>${escapeHtml(payload.customerPhone)}</span></div>" else ""}
+            ${if (payload.cashierOrActor.isNotBlank()) "<div class=\"meta\"><span>Served by</span><span>${escapeHtml(payload.cashierOrActor)}</span></div>" else ""}
             <table>
               <tr><th>Item</th><th style='text-align:right;'>Qty</th><th style='text-align:right;'>Price</th><th style='text-align:right;'>Total</th></tr>
               $rows
             </table>
-            <div style="margin-top:6px;">
+            <div class="totals">
               <div>Subtotal: ${MoneyFormatter.format(payload.subtotalMinor, currency)}</div>
               ${if (payload.discountMinor > 0L) "<div>Discount: -${MoneyFormatter.format(payload.discountMinor, currency)}</div>" else ""}
               <div>Tax/VAT: ${MoneyFormatter.format(payload.taxMinor, currency)}</div>
               <div class="bold">GRAND TOTAL: ${MoneyFormatter.format(payload.totalMinor, currency)}</div>
               <div>Paid (${escapeHtml(payload.paymentSummary)}): ${MoneyFormatter.format(payload.paidMinor, currency)}</div>
+              <div class="balance"><strong>Balance Due: ${MoneyFormatter.format(payload.balanceMinor, currency)}</strong></div>
             </div>
+            ${if (payload.notes.isNotBlank()) "<p style=\"text-align:left;margin-top:6px;\"><strong>Note:</strong> ${escapeHtml(payload.notes)}</p>" else ""}
+            ${if (payload.validUntilText.isNotBlank()) "<p>Valid until: ${escapeHtml(payload.validUntilText)}</p>" else ""}
             ${if (business.showQrOnReceipt) """<div class="qr-row"><div>$qrSvg</div><div style="font-size:9px;">Verify Receipt<br/>${escapeHtml(payload.upiCode)}</div></div>""" else ""}
             <p>${escapeHtml(business.receiptFooter)}</p>
             <p style="font-size:9px;color:#64748B;">${escapeHtml(AppBrand.DEVELOPER_ATTRIBUTION)}</p>
