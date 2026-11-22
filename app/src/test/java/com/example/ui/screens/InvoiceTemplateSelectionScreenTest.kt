@@ -150,6 +150,40 @@ class InvoiceTemplateSelectionScreenTest {
     }
 
     @Test
+    fun premiumGoldTemplate_canBeSelectedAndSavedForBusiness() {
+        val business = Business(
+            id = "biz_gold",
+            ownerId = "owner_gold",
+            name = "Kilimanjaro Supplies",
+            currency = "TZS"
+        )
+        var savedBusiness: Business? = null
+
+        composeRule.setContent {
+            MaterialTheme {
+                InvoiceTemplateSelectionScreen(
+                    state = PosUiState(
+                        userProfile = UserProfile(userId = "owner_gold", displayName = "Owner"),
+                        activeBusiness = business,
+                        sales = emptyList()
+                    ),
+                    onSaveBusiness = { savedBusiness = it },
+                    onBack = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("tpl_cat_PROFESSIONAL").performScrollTo().performClick()
+        composeRule.onNodeWithTag("tpl_card_PREMIUM_GOLD").performScrollTo().performClick()
+        composeRule.onNodeWithTag("invoice_templates_save_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(VyaparInvoiceTemplateStyle.PREMIUM_GOLD.code, savedBusiness?.invoiceTemplateStyle)
+        assertEquals("#A66B16", savedBusiness?.invoiceAccentColorHex)
+    }
+
+    @Test
     fun cashierWithoutManageSettingsPermission_cannotSaveTemplate() {
         val business = Business(id = "biz1", ownerId = "owner_1", name = "Arusha Traders")
         val cashier = BusinessMember(
