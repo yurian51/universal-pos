@@ -50,6 +50,7 @@ data class ServiceBranchPerformance(
     val branchId: String,
     val dayEpoch: Long,
     val serviceUnits: Long,
+    val refundedUnits: Long,
     val serviceCount: Int,
     val grossRevenueMinor: Long,
     val refundsMinor: Long,
@@ -306,6 +307,7 @@ object VyaparReportBuilder {
                         day,
                         row.serviceCount.toString(),
                         row.serviceUnits.toString(),
+                        row.refundedUnits.toString(),
                         fmt(row.grossRevenueMinor),
                         fmt(row.refundsMinor),
                         fmt(row.netRevenueMinor),
@@ -326,10 +328,10 @@ object VyaparReportBuilder {
                         (if (isSwahili) "Marejesho" else "Service refunds") to fmt(refundsTotal),
                         (if (isSwahili) "Faida ghafi" else "Gross service profit") to fmt(profit)
                     ),
-                    headers = listOf("Branch", "Day (UTC)", "Services", "Units", "Gross Revenue", "Refunds", "Net Revenue", "Est. Cost", "Gross Profit"),
+                    headers = listOf("Branch", "Day (UTC)", "Services", "Units Sold", "Units Refunded", "Gross Revenue", "Refunds", "Net Revenue", "Est. Cost", "Gross Profit"),
                     rows = rows,
-                    totalsRow = listOf("TOTAL", "${performance.size} days", performance.sumOf { it.serviceCount }.toString(), performance.sumOf { it.serviceUnits }.toString(), fmt(performance.sumOf { it.grossRevenueMinor }), fmt(refundsTotal), fmt(revenue), fmt(cost), fmt(profit)),
-                    rightAlignedColumns = setOf(2, 3, 4, 5, 6, 7, 8),
+                    totalsRow = listOf("TOTAL", "${performance.size} branch-days", performance.sumOf { it.serviceCount }.toString(), performance.sumOf { it.serviceUnits }.toString(), performance.sumOf { it.refundedUnits }.toString(), fmt(performance.sumOf { it.grossRevenueMinor }), fmt(refundsTotal), fmt(revenue), fmt(cost), fmt(profit)),
+                    rightAlignedColumns = setOf(2, 3, 4, 5, 6, 7, 8, 9),
                     printableLines = listOf("Net service revenue: ${fmt(revenue)} | Estimated cost: ${fmt(cost)} | Gross profit: ${fmt(profit)}") + rows.map { it.joinToString(" | ") }
                 )
             }
