@@ -52,6 +52,18 @@ class BillableServiceDaoTest {
         assertEquals(1, dao.observeAll("biz-a", "").first().size)
     }
 
+    @Test fun activeServiceNamesAreUniqueIgnoringCaseWithinVisibleBranchScope() = runBlocking {
+        val dao = db.billableServiceDao()
+        dao.upsert(service("global-copy", "biz-a", "", "Photocopy"))
+        dao.upsert(service("branch-print", "biz-a", "branch-a", "Colour printing"))
+
+        assertEquals(1, dao.countActiveNameConflicts("biz-a", "branch-a", "  PHOTOCOPY ", ""))
+        assertEquals(1, dao.countActiveNameConflicts("biz-a", "branch-a", "colour PRINTING", ""))
+        assertEquals(0, dao.countActiveNameConflicts("biz-a", "branch-b", "Colour printing", ""))
+        assertEquals(0, dao.countActiveNameConflicts("biz-b", "branch-a", "Photocopy", ""))
+        assertEquals(0, dao.countActiveNameConflicts("biz-a", "branch-a", "Photocopy", "global-copy"))
+    }
+
     private fun service(id: String, businessId: String, branchId: String, name: String) =
         BillableServiceEntity(
             id = id, businessId = businessId, branchId = branchId, name = name,
