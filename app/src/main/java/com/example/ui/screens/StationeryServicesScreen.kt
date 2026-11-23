@@ -71,6 +71,7 @@ fun StationeryServicesScreen(
         viewModel.observeServices(businessId, branchId)
     }
     val services by servicesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    LaunchedEffect(businessId, branchId) { viewModel.syncNow(businessId, branchId) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var editing by remember(businessId, branchId) { mutableStateOf<BillableServiceEntity?>(null) }
@@ -154,6 +155,7 @@ fun StationeryServicesScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     Text(MoneyFormatter.format(service.sellingRateMinor, currency), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                    if (service.syncStatus == "PENDING") Text(if (isSw) "Inasubiri kusawazishwa mtandaoni" else "Waiting to sync online", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
                                     Text(
                                         (if (isSw) "Gharama ya makadirio: " else "Estimated cost: ") + MoneyFormatter.format(service.estimatedCostMinor, currency),
                                         style = MaterialTheme.typography.labelSmall,
