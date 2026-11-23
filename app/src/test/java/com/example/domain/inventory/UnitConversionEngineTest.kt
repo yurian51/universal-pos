@@ -41,9 +41,9 @@ class UnitConversionEngineTest {
 
     @Test
     fun convertsBetweenAlternateUnitsAndRoundsHalfUp() {
-        assertEquals(2L, UnitConversionEngine.convertQuantity(1, "HALF_REAM", "REAM", units))
-        assertEquals(250L, UnitConversionEngine.convertQuantity(1, "REAM", "HALF_REAM", units))
-        assertEquals(1L, UnitConversionEngine.convertQuantity(1, "PACK", "REAM", units))
+        assertEquals(1L, UnitConversionEngine.convertQuantity(1, "HALF_REAM", "REAM", units))
+        assertEquals(2L, UnitConversionEngine.convertQuantity(1, "REAM", "HALF_REAM", units))
+        assertEquals(1L, UnitConversionEngine.convertQuantity(50, "PACK", "REAM", units))
     }
 
     @Test
