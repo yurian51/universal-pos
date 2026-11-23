@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -107,7 +109,7 @@ fun StationeryServicesScreen(
                     Text(if (isSw) " Ongeza" else " Add")
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf("ALL", "PHOTOCOPY", "PRINTING", "SCANNING", "TYPING", "LAMINATION", "BINDING", "OTHER").forEach { category ->
                     FilterChip(
                         selected = categoryFilter == category,
@@ -246,7 +248,7 @@ private fun ServiceEditorDialog(
                 Text(if (isSw) "Aina ya huduma" else "Service category", style = MaterialTheme.typography.labelMedium)
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     listOf("PHOTOCOPY", "PRINTING", "SCANNING", "TYPING", "LAMINATION", "BINDING", "PASSPORT_PHOTO", "INTERNET", "OTHER").chunked(3).forEach { group ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             group.forEach { option ->
                                 FilterChip(selected = category == option, onClick = { category = option }, label = { Text(option.replace('_', ' '), style = MaterialTheme.typography.labelSmall) })
                             }
@@ -266,16 +268,32 @@ private fun ServiceEditorDialog(
         },
         confirmButton = {
             Button(onClick = {
-                val parsedRate = runCatching { MoneyFormatter.parseInputToMinor(rate, currency) }.getOrDefault(-1L)
-                val parsedCost = runCatching { MoneyFormatter.parseInputToMinor(cost, currency) }.getOrDefault(-1L)
+                val parsedRate = parseServiceMoney(rate, currency)
+                val parsedCost = parseServiceMoney(cost, currency)
                 when {
                     name.isBlank() -> error = if (isSw) "Jina linahitajika" else "Service name is required"
-                    rate.isBlank() || parsedRate < 0L -> error = if (isSw) "Weka bei sahihi" else "Enter a valid selling rate"
-                    cost.isBlank() || parsedCost < 0L -> error = if (isSw) "Weka gharama sahihi" else "Enter a valid cost"
+                    parsedRate == null -> error = if (isSw) "Weka bei sahihi" else "Enter a valid selling rate"
+                    parsedCost == null -> error = if (isSw) "Weka gharama sahihi" else "Enter a valid cost"
                     else -> onSave(name, category, unit, rate, cost)
                 }
             }) { Text(if (isSw) "Hifadhi" else "Save service") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(if (isSw) "Ghairi" else "Cancel") } }
     )
+}
+
+
+private fun parseServiceMoney(raw: String, currency: String): Long? {
+    val cleaned = raw.trim().replace(",", "")
+    if (cleaned.isEmpty()) return null
+    return runCatching {
+        val value = cleaned.toBigDecimal()
+        require(value.signum() >= 0) { "Amount cannot be negative" }
+        val minor = if (MoneyFormatter.isTwoDecimalCurrency(currency)) {
+            value.movePointRight(2).setScale(0, java.math.RoundingMode.UNNECESSARY)
+        } else {
+            value.setScale(0, java.math.RoundingMode.UNNECESSARY)
+        }
+        minor.longValueExact()
+    }.getOrNull()
 }
