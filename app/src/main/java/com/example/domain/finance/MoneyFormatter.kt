@@ -45,6 +45,14 @@ object MoneyFormatter {
         }
     }
 
+    fun minorToPlainInput(amountMinor: Long, currency: String = "TZS"): String {
+        return if (isTwoDecimalCurrency(currency)) {
+            String.format(Locale.US, "%.2f", amountMinor / 100.0)
+        } else {
+            amountMinor.toString()
+        }
+    }
+
     fun formatQuantity(
         quantity: java.math.BigDecimal,
         decimalPlaces: Int = 0,

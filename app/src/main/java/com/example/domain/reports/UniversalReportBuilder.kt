@@ -20,26 +20,33 @@ enum class BusinessReportType(
     val categoryEn: String
 ) {
     DAY_BOOK("Day Book", "Kitabu cha Siku", "Transaction"),
+    ALL_TRANSACTIONS("All Transactions", "Miamala Yote", "Transaction"),
     SALE_SUMMARY("Sale Report", "Ripoti ya Mauzo", "Transaction"),
     PURCHASE_SUMMARY("Purchase Report", "Ripoti ya Manunuzi", "Transaction"),
     RETURNS_CREDIT_DEBIT_NOTES("Credit & Debit Notes", "Hati za Marejesho", "Transaction"),
+    PROFIT_AND_LOSS("Profit & Loss", "Faida na Hasara", "Transaction"),
     BILL_WISE_PROFIT("Bill-wise Profit", "Faida kwa Kila Risiti", "Transaction"),
+    SALE_AGING("Sale Aging", "Umri wa Madai ya Mauzo", "Transaction"),
+    PURCHASE_AGING("Purchase Aging", "Umri wa Madai ya Manunuzi", "Transaction"),
     DISCOUNT_SUMMARY("Discount & Promo Report", "Ripoti ya Punguzo", "Transaction"),
-    PARTY_SUMMARY("All Parties (AR/AP)", "Pande Zote (Madeni)", "Party"),
-    PARTY_STATEMENT("Party Running Ledger", "Leja ya Mteja/Msambazaji", "Party"),
+    PARTY_SUMMARY("All Parties Report", "Pande Zote (Madeni)", "Party"),
+    PARTY_STATEMENT("Party Statement", "Leja ya Mteja/Msambazaji", "Party"),
+    PARTY_REPORT_BY_ITEMS("Party Report by Items", "Ripoti ya Mteja kwa Bidhaa", "Party"),
     AGEING_REPORT("Receivable / Payable Ageing", "Umri wa Madeni (Ageing)", "Party"),
     PARTY_WISE_PL("Party-wise Profit & Loss", "Faida kwa Kila Mteja", "Party"),
     VAT_TAX_SUMMARY("Tax / VAT Summary", "Muhtasari wa Kodi (VAT)", "Tax"),
     TAX_INPUT_OUTPUT_REGISTER("VAT Input vs Output", "Kodi ya Mauzo vs Manunuzi", "Tax"),
     ITEM_PROFIT_LOSS("Item-wise Profit & Loss", "Faida kwa Kila Bidhaa", "Stock"),
-    STOCK_VALUATION("Stock Summary & Valuation", "Thamani ya Stoo", "Stock"),
+    ITEM_REPORT_BY_PARTY("Item Report by Party", "Ripoti ya Bidhaa kwa Mteja", "Stock"),
+    STOCK_VALUATION("Stock Summary", "Muhtasari & Thamani ya Stoo", "Stock"),
     ITEM_STOCK_LEDGER("Item Stock Ledger", "Leja ya Mwendo wa Stoo", "Stock"),
-    LOW_STOCK("Low & Out of Stock", "Stoo Ndogo & Zilizokwisha", "Stock"),
+    LOW_STOCK("Low Stock Summary", "Stoo Ndogo & Zilizokwisha", "Stock"),
     BATCH_EXPIRY("Batch & Expiry Report", "Bachi & Muda wa Kuisha", "Stock"),
     EXPENSE_CATEGORY("Expense by Category", "Matumizi kwa Kundi", "Finance"),
     CASH_BANK_FLOW("Cash, Bank & Cheques", "Mtiririko wa Fedha & Benki", "Finance"),
     BALANCE_SHEET("Balance Sheet", "Mizania ya Biashara", "Finance"),
-    CASH_FLOW("Cash Flow Statement", "Mzunguko wa Fedha", "Finance"),
+    TRIAL_BALANCE("Trial Balance", "Mizania ya Majaribio", "Finance"),
+    CASH_FLOW("Cash Flow", "Mzunguko wa Fedha", "Finance"),
     LOAN_EMI_REPORT("Loan & EMI Summary", "Ripoti ya Mikopo & EMI", "Finance")
 }
 
@@ -147,13 +154,67 @@ object UniversalReportBuilder {
         filteredSales: List<Sale>,
         selectedPartyCustomer: Customer? = null,
         selectedPartySupplier: Supplier? = null,
+        filterPartyKey: String = "ALL",
+        filterProductId: String = "ALL",
+        filterCategory: String = "ALL",
         isSwahili: Boolean = false
     ): BusinessReportResult {
         val currency = state.activeBusiness?.currency ?: "TZS"
         val tz = state.activeBusiness?.timezone ?: "Africa/Dar_es_Salaam"
         val dateFmt = state.activeBusiness?.dateFormat ?: "DD/MM/YYYY"
         val fmt = { minor: Long -> MoneyFormatter.format(minor, currency) }
-        val completedSales = filteredSales.filter { it.status in setOf("COMPLETED", "PARTIALLY_REFUNDED", "REFUNDED") }
+        val productById = state.products.associateBy { it.id }
+
+        val custFilterId = filterPartyKey.takeIf { it.startsWith("CUST:") }?.removePrefix("CUST:")
+        val supFilterId = filterPartyKey.takeIf { it.startsWith("SUP:") }?.removePrefix("SUP:")
+
+        val completedSales = filteredSales.filter { s ->
+            val validStatus = s.status in setOf("COMPLETED", "PARTIALLY_REFUNDED", "REFUNDED")
+            val matchParty = when {
+                custFilterId != null -> s.customerId == custFilterId
+                supFilterId != null -> false
+                else -> true
+            }
+            val matchItem = filterProductId == "ALL" || s.items.any { (it["productId"] as? String) == filterProductId }
+            val matchCat = filterCategory == "ALL" || s.items.any { m ->
+                val pid = m["productId"] as? String
+                val cat = (m["category"] as? String) ?: productById[pid]?.category.orEmpty()
+                cat.equals(filterCategory, ignoreCase = true)
+            }
+            validStatus && matchParty && matchItem && matchCat
+        }
+
+        val scopedPurchases = state.purchases.filter { po ->
+            val matchParty = when {
+                supFilterId != null -> po.supplierId == supFilterId
+                custFilterId != null -> false
+                else -> true
+            }
+            val matchItem = filterProductId == "ALL" || po.items.any { (it["productId"] as? String) == filterProductId }
+            val matchCat = filterCategory == "ALL" || po.items.any { m ->
+                val pid = m["productId"] as? String
+                val cat = productById[pid]?.category.orEmpty()
+                cat.equals(filterCategory, ignoreCase = true)
+            }
+            matchParty && matchItem && matchCat
+        }
+
+        val scopedExpenses = state.expenses.filter { e ->
+            filterCategory == "ALL" || e.category.equals(filterCategory, ignoreCase = true)
+        }
+
+        val scopedProducts = state.products.filter { p ->
+            (filterProductId == "ALL" || p.id == filterProductId) &&
+                (filterCategory == "ALL" || p.category.equals(filterCategory, ignoreCase = true))
+        }
+
+        val scopedPartyPayments = suite.partyPayments.filter { pp ->
+            when {
+                custFilterId != null -> pp.partyId == custFilterId && pp.direction == "IN"
+                supFilterId != null -> pp.partyId == supFilterId && pp.direction == "OUT"
+                else -> true
+            }
+        }
 
         return when (type) {
             BusinessReportType.DAY_BOOK -> {
@@ -171,10 +232,10 @@ object UniversalReportBuilder {
                 state.refunds.forEach { r ->
                     entries.add(DayRow(r.createdAt?.seconds ?: 0L, MoneyFormatter.formatTimestamp(r.createdAt, tz, dateFmt), "Credit Note", r.reason, r.receiptNumber, 0L, r.amountMinor))
                 }
-                state.expenses.forEach { e ->
+                scopedExpenses.forEach { e ->
                     entries.add(DayRow(e.createdAt?.seconds ?: 0L, MoneyFormatter.formatTimestamp(e.createdAt, tz, dateFmt), "Expense", e.category, e.title, 0L, e.amountMinor))
                 }
-                state.purchases.filter { it.status == "RECEIVED" }.forEach { po ->
+                scopedPurchases.filter { it.status == "RECEIVED" }.forEach { po ->
                     entries.add(DayRow(po.createdAt?.seconds ?: 0L, MoneyFormatter.formatTimestamp(po.createdAt, tz, dateFmt), "Purchase", po.supplierName, po.poNumber, 0L, po.paidAmountMinor))
                 }
                 val sorted = entries.sortedByDescending { it.ts }
@@ -193,6 +254,55 @@ object UniversalReportBuilder {
                     totalsRow = totals,
                     rightAlignedColumns = setOf(4, 5),
                     printableLines = listOf("Total In: ${fmt(totalIn)} | Total Out: ${fmt(totalOut)}") + rows.take(40).map { it.joinToString(" | ") }
+                )
+            }
+
+            BusinessReportType.ALL_TRANSACTIONS -> {
+                data class TxRow(
+                    val ts: Long,
+                    val date: String,
+                    val txType: String,
+                    val ref: String,
+                    val party: String,
+                    val method: String,
+                    val amountIn: Long,
+                    val amountOut: Long
+                )
+                val all = mutableListOf<TxRow>()
+                completedSales.forEach { s ->
+                    all.add(TxRow(s.createdAt?.seconds ?: 0L, MoneyFormatter.formatTimestamp(s.createdAt, tz, dateFmt), "SALE", s.receiptNumber, s.customerName.ifBlank { "Walk-in" }, s.paymentSummary, s.totalMinor, 0L))
+                }
+                scopedPurchases.forEach { po ->
+                    all.add(TxRow(po.createdAt?.seconds ?: 0L, MoneyFormatter.formatTimestamp(po.createdAt, tz, dateFmt), "PURCHASE", po.poNumber, po.supplierName, po.status, 0L, po.totalCostMinor))
+                }
+                scopedExpenses.forEach { e ->
+                    all.add(TxRow(e.createdAt?.seconds ?: 0L, MoneyFormatter.formatTimestamp(e.createdAt, tz, dateFmt), "EXPENSE", e.expenseNumber.ifBlank { e.id.take(6) }, e.category, e.paymentMethod, 0L, e.amountMinor))
+                }
+                scopedPartyPayments.forEach { pp ->
+                    all.add(TxRow(pp.createdAt?.seconds ?: 0L, MoneyFormatter.formatTimestamp(pp.createdAt, tz, dateFmt), if (pp.direction == "IN") "PAYMENT IN" else "PAYMENT OUT", pp.receiptNumber, pp.partyName, pp.method, if (pp.direction == "IN") pp.amountMinor else 0L, if (pp.direction == "OUT") pp.amountMinor else 0L))
+                }
+                suite.otherIncomes.forEach { inc ->
+                    all.add(TxRow(inc.createdAt?.seconds ?: 0L, MoneyFormatter.formatTimestamp(inc.createdAt, tz, dateFmt), "OTHER INCOME", inc.title, inc.category, "CASH/BANK", inc.amountMinor, 0L))
+                }
+                state.refunds.forEach { r ->
+                    all.add(TxRow(r.createdAt?.seconds ?: 0L, MoneyFormatter.formatTimestamp(r.createdAt, tz, dateFmt), "CREDIT NOTE", r.receiptNumber, r.reason, "REFUND", 0L, r.amountMinor))
+                }
+                val sorted = all.sortedByDescending { it.ts }
+                val totalIn = sorted.sumOf { it.amountIn }
+                val totalOut = sorted.sumOf { it.amountOut }
+                val rows = sorted.map { r ->
+                    listOf(r.date, r.txType, r.ref, r.party, r.method, if (r.amountIn > 0L) fmt(r.amountIn) else "-", if (r.amountOut > 0L) fmt(r.amountOut) else "-")
+                }
+                BusinessReportResult(
+                    type = type,
+                    title = if (isSwahili) type.titleSw else type.titleEn,
+                    subtitle = "${sorted.size} unified transactions across Sales, Purchases, Expenses & Payments",
+                    kpis = listOf("Transactions" to "${sorted.size}", "Total Inflow" to fmt(totalIn), "Total Outflow" to fmt(totalOut)),
+                    headers = listOf("Date", "Type", "Voucher #", "Party / Category", "Method / Status", "In (+)", "Out (-)"),
+                    rows = rows,
+                    totalsRow = listOf("TOTAL", "${sorted.size} Txns", "", "", "", fmt(totalIn), fmt(totalOut)),
+                    rightAlignedColumns = setOf(5, 6),
+                    printableLines = rows.take(40).map { it.joinToString(" | ") }
                 )
             }
 
@@ -218,17 +328,17 @@ object UniversalReportBuilder {
             }
 
             BusinessReportType.PURCHASE_SUMMARY -> {
-                val totalPo = state.purchases.sumOf { it.totalCostMinor }
-                val totalPaid = state.purchases.sumOf { it.paidAmountMinor }
+                val totalPo = scopedPurchases.sumOf { it.totalCostMinor }
+                val totalPaid = scopedPurchases.sumOf { it.paidAmountMinor }
                 val totalDue = (totalPo - totalPaid).coerceAtLeast(0L)
-                val rows = state.purchases.map { po ->
+                val rows = scopedPurchases.map { po ->
                     listOf(po.poNumber, po.supplierName, po.status, po.invoiceNumber.ifBlank { "-" }, fmt(po.totalCostMinor), fmt(po.paidAmountMinor), fmt((po.totalCostMinor - po.paidAmountMinor).coerceAtLeast(0L)))
                 }
-                val totals = listOf("TOTAL", "${state.purchases.size} Orders", "", "", fmt(totalPo), fmt(totalPaid), fmt(totalDue))
+                val totals = listOf("TOTAL", "${scopedPurchases.size} Orders", "", "", fmt(totalPo), fmt(totalPaid), fmt(totalDue))
                 BusinessReportResult(
                     type = type,
                     title = if (isSwahili) type.titleSw else type.titleEn,
-                    subtitle = "${state.purchases.size} purchase bills / POs",
+                    subtitle = "${scopedPurchases.size} purchase bills / POs",
                     kpis = listOf("Total Purchases" to fmt(totalPo), "Paid" to fmt(totalPaid), "Balance Payable" to fmt(totalDue)),
                     headers = listOf("PO #", "Supplier", "Status", "Bill #", "Total Cost", "Paid", "Due"),
                     rows = rows,
@@ -363,6 +473,109 @@ object UniversalReportBuilder {
                 )
             }
 
+            BusinessReportType.SALE_AGING -> {
+                val scopedCusts = state.customers.filter { c ->
+                    c.outstandingBalanceMinor > 0L && (custFilterId == null || c.id == custFilterId)
+                }
+                var t30 = 0L; var t60 = 0L; var t90 = 0L; var t90p = 0L; var grand = 0L
+                val rows = scopedCusts.map { c ->
+                    val b = computeCustomerAgeing(c, state.sales)
+                    t30 += b.days0To30Minor; t60 += b.days31To60Minor; t90 += b.days61To90Minor; t90p += b.days90PlusMinor; grand += c.outstandingBalanceMinor
+                    listOf(c.name, c.phone.ifBlank { "-" }, fmt(b.days0To30Minor), fmt(b.days31To60Minor), fmt(b.days61To90Minor), fmt(b.days90PlusMinor), fmt(c.outstandingBalanceMinor))
+                }
+                BusinessReportResult(
+                    type = type,
+                    title = if (isSwahili) type.titleSw else type.titleEn,
+                    subtitle = "Accounts Receivable (Customer Sale Aging) by overdue bucket",
+                    kpis = listOf("0-30d" to fmt(t30), "31-60d" to fmt(t60), "61-90d" to fmt(t90), "90+d" to fmt(t90p)),
+                    headers = listOf("Customer", "Phone", "0-30d", "31-60d", "61-90d", "90+d", "Total Due"),
+                    rows = rows,
+                    totalsRow = listOf("TOTAL", "${rows.size} Customers", fmt(t30), fmt(t60), fmt(t90), fmt(t90p), fmt(grand)),
+                    rightAlignedColumns = setOf(2, 3, 4, 5, 6),
+                    printableLines = rows.map { it.joinToString(" | ") }
+                )
+            }
+
+            BusinessReportType.PURCHASE_AGING -> {
+                val scopedSups = state.suppliers.filter { s ->
+                    s.outstandingBalanceMinor > 0L && (supFilterId == null || s.id == supFilterId)
+                }
+                var t30 = 0L; var t60 = 0L; var t90 = 0L; var t90p = 0L; var grand = 0L
+                val rows = scopedSups.map { s ->
+                    val b = computeSupplierAgeing(s, state.purchases)
+                    t30 += b.days0To30Minor; t60 += b.days31To60Minor; t90 += b.days61To90Minor; t90p += b.days90PlusMinor; grand += s.outstandingBalanceMinor
+                    listOf(s.name, s.phone.ifBlank { "-" }, fmt(b.days0To30Minor), fmt(b.days31To60Minor), fmt(b.days61To90Minor), fmt(b.days90PlusMinor), fmt(s.outstandingBalanceMinor))
+                }
+                BusinessReportResult(
+                    type = type,
+                    title = if (isSwahili) type.titleSw else type.titleEn,
+                    subtitle = "Accounts Payable (Supplier Purchase Aging) by overdue bucket",
+                    kpis = listOf("0-30d" to fmt(t30), "31-60d" to fmt(t60), "61-90d" to fmt(t90), "90+d" to fmt(t90p)),
+                    headers = listOf("Supplier", "Phone", "0-30d", "31-60d", "61-90d", "90+d", "Total Payable"),
+                    rows = rows,
+                    totalsRow = listOf("TOTAL", "${rows.size} Suppliers", fmt(t30), fmt(t60), fmt(t90), fmt(t90p), fmt(grand)),
+                    rightAlignedColumns = setOf(2, 3, 4, 5, 6),
+                    printableLines = rows.map { it.joinToString(" | ") }
+                )
+            }
+
+            BusinessReportType.PARTY_REPORT_BY_ITEMS -> {
+                data class PartyItemAgg(val side: String, val party: String, val item: String, val category: String, var qty: Long = 0L, var amtMinor: Long = 0L)
+                val map = linkedMapOf<String, PartyItemAgg>()
+                completedSales.forEach { s ->
+                    val party = s.customerName.ifBlank { "Walk-in" }
+                    s.items.forEach { m ->
+                        val pid = m["productId"] as? String ?: ""
+                        if (filterProductId == "ALL" || pid == filterProductId) {
+                            val name = m["name"] as? String ?: "Item"
+                            val cat = (m["category"] as? String) ?: productById[pid]?.category.orEmpty()
+                            if (filterCategory == "ALL" || cat.equals(filterCategory, true)) {
+                                val qty = (m["qty"] as? Number)?.toLong() ?: 1L
+                                val net = (m["netLineMinor"] as? Number)?.toLong() ?: 0L
+                                val key = "SALE|$party|$name"
+                                val cur = map.getOrPut(key) { PartyItemAgg("Sale", party, name, cat.ifBlank { "General" }) }
+                                cur.qty += qty
+                                cur.amtMinor += net
+                            }
+                        }
+                    }
+                }
+                scopedPurchases.forEach { po ->
+                    val party = po.supplierName.ifBlank { "Supplier" }
+                    po.items.forEach { m ->
+                        val pid = m["productId"] as? String ?: ""
+                        if (filterProductId == "ALL" || pid == filterProductId) {
+                            val name = m["productName"] as? String ?: m["name"] as? String ?: "Item"
+                            val cat = productById[pid]?.category.orEmpty()
+                            if (filterCategory == "ALL" || cat.equals(filterCategory, true)) {
+                                val qty = (m["orderedQty"] as? Number)?.toLong() ?: (m["qty"] as? Number)?.toLong() ?: 1L
+                                val cost = (m["unitCostMinor"] as? Number)?.toLong() ?: 0L
+                                val key = "PUR|$party|$name"
+                                val cur = map.getOrPut(key) { PartyItemAgg("Purchase", party, name, cat.ifBlank { "General" }) }
+                                cur.qty += qty
+                                cur.amtMinor += cost * qty
+                            }
+                        }
+                    }
+                }
+                val rows = map.values.sortedByDescending { it.amtMinor }.map { a ->
+                    listOf(a.side, a.party, a.item, a.category, "${a.qty}", fmt(a.amtMinor))
+                }
+                val totalQty = map.values.sumOf { it.qty }
+                val totalAmt = map.values.sumOf { it.amtMinor }
+                BusinessReportResult(
+                    type = type,
+                    title = if (isSwahili) type.titleSw else type.titleEn,
+                    subtitle = "Item-wise quantity & turnover broken down by Customer & Supplier",
+                    kpis = listOf("Lines" to "${rows.size}", "Total Qty" to "$totalQty", "Total Value" to fmt(totalAmt)),
+                    headers = listOf("Side", "Party", "Item", "Category", "Qty", "Amount"),
+                    rows = rows,
+                    totalsRow = listOf("TOTAL", "${rows.size} Entries", "", "", "$totalQty", fmt(totalAmt)),
+                    rightAlignedColumns = setOf(4, 5),
+                    printableLines = rows.take(40).map { it.joinToString(" | ") }
+                )
+            }
+
             BusinessReportType.PARTY_WISE_PL -> {
                 val byCustomer = completedSales.groupBy { it.customerName.ifBlank { "Walk-in Customer" } }
                 var sumRev = 0L; var sumCogs = 0L; var sumProfit = 0L
@@ -452,14 +665,16 @@ object UniversalReportBuilder {
                 completedSales.forEach { s ->
                     s.items.forEach { m ->
                         val pid = m["productId"] as? String ?: (m["name"] as? String ?: "item")
-                        val name = m["name"] as? String ?: "Item"
-                        val qty = (m["qty"] as? Number)?.toLong() ?: 1L
-                        val net = (m["netLineMinor"] as? Number)?.toLong() ?: 0L
-                        val unitCost = (m["unitCostMinor"] as? Number)?.toLong() ?: (state.products.firstOrNull { it.id == pid }?.purchasePriceMinor ?: 0L)
-                        val cur = map.getOrPut(pid) { ItemAgg(name) }
-                        cur.qty += qty
-                        cur.rev += net
-                        cur.cogs += unitCost * qty
+                        if (filterProductId == "ALL" || pid == filterProductId) {
+                            val name = m["name"] as? String ?: "Item"
+                            val qty = (m["qty"] as? Number)?.toLong() ?: 1L
+                            val net = (m["netLineMinor"] as? Number)?.toLong() ?: 0L
+                            val unitCost = (m["unitCostMinor"] as? Number)?.toLong() ?: (productById[pid]?.purchasePriceMinor ?: 0L)
+                            val cur = map.getOrPut(pid) { ItemAgg(name) }
+                            cur.qty += qty
+                            cur.rev += net
+                            cur.cogs += unitCost * qty
+                        }
                     }
                 }
                 val sorted = map.values.sortedByDescending { it.rev - it.cogs }
@@ -487,20 +702,81 @@ object UniversalReportBuilder {
                 )
             }
 
+            BusinessReportType.ITEM_REPORT_BY_PARTY -> {
+                data class ItemPartyAgg(val item: String, val sku: String, val side: String, val party: String, var qty: Long = 0L, var amtMinor: Long = 0L)
+                val map = linkedMapOf<String, ItemPartyAgg>()
+                completedSales.forEach { s ->
+                    val party = s.customerName.ifBlank { "Walk-in" }
+                    s.items.forEach { m ->
+                        val pid = m["productId"] as? String ?: ""
+                        if (filterProductId == "ALL" || pid == filterProductId) {
+                            val name = m["name"] as? String ?: "Item"
+                            val prod = productById[pid]
+                            val cat = (m["category"] as? String) ?: prod?.category.orEmpty()
+                            if (filterCategory == "ALL" || cat.equals(filterCategory, true)) {
+                                val sku = (m["sku"] as? String) ?: prod?.sku.orEmpty()
+                                val qty = (m["qty"] as? Number)?.toLong() ?: 1L
+                                val net = (m["netLineMinor"] as? Number)?.toLong() ?: 0L
+                                val key = "SALE|$name|$party"
+                                val cur = map.getOrPut(key) { ItemPartyAgg(name, sku.ifBlank { "-" }, "Sale", party) }
+                                cur.qty += qty
+                                cur.amtMinor += net
+                            }
+                        }
+                    }
+                }
+                scopedPurchases.forEach { po ->
+                    val party = po.supplierName.ifBlank { "Supplier" }
+                    po.items.forEach { m ->
+                        val pid = m["productId"] as? String ?: ""
+                        if (filterProductId == "ALL" || pid == filterProductId) {
+                            val prod = productById[pid]
+                            val cat = prod?.category.orEmpty()
+                            if (filterCategory == "ALL" || cat.equals(filterCategory, true)) {
+                                val name = m["productName"] as? String ?: m["name"] as? String ?: "Item"
+                                val sku = prod?.sku.orEmpty().ifBlank { "-" }
+                                val qty = (m["orderedQty"] as? Number)?.toLong() ?: (m["qty"] as? Number)?.toLong() ?: 1L
+                                val cost = (m["unitCostMinor"] as? Number)?.toLong() ?: 0L
+                                val key = "PUR|$name|$party"
+                                val cur = map.getOrPut(key) { ItemPartyAgg(name, sku, "Purchase", party) }
+                                cur.qty += qty
+                                cur.amtMinor += cost * qty
+                            }
+                        }
+                    }
+                }
+                val rows = map.values.sortedBy { it.item }.map { a ->
+                    listOf(a.item, a.sku, a.side, a.party, "${a.qty}", fmt(a.amtMinor))
+                }
+                val totalQty = map.values.sumOf { it.qty }
+                val totalAmt = map.values.sumOf { it.amtMinor }
+                BusinessReportResult(
+                    type = type,
+                    title = if (isSwahili) type.titleSw else type.titleEn,
+                    subtitle = "Sales & purchases per product broken down by party",
+                    kpis = listOf("Item-Party Rows" to "${rows.size}", "Total Qty" to "$totalQty", "Total Value" to fmt(totalAmt)),
+                    headers = listOf("Item", "SKU", "Side", "Party", "Qty", "Amount"),
+                    rows = rows,
+                    totalsRow = listOf("TOTAL", "${rows.size} Lines", "", "", "$totalQty", fmt(totalAmt)),
+                    rightAlignedColumns = setOf(4, 5),
+                    printableLines = rows.take(40).map { it.joinToString(" | ") }
+                )
+            }
+
             BusinessReportType.STOCK_VALUATION -> {
-                val totalUnits = state.products.sumOf { it.stockQty }
-                val totalCostVal = state.products.sumOf { it.stockQty * it.purchasePriceMinor }
-                val totalRetailVal = state.products.sumOf { it.stockQty * it.sellingPriceMinor }
-                val rows = state.products.map { p ->
+                val totalUnits = scopedProducts.sumOf { it.stockQty }
+                val totalCostVal = scopedProducts.sumOf { it.stockQty * it.purchasePriceMinor }
+                val totalRetailVal = scopedProducts.sumOf { it.stockQty * it.sellingPriceMinor }
+                val rows = scopedProducts.map { p ->
                     val cv = p.stockQty * p.purchasePriceMinor
                     val rv = p.stockQty * p.sellingPriceMinor
                     listOf(p.name, p.sku, "${p.stockQty} ${p.unit}", fmt(p.purchasePriceMinor), fmt(cv), fmt(rv))
                 }
-                val totals = listOf("TOTAL", "${state.products.size} SKUs", "$totalUnits Units", "", fmt(totalCostVal), fmt(totalRetailVal))
+                val totals = listOf("TOTAL", "${scopedProducts.size} SKUs", "$totalUnits Units", "", fmt(totalCostVal), fmt(totalRetailVal))
                 BusinessReportResult(
                     type = type,
                     title = if (isSwahili) type.titleSw else type.titleEn,
-                    subtitle = "${state.products.size} active SKUs",
+                    subtitle = "${scopedProducts.size} active SKUs",
                     kpis = listOf("Units" to "$totalUnits", "Cost Value" to fmt(totalCostVal), "Retail Value" to fmt(totalRetailVal)),
                     headers = listOf("Product", "SKU", "Stock", "Buy Price", "Cost Value", "Retail Value"),
                     rows = rows,
@@ -542,7 +818,7 @@ object UniversalReportBuilder {
             }
 
             BusinessReportType.LOW_STOCK -> {
-                val low = state.products.filter { it.stockQty <= it.minStockLevel }.sortedBy { it.stockQty }
+                val low = scopedProducts.filter { it.stockQty <= it.minStockLevel }.sortedBy { it.stockQty }
                 val rows = low.map { p ->
                     val status = if (p.stockQty <= 0L) "OUT OF STOCK" else "LOW"
                     val estReorder = ((p.minStockLevel * 2 - p.stockQty).coerceAtLeast(1L)) * p.purchasePriceMinor
@@ -565,7 +841,7 @@ object UniversalReportBuilder {
 
             BusinessReportType.BATCH_EXPIRY -> {
                 val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-                val batched = state.products.filter { it.batchNumber.isNotBlank() || it.expiryDateIso.isNotBlank() }
+                val batched = scopedProducts.filter { it.batchNumber.isNotBlank() || it.expiryDateIso.isNotBlank() }
                     .sortedBy { it.expiryDateIso.ifBlank { "9999-12-31" } }
                 val expiredCount = batched.count { it.expiryDateIso.isNotBlank() && it.expiryDateIso <= todayStr }
                 val rows = batched.map { p ->
@@ -591,14 +867,14 @@ object UniversalReportBuilder {
             }
 
             BusinessReportType.EXPENSE_CATEGORY -> {
-                val grouped = state.expenses.groupBy { it.category.ifBlank { "Operations" } }
-                val totalExp = state.expenses.sumOf { it.amountMinor }
+                val grouped = scopedExpenses.groupBy { it.category.ifBlank { "Operations" } }
+                val totalExp = scopedExpenses.sumOf { it.amountMinor }
                 val rows = grouped.entries.sortedByDescending { e -> e.value.sumOf { it.amountMinor } }.map { (cat, list) ->
                     val sum = list.sumOf { it.amountMinor }
                     val pct = if (totalExp > 0L) (sum * 100.0 / totalExp) else 0.0
                     listOf(cat, "${list.size}", fmt(sum), String.format(Locale.US, "%.1f%%", pct))
                 }
-                val totals = listOf("TOTAL", "${state.expenses.size}", fmt(totalExp), if (totalExp > 0) "100.0%" else "0.0%")
+                val totals = listOf("TOTAL", "${scopedExpenses.size}", fmt(totalExp), if (totalExp > 0) "100.0%" else "0.0%")
                 BusinessReportResult(
                     type = type,
                     title = if (isSwahili) type.titleSw else type.titleEn,
@@ -766,6 +1042,51 @@ object UniversalReportBuilder {
                     totalsRow = listOf("NET FLOW", if (netFlow >= 0) "Net Cash Surplus" else "Net Cash Deficit", fmt(netFlow)),
                     rightAlignedColumns = setOf(2),
                     printableLines = rows.map { it.joinToString(" | ") }
+                )
+            }
+
+            BusinessReportType.PROFIT_AND_LOSS -> {
+                val totalRev = completedSales.sumOf { it.totalMinor }
+                val totalRefunded = completedSales.sumOf { it.refundedMinor }
+                val totalCogs = completedSales.sumOf { it.costOfGoodsMinor }
+                val grossProfit = PosCalculator.grossProfit(totalRev, totalCogs, totalRefunded)
+                val otherIncomeMinor = suite.otherIncomes.sumOf { it.amountMinor }
+                val expenseTotal = scopedExpenses.sumOf { it.amountMinor }
+                val netProfit = PosCalculator.netProfit(grossProfit + otherIncomeMinor, expenseTotal)
+                val plRows = listOf(
+                    listOf("4000", "Gross Sales Revenue", "Income", "-", fmt(totalRev)),
+                    listOf("4050", "Less: Sales Returns & Refunds", "Contra-Income", fmt(totalRefunded), "-"),
+                    listOf("5000", "Less: Cost of Goods Sold (COGS)", "Direct Cost", fmt(totalCogs), "-"),
+                    listOf("—", "Gross Profit", "Subtotal", "-", fmt(grossProfit)),
+                    listOf("4200", "Add: Other Non-Sales Income", "Income", "-", fmt(otherIncomeMinor)),
+                    listOf("6000", "Less: Operating Expenses (${scopedExpenses.size})", "Expense", fmt(expenseTotal), "-"),
+                    listOf("2200", "Output VAT / Tax Collected", "Tax Liability", "-", fmt(completedSales.sumOf { it.taxMinor }))
+                )
+                BusinessReportResult(
+                    type = type,
+                    title = if (isSwahili) type.titleSw else type.titleEn,
+                    subtitle = "Trading, Gross Profit, Operating Expenses & Net Profit/Loss",
+                    kpis = listOf("Net Sales" to fmt(totalRev - totalRefunded), "Gross Profit" to fmt(grossProfit), "Expenses" to fmt(expenseTotal), "Net Profit" to fmt(netProfit)),
+                    headers = listOf("Code", "Particulars", "Classification", "Debit / Outflow", "Credit / Inflow"),
+                    rows = plRows,
+                    totalsRow = listOf("NET P&L", "Net Profit / (Loss)", if (netProfit >= 0) "PROFIT" else "LOSS", fmt(totalCogs + totalRefunded + expenseTotal), fmt(netProfit)),
+                    rightAlignedColumns = setOf(3, 4),
+                    printableLines = plRows.map { it.joinToString(" | ") }
+                )
+            }
+
+            BusinessReportType.TRIAL_BALANCE -> {
+                val tb = buildTrialBalanceTable(state, currency)
+                BusinessReportResult(
+                    type = type,
+                    title = if (isSwahili) type.titleSw else type.titleEn,
+                    subtitle = tb.subtitle,
+                    kpis = tb.kpis,
+                    headers = tb.headers,
+                    rows = tb.rows,
+                    totalsRow = tb.totalsRow,
+                    rightAlignedColumns = tb.rightAlignedColumns,
+                    printableLines = tb.rows.map { it.joinToString(" | ") }
                 )
             }
 

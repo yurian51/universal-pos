@@ -469,6 +469,98 @@ object AccountingEngine {
         )
     }
 
+    fun buildLoanGivenRepaymentJournal(
+        repaymentId: String,
+        borrowerName: String,
+        principalCollectedMinor: Long,
+        interestCollectedMinor: Long,
+        paymentMethod: String
+    ): BuiltJournalPayload {
+        val totalIn = max(0L, principalCollectedMinor) + max(0L, interestCollectedMinor)
+        val debitCode = if (paymentMethod.equals("CASH", ignoreCase = true)) "1010" else "1020"
+        val debitName = if (debitCode == "1010") "Cash on Hand & Drawer" else "Bank & Mobile Money Clearing"
+        val lines = mutableListOf(
+            JournalLineInput(debitCode, debitName, debitMinor = totalIn)
+        )
+        if (principalCollectedMinor > 0L) {
+            lines.add(JournalLineInput("1250", "Loans & Advances Receivable", creditMinor = principalCollectedMinor))
+        }
+        if (interestCollectedMinor > 0L) {
+            lines.add(JournalLineInput("4100", "Other Income", creditMinor = interestCollectedMinor))
+        }
+        return buildValidatedJournal(
+            entryNumber = "JRN-LG-${repaymentId.takeLast(6)}",
+            sourceType = "ADJUSTMENT",
+            sourceId = repaymentId,
+            description = "Loan Recovery from $borrowerName",
+            rawLines = lines
+        )
+    }
+
+    fun buildPartyTransferJournal(
+        transferId: String,
+        transferNumber: String,
+        fromPartyType: String,
+        fromPartyName: String,
+        toPartyType: String,
+        toPartyName: String,
+        amountMinor: Long
+    ): BuiltJournalPayload {
+        val fromCode = if (fromPartyType == "CUSTOMER") "1200" else "2010"
+        val fromAccName = if (fromPartyType == "CUSTOMER") "Accounts Receivable" else "Accounts Payable"
+        val toCode = if (toPartyType == "CUSTOMER") "1200" else "2010"
+        val toAccName = if (toPartyType == "CUSTOMER") "Accounts Receivable" else "Accounts Payable"
+
+        // Moving receivable/payable balance between parties
+        val lines = if (fromCode == toCode) {
+            // Reclassification across same control account with explicit descriptive contra lines
+            listOf(
+                JournalLineInput(toCode, "$toAccName ($toPartyName)", debitMinor = amountMinor),
+                JournalLineInput(fromCode, "$fromAccName ($fromPartyName)", creditMinor = amountMinor)
+            )
+        } else {
+            listOf(
+                JournalLineInput(toCode, toAccName, debitMinor = amountMinor),
+                JournalLineInput(fromCode, fromAccName, creditMinor = amountMinor)
+            )
+        }
+        return buildValidatedJournal(
+            entryNumber = "JRN-PT-${transferNumber.takeLast(6)}",
+            sourceType = "ADJUSTMENT",
+            sourceId = transferId,
+            description = "Party Transfer $fromPartyName -> $toPartyName",
+            rawLines = lines
+        )
+    }
+
+    fun buildExpenseWithTaxJournal(
+        expenseId: String,
+        title: String,
+        amountMinor: Long,
+        taxMinor: Long,
+        paymentMethod: String
+    ): BuiltJournalPayload {
+        val safeTotal = max(1L, amountMinor)
+        val safeTax = taxMinor.coerceIn(0L, safeTotal - 1L)
+        val netExpense = safeTotal - safeTax
+        val creditCode = if (paymentMethod.equals("CASH", ignoreCase = true)) "1010" else "1020"
+        val creditName = if (creditCode == "1010") "Cash on Hand & Drawer" else "Bank & Mobile Money Clearing"
+        val lines = mutableListOf(
+            JournalLineInput("6000", "Operating Expenses", debitMinor = netExpense)
+        )
+        if (safeTax > 0L) {
+            lines.add(JournalLineInput("1400", "Input Tax Recoverable", debitMinor = safeTax))
+        }
+        lines.add(JournalLineInput(creditCode, creditName, creditMinor = safeTotal))
+        return buildValidatedJournal(
+            entryNumber = "JRN-EX-${expenseId.takeLast(6)}",
+            sourceType = "EXPENSE",
+            sourceId = expenseId,
+            description = "Expense: $title",
+            rawLines = lines
+        )
+    }
+
     fun computeTrialBalance(
         accounts: List<LedgerAccount>,
         entries: List<JournalEntry>

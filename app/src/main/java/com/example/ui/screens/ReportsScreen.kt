@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -29,10 +30,14 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -71,6 +76,7 @@ import java.util.Date
 fun ReportsScreen(
     state: PosUiState,
     suiteState: BusinessSuiteUiState = BusinessSuiteUiState(),
+    initialReportKey: String? = null,
     onExportFirestoreWorkbook: ((Uri, ExportReportSelection, String?, (Result<FirestoreExportSummary>) -> Unit) -> Unit)? = null,
     onExportFinancialStatementsPdf: ((Uri, ExportReportSelection, String?, (Result<FirestoreExportSummary>) -> Unit) -> Unit)? = null
 ) {
@@ -101,8 +107,28 @@ fun ReportsScreen(
     var dateRange by remember { mutableStateOf("MONTH") } // TODAY, 7D, MONTH, ALL
     var branchFilter by remember { mutableStateOf("ALL") }
     var methodFilter by remember { mutableStateOf("ALL") }
+    var partyFilterKey by remember { mutableStateOf("ALL") }
+    var productFilterId by remember { mutableStateOf("ALL") }
+    var itemCategoryFilter by remember { mutableStateOf("ALL") }
+    var searchQuery by remember { mutableStateOf("") }
+    var balanceSheetTab by remember { mutableIntStateOf(0) } // 0=All, 1=Assets, 2=Liabilities & Equity
     var selectedCategory by remember { mutableStateOf("All") }
     var selectedReportType by remember { mutableStateOf(BusinessReportType.DAY_BOOK) }
+    androidx.compose.runtime.LaunchedEffect(initialReportKey) {
+        if (!initialReportKey.isNullOrBlank()) {
+            val match = BusinessReportType.entries.firstOrNull { it.name.equals(initialReportKey, ignoreCase = true) }
+                ?: when (initialReportKey.uppercase()) {
+                    "SALE", "SALES" -> BusinessReportType.SALE_SUMMARY
+                    "PURCHASE", "PURCHASES" -> BusinessReportType.PURCHASE_SUMMARY
+                    "PROFIT_AND_LOSS", "PNL" -> BusinessReportType.PROFIT_AND_LOSS
+                    "STOCK_SUMMARY" -> BusinessReportType.STOCK_VALUATION
+                    "BALANCE_SHEET" -> BusinessReportType.BALANCE_SHEET
+                    "TRIAL_BALANCE" -> BusinessReportType.TRIAL_BALANCE
+                    else -> null
+                }
+            if (match != null) selectedReportType = match
+        }
+    }
     var selectedCustomer by remember { mutableStateOf<Customer?>(state.customers.firstOrNull()) }
     var selectedSupplier by remember { mutableStateOf<Supplier?>(null) }
     var exportScope by remember { mutableStateOf(ExportReportSelection.ALL) }
@@ -130,7 +156,10 @@ fun ReportsScreen(
         }
     }
 
-    val activeReport = remember(selectedReportType, state, suiteState, filteredSales, selectedCustomer, selectedSupplier, isSwahili) {
+    val rawActiveReport = remember(
+        selectedReportType, state, suiteState, filteredSales, selectedCustomer, selectedSupplier,
+        partyFilterKey, productFilterId, itemCategoryFilter, isSwahili
+    ) {
         UniversalReportBuilder.buildReport(
             type = selectedReportType,
             state = state,
@@ -138,8 +167,29 @@ fun ReportsScreen(
             filteredSales = filteredSales,
             selectedPartyCustomer = selectedCustomer,
             selectedPartySupplier = selectedSupplier,
+            filterPartyKey = partyFilterKey,
+            filterProductId = productFilterId,
+            filterCategory = itemCategoryFilter,
             isSwahili = isSwahili
         )
+    }
+
+    val displayedRows = remember(rawActiveReport, searchQuery, selectedReportType, balanceSheetTab) {
+        val q = searchQuery.trim()
+        val tabFiltered = if (selectedReportType == BusinessReportType.BALANCE_SHEET) {
+            when (balanceSheetTab) {
+                1 -> rawActiveReport.rows.filter { it.firstOrNull().equals("ASSET", ignoreCase = true) }
+                2 -> rawActiveReport.rows.filter { it.firstOrNull() in setOf("LIABILITY", "EQUITY") }
+                else -> rawActiveReport.rows
+            }
+        } else {
+            rawActiveReport.rows
+        }
+        if (q.isBlank()) tabFiltered
+        else tabFiltered.filter { row -> row.any { cell -> cell.contains(q, ignoreCase = true) } }
+    }
+    val activeReport = remember(rawActiveReport, displayedRows) {
+        rawActiveReport.copy(rows = displayedRows)
     }
 
     val plTable = remember(state, suiteState, currency) {
@@ -477,20 +527,92 @@ fun ReportsScreen(
         }
 
         item {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("TODAY" to "Today", "7D" to "7 Days", "MONTH" to "This Month", "ALL" to "All Time").forEach { (k, label) ->
-                    FilterChip(selected = dateRange == k, onClick = { dateRange = k }, label = { Text(label) })
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    label = { Text(if (isSwahili) "Tafuta ndani ya ripoti..." else "Search inside report rows...") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("reports_search_input")
+                )
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("TODAY" to "Today", "7D" to "7 Days", "MONTH" to "This Month", "ALL" to "All Time").forEach { (k, label) ->
+                        FilterChip(selected = dateRange == k, onClick = { dateRange = k }, label = { Text(label) })
+                    }
                 }
-            }
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(selected = branchFilter == "ALL", onClick = { branchFilter = "ALL" }, label = { Text("All Branches") })
-                state.branches.forEach { br ->
-                    FilterChip(selected = branchFilter == br.id, onClick = { branchFilter = br.id }, label = { Text(br.name) })
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(selected = branchFilter == "ALL", onClick = { branchFilter = "ALL" }, label = { Text("All Branches") })
+                    state.branches.forEach { br ->
+                        FilterChip(selected = branchFilter == br.id, onClick = { branchFilter = br.id }, label = { Text(br.name) })
+                    }
                 }
-            }
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("ALL", "Cash", "M-Pesa", "Airtel", "Card", "Credit").forEach { m ->
-                    FilterChip(selected = methodFilter == m, onClick = { methodFilter = m }, label = { Text(m) })
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("ALL", "Cash", "M-Pesa", "Airtel", "Card", "Credit").forEach { m ->
+                        FilterChip(selected = methodFilter == m, onClick = { methodFilter = m }, label = { Text(m) })
+                    }
+                }
+                if (state.customers.isNotEmpty() || state.suppliers.isNotEmpty()) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(
+                            selected = partyFilterKey == "ALL",
+                            onClick = { partyFilterKey = "ALL" },
+                            label = { Text("All Parties") }
+                        )
+                        state.customers.take(8).forEach { c ->
+                            val key = "CUST:${c.id}"
+                            FilterChip(
+                                selected = partyFilterKey == key,
+                                onClick = { partyFilterKey = key },
+                                label = { Text(c.name) }
+                            )
+                        }
+                        state.suppliers.take(6).forEach { s ->
+                            val key = "SUP:${s.id}"
+                            FilterChip(
+                                selected = partyFilterKey == key,
+                                onClick = { partyFilterKey = key },
+                                label = { Text("${s.name} (Sup)") }
+                            )
+                        }
+                    }
+                }
+                val allItemCats = remember(state.products, state.expenses) {
+                    (state.products.map { it.category } + state.expenses.map { it.category })
+                        .map { it.trim() }
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                        .sorted()
+                }
+                if (state.products.isNotEmpty() || allItemCats.isNotEmpty()) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(
+                            selected = productFilterId == "ALL",
+                            onClick = { productFilterId = "ALL" },
+                            label = { Text("All Items") }
+                        )
+                        state.products.take(10).forEach { p ->
+                            FilterChip(
+                                selected = productFilterId == p.id,
+                                onClick = { productFilterId = p.id },
+                                label = { Text(p.name) }
+                            )
+                        }
+                        if (allItemCats.isNotEmpty()) {
+                            FilterChip(
+                                selected = itemCategoryFilter == "ALL",
+                                onClick = { itemCategoryFilter = "ALL" },
+                                label = { Text("All Categories") }
+                            )
+                            allItemCats.take(10).forEach { cat ->
+                                FilterChip(
+                                    selected = itemCategoryFilter.equals(cat, ignoreCase = true),
+                                    onClick = { itemCategoryFilter = cat },
+                                    label = { Text(cat) }
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -500,6 +622,13 @@ fun ReportsScreen(
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(activeReport.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     Text(activeReport.subtitle, style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                    if (selectedReportType == BusinessReportType.BALANCE_SHEET) {
+                        TabRow(selectedTabIndex = balanceSheetTab, modifier = Modifier.testTag("balance_sheet_tabs")) {
+                            Tab(selected = balanceSheetTab == 0, onClick = { balanceSheetTab = 0 }, text = { Text("All") })
+                            Tab(selected = balanceSheetTab == 1, onClick = { balanceSheetTab = 1 }, text = { Text("Assets") })
+                            Tab(selected = balanceSheetTab == 2, onClick = { balanceSheetTab = 2 }, text = { Text("Liabilities & Equity") })
+                        }
+                    }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         activeReport.kpis.forEach { (label, valStr) ->
                             Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant) {

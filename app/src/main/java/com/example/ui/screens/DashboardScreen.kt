@@ -191,8 +191,156 @@ fun DashboardScreen(
         }
 
         item {
-            val receivablesDue = state.customers.sumOf { it.outstandingBalanceMinor }
-            val payablesDue = state.suppliers.sumOf { it.outstandingBalanceMinor }
+            val receivablesDue = metrics.receivablesMinor
+            val payablesDue = metrics.payablesMinor
+            val isSw = state.language == "sw"
+            val momSign = if (metrics.momGrowthPercent >= 0.0) "+" else ""
+            val momText = "$momSign${metrics.momGrowthPercent.roundToInt()}% MoM"
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Card(
+                        onClick = { onNavigateRoute("CRM_SUPPLY") },
+                        modifier = Modifier.weight(1f).testTag("dashboard_you_will_get_card"),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = posColors.successContainer.copy(alpha = 0.72f)),
+                        border = BorderStroke(1.dp, posColors.success.copy(alpha = 0.25f))
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(if (isSw) "Utapokea (Madeni)" else "You'll Get", style = MaterialTheme.typography.labelMedium, color = posColors.success, fontWeight = FontWeight.SemiBold)
+                            Text(MoneyFormatter.format(receivablesDue, currency), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = posColors.success, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(if (isSw) "Kutoka kwa wateja" else "Customer receivables", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                        }
+                    }
+                    Card(
+                        onClick = { onNavigateRoute("CRM_SUPPLY") },
+                        modifier = Modifier.weight(1f).testTag("dashboard_you_will_give_card"),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = posColors.warningContainer.copy(alpha = 0.72f)),
+                        border = BorderStroke(1.dp, posColors.warning.copy(alpha = 0.25f))
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(if (isSw) "Utalipa (Madeni)" else "You'll Give", style = MaterialTheme.typography.labelMedium, color = posColors.warning, fontWeight = FontWeight.SemiBold)
+                            Text(MoneyFormatter.format(payablesDue, currency), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = posColors.warning, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(if (isSw) "Kwa wasambazaji" else "Supplier payables", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                        }
+                    }
+                }
+
+                // Current month sales + MoM growth comparison banner
+                Card(
+                    modifier = Modifier.fillMaxWidth().testTag("dashboard_month_sales_overview_card"),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, posColors.border)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp).fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(if (isSw) "Mauzo ya Mwezi Huu" else "Sales Overview (This Month)", style = MaterialTheme.typography.labelMedium, color = posColors.mutedText)
+                            Text(MoneyFormatter.format(metrics.monthSalesMinor, currency), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            Text("Prev month: ${MoneyFormatter.format(metrics.prevMonthSalesMinor, currency)}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (metrics.momGrowthPercent >= 0.0) posColors.successContainer else posColors.dangerContainer
+                        ) {
+                            Text(
+                                text = momText,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = if (metrics.momGrowthPercent >= 0.0) posColors.success else posColors.danger,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            val isSw = state.language == "sw"
+            val totalExp = metrics.monthExpensesTotalMinor
+            Card(
+                modifier = Modifier.fillMaxWidth().testTag("dashboard_month_expenses_card"),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, posColors.border)
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        SectionHeading(
+                            if (isSw) "Matumizi ya Mwezi Huu" else "Expenses This Month",
+                            if (isSw) "Mgawanyo kwa makundi" else "Category breakdown"
+                        )
+                        Text(MoneyFormatter.format(totalExp, currency), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = posColors.warning)
+                    }
+                    if (metrics.monthExpensesByCategory.isEmpty()) {
+                        EmptyState(if (isSw) "Hakuna matumizi mwezi huu" else "No expenses recorded this month", "Expenses entered will summarize by category here.")
+                    } else {
+                        metrics.monthExpensesByCategory.take(5).forEach { (cat, amt) ->
+                            val frac = if (totalExp > 0L) (amt.toFloat() / totalExp.toFloat()).coerceIn(0f, 1f) else 0f
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(cat, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                                    Text(MoneyFormatter.format(amt, currency), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                }
+                                androidx.compose.material3.LinearProgressIndicator(
+                                    progress = { frac },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            val isSw = state.language == "sw"
+            Card(
+                modifier = Modifier.fillMaxWidth().testTag("dashboard_most_used_reports_card"),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, posColors.border)
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SectionHeading(
+                        if (isSw) "Ripoti Zinazotumika Zaidi" else "Most Used Reports",
+                        if (isSw) "Fungua muhtasari wa fedha moja kwa moja" else "Quick jump to Sales, Purchases, Balance Sheet & P&L"
+                    )
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = { onNavigateRoute("REPORTS:SALE_SUMMARY") },
+                            modifier = Modifier.testTag("dashboard_report_sales")
+                        ) { Text(if (isSw) "Ripoti ya Mauzo" else "Sales Report") }
+                        FilledTonalButton(
+                            onClick = { onNavigateRoute("REPORTS:PURCHASE_SUMMARY") },
+                            modifier = Modifier.testTag("dashboard_report_purchases")
+                        ) { Text(if (isSw) "Ripoti ya Manunuzi" else "Purchase Report") }
+                        FilledTonalButton(
+                            onClick = { onNavigateRoute("REPORTS:BALANCE_SHEET") },
+                            modifier = Modifier.testTag("dashboard_report_balance_sheet")
+                        ) { Text(if (isSw) "Mizania" else "Balance Sheet") }
+                        FilledTonalButton(
+                            onClick = { onNavigateRoute("REPORTS:PROFIT_AND_LOSS") },
+                            modifier = Modifier.testTag("dashboard_report_pnl")
+                        ) { Text(if (isSw) "Faida na Hasara" else "Profit & Loss") }
+                    }
+                }
+            }
+        }
+
+        item {
             val pendingCheques = suiteState.chequeEntries.count { it.status == "PENDING" }
             val pendingOrders = suiteState.storeOrders.count { it.status in setOf("NEW", "CONFIRMED", "PACKING") }
             val isSw = state.language == "sw"
@@ -204,33 +352,9 @@ fun DashboardScreen(
             ) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SectionHeading(
-                        if (isSw) "Ufuatiliaji wa Biashara & Moduli" else "Business Pulse & Quick Modules",
-                        if (isSw) "Madeni, hundi, oda za mtandaoni na muundo wa ankara" else "Receivables, payables, pending cheques, online orders & invoice themes"
+                        if (isSw) "Moduli za Haraka" else "Business Pulse & Quick Modules",
+                        "$pendingCheques pending cheques · $pendingOrders online orders"
                     )
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Surface(shape = RoundedCornerShape(10.dp), color = posColors.successContainer) {
-                            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                                Text(if (isSw) "Madeni ya Wateja" else "To Collect", style = MaterialTheme.typography.labelSmall, color = posColors.success)
-                                Text(MoneyFormatter.format(receivablesDue, currency), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = posColors.success)
-                            }
-                        }
-                        Surface(shape = RoundedCornerShape(10.dp), color = posColors.warningContainer) {
-                            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                                Text(if (isSw) "Madeni ya Wasambazaji" else "To Pay", style = MaterialTheme.typography.labelSmall, color = posColors.warning)
-                                Text(MoneyFormatter.format(payablesDue, currency), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = posColors.warning)
-                            }
-                        }
-                        Surface(shape = RoundedCornerShape(10.dp), color = posColors.accentBlueContainer) {
-                            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                                Text(if (isSw) "Hundi & Oda" else "Cheques · Orders", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue)
-                                Text("$pendingCheques cheques · $pendingOrders online", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = posColors.accentBlue)
-                            }
-                        }
-                    }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         FilledTonalButton(
                             onClick = { onNavigateRoute("DOCUMENTS") },

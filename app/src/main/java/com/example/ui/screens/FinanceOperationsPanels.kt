@@ -20,11 +20,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -37,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -151,6 +155,14 @@ fun PartyPaymentsRegisterTab(
         var bankId by remember { mutableStateOf(suiteState.bankAccounts.firstOrNull()?.id.orEmpty()) }
         var refNo by remember { mutableStateOf("") }
         var notes by remember { mutableStateOf("") }
+        val selectedSaleIds = remember(selectedCust?.id, dir) { mutableStateListOf<String>() }
+        val selectedPoIds = remember(selectedSup?.id, dir) { mutableStateListOf<String>() }
+        val openCustSales = remember(state.sales, selectedCust?.id) {
+            state.sales.filter { it.customerId == selectedCust?.id && it.dueAmountMinor > 0L }
+        }
+        val openSupPos = remember(state.purchases, selectedSup?.id) {
+            state.purchases.filter { it.supplierId == selectedSup?.id && it.balanceMinor > 0L }
+        }
 
         AlertDialog(
             onDismissRequest = { showNewPaymentDir = null },
@@ -169,6 +181,26 @@ fun PartyPaymentsRegisterTab(
                                 )
                             }
                         }
+                        if (openCustSales.isNotEmpty()) {
+                            Text("Link Open Invoices", style = MaterialTheme.typography.labelMedium)
+                            openCustSales.take(6).forEach { sale ->
+                                val checked = sale.id in selectedSaleIds
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                        Checkbox(
+                                            checked = checked,
+                                            onCheckedChange = { isChecked ->
+                                                if (isChecked) selectedSaleIds.add(sale.id) else selectedSaleIds.remove(sale.id)
+                                                val sum = openCustSales.filter { it.id in selectedSaleIds }.sumOf { it.dueAmountMinor.coerceAtLeast(0L) }
+                                                if (sum > 0L) amtStr = MoneyFormatter.minorToPlainInput(sum, currency)
+                                            }
+                                        )
+                                        Text(sale.receiptNumber, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    Text(MoneyFormatter.format(sale.dueAmountMinor, currency), style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
                     } else {
                         Text(if (isSwahili) "Chagua Msambazaji" else "Select Supplier", style = MaterialTheme.typography.labelMedium)
                         if (suppliers.isEmpty()) Text("No suppliers found.")
@@ -181,12 +213,32 @@ fun PartyPaymentsRegisterTab(
                                 )
                             }
                         }
+                        if (openSupPos.isNotEmpty()) {
+                            Text("Link Unpaid Purchase Bills", style = MaterialTheme.typography.labelMedium)
+                            openSupPos.take(6).forEach { po ->
+                                val checked = po.id in selectedPoIds
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                        Checkbox(
+                                            checked = checked,
+                                            onCheckedChange = { isChecked ->
+                                                if (isChecked) selectedPoIds.add(po.id) else selectedPoIds.remove(po.id)
+                                                val sum = openSupPos.filter { it.id in selectedPoIds }.sumOf { it.balanceMinor.coerceAtLeast(0L) }
+                                                if (sum > 0L) amtStr = MoneyFormatter.minorToPlainInput(sum, currency)
+                                            }
+                                        )
+                                        Text(po.poNumber, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    Text(MoneyFormatter.format(po.balanceMinor, currency), style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
                     }
                     OutlinedTextField(
                         value = amtStr,
                         onValueChange = { amtStr = it },
                         label = { Text("Amount ($currency)*") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -212,10 +264,32 @@ fun PartyPaymentsRegisterTab(
                 Button(
                     enabled = ready,
                     onClick = {
+                        var rem = amt
+                        val allocations = buildList<Map<String, Any>> {
+                            if (dir == "IN") {
+                                openCustSales.filter { it.id in selectedSaleIds }.forEach { sale ->
+                                    if (rem <= 0L) return@forEach
+                                    val alloc = minOf(rem, sale.dueAmountMinor.coerceAtLeast(0L))
+                                    if (alloc > 0L) {
+                                        add(mapOf("invoiceId" to sale.id, "invoiceNumber" to sale.receiptNumber, "amountMinor" to alloc))
+                                        rem -= alloc
+                                    }
+                                }
+                            } else {
+                                openSupPos.filter { it.id in selectedPoIds }.forEach { po ->
+                                    if (rem <= 0L) return@forEach
+                                    val alloc = minOf(rem, po.balanceMinor.coerceAtLeast(0L))
+                                    if (alloc > 0L) {
+                                        add(mapOf("purchaseId" to po.id, "poNumber" to po.poNumber, "amountMinor" to alloc))
+                                        rem -= alloc
+                                    }
+                                }
+                            }
+                        }
                         if (dir == "IN" && selectedCust != null) {
-                            viewModel.suite.recordPartyPayment("IN", "CUSTOMER", selectedCust!!.id, selectedCust!!.name, amt, method, bankId, refNo.trim(), notes = notes.trim())
+                            viewModel.suite.recordPartyPayment("IN", "CUSTOMER", selectedCust!!.id, selectedCust!!.name, amt, method, bankId, refNo.trim(), notes = notes.trim(), invoiceAllocations = allocations)
                         } else if (dir == "OUT" && selectedSup != null) {
-                            viewModel.suite.recordPartyPayment("OUT", "SUPPLIER", selectedSup!!.id, selectedSup!!.name, amt, method, bankId, refNo.trim(), notes = notes.trim())
+                            viewModel.suite.recordPartyPayment("OUT", "SUPPLIER", selectedSup!!.id, selectedSup!!.name, amt, method, bankId, refNo.trim(), notes = notes.trim(), invoiceAllocations = allocations)
                         }
                         showNewPaymentDir = null
                     }
@@ -238,6 +312,8 @@ fun BankAndContraTab(
     val isSwahili = state.language == "sw"
     var showAddBank by remember { mutableStateOf(false) }
     var contraTarget by remember { mutableStateOf<BankAccount?>(null) }
+    var manualEntryTarget by remember { mutableStateOf<BankAccount?>(null) }
+    var expandedBankId by remember { mutableStateOf<String?>(null) }
 
     val totalBankMinor = suiteState.bankAccounts.sumOf { it.balanceMinor }
 
@@ -268,23 +344,83 @@ fun BankAndContraTab(
                 }
             }
             items(suiteState.bankAccounts, key = { it.id }) { bank ->
+                val bankTxs = suiteState.bankTransactions.filter { it.bankAccountId == bank.id }
+                val reconciledCount = bankTxs.count { it.reconciled }
+                val expanded = expandedBankId == bank.id
                 Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(bank.bankName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                 Text("${bank.accountName} • Acct: ${bank.accountNumber}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                Text(
+                                    "Opening: ${MoneyFormatter.format(bank.openingBalanceMinor, currency)} • ${bankTxs.size} tx ($reconciledCount reconciled)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = posColors.mutedText
+                                )
                             }
                             Text(MoneyFormatter.format(bank.balanceMinor, currency), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = posColors.success)
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             OutlinedButton(
                                 onClick = { contraTarget = bank },
                                 modifier = Modifier.testTag("contra_transfer_${bank.id}")
                             ) {
                                 Icon(Icons.Filled.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text(if (isSwahili) "Hamisha (Contra)" else "Cash <-> Bank Contra")
+                                Text(if (isSwahili) "Hamisha (Contra)" else "Contra")
+                            }
+                            OutlinedButton(
+                                onClick = { manualEntryTarget = bank },
+                                modifier = Modifier.testTag("manual_bank_entry_${bank.id}")
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Bank Entry")
+                            }
+                            TextButton(
+                                onClick = { expandedBankId = if (expanded) null else bank.id },
+                                modifier = Modifier.testTag("toggle_bank_reconcile_${bank.id}")
+                            ) {
+                                Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Statement & Reconcile (${bankTxs.size})")
+                            }
+                        }
+                        if (expanded) {
+                            HorizontalDivider()
+                            if (bankTxs.isEmpty()) {
+                                Text("No bank transactions recorded yet for ${bank.bankName}.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                            } else {
+                                bankTxs.take(25).forEach { tx ->
+                                    val isCredit = tx.type in listOf("OPENING", "DEPOSIT", "TRANSFER_IN", "PAYMENT_IN", "CHEQUE_CLEAR")
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                            Checkbox(
+                                                checked = tx.reconciled,
+                                                onCheckedChange = { checked ->
+                                                    viewModel.suite.toggleBankTransactionReconciled(tx.id, checked)
+                                                }
+                                            )
+                                            Column {
+                                                Text("${tx.type} ${if (tx.referenceNo.isNotBlank()) "• ${tx.referenceNo}" else ""}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                                if (tx.description.isNotBlank()) {
+                                                    Text(tx.description, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                                }
+                                            }
+                                        }
+                                        Text(
+                                            text = "${if (isCredit) "+" else "-"}${MoneyFormatter.format(tx.amountMinor, currency)}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isCredit) posColors.success else posColors.danger
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -308,20 +444,22 @@ fun BankAndContraTab(
                     OutlinedTextField(value = acctName, onValueChange = { acctName = it }, label = { Text("Account Name*") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = acctNum, onValueChange = { acctNum = it }, label = { Text("Account Number*") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = branchName, onValueChange = { branchName = it }, label = { Text("Branch") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = openBalStr, onValueChange = { openBalStr = it }, label = { Text("Opening Balance ($currency)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = openBalStr, onValueChange = { openBalStr = it }, label = { Text("Opening Balance ($currency)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
                 }
             },
             confirmButton = {
                 Button(
                     enabled = bankName.isNotBlank() && acctName.isNotBlank() && acctNum.isNotBlank(),
                     onClick = {
+                        val openingMinor = MoneyFormatter.parseInputToMinor(openBalStr, currency)
                         viewModel.suite.saveBankAccount(
                             BankAccount(
                                 bankName = bankName.trim(),
                                 accountName = acctName.trim(),
                                 accountNumber = acctNum.trim(),
                                 branchName = branchName.trim(),
-                                balanceMinor = MoneyFormatter.parseInputToMinor(openBalStr, currency),
+                                openingBalanceMinor = openingMinor,
+                                balanceMinor = openingMinor,
                                 isDefault = suiteState.bankAccounts.isEmpty()
                             )
                         )
@@ -330,6 +468,39 @@ fun BankAndContraTab(
                 ) { Text("Save Bank") }
             },
             dismissButton = { TextButton(onClick = { showAddBank = false }) { Text("Cancel") } }
+        )
+    }
+
+    manualEntryTarget?.let { bank ->
+        var txType by remember { mutableStateOf("DEPOSIT") }
+        var amtStr by remember { mutableStateOf("") }
+        var refNo by remember { mutableStateOf("") }
+        var desc by remember { mutableStateOf("") }
+        val amtMinor = MoneyFormatter.parseInputToMinor(amtStr, currency)
+        AlertDialog(
+            onDismissRequest = { manualEntryTarget = null },
+            title = { Text("Bank Entry • ${bank.bankName}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = txType == "DEPOSIT", onClick = { txType = "DEPOSIT" }, label = { Text("Deposit (+)") })
+                        FilterChip(selected = txType == "WITHDRAWAL", onClick = { txType = "WITHDRAWAL" }, label = { Text("Withdrawal (-)") })
+                    }
+                    OutlinedTextField(value = amtStr, onValueChange = { amtStr = it }, label = { Text("Amount ($currency)*") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = refNo, onValueChange = { refNo = it }, label = { Text("Reference / Slip #") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("Description") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = amtMinor > 0L,
+                    onClick = {
+                        viewModel.suite.recordManualBankTransaction(bank, txType, amtMinor, refNo.trim(), desc.trim())
+                        manualEntryTarget = null
+                    }
+                ) { Text("Post Entry") }
+            },
+            dismissButton = { TextButton(onClick = { manualEntryTarget = null }) { Text("Cancel") } }
         )
     }
 
@@ -349,7 +520,7 @@ fun BankAndContraTab(
                         value = amtStr,
                         onValueChange = { amtStr = it },
                         label = { Text("Transfer Amount ($currency)*") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -638,18 +809,19 @@ fun LoansAndEmiTab(
     val posColors = LocalPosColors.current
     val isSw = state.language == "sw"
     var showAddLoan by remember { mutableStateOf(false) }
-    var payEmiTarget by remember { mutableStateOf<LoanAccount?>(null) }
+    var payEmiTarget by remember { mutableStateOf<Triple<LoanAccount, Int?, Pair<Long, Long>>?>(null) }
+    var expandedLoanId by remember { mutableStateOf<String?>(null) }
 
     val activeLoans = suiteState.loanAccounts.filter { it.status == "ACTIVE" }
-    val totalOutstanding = suiteState.loanAccounts.sumOf { it.outstandingMinor }
-    val totalPrincipal = suiteState.loanAccounts.sumOf { it.principalMinor }
+    val takenOutstanding = suiteState.loanAccounts.filter { it.direction != "GIVEN" }.sumOf { it.outstandingMinor }
+    val givenOutstanding = suiteState.loanAccounts.filter { it.direction == "GIVEN" }.sumOf { it.outstandingMinor }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(if (isSw) "Mikopo & Marejesho (EMI)" else "Loans & EMIs (${activeLoans.size} active)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Text(
-                    "Outstanding: ${MoneyFormatter.format(totalOutstanding, currency)} / Principal: ${MoneyFormatter.format(totalPrincipal, currency)}",
+                    "Taken Due: ${MoneyFormatter.format(takenOutstanding, currency)} • Given Receivable: ${MoneyFormatter.format(givenOutstanding, currency)}",
                     style = MaterialTheme.typography.labelSmall,
                     color = posColors.warning
                 )
@@ -668,13 +840,15 @@ fun LoansAndEmiTab(
                         Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Icon(Icons.Filled.AccountBalance, contentDescription = null, modifier = Modifier.size(32.dp), tint = posColors.accentBlue)
                             Text(
-                                if (isSw) "Hakuna mikopo iliyosajiliwa. Rekodi mikopo ya biashara ili kufuatilia riba na marejesho ya EMI." else "No loan accounts yet. Track business loans, interest rates, and EMI repayments directly in GL."
+                                if (isSw) "Hakuna mikopo iliyosajiliwa. Rekodi mikopo ya biashara ili kufuatilia riba na marejesho ya EMI." else "No loan accounts yet. Track loans taken or given, interest schedules, and EMI repayments directly in GL."
                             )
                         }
                     }
                 }
             }
             items(suiteState.loanAccounts, key = { it.id }) { loan ->
+                val isGiven = loan.direction == "GIVEN"
+                val expanded = expandedLoanId == loan.id
                 val badgeColors = if (loan.status == "CLOSED") {
                     posColors.success to posColors.successContainer
                 } else {
@@ -686,13 +860,20 @@ fun LoansAndEmiTab(
                             Column(Modifier.weight(1f)) {
                                 Text(loan.accountName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                 Text(
-                                    "${loan.lenderName} • Rate: ${String.format("%.2f%%", loan.interestRateBps / 100.0)}" +
+                                    "${if (isGiven) "Borrower" else "Lender"}: ${loan.lenderName} • ${loan.tenureMonths}m @ ${String.format("%.2f%%", loan.interestRateBps / 100.0)}" +
                                         if (loan.dueDateIso.isNotBlank()) " • Due: ${loan.dueDateIso}" else "",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = posColors.mutedText
                                 )
                             }
-                            PosStatusBadge(label = loan.status, foreground = badgeColors.first, container = badgeColors.second)
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                PosStatusBadge(
+                                    label = if (isGiven) "GIVEN" else "TAKEN",
+                                    foreground = posColors.accentBlue,
+                                    container = MaterialTheme.colorScheme.primaryContainer
+                                )
+                                PosStatusBadge(label = loan.status, foreground = badgeColors.first, container = badgeColors.second)
+                            }
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("Principal: ${MoneyFormatter.format(loan.principalMinor, currency)}", style = MaterialTheme.typography.bodySmall)
@@ -700,7 +881,7 @@ fun LoansAndEmiTab(
                                 "Outstanding: ${MoneyFormatter.format(loan.outstandingMinor, currency)}",
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Bold,
-                                color = if (loan.outstandingMinor > 0L) posColors.danger else posColors.success
+                                color = if (loan.outstandingMinor > 0L) (if (isGiven) posColors.accentBlue else posColors.danger) else posColors.success
                             )
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -709,12 +890,53 @@ fun LoansAndEmiTab(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = posColors.accentBlue
                             )
-                            if (loan.status == "ACTIVE" && loan.outstandingMinor > 0L) {
-                                Button(
-                                    onClick = { payEmiTarget = loan },
-                                    modifier = Modifier.testTag("pay_emi_button_${loan.id}")
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (loan.installments.isNotEmpty()) {
+                                    TextButton(onClick = { expandedLoanId = if (expanded) null else loan.id }) {
+                                        Text("Schedule (${loan.installments.size})")
+                                    }
+                                }
+                                if (loan.status == "ACTIVE" && loan.outstandingMinor > 0L) {
+                                    Button(
+                                        onClick = {
+                                            val defaultPrincipal = loan.emiMinor.coerceAtMost(loan.outstandingMinor)
+                                            payEmiTarget = Triple(loan, null, defaultPrincipal to 0L)
+                                        },
+                                        modifier = Modifier.testTag("pay_emi_button_${loan.id}")
+                                    ) {
+                                        Text(if (isGiven) "Collect EMI" else if (isSw) "Lipa EMI" else "Pay EMI")
+                                    }
+                                }
+                            }
+                        }
+                        if (expanded && loan.installments.isNotEmpty()) {
+                            HorizontalDivider()
+                            loan.installments.forEach { inst ->
+                                val num = (inst["installmentNumber"] as? Number)?.toInt() ?: 0
+                                val due = inst["dueDateIso"] as? String ?: ""
+                                val pMinor = (inst["principalMinor"] as? Number)?.toLong() ?: 0L
+                                val iMinor = (inst["interestMinor"] as? Number)?.toLong() ?: 0L
+                                val status = inst["status"] as? String ?: "PENDING"
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(if (isSw) "Lipa EMI" else "Pay EMI")
+                                    Column(Modifier.weight(1f)) {
+                                        Text("#$num • Due $due • $status", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            "P: ${MoneyFormatter.format(pMinor, currency)} + I: ${MoneyFormatter.format(iMinor, currency)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = posColors.mutedText
+                                        )
+                                    }
+                                    if (status != "PAID" && loan.status == "ACTIVE") {
+                                        OutlinedButton(onClick = { payEmiTarget = Triple(loan, num, pMinor to iMinor) }) {
+                                            Text(if (isGiven) "Collect" else "Pay")
+                                        }
+                                    } else {
+                                        PosStatusBadge(label = status, foreground = posColors.success, container = posColors.successContainer)
+                                    }
                                 }
                             }
                         }
@@ -725,26 +947,35 @@ fun LoansAndEmiTab(
     }
 
     if (showAddLoan) {
+        var direction by remember { mutableStateOf("TAKEN") }
         var acctName by remember { mutableStateOf("") }
         var lender by remember { mutableStateOf("") }
         var principalStr by remember { mutableStateOf("") }
         var rateStr by remember { mutableStateOf("12.0") }
+        var tenureStr by remember { mutableStateOf("12") }
         var emiStr by remember { mutableStateOf("") }
         var dueDate by remember { mutableStateOf("") }
         var notes by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showAddLoan = false },
-            title = { Text(if (isSw) "Sajili Akaunti ya Mkopo" else "Add Business Loan Account") },
+            title = { Text(if (isSw) "Sajili Akaunti ya Mkopo" else "Add Loan Account") },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = direction == "TAKEN", onClick = { direction = "TAKEN" }, label = { Text("Loan Taken (Liability)") })
+                        FilterChip(selected = direction == "GIVEN", onClick = { direction = "GIVEN" }, label = { Text("Loan Given (Asset)") })
+                    }
                     OutlinedTextField(value = acctName, onValueChange = { acctName = it }, label = { Text("Loan Name (e.g. Working Capital)*") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = lender, onValueChange = { lender = it }, label = { Text("Lender / Bank*") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = principalStr, onValueChange = { principalStr = it }, label = { Text("Principal Amount ($currency)*") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = lender, onValueChange = { lender = it }, label = { Text(if (direction == "GIVEN") "Borrower Name*" else "Lender / Bank*") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = principalStr, onValueChange = { principalStr = it }, label = { Text("Principal Amount ($currency)*") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(value = rateStr, onValueChange = { rateStr = it }, label = { Text("Interest % p.a.") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
-                        OutlinedTextField(value = emiStr, onValueChange = { emiStr = it }, label = { Text("Monthly EMI ($currency)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = tenureStr, onValueChange = { tenureStr = it.filter { ch -> ch.isDigit() } }, label = { Text("Tenure (Months)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
                     }
-                    OutlinedTextField(value = dueDate, onValueChange = { dueDate = it }, label = { Text("Next Due Date (YYYY-MM-DD)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = emiStr, onValueChange = { emiStr = it }, label = { Text("Monthly EMI (blank = auto)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = dueDate, onValueChange = { dueDate = it }, label = { Text("Start/Due YYYY-MM-DD") }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
                     OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Notes") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 }
             },
@@ -754,15 +985,19 @@ fun LoansAndEmiTab(
                     enabled = acctName.isNotBlank() && lender.isNotBlank() && principal > 0L,
                     onClick = {
                         val rateBps = ((rateStr.toDoubleOrNull() ?: 0.0) * 100.0).toLong().coerceAtLeast(0L)
+                        val tenureMonths = (tenureStr.toLongOrNull() ?: 12L).coerceIn(1L, 360L)
                         val emi = MoneyFormatter.parseInputToMinor(emiStr, currency)
                         viewModel.suite.saveLoanAccount(
                             LoanAccount(
+                                direction = direction,
                                 accountName = acctName.trim(),
                                 lenderName = lender.trim(),
                                 principalMinor = principal,
                                 outstandingMinor = principal,
                                 interestRateBps = rateBps,
+                                tenureMonths = tenureMonths,
                                 emiMinor = emi,
+                                startDateIso = dueDate.trim(),
                                 dueDateIso = dueDate.trim(),
                                 notes = notes.trim(),
                                 status = "ACTIVE"
@@ -777,34 +1012,39 @@ fun LoansAndEmiTab(
         )
     }
 
-    payEmiTarget?.let { loan ->
-        var principalPaidStr by remember {
+    payEmiTarget?.let { (loan, instNum, defaultSplit) ->
+        var principalPaidStr by remember(loan.id, instNum) {
             mutableStateOf(
-                if (loan.emiMinor > 0L) loan.emiMinor.coerceAtMost(loan.outstandingMinor).toString() else ""
+                if (defaultSplit.first > 0L) MoneyFormatter.minorToPlainInput(defaultSplit.first, currency) else ""
             )
         }
-        var interestPaidStr by remember { mutableStateOf("0") }
+        var interestPaidStr by remember(loan.id, instNum) {
+            mutableStateOf(
+                if (defaultSplit.second > 0L) MoneyFormatter.minorToPlainInput(defaultSplit.second, currency) else "0"
+            )
+        }
         var method by remember { mutableStateOf("CASH") }
         var bankId by remember { mutableStateOf(suiteState.bankAccounts.firstOrNull()?.id.orEmpty()) }
+        val isGiven = loan.direction == "GIVEN"
         AlertDialog(
             onDismissRequest = { payEmiTarget = null },
-            title = { Text("Pay EMI • ${loan.accountName}") },
+            title = { Text("${if (isGiven) "Collect EMI" else "Pay EMI"}${if (instNum != null) " #$instNum" else ""} • ${loan.accountName}") },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Outstanding: ${MoneyFormatter.format(loan.outstandingMinor, currency)}", style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(
                         value = principalPaidStr,
                         onValueChange = { principalPaidStr = it },
-                        label = { Text("Principal Paid ($currency)*") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        label = { Text("Principal ($currency)*") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = interestPaidStr,
                         onValueChange = { interestPaidStr = it },
-                        label = { Text("Interest Paid ($currency)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        label = { Text("Interest ($currency)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -833,12 +1073,13 @@ fun LoansAndEmiTab(
                             principalPaidMinor = pMinor,
                             interestPaidMinor = iMinor,
                             method = method,
-                            bankAccountId = if (method == "BANK_TRANSFER") bankId else ""
+                            bankAccountId = if (method == "BANK_TRANSFER") bankId else "",
+                            installmentNumber = instNum
                         )
                         payEmiTarget = null
                     },
                     modifier = Modifier.testTag("confirm_pay_emi_button")
-                ) { Text("Post Repayment") }
+                ) { Text(if (isGiven) "Post Collection" else "Post Repayment") }
             },
             dismissButton = { TextButton(onClick = { payEmiTarget = null }) { Text("Cancel") } }
         )

@@ -21,11 +21,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.AssignmentReturn
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -84,17 +86,20 @@ fun CrmSupplyScreen(
     var search by remember { mutableStateOf("") }
     var showCustomerDialog by remember { mutableStateOf(false) }
     var editingCustomer by remember { mutableStateOf<Customer?>(null) }
+    var deleteCustomerTarget by remember { mutableStateOf<Customer?>(null) }
     var creditPayTarget by remember { mutableStateOf<Customer?>(null) }
     var statementTarget by remember { mutableStateOf<Customer?>(null) }
 
     var showSupplierDialog by remember { mutableStateOf(false) }
     var editingSupplier by remember { mutableStateOf<Supplier?>(null) }
+    var deleteSupplierTarget by remember { mutableStateOf<Supplier?>(null) }
     var supplierPayTarget by remember { mutableStateOf<Supplier?>(null) }
     var supplierStatementTarget by remember { mutableStateOf<Supplier?>(null) }
 
     var showPoDialog by remember { mutableStateOf(false) }
     var returnPurchaseTarget by remember { mutableStateOf<PurchaseOrder?>(null) }
     var showRemindersDialog by remember { mutableStateOf(false) }
+    var showPartyTransferDialog by remember { mutableStateOf(false) }
 
     val currency = state.activeBusiness?.currency ?: "TZS"
     val tz = state.activeBusiness?.timezone ?: "Africa/Dar_es_Salaam"
@@ -289,6 +294,16 @@ fun CrmSupplyScreen(
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
+                if (selectedTab in 0..1 && (state.customers.isNotEmpty() || state.suppliers.isNotEmpty())) {
+                    OutlinedButton(
+                        onClick = { showPartyTransferDialog = true },
+                        modifier = Modifier.testTag("open_party_transfer_button")
+                    ) {
+                        Icon(Icons.Filled.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Transfer")
+                    }
+                }
                 if (selectedTab == 0) {
                     OutlinedButton(
                         onClick = { showRemindersDialog = true },
@@ -353,9 +368,12 @@ fun CrmSupplyScreen(
                                             color = if (ageing.days61To90Minor + ageing.days90PlusMinor > 0L) posColors.danger else posColors.warning
                                         )
                                     }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                         IconButton(onClick = { editingCustomer = cust; showCustomerDialog = true }) {
                                             Icon(Icons.Filled.Edit, contentDescription = "Edit customer")
+                                        }
+                                        IconButton(onClick = { deleteCustomerTarget = cust }) {
+                                            Icon(Icons.Filled.Delete, contentDescription = "Delete customer", tint = posColors.danger)
                                         }
                                         OutlinedButton(onClick = { statementTarget = cust }) {
                                             Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -377,7 +395,7 @@ fun CrmSupplyScreen(
                 }
                 1 -> {
                     val filtered = state.suppliers.filter {
-                        search.isBlank() || it.name.contains(search, true) || it.contactPerson.contains(search, true)
+                        search.isBlank() || it.name.contains(search, true) || it.contactPerson.contains(search, true) || it.phone.contains(search, true)
                     }
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(filtered, key = { it.id }) { sup ->
@@ -391,8 +409,13 @@ fun CrmSupplyScreen(
                                             Text(sup.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                                             Text("${sup.contactPerson.ifBlank { "Contact N/A" }} • ${sup.phone}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                                         }
-                                        IconButton(onClick = { editingSupplier = sup; showSupplierDialog = true }) {
-                                            Icon(Icons.Filled.Edit, contentDescription = "Edit supplier")
+                                        Row {
+                                            IconButton(onClick = { editingSupplier = sup; showSupplierDialog = true }) {
+                                                Icon(Icons.Filled.Edit, contentDescription = "Edit supplier")
+                                            }
+                                            IconButton(onClick = { deleteSupplierTarget = sup }) {
+                                                Icon(Icons.Filled.Delete, contentDescription = "Delete supplier", tint = posColors.danger)
+                                            }
                                         }
                                     }
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -516,6 +539,21 @@ fun CrmSupplyScreen(
         )
     }
 
+    deleteCustomerTarget?.let { cust ->
+        AlertDialog(
+            onDismissRequest = { deleteCustomerTarget = null },
+            title = { Text("Delete Customer?") },
+            text = { Text("Delete ${cust.name} from your customer directory? Existing historical receipts remain intact.") },
+            confirmButton = {
+                Button(onClick = {
+                    viewModel.deleteCustomer(cust.id)
+                    deleteCustomerTarget = null
+                }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { deleteCustomerTarget = null }) { Text("Cancel") } }
+        )
+    }
+
     creditPayTarget?.let { cust ->
         PartyPaymentDialog(
             direction = "IN",
@@ -524,8 +562,9 @@ fun CrmSupplyScreen(
             currency = currency,
             bankAccounts = suiteState.bankAccounts,
             isSwahili = isSwahili,
+            openSales = state.sales.filter { it.customerId == cust.id && it.dueAmountMinor > 0L },
             onDismiss = { creditPayTarget = null },
-            onConfirm = { amt, method, bankId, ref, notes ->
+            onConfirmWithAllocations = { amt, method, bankId, ref, notes, allocations ->
                 viewModel.suite.recordPartyPayment(
                     direction = "IN",
                     partyType = "CUSTOMER",
@@ -535,7 +574,8 @@ fun CrmSupplyScreen(
                     method = method,
                     bankAccountId = bankId,
                     referenceNo = ref,
-                    notes = notes
+                    notes = notes,
+                    invoiceAllocations = allocations
                 )
                 creditPayTarget = null
             }
@@ -550,8 +590,9 @@ fun CrmSupplyScreen(
             currency = currency,
             bankAccounts = suiteState.bankAccounts,
             isSwahili = isSwahili,
+            openPurchases = state.purchases.filter { it.supplierId == sup.id && it.balanceMinor > 0L },
             onDismiss = { supplierPayTarget = null },
-            onConfirm = { amt, method, bankId, ref, notes ->
+            onConfirmWithAllocations = { amt, method, bankId, ref, notes, allocations ->
                 viewModel.suite.recordPartyPayment(
                     direction = "OUT",
                     partyType = "SUPPLIER",
@@ -561,7 +602,8 @@ fun CrmSupplyScreen(
                     method = method,
                     bankAccountId = bankId,
                     referenceNo = ref,
-                    notes = notes
+                    notes = notes,
+                    invoiceAllocations = allocations
                 )
                 supplierPayTarget = null
             }
@@ -569,53 +611,20 @@ fun CrmSupplyScreen(
     }
 
     statementTarget?.let { cust ->
-        val custSales = state.sales.filter { it.customerId == cust.id }
-        val custPayments = suiteState.partyPayments.filter { it.partyId == cust.id && it.direction == "IN" }
-        AlertDialog(
-            onDismissRequest = { statementTarget = null },
-            title = { Text("Statement: ${cust.name}") },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Credit Limit: ${MoneyFormatter.format(cust.creditLimitMinor, currency)}")
-                    Text("Outstanding Balance: ${MoneyFormatter.format(cust.outstandingBalanceMinor, currency)}", fontWeight = FontWeight.Bold)
-                    Text("Loyalty Points: ${cust.loyaltyPoints}")
-                    HorizontalDivider()
-                    if (custSales.isEmpty() && custPayments.isEmpty()) {
-                        Text("No recorded purchases or payments for this customer yet.")
-                    } else {
-                        custSales.take(12).forEach { s ->
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("${s.receiptNumber} (${s.paymentSummary})", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                                Text(MoneyFormatter.format(s.totalMinor, currency), style = MaterialTheme.typography.labelSmall)
-                            }
-                        }
-                        custPayments.take(10).forEach { pp ->
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("Pay-In ${pp.receiptNumber} (${pp.method})", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                                Text("-${MoneyFormatter.format(pp.amountMinor, currency)}", style = MaterialTheme.typography.labelSmall, color = posColors.success)
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                OutlinedButton(
-                    onClick = {
-                        val text = buildString {
-                            appendLine("${state.activeBusiness?.name ?: "Universal POS"} — Customer Statement: ${cust.name}")
-                            appendLine("Balance Due: ${MoneyFormatter.format(cust.outstandingBalanceMinor, currency)}")
-                            custSales.take(10).forEach { s -> appendLine("Inv ${s.receiptNumber}: ${MoneyFormatter.format(s.totalMinor, currency)}") }
-                            custPayments.take(10).forEach { pp -> appendLine("Paid ${pp.receiptNumber}: -${MoneyFormatter.format(pp.amountMinor, currency)}") }
-                        }
-                        ReceiptAndExportHelper.shareWhatsAppOrReminder(context, cust.phone, "Statement: ${cust.name}", text)
-                    }
-                ) {
-                    Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Share")
-                }
-            },
-            dismissButton = { TextButton(onClick = { statementTarget = null }) { Text("Close") } }
+        CustomerStatementDialog(
+            customer = cust,
+            sales = state.sales,
+            partyPayments = suiteState.partyPayments,
+            products = state.products,
+            partyItemRates = suiteState.partyItemRates,
+            businessId = state.activeBusiness?.id ?: "",
+            businessName = state.activeBusiness?.name ?: "Universal POS",
+            currency = currency,
+            tz = tz,
+            isSwahili = isSwahili,
+            onSaveRate = { viewModel.suite.savePartyItemRate(it) },
+            onDeleteRate = { viewModel.suite.deletePartyItemRate(it) },
+            onDismiss = { statementTarget = null }
         )
     }
 
@@ -625,10 +634,15 @@ fun CrmSupplyScreen(
             purchases = state.purchases,
             partyPayments = suiteState.partyPayments,
             purchaseReturns = suiteState.purchaseReturns,
+            products = state.products,
+            partyItemRates = suiteState.partyItemRates,
+            businessId = state.activeBusiness?.id ?: "",
             businessName = state.activeBusiness?.name ?: "Universal POS",
             currency = currency,
             tz = tz,
             isSwahili = isSwahili,
+            onSaveRate = { viewModel.suite.savePartyItemRate(it) },
+            onDeleteRate = { viewModel.suite.deletePartyItemRate(it) },
             onDismiss = { supplierStatementTarget = null }
         )
     }
@@ -636,8 +650,47 @@ fun CrmSupplyScreen(
     if (showSupplierDialog) {
         SupplierEditorDialog(
             existing = editingSupplier,
+            currency = currency,
             onDismiss = { showSupplierDialog = false },
             onSave = { viewModel.saveSupplier(it); showSupplierDialog = false }
+        )
+    }
+
+    deleteSupplierTarget?.let { sup ->
+        AlertDialog(
+            onDismissRequest = { deleteSupplierTarget = null },
+            title = { Text("Delete Supplier?") },
+            text = { Text("Delete ${sup.name} from your suppliers list? Existing PO records remain intact.") },
+            confirmButton = {
+                Button(onClick = {
+                    viewModel.deleteSupplier(sup.id)
+                    deleteSupplierTarget = null
+                }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { deleteSupplierTarget = null }) { Text("Cancel") } }
+        )
+    }
+
+    if (showPartyTransferDialog) {
+        PartyTransferDialog(
+            customers = state.customers,
+            suppliers = state.suppliers,
+            recentTransfers = suiteState.partyTransfers,
+            currency = currency,
+            onDismiss = { showPartyTransferDialog = false },
+            onSubmit = { fromType, fromId, fromName, toType, toId, toName, amt, notes ->
+                viewModel.suite.recordPartyTransfer(
+                    fromPartyType = fromType,
+                    fromPartyId = fromId,
+                    fromPartyName = fromName,
+                    toPartyType = toType,
+                    toPartyId = toId,
+                    toPartyName = toName,
+                    amountMinor = amt,
+                    notes = notes
+                )
+                showPartyTransferDialog = false
+            }
         )
     }
 
@@ -696,10 +749,14 @@ fun CrmSupplyScreen(
 private fun CustomerEditorDialog(existing: Customer?, currency: String, onDismiss: () -> Unit, onSave: (Customer) -> Unit) {
     var name by remember { mutableStateOf(existing?.name ?: "") }
     var phone by remember { mutableStateOf(existing?.phone ?: "") }
+    var secondaryPhone by remember { mutableStateOf(existing?.secondaryPhone ?: "") }
     var email by remember { mutableStateOf(existing?.email ?: "") }
+    var address by remember { mutableStateOf(existing?.address ?: "") }
+    var gstinOrTin by remember { mutableStateOf(existing?.gstinOrTin ?: "") }
     var category by remember { mutableStateOf(existing?.category ?: "Retail") }
     var priceTier by remember { mutableStateOf(existing?.priceTier ?: "RETAIL") }
-    var creditLimit by remember { mutableStateOf(existing?.creditLimitMinor?.toString() ?: "0") }
+    var openingBalance by remember { mutableStateOf(existing?.openingBalanceMinor?.takeIf { it != 0L }?.let { MoneyFormatter.minorToPlainInput(it, currency) } ?: "") }
+    var creditLimit by remember { mutableStateOf(existing?.creditLimitMinor?.takeIf { it > 0L }?.let { MoneyFormatter.minorToPlainInput(it, currency) } ?: "") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -707,24 +764,53 @@ private fun CustomerEditorDialog(existing: Customer?, currency: String, onDismis
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Customer Name*") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone 1") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = secondaryPhone, onValueChange = { secondaryPhone = it }, label = { Text("Phone 2") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
                 OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Billing Address") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = gstinOrTin, onValueChange = { gstinOrTin = it }, label = { Text("TIN / VAT Number") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Category (Retail/VIP/Corporate)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = priceTier == "RETAIL", onClick = { priceTier = "RETAIL" }, label = { Text("Retail Tier") })
                     FilterChip(selected = priceTier == "WHOLESALE", onClick = { priceTier = "WHOLESALE" }, label = { Text("Wholesale Tier") })
                 }
-                OutlinedTextField(value = creditLimit, onValueChange = { creditLimit = it }, label = { Text("Credit Limit ($currency)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = openingBalance,
+                        onValueChange = { openingBalance = it },
+                        enabled = existing == null,
+                        label = { Text("Opening Bal ($currency)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = creditLimit,
+                        onValueChange = { creditLimit = it },
+                        label = { Text("Credit Limit ($currency)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         },
         confirmButton = {
             Button(enabled = name.isNotBlank(), onClick = {
+                val openingMinor = MoneyFormatter.parseInputToMinor(openingBalance, currency)
                 onSave((existing ?: Customer()).copy(
                     name = name.trim(),
                     phone = phone.trim(),
+                    secondaryPhone = secondaryPhone.trim(),
                     email = email.trim(),
+                    address = address.trim(),
+                    gstinOrTin = gstinOrTin.trim(),
                     category = category.trim().ifBlank { "Retail" },
                     priceTier = priceTier,
+                    openingBalanceMinor = existing?.openingBalanceMinor ?: openingMinor,
+                    outstandingBalanceMinor = existing?.outstandingBalanceMinor ?: openingMinor,
                     creditLimitMinor = MoneyFormatter.parseInputToMinor(creditLimit, currency)
                 ))
             }) { Text("Save") }
@@ -734,12 +820,15 @@ private fun CustomerEditorDialog(existing: Customer?, currency: String, onDismis
 }
 
 @Composable
-private fun SupplierEditorDialog(existing: Supplier?, onDismiss: () -> Unit, onSave: (Supplier) -> Unit) {
+private fun SupplierEditorDialog(existing: Supplier?, currency: String, onDismiss: () -> Unit, onSave: (Supplier) -> Unit) {
     var name by remember { mutableStateOf(existing?.name ?: "") }
     var contact by remember { mutableStateOf(existing?.contactPerson ?: "") }
     var phone by remember { mutableStateOf(existing?.phone ?: "") }
+    var secondaryPhone by remember { mutableStateOf(existing?.secondaryPhone ?: "") }
     var email by remember { mutableStateOf(existing?.email ?: "") }
     var address by remember { mutableStateOf(existing?.address ?: "") }
+    var gstinOrTin by remember { mutableStateOf(existing?.gstinOrTin ?: "") }
+    var openingBalance by remember { mutableStateOf(existing?.openingBalanceMinor?.takeIf { it != 0L }?.let { MoneyFormatter.minorToPlainInput(it, currency) } ?: "") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -748,19 +837,37 @@ private fun SupplierEditorDialog(existing: Supplier?, onDismiss: () -> Unit, onS
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Supplier Name*") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = contact, onValueChange = { contact = it }, label = { Text("Contact Person") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone 1") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = secondaryPhone, onValueChange = { secondaryPhone = it }, label = { Text("Phone 2") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
                 OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Address") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Address") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = gstinOrTin, onValueChange = { gstinOrTin = it }, label = { Text("TIN / VAT Number") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    value = openingBalance,
+                    onValueChange = { openingBalance = it },
+                    enabled = existing == null,
+                    label = { Text("Opening Payable ($currency)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         },
         confirmButton = {
             Button(enabled = name.isNotBlank(), onClick = {
+                val openingMinor = MoneyFormatter.parseInputToMinor(openingBalance, currency)
                 onSave((existing ?: Supplier()).copy(
                     name = name.trim(),
                     contactPerson = contact.trim(),
                     phone = phone.trim(),
+                    secondaryPhone = secondaryPhone.trim(),
                     email = email.trim(),
-                    address = address.trim()
+                    address = address.trim(),
+                    gstinOrTin = gstinOrTin.trim(),
+                    openingBalanceMinor = existing?.openingBalanceMinor ?: openingMinor,
+                    outstandingBalanceMinor = existing?.outstandingBalanceMinor ?: openingMinor
                 ))
             }) { Text("Save") }
         },

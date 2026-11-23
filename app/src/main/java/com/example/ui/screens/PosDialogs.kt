@@ -90,6 +90,7 @@ fun CheckoutDialog(
     onRedeemLoyaltyPoints: (points: Long, discountMinor: Long) -> Unit = { _, _ -> },
     onApplyPromoDiscount: (discountMinor: Long, discountPercent: Int, codeLabel: String) -> Unit = { _, _, _ -> },
     onDismiss: () -> Unit,
+    onConfirmSaleSaveOnly: ((payments: List<SplitPaymentEntry>, note: String, prescriptionRef: String, tableName: String) -> Unit)? = null,
     onConfirmSale: (payments: List<SplitPaymentEntry>, note: String, prescriptionRef: String, tableName: String) -> Unit
 ) {
     var selectedMethod by remember { mutableStateOf(PaymentMethod.CASH) }
@@ -388,19 +389,34 @@ fun CheckoutDialog(
             }
         },
         confirmButton = {
-            Button(
-                enabled = calcResult.isFullyCovered && rxSatisfied,
-                modifier = Modifier.testTag("confirm_complete_sale_button"),
-                onClick = {
-                    val finalPayments = if (splitEntries.isNotEmpty()) {
-                        splitEntries.toList()
-                    } else {
-                        listOf(SplitPaymentEntry(selectedMethod, activeTotalPaid, refInput.trim()))
-                    }
-                    onConfirmSale(finalPayments, noteInput.trim(), prescriptionRef.trim(), selectedTable)
+            val buildFinalPayments: () -> List<SplitPaymentEntry> = {
+                if (splitEntries.isNotEmpty()) {
+                    splitEntries.toList()
+                } else {
+                    listOf(SplitPaymentEntry(selectedMethod, activeTotalPaid, refInput.trim()))
                 }
-            ) {
-                Text("Complete Sale (F9)")
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (onConfirmSaleSaveOnly != null) {
+                    OutlinedButton(
+                        enabled = calcResult.isFullyCovered && rxSatisfied,
+                        modifier = Modifier.testTag("confirm_save_new_sale_button"),
+                        onClick = {
+                            onConfirmSaleSaveOnly(buildFinalPayments(), noteInput.trim(), prescriptionRef.trim(), selectedTable)
+                        }
+                    ) {
+                        Text("Save & New")
+                    }
+                }
+                Button(
+                    enabled = calcResult.isFullyCovered && rxSatisfied,
+                    modifier = Modifier.testTag("confirm_complete_sale_button"),
+                    onClick = {
+                        onConfirmSale(buildFinalPayments(), noteInput.trim(), prescriptionRef.trim(), selectedTable)
+                    }
+                ) {
+                    Text(if (onConfirmSaleSaveOnly != null) "Save & Print" else "Complete Sale (F9)")
+                }
             }
         },
         dismissButton = {

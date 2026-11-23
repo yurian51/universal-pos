@@ -56,6 +56,7 @@ data class PartyPayment(
     val bankAccountId: String = "",
     val referenceNo: String = "",
     val linkedDocId: String = "",
+    val invoiceAllocations: List<Map<String, Any>> = emptyList(),
     val amountMinor: Long = 0L,
     val notes: String = "",
     val recordedByUid: String = "",
@@ -97,7 +98,27 @@ data class BankAccount(
     val accountNumber: String = "",
     val branchName: String = "",
     val balanceMinor: Long = 0L,
+    val openingBalanceMinor: Long = 0L,
     val isDefault: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class BankTransaction(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val bankAccountId: String = "",
+    val bankName: String = "",
+    val type: String = "DEPOSIT", // OPENING, DEPOSIT, WITHDRAWAL, TRANSFER_IN, TRANSFER_OUT, PAYMENT_IN, PAYMENT_OUT, CHEQUE_CLEAR
+    val amountMinor: Long = 0L,
+    val referenceNo: String = "",
+    val description: String = "",
+    val reconciled: Boolean = false,
+    val recordedByUid: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -172,16 +193,109 @@ data class LoanAccount(
     val businessId: String = "",
     val ownerId: String = "",
     val memberUids: List<String> = emptyList(),
+    val direction: String = "TAKEN", // TAKEN (liability) or GIVEN (asset)
     val lenderName: String = "",
     val accountName: String = "",
     val principalMinor: Long = 0L,
     val outstandingMinor: Long = 0L,
     val interestRateBps: Long = 0L,
+    val tenureMonths: Long = 12L,
     val emiMinor: Long = 0L,
+    val startDateIso: String = "",
     val dueDateIso: String = "",
+    val installments: List<Map<String, Any>> = emptyList(),
     val status: String = "ACTIVE", // ACTIVE, CLOSED
     val notes: String = "",
     val recordedByUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PartyItemRate(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val partyId: String = "",
+    val partyType: String = "CUSTOMER", // CUSTOMER, SUPPLIER
+    val partyName: String = "",
+    val productId: String = "",
+    val productName: String = "",
+    val customRateMinor: Long = 0L,
+    val discountBps: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PartyTransfer(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val transferNumber: String = "",
+    val fromPartyType: String = "CUSTOMER",
+    val fromPartyId: String = "",
+    val fromPartyName: String = "",
+    val toPartyType: String = "SUPPLIER",
+    val toPartyId: String = "",
+    val toPartyName: String = "",
+    val amountMinor: Long = 0L,
+    val journalEntryId: String = "",
+    val notes: String = "",
+    val recordedByUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class TaxRate(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val name: String = "",
+    val rateBps: Long = 1800L,
+    val taxType: String = "PERCENTAGE", // PERCENTAGE or FIXED
+    val isDefault: Boolean = false,
+    val isActive: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class TaxGroup(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val name: String = "",
+    val componentRateIds: List<String> = emptyList(),
+    val combinedRateBps: Long = 0L,
+    val isDefault: Boolean = false,
+    val isActive: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class AppNotificationRecord(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val tabType: String = "APP", // APP or TRANSACTION
+    val severity: String = "INFO", // INFO, WARNING, CRITICAL
+    val category: String = "System",
+    val title: String = "",
+    val message: String = "",
+    val targetRoute: String = "DASHBOARD",
+    val isRead: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -215,7 +329,9 @@ data class ReturnLineItem(
 data class PurchaseLineInput(
     val product: Product,
     val orderedQty: Long,
-    val unitCostMinor: Long
+    val unitCostMinor: Long,
+    val discountMinor: Long = 0L,
+    val taxRateBps: Long = product.taxRateBps
 )
 
 data class StockCountLineInput(

@@ -1,11 +1,15 @@
 package com.example.ui
 
 import com.example.data.remote.PosRepository
+import com.example.domain.model.AppNotificationRecord
 import com.example.domain.model.BankAccount
+import com.example.domain.model.BankTransaction
 import com.example.domain.model.ChequeEntry
 import com.example.domain.model.LoanAccount
 import com.example.domain.model.OtherIncome
+import com.example.domain.model.PartyItemRate
 import com.example.domain.model.PartyPayment
+import com.example.domain.model.PartyTransfer
 import com.example.domain.model.PosPermission
 import com.example.domain.model.PosRole
 import com.example.domain.model.PurchaseLineInput
@@ -14,6 +18,8 @@ import com.example.domain.model.SaleDocument
 import com.example.domain.model.StockCountLineInput
 import com.example.domain.model.StoreOrder
 import com.example.domain.model.Supplier
+import com.example.domain.model.TaxGroup
+import com.example.domain.model.TaxRate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -31,10 +37,16 @@ data class BusinessSuiteUiState(
     val partyPayments: List<PartyPayment> = emptyList(),
     val purchaseReturns: List<PurchaseReturn> = emptyList(),
     val bankAccounts: List<BankAccount> = emptyList(),
+    val bankTransactions: List<BankTransaction> = emptyList(),
     val chequeEntries: List<ChequeEntry> = emptyList(),
     val otherIncomes: List<OtherIncome> = emptyList(),
     val storeOrders: List<StoreOrder> = emptyList(),
-    val loanAccounts: List<LoanAccount> = emptyList()
+    val loanAccounts: List<LoanAccount> = emptyList(),
+    val partyItemRates: List<PartyItemRate> = emptyList(),
+    val partyTransfers: List<PartyTransfer> = emptyList(),
+    val taxRates: List<TaxRate> = emptyList(),
+    val taxGroups: List<TaxGroup> = emptyList(),
+    val appNotifications: List<AppNotificationRecord> = emptyList()
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -70,17 +82,37 @@ class BusinessSuiteViewModelDelegate(
             ) { cheques, incomes, orders, loans ->
                 listOf(cheques, incomes, orders, loans)
             }
-            combine(partA, partB) { a, b ->
+            val partC = combine(
+                safeStream(emptyList()) { suiteRepo.observeBankTransactions(bizId) },
+                safeStream(emptyList()) { suiteRepo.observePartyItemRates(bizId) },
+                safeStream(emptyList()) { suiteRepo.observePartyTransfers(bizId) },
+                safeStream(emptyList()) { suiteRepo.observeTaxRates(bizId) }
+            ) { bankTxs, rates, transfers, taxes ->
+                listOf(bankTxs, rates, transfers, taxes)
+            }
+            val partD = combine(
+                safeStream(emptyList()) { suiteRepo.observeTaxGroups(bizId) },
+                safeStream(emptyList()) { suiteRepo.observeAppNotifications(bizId) }
+            ) { groups, notifs ->
+                groups to notifs
+            }
+            combine(partA, partB, partC, partD) { a, b, c, d ->
                 @Suppress("UNCHECKED_CAST")
                 BusinessSuiteUiState(
                     saleDocuments = (a[0] as List<SaleDocument>).sortedByDescending { it.createdAt?.seconds ?: 0L },
                     partyPayments = (a[1] as List<PartyPayment>).sortedByDescending { it.createdAt?.seconds ?: 0L },
                     purchaseReturns = (a[2] as List<PurchaseReturn>).sortedByDescending { it.createdAt?.seconds ?: 0L },
                     bankAccounts = (a[3] as List<BankAccount>).sortedBy { it.bankName },
+                    bankTransactions = (c[0] as List<BankTransaction>).sortedByDescending { it.createdAt?.seconds ?: 0L },
                     chequeEntries = (b[0] as List<ChequeEntry>).sortedByDescending { it.createdAt?.seconds ?: 0L },
                     otherIncomes = (b[1] as List<OtherIncome>).sortedByDescending { it.createdAt?.seconds ?: 0L },
                     storeOrders = (b[2] as List<StoreOrder>).sortedByDescending { it.createdAt?.seconds ?: 0L },
-                    loanAccounts = (b[3] as List<LoanAccount>).sortedByDescending { it.createdAt?.seconds ?: 0L }
+                    loanAccounts = (b[3] as List<LoanAccount>).sortedByDescending { it.createdAt?.seconds ?: 0L },
+                    partyItemRates = (c[1] as List<PartyItemRate>).sortedBy { it.productName },
+                    partyTransfers = (c[2] as List<PartyTransfer>).sortedByDescending { it.createdAt?.seconds ?: 0L },
+                    taxRates = (c[3] as List<TaxRate>).sortedBy { it.name },
+                    taxGroups = d.first.sortedBy { it.name },
+                    appNotifications = d.second.sortedByDescending { it.createdAt?.seconds ?: 0L }
                 )
             }
         }
@@ -222,7 +254,8 @@ class BusinessSuiteViewModelDelegate(
         bankAccountId: String = "",
         referenceNo: String = "",
         linkedPurchaseId: String = "",
-        notes: String = ""
+        notes: String = "",
+        invoiceAllocations: List<Map<String, Any>> = emptyList()
     ) {
         val base = baseStateFlow.value
         val biz = base.activeBusiness ?: return
@@ -248,7 +281,8 @@ class BusinessSuiteViewModelDelegate(
                 notes = notes,
                 activeCashSessionId = base.openCashSession?.id,
                 actorName = actorName,
-                actorRole = actorRole
+                actorRole = actorRole,
+                invoiceAllocations = invoiceAllocations
             ).onSuccess { num ->
                 notifyFn("${if (direction == "IN") "Payment-In" else "Payment-Out"} $num posted")
             }.onFailure {
@@ -268,6 +302,40 @@ class BusinessSuiteViewModelDelegate(
             suiteRepo.saveBankAccount(biz, account)
                 .onSuccess { notifyFn("Bank account ${account.bankName} saved") }
                 .onFailure { notifyFn(it.message ?: "Failed to save bank account") }
+        }
+    }
+
+    fun toggleBankTransactionReconciled(txId: String, reconciled: Boolean) {
+        val base = baseStateFlow.value
+        val biz = base.activeBusiness ?: return
+        if (!base.hasPermission(PosPermission.ACCESS_FINANCIALS) && !base.hasPermission(PosPermission.MANAGE_ACCOUNTING)) {
+            notifyFn("Permission denied: ACCESS_FINANCIALS required")
+            return
+        }
+        scope.launch {
+            suiteRepo.toggleBankTransactionReconciled(biz.id, txId, reconciled)
+                .onSuccess { notifyFn(if (reconciled) "Bank transaction reconciled" else "Reconciliation cleared") }
+                .onFailure { notifyFn(it.message ?: "Failed to update reconciliation") }
+        }
+    }
+
+    fun recordManualBankTransaction(
+        bankAccount: BankAccount,
+        type: String,
+        amountMinor: Long,
+        referenceNo: String,
+        description: String
+    ) {
+        val base = baseStateFlow.value
+        val biz = base.activeBusiness ?: return
+        if (!base.hasPermission(PosPermission.ACCESS_FINANCIALS)) {
+            notifyFn("Permission denied: ACCESS_FINANCIALS required")
+            return
+        }
+        scope.launch {
+            suiteRepo.recordManualBankTransactionAtomic(biz, bankAccount, type, amountMinor, referenceNo, description)
+                .onSuccess { notifyFn("Bank entry posted to ${bankAccount.bankName}") }
+                .onFailure { notifyFn(it.message ?: "Bank transaction failed") }
         }
     }
 
@@ -431,7 +499,8 @@ class BusinessSuiteViewModelDelegate(
         principalPaidMinor: Long,
         interestPaidMinor: Long,
         method: String,
-        bankAccountId: String = ""
+        bankAccountId: String = "",
+        installmentNumber: Int? = null
     ) {
         val base = baseStateFlow.value
         val biz = base.activeBusiness ?: return
@@ -452,9 +521,143 @@ class BusinessSuiteViewModelDelegate(
                 branchId = branch.id,
                 activeCashSessionId = base.openCashSession?.id,
                 actorName = actorName,
-                actorRole = actorRole
+                actorRole = actorRole,
+                installmentNumber = installmentNumber
             ).onSuccess { notifyFn("Loan EMI repayment posted to General Ledger") }
                 .onFailure { notifyFn(it.message ?: "Loan repayment failed") }
+        }
+    }
+
+    fun savePartyItemRate(rate: PartyItemRate) {
+        val base = baseStateFlow.value
+        val biz = base.activeBusiness ?: return
+        if (!base.hasPermission(PosPermission.CREATE_SALES) && !base.hasPermission(PosPermission.MANAGE_INVENTORY)) {
+            notifyFn("Permission denied")
+            return
+        }
+        scope.launch {
+            suiteRepo.savePartyItemRate(biz, rate)
+                .onSuccess { notifyFn("Saved custom rate for ${rate.productName}") }
+                .onFailure { notifyFn(it.message ?: "Failed to save party item rate") }
+        }
+    }
+
+    fun deletePartyItemRate(rateId: String) {
+        val base = baseStateFlow.value
+        val biz = base.activeBusiness ?: return
+        scope.launch {
+            suiteRepo.deletePartyItemRate(biz.id, rateId)
+                .onSuccess { notifyFn("Party item rate removed") }
+                .onFailure { notifyFn(it.message ?: "Failed to remove rate") }
+        }
+    }
+
+    fun recordPartyTransfer(
+        fromPartyType: String,
+        fromPartyId: String,
+        fromPartyName: String,
+        toPartyType: String,
+        toPartyId: String,
+        toPartyName: String,
+        amountMinor: Long,
+        notes: String
+    ) {
+        val base = baseStateFlow.value
+        val biz = base.activeBusiness ?: return
+        val branch = base.activeBranch ?: return
+        if (!base.hasPermission(PosPermission.ACCESS_FINANCIALS) && !base.hasPermission(PosPermission.MANAGE_ACCOUNTING)) {
+            notifyFn("Permission denied: ACCESS_FINANCIALS required")
+            return
+        }
+        val (actorName, actorRole) = actorInfo()
+        scope.launch {
+            suiteRepo.recordPartyTransferAtomic(
+                business = biz,
+                fromPartyType = fromPartyType,
+                fromPartyId = fromPartyId,
+                fromPartyName = fromPartyName,
+                toPartyType = toPartyType,
+                toPartyId = toPartyId,
+                toPartyName = toPartyName,
+                amountMinor = amountMinor,
+                notes = notes,
+                branchId = branch.id,
+                actorName = actorName,
+                actorRole = actorRole
+            ).onSuccess { num -> notifyFn("Party transfer $num posted to ledger") }
+                .onFailure { notifyFn(it.message ?: "Party transfer failed") }
+        }
+    }
+
+    fun saveTaxRate(rate: TaxRate) {
+        val base = baseStateFlow.value
+        val biz = base.activeBusiness ?: return
+        if (!base.hasPermission(PosPermission.MANAGE_SETTINGS)) {
+            notifyFn("Permission denied: MANAGE_SETTINGS required")
+            return
+        }
+        scope.launch {
+            suiteRepo.saveTaxRate(biz, rate)
+                .onSuccess { notifyFn("Tax rate '${rate.name}' saved") }
+                .onFailure { notifyFn(it.message ?: "Failed to save tax rate") }
+        }
+    }
+
+    fun deleteTaxRate(rateId: String) {
+        val base = baseStateFlow.value
+        val biz = base.activeBusiness ?: return
+        if (!base.hasPermission(PosPermission.MANAGE_SETTINGS)) {
+            notifyFn("Permission denied: MANAGE_SETTINGS required")
+            return
+        }
+        scope.launch {
+            suiteRepo.deleteTaxRate(biz.id, rateId)
+                .onSuccess { notifyFn("Tax rate deleted") }
+                .onFailure { notifyFn(it.message ?: "Failed to delete tax rate") }
+        }
+    }
+
+    fun saveTaxGroup(group: TaxGroup) {
+        val base = baseStateFlow.value
+        val biz = base.activeBusiness ?: return
+        if (!base.hasPermission(PosPermission.MANAGE_SETTINGS)) {
+            notifyFn("Permission denied: MANAGE_SETTINGS required")
+            return
+        }
+        scope.launch {
+            suiteRepo.saveTaxGroup(biz, group)
+                .onSuccess { notifyFn("Tax group '${group.name}' saved") }
+                .onFailure { notifyFn(it.message ?: "Failed to save tax group") }
+        }
+    }
+
+    fun deleteTaxGroup(groupId: String) {
+        val base = baseStateFlow.value
+        val biz = base.activeBusiness ?: return
+        if (!base.hasPermission(PosPermission.MANAGE_SETTINGS)) {
+            notifyFn("Permission denied: MANAGE_SETTINGS required")
+            return
+        }
+        scope.launch {
+            suiteRepo.deleteTaxGroup(biz.id, groupId)
+                .onSuccess { notifyFn("Tax group deleted") }
+                .onFailure { notifyFn(it.message ?: "Failed to delete tax group") }
+        }
+    }
+
+    fun recordAppNotification(record: AppNotificationRecord) {
+        val base = baseStateFlow.value
+        val biz = base.activeBusiness ?: return
+        scope.launch {
+            suiteRepo.recordAppNotification(biz, record)
+        }
+    }
+
+    fun markNotificationRead(notificationId: String) {
+        val base = baseStateFlow.value
+        val biz = base.activeBusiness ?: return
+        scope.launch {
+            suiteRepo.markNotificationRead(biz.id, notificationId)
         }
     }
 }

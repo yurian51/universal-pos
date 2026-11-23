@@ -38,10 +38,12 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Factory
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Inventory2
@@ -49,6 +51,7 @@ import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.QrCode2
@@ -114,11 +117,15 @@ import com.example.ui.hardware.BarcodeScannerDialog
 import com.example.ui.hardware.rememberCameraPermissionForScanner
 import com.example.ui.screens.AboutScreen
 import com.example.ui.screens.BarcodeTransactionScreen
+import com.example.ui.screens.BusinessProfileScreen
 import com.example.ui.screens.CrmSupplyScreen
 import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.DesktopAppScreen
 import com.example.ui.screens.FinanceScreen
+import com.example.ui.screens.HomeTransactionsScreen
 import com.example.ui.screens.InventoryScreen
 import com.example.ui.screens.InvoiceTemplateSelectionScreen
+import com.example.ui.screens.MenuHubScreen
 import com.example.ui.screens.OnlineStoreScreen
 import com.example.ui.screens.PosTerminalScreen
 import com.example.ui.screens.ReceiptPreviewDialog
@@ -153,12 +160,15 @@ enum class PosNavDestination(
     val group: NavGroup,
     val shortTitle: String
 ) {
-    DASHBOARD(Icons.Filled.Dashboard, NavGroup.WORKSPACE, "Home"),
+    HOME(Icons.Filled.Home, NavGroup.WORKSPACE, "Home"),
+    DASHBOARD(Icons.Filled.Dashboard, NavGroup.WORKSPACE, "Dashboard"),
+    MENU(Icons.Filled.Menu, NavGroup.WORKSPACE, "Menu"),
+    DESKTOP_APP(Icons.Filled.DesktopWindows, NavGroup.WORKSPACE, "Desktop App"),
     POS(Icons.Filled.PointOfSale, NavGroup.COMMERCE, "POS"),
     SCAN_CHECKOUT(Icons.Filled.QrCodeScanner, NavGroup.COMMERCE, "Scan & Sell"),
     DOCUMENTS(Icons.AutoMirrored.Filled.ReceiptLong, NavGroup.COMMERCE, "Bills & Orders"),
     ONLINE_STORE(Icons.Filled.Storefront, NavGroup.COMMERCE, "Online Store"),
-    INVENTORY(Icons.Filled.Inventory2, NavGroup.OPERATIONS, "Stock"),
+    INVENTORY(Icons.Filled.Inventory2, NavGroup.OPERATIONS, "Items"),
     OPERATIONS_HUB(Icons.Filled.Factory, NavGroup.OPERATIONS, "BOM & Restock"),
     CRM_SUPPLY(Icons.Filled.Groups, NavGroup.OPERATIONS, "CRM & Supply"),
     FINANCE(Icons.Filled.AccountBalance, NavGroup.FINANCE, "Finance"),
@@ -170,6 +180,7 @@ enum class PosNavDestination(
     HEALTH_MARKET(Icons.Filled.Favorite, NavGroup.PLATFORM, "Health & Apps"),
     IDENTITY_HUB(Icons.Filled.QrCode2, NavGroup.PLATFORM, "QR & Warranty"),
     AUTOMATION(Icons.Filled.Hub, NavGroup.PLATFORM, "n8n Automation"),
+    BUSINESS_PROFILE(Icons.Filled.Business, NavGroup.PLATFORM, "Business Profile"),
     SETTINGS(Icons.Filled.Settings, NavGroup.PLATFORM, "Settings"),
     INVOICE_TEMPLATES(Icons.AutoMirrored.Filled.ReceiptLong, NavGroup.PLATFORM, "Invoice Themes"),
     ABOUT(Icons.Filled.Info, NavGroup.PLATFORM, "About")
@@ -187,11 +198,13 @@ fun PosAppScaffold(
     prefsStore: PosPreferencesStore? = null,
     onSignOut: () -> Unit
 ) {
-    var activeDest by remember { mutableStateOf(PosNavDestination.DASHBOARD) }
+    var activeDest by remember { mutableStateOf(PosNavDestination.HOME) }
+    var requestedReportKey by remember { mutableStateOf<String?>(null) }
     var showWorkspaceMenu by remember { mutableStateOf(false) }
     var showHeaderMoreMenu by remember { mutableStateOf(false) }
     var showSyncQueueDialog by remember { mutableStateOf(false) }
     var showNotificationsDialog by remember { mutableStateOf(false) }
+    var showWhatsNewDialog by remember { mutableStateOf(false) }
     var showVoiceDialog by remember { mutableStateOf(false) }
     var showSearchDialog by remember { mutableStateOf(false) }
     var showGlobalScanner by remember { mutableStateOf(false) }
@@ -247,8 +260,8 @@ fun PosAppScaffold(
         }
     }
 
-    if (activeDest != PosNavDestination.DASHBOARD) {
-        BackHandler { activeDest = PosNavDestination.DASHBOARD }
+    if (activeDest != PosNavDestination.HOME) {
+        BackHandler { activeDest = PosNavDestination.HOME }
     }
 
     LaunchedEffect(state.snackbarMessage, state.errorMessage) {
@@ -260,7 +273,10 @@ fun PosAppScaffold(
     }
 
     fun labelFor(dest: PosNavDestination): String = when (dest) {
+        PosNavDestination.HOME -> "Home"
         PosNavDestination.DASHBOARD -> state.strings.dashboard
+        PosNavDestination.MENU -> "Menu"
+        PosNavDestination.DESKTOP_APP -> "Get Desktop App"
         PosNavDestination.POS -> state.strings.pos
         PosNavDestination.DOCUMENTS -> state.strings.documents
         PosNavDestination.ONLINE_STORE -> state.strings.onlineStore
@@ -274,12 +290,21 @@ fun PosAppScaffold(
     }
 
     fun navigateByRouteName(route: String) {
-        activeDest = when (route.uppercase()) {
+        val parts = route.trim().split(":", limit = 2)
+        val base = parts.first().uppercase()
+        val param = parts.getOrNull(1)
+        if (base == "REPORTS") requestedReportKey = param
+        activeDest = when (base) {
+            "HOME" -> PosNavDestination.HOME
+            "DASHBOARD" -> PosNavDestination.DASHBOARD
+            "MENU" -> PosNavDestination.MENU
+            "DESKTOP_APP" -> PosNavDestination.DESKTOP_APP
+            "BUSINESS_PROFILE" -> PosNavDestination.BUSINESS_PROFILE
             "POS" -> PosNavDestination.POS
             "SCAN_CHECKOUT", "BARCODE_CHECKOUT" -> PosNavDestination.SCAN_CHECKOUT
             "DOCUMENTS", "SALE_ORDERS", "BILLS" -> PosNavDestination.DOCUMENTS
             "ONLINE_STORE", "STORE" -> PosNavDestination.ONLINE_STORE
-            "INVENTORY" -> PosNavDestination.INVENTORY
+            "INVENTORY", "ITEMS" -> PosNavDestination.INVENTORY
             "OPERATIONS_HUB" -> PosNavDestination.OPERATIONS_HUB
             "CRM_SUPPLY" -> PosNavDestination.CRM_SUPPLY
             "FINANCE" -> PosNavDestination.FINANCE
@@ -305,11 +330,11 @@ fun PosAppScaffold(
 
     val primaryBottomTabs = remember {
         listOf(
+            PosNavDestination.HOME,
             PosNavDestination.DASHBOARD,
-            PosNavDestination.POS,
             PosNavDestination.INVENTORY,
-            PosNavDestination.INTELLIGENCE,
-            PosNavDestination.COMMAND_CENTER
+            PosNavDestination.MENU,
+            PosNavDestination.DESKTOP_APP
         )
     }
 
@@ -548,6 +573,15 @@ fun PosAppScaffold(
                                     modifier = Modifier.testTag("theme_toggle_button")
                                 )
                                 DropdownMenuItem(
+                                    text = { Text("What's New") },
+                                    leadingIcon = { Icon(Icons.Filled.NewReleases, contentDescription = null) },
+                                    onClick = {
+                                        showHeaderMoreMenu = false
+                                        showWhatsNewDialog = true
+                                    },
+                                    modifier = Modifier.testTag("whats_new_menu_button")
+                                )
+                                DropdownMenuItem(
                                     text = { Text("Language: ${state.language.uppercase()} -> ${if (state.language == "en") "SW" else "EN"}") },
                                     onClick = {
                                         showHeaderMoreMenu = false
@@ -579,7 +613,8 @@ fun PosAppScaffold(
                                     selected = activeDest == dest,
                                     onClick = { activeDest = dest },
                                     icon = { Icon(dest.icon, contentDescription = labelFor(dest)) },
-                                    label = { Text(dest.shortTitle, maxLines = 1) }
+                                    label = { Text(if (dest == PosNavDestination.DESKTOP_APP) "Desktop" else dest.shortTitle, maxLines = 1) },
+                                    modifier = Modifier.testTag("bottom_tab_${dest.name.lowercase()}")
                                 )
                             }
                         }
@@ -605,6 +640,13 @@ fun PosAppScaffold(
 
                     Box(modifier = Modifier.weight(1f).fillMaxSize()) {
                         when (activeDest) {
+                            PosNavDestination.HOME -> HomeTransactionsScreen(
+                                state = state,
+                                suiteState = suiteState,
+                                viewModel = viewModel,
+                                onNavigateToPos = { activeDest = PosNavDestination.POS },
+                                onNavigateRoute = ::navigateByRouteName
+                            )
                             PosNavDestination.DASHBOARD -> DashboardScreen(
                                 state = state,
                                 suiteState = suiteState,
@@ -615,6 +657,24 @@ fun PosAppScaffold(
                                 onOpenQrScanner = launchGlobalScanner,
                                 onNavigateRoute = ::navigateByRouteName,
                                 onRefreshDashboard = { viewModel.refreshDashboardFromFirestore() }
+                            )
+                            PosNavDestination.MENU -> MenuHubScreen(
+                                state = state,
+                                unreadNotifications = state.notifications.size + suiteState.appNotifications.count { !it.isRead },
+                                onNavigateRoute = ::navigateByRouteName,
+                                onOpenNotifications = { showNotificationsDialog = true },
+                                onOpenWhatsNew = { showWhatsNewDialog = true }
+                            )
+                            PosNavDestination.DESKTOP_APP -> DesktopAppScreen(
+                                state = state,
+                                hasInternet = hasInternet,
+                                pendingOutboxCount = pendingOutboxCount,
+                                viewModel = viewModel
+                            )
+                            PosNavDestination.BUSINESS_PROFILE -> BusinessProfileScreen(
+                                state = state,
+                                onSaveBusiness = { updated -> viewModel.updateBusinessSettings(updated) },
+                                onBack = { activeDest = PosNavDestination.MENU }
                             )
                             PosNavDestination.POS -> PosTerminalScreen(
                                 state = state,
@@ -656,6 +716,7 @@ fun PosAppScaffold(
                             PosNavDestination.REPORTS -> ReportsScreen(
                                 state = state,
                                 suiteState = suiteState,
+                                initialReportKey = requestedReportKey,
                                 onExportFirestoreWorkbook = { uri, selection, branchId, cb ->
                                     viewModel.exportFirestoreWorkbookToUri(context, uri, selection, branchId, cb)
                                 },
@@ -708,6 +769,7 @@ fun PosAppScaffold(
                             PosNavDestination.SETTINGS -> SettingsScreen(
                                 state = state,
                                 viewModel = viewModel,
+                                suiteState = suiteState,
                                 prefs = prefs,
                                 prefsStore = prefsStore,
                                 onOpenAbout = { activeDest = PosNavDestination.ABOUT },
@@ -812,15 +874,27 @@ fun PosAppScaffold(
     }
 
     if (showNotificationsDialog) {
+        var notifTab by remember { mutableIntStateOf(0) } // 0 = App, 1 = Transactions
+        val appAlerts = state.notifications.filter { it.tabType != "TRANSACTION" }
+        val txAlerts = state.notifications.filter { it.tabType == "TRANSACTION" }
+        val persistentFiltered = suiteState.appNotifications.filter {
+            if (notifTab == 0) it.tabType != "TRANSACTION" else it.tabType == "TRANSACTION"
+        }
+
         AlertDialog(
             onDismissRequest = { showNotificationsDialog = false },
-            title = { Text("Notifications Center (${state.notifications.size})") },
+            title = { Text("Notifications Center") },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (state.notifications.isEmpty()) {
-                        Text("All operational checks normal. No active alerts.", style = MaterialTheme.typography.bodySmall)
+                    TabRow(selectedTabIndex = notifTab) {
+                        Tab(selected = notifTab == 0, onClick = { notifTab = 0 }, text = { Text("App (${appAlerts.size})") })
+                        Tab(selected = notifTab == 1, onClick = { notifTab = 1 }, text = { Text("Transactions (${txAlerts.size})") })
+                    }
+                    val activeList = if (notifTab == 0) appAlerts else txAlerts
+                    if (activeList.isEmpty() && persistentFiltered.isEmpty()) {
+                        Text("All operational checks normal. No alerts in this tab.", style = MaterialTheme.typography.bodySmall)
                     } else {
-                        state.notifications.forEach { n ->
+                        activeList.forEach { n ->
                             val bg = when (n.severity) {
                                 NotificationSeverity.CRITICAL -> posColors.dangerContainer
                                 NotificationSeverity.WARNING -> posColors.warningContainer
@@ -831,10 +905,41 @@ fun PosAppScaffold(
                                 NotificationSeverity.WARNING -> posColors.warning
                                 NotificationSeverity.INFO -> MaterialTheme.colorScheme.onSurface
                             }
-                            Surface(shape = RoundedCornerShape(8.dp), color = bg, modifier = Modifier.fillMaxWidth()) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = bg,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        showNotificationsDialog = false
+                                        navigateByRouteName(n.targetRoute)
+                                    }
+                            ) {
                                 Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text("${n.category} • ${n.title}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = fg)
                                     Text(n.message, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                        persistentFiltered.forEach { rec ->
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        viewModel.suite.markNotificationRead(rec.id)
+                                        showNotificationsDialog = false
+                                        navigateByRouteName(rec.targetRoute)
+                                    }
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        "${rec.category} • ${rec.title}${if (!rec.isRead) " (NEW)" else ""}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (rec.isRead) FontWeight.Normal else FontWeight.Bold
+                                    )
+                                    Text(rec.message, style = MaterialTheme.typography.bodySmall)
                                 }
                             }
                         }
@@ -843,6 +948,27 @@ fun PosAppScaffold(
             },
             confirmButton = {
                 TextButton(onClick = { showNotificationsDialog = false }) { Text("Close") }
+            }
+        )
+    }
+
+    if (showWhatsNewDialog) {
+        AlertDialog(
+            onDismissRequest = { showWhatsNewDialog = false },
+            title = { Text("What's New in Universal POS") },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("• Home Transactions Feed with Sale, Purchase, Expense & Overdue badges", style = MaterialTheme.typography.bodySmall)
+                    Text("• Dashboard with You'll Get / You'll Give cards, MoM growth & Expense breakdown", style = MaterialTheme.typography.bodySmall)
+                    Text("• Per-transaction Tax toggle, Additional Charges, Round-Off & Save & New", style = MaterialTheme.typography.bodySmall)
+                    Text("• Primary + Secondary item units, Service items & Custom item fields", style = MaterialTheme.typography.bodySmall)
+                    Text("• Party-wise item rates, Party Statements, Invites & Party-to-Party transfers", style = MaterialTheme.typography.bodySmall)
+                    Text("• Bank Reconciliation, Loan EMI schedules & Multi-Invoice Payment allocation", style = MaterialTheme.typography.bodySmall)
+                    Text("• 4 Core RBAC Presets + 14 Granular Roles & Workspace Sync ID pairing", style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showWhatsNewDialog = false }) { Text("Got It") }
             }
         )
     }

@@ -1,18 +1,25 @@
 package com.example.data.remote
 
 import com.example.domain.finance.AccountingEngine
+import com.example.domain.finance.LoanEmiEngine
+import com.example.domain.model.AppNotificationRecord
 import com.example.domain.model.BankAccount
+import com.example.domain.model.BankTransaction
 import com.example.domain.model.Business
 import com.example.domain.model.ChequeEntry
 import com.example.domain.model.LoanAccount
 import com.example.domain.model.OtherIncome
+import com.example.domain.model.PartyItemRate
 import com.example.domain.model.PartyPayment
+import com.example.domain.model.PartyTransfer
 import com.example.domain.model.PurchaseLineInput
 import com.example.domain.model.PurchaseReturn
 import com.example.domain.model.SaleDocument
 import com.example.domain.model.StockCountLineInput
 import com.example.domain.model.StoreOrder
 import com.example.domain.model.Supplier
+import com.example.domain.model.TaxGroup
+import com.example.domain.model.TaxRate
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
@@ -172,6 +179,66 @@ class BusinessSuiteRepository(
                 .whereArrayContains("memberUids", uid)
                 .snapshots()
                 .map { it.toObjects(LoanAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+        }
+    }
+
+    fun observeBankTransactions(businessId: String): Flow<List<BankTransaction>> {
+        val uid = requireUid()
+        return safeFlow("businesses/$businessId/bank_transactions") {
+            db.collection("businesses").document(businessId).collection("bank_transactions")
+                .whereArrayContains("memberUids", uid)
+                .snapshots()
+                .map { it.toObjects(BankTransaction::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+        }
+    }
+
+    fun observePartyItemRates(businessId: String): Flow<List<PartyItemRate>> {
+        val uid = requireUid()
+        return safeFlow("businesses/$businessId/party_item_rates") {
+            db.collection("businesses").document(businessId).collection("party_item_rates")
+                .whereArrayContains("memberUids", uid)
+                .snapshots()
+                .map { it.toObjects(PartyItemRate::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+        }
+    }
+
+    fun observePartyTransfers(businessId: String): Flow<List<PartyTransfer>> {
+        val uid = requireUid()
+        return safeFlow("businesses/$businessId/party_transfers") {
+            db.collection("businesses").document(businessId).collection("party_transfers")
+                .whereArrayContains("memberUids", uid)
+                .snapshots()
+                .map { it.toObjects(PartyTransfer::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+        }
+    }
+
+    fun observeTaxRates(businessId: String): Flow<List<TaxRate>> {
+        val uid = requireUid()
+        return safeFlow("businesses/$businessId/tax_rates") {
+            db.collection("businesses").document(businessId).collection("tax_rates")
+                .whereArrayContains("memberUids", uid)
+                .snapshots()
+                .map { it.toObjects(TaxRate::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+        }
+    }
+
+    fun observeTaxGroups(businessId: String): Flow<List<TaxGroup>> {
+        val uid = requireUid()
+        return safeFlow("businesses/$businessId/tax_groups") {
+            db.collection("businesses").document(businessId).collection("tax_groups")
+                .whereArrayContains("memberUids", uid)
+                .snapshots()
+                .map { it.toObjects(TaxGroup::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+        }
+    }
+
+    fun observeAppNotifications(businessId: String): Flow<List<AppNotificationRecord>> {
+        val uid = requireUid()
+        return safeFlow("businesses/$businessId/notifications") {
+            db.collection("businesses").document(businessId).collection("notifications")
+                .whereArrayContains("memberUids", uid)
+                .snapshots()
+                .map { it.toObjects(AppNotificationRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
     }
 
@@ -655,13 +722,15 @@ class BusinessSuiteRepository(
         notes: String,
         activeCashSessionId: String?,
         actorName: String,
-        actorRole: String
+        actorRole: String,
+        invoiceAllocations: List<Map<String, Any>> = emptyList()
     ): Result<String> {
         return try {
             val uid = requireUserId()
             require(amountMinor > 0L) { "Payment amount must be greater than zero." }
             val paymentId = newDocId("pp")
-            val receiptNum = "${if (direction == "IN") "PI" else "POU"}-${System.currentTimeMillis().toString().takeLast(6)}"
+            val docPrefix = if (direction == "IN") business.prefixFor("PAYMENT_IN") else business.prefixFor("PAYMENT_OUT")
+            val receiptNum = "$docPrefix-${System.currentTimeMillis().toString().takeLast(6)}"
             val bizRef = db.collection("businesses").document(business.id)
             val partyCol = if (partyType == "CUSTOMER") "customers" else "suppliers"
             val partyRef = bizRef.collection(partyCol).document(partyId)
@@ -681,6 +750,17 @@ class BusinessSuiteRepository(
                 val sessionSnap = sessionRef?.let { tx.get(it) }
                 val poSnap = poRef?.let { tx.get(it) }
 
+                val saleAllocSnaps = if (direction == "IN") {
+                    invoiceAllocations.mapNotNull { alloc ->
+                        val sid = alloc["docId"] as? String
+                        val amt = (alloc["allocatedMinor"] as? Number)?.toLong() ?: 0L
+                        if (!sid.isNullOrBlank() && amt > 0L) {
+                            val sRef = bizRef.collection("sales").document(sid)
+                            Triple(sRef, amt, tx.get(sRef))
+                        } else null
+                    }
+                } else emptyList()
+
                 if (partySnap.exists()) {
                     val curBal = partySnap.getLong("outstandingBalanceMinor") ?: 0L
                     val nextBal = (curBal - amountMinor).coerceAtLeast(0L)
@@ -693,6 +773,22 @@ class BusinessSuiteRepository(
                     )
                 }
 
+                for ((sRef, amt, sSnap) in saleAllocSnaps) {
+                    if (sSnap.exists()) {
+                        val curDue = sSnap.getLong("dueAmountMinor") ?: 0L
+                        val curPaid = sSnap.getLong("paidMinor") ?: 0L
+                        val nextDue = (curDue - amt).coerceAtLeast(0L)
+                        tx.update(
+                            sRef,
+                            mapOf(
+                                "dueAmountMinor" to nextDue,
+                                "paidMinor" to (curPaid + amt),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                }
+
                 if (poRef != null && poSnap != null && poSnap.exists()) {
                     val totalCost = poSnap.getLong("totalCostMinor") ?: 0L
                     val curPaid = poSnap.getLong("paidAmountMinor") ?: 0L
@@ -701,6 +797,7 @@ class BusinessSuiteRepository(
                         poRef,
                         mapOf(
                             "paidAmountMinor" to nextPaid,
+                            "balanceMinor" to (totalCost - nextPaid).coerceAtLeast(0L),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )
@@ -709,10 +806,29 @@ class BusinessSuiteRepository(
                 if (bankRef != null && bankSnap != null && bankSnap.exists()) {
                     val curBankBal = bankSnap.getLong("balanceMinor") ?: 0L
                     val nextBankBal = if (direction == "IN") curBankBal + amountMinor else curBankBal - amountMinor
+                    val bankName = bankSnap.getString("bankName") ?: "Bank"
                     tx.update(
                         bankRef,
                         mapOf(
                             "balanceMinor" to nextBankBal,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    tx.set(
+                        bizRef.collection("bank_transactions").document(newDocId("btx")),
+                        mapOf(
+                            "businessId" to business.id,
+                            "ownerId" to business.ownerId,
+                            "memberUids" to business.memberUids,
+                            "bankAccountId" to bankAccountId,
+                            "bankName" to bankName.take(100),
+                            "type" to if (direction == "IN") "PAYMENT_IN" else "PAYMENT_OUT",
+                            "amountMinor" to amountMinor,
+                            "referenceNo" to receiptNum,
+                            "description" to "$receiptNum: $partyName ($method)".take(240),
+                            "reconciled" to false,
+                            "recordedByUid" to uid,
+                            "createdAt" to FieldValue.serverTimestamp(),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )
@@ -752,6 +868,7 @@ class BusinessSuiteRepository(
                         "bankAccountId" to bankAccountId,
                         "referenceNo" to referenceNo.take(120),
                         "linkedDocId" to linkedPurchaseId,
+                        "invoiceAllocations" to invoiceAllocations.take(40),
                         "amountMinor" to amountMinor,
                         "notes" to notes.take(300),
                         "recordedByUid" to uid,
@@ -810,13 +927,16 @@ class BusinessSuiteRepository(
     // -------------------------------------------------------------------------
     suspend fun saveBankAccount(business: Business, account: BankAccount): Result<String> {
         return try {
-            requireUserId()
+            val uid = requireUserId()
             val bizRef = db.collection("businesses").document(business.id)
             val isNew = account.id.isBlank()
             val docId = if (isNew) newDocId("bank") else sanitizeId(account.id)
             val ref = bizRef.collection("bank_accounts").document(docId)
             if (isNew) {
-                ref.set(
+                val initOpen = if (account.openingBalanceMinor != 0L) account.openingBalanceMinor else account.balanceMinor
+                val batch = db.batch()
+                batch.set(
+                    ref,
                     mapOf(
                         "businessId" to business.id,
                         "ownerId" to business.ownerId,
@@ -825,12 +945,34 @@ class BusinessSuiteRepository(
                         "accountName" to account.accountName.take(100),
                         "accountNumber" to account.accountNumber.take(60),
                         "branchName" to account.branchName.take(100),
-                        "balanceMinor" to account.balanceMinor,
+                        "openingBalanceMinor" to initOpen,
+                        "balanceMinor" to initOpen,
                         "isDefault" to account.isDefault,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
+                )
+                if (initOpen != 0L) {
+                    batch.set(
+                        bizRef.collection("bank_transactions").document(newDocId("btx")),
+                        mapOf(
+                            "businessId" to business.id,
+                            "ownerId" to business.ownerId,
+                            "memberUids" to business.memberUids,
+                            "bankAccountId" to docId,
+                            "bankName" to account.bankName.take(100),
+                            "type" to "OPENING",
+                            "amountMinor" to initOpen,
+                            "referenceNo" to account.accountNumber.take(60),
+                            "description" to "Opening balance for ${account.accountName}".take(240),
+                            "reconciled" to true,
+                            "recordedByUid" to uid,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
             } else {
                 ref.update(
                     mapOf(
@@ -838,6 +980,7 @@ class BusinessSuiteRepository(
                         "accountName" to account.accountName.take(100),
                         "accountNumber" to account.accountNumber.take(60),
                         "branchName" to account.branchName.take(100),
+                        "openingBalanceMinor" to account.openingBalanceMinor,
                         "balanceMinor" to account.balanceMinor,
                         "isDefault" to account.isDefault,
                         "updatedAt" to FieldValue.serverTimestamp()
@@ -849,6 +992,78 @@ class BusinessSuiteRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/bank_accounts")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleBankTransactionReconciled(
+        businessId: String,
+        transactionId: String,
+        reconciled: Boolean
+    ): Result<Unit> {
+        return try {
+            requireUserId()
+            db.collection("businesses").document(businessId)
+                .collection("bank_transactions").document(transactionId)
+                .update(
+                    mapOf(
+                        "reconciled" to reconciled,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/$businessId/bank_transactions/$transactionId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun recordManualBankTransactionAtomic(
+        business: Business,
+        bankAccount: BankAccount,
+        type: String, // DEPOSIT or WITHDRAWAL
+        amountMinor: Long,
+        referenceNo: String,
+        description: String
+    ): Result<String> {
+        return try {
+            val uid = requireUserId()
+            require(amountMinor > 0L) { "Amount must be positive." }
+            val bizRef = db.collection("businesses").document(business.id)
+            val bankRef = bizRef.collection("bank_accounts").document(bankAccount.id)
+            val txId = newDocId("btx")
+            db.runTransaction { tx ->
+                val bankSnap = tx.get(bankRef)
+                if (!bankSnap.exists()) throw IllegalStateException("Bank account not found.")
+                val curBal = bankSnap.getLong("balanceMinor") ?: 0L
+                val nextBal = if (type == "DEPOSIT") curBal + amountMinor else curBal - amountMinor
+                tx.update(bankRef, mapOf("balanceMinor" to nextBal, "updatedAt" to FieldValue.serverTimestamp()))
+                tx.set(
+                    bizRef.collection("bank_transactions").document(txId),
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "bankAccountId" to bankAccount.id,
+                        "bankName" to bankAccount.bankName.take(100),
+                        "type" to type,
+                        "amountMinor" to amountMinor,
+                        "referenceNo" to referenceNo.take(80),
+                        "description" to description.ifBlank { "$type ${bankAccount.bankName}" }.take(240),
+                        "reconciled" to false,
+                        "recordedByUid" to uid,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            Result.success(txId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/bank_transactions")
             Result.failure(e)
         }
     }
@@ -884,6 +1099,24 @@ class BusinessSuiteRepository(
                     bankRef,
                     mapOf(
                         "balanceMinor" to nextBankBal,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    bizRef.collection("bank_transactions").document(newDocId("btx")),
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "bankAccountId" to bankAccount.id,
+                        "bankName" to bankAccount.bankName.take(100),
+                        "type" to if (fromCashToBank) "TRANSFER_IN" else "TRANSFER_OUT",
+                        "amountMinor" to amountMinor,
+                        "referenceNo" to transferId,
+                        "description" to if (fromCashToBank) "Contra Deposit: Cash -> ${bankAccount.bankName}" else "Contra Withdrawal: ${bankAccount.bankName} -> Cash",
+                        "reconciled" to false,
+                        "recordedByUid" to uid,
+                        "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -1037,10 +1270,29 @@ class BusinessSuiteRepository(
                     if (bankRef != null && bankSnap != null && bankSnap.exists()) {
                         val curBal = bankSnap.getLong("balanceMinor") ?: 0L
                         val nextBal = if (cheque.direction == "RECEIVED") curBal + cheque.amountMinor else curBal - cheque.amountMinor
+                        val bName = bankSnap.getString("bankName") ?: cheque.bankName.ifBlank { "Bank" }
                         tx.update(
                             bankRef,
                             mapOf(
                                 "balanceMinor" to nextBal,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                        tx.set(
+                            bizRef.collection("bank_transactions").document(newDocId("btx")),
+                            mapOf(
+                                "businessId" to business.id,
+                                "ownerId" to business.ownerId,
+                                "memberUids" to business.memberUids,
+                                "bankAccountId" to targetBankId,
+                                "bankName" to bName.take(100),
+                                "type" to if (cheque.direction == "RECEIVED") "CHEQUE_CLEARED_IN" else "CHEQUE_CLEARED_OUT",
+                                "amountMinor" to cheque.amountMinor,
+                                "referenceNo" to cheque.chequeNumber.take(60),
+                                "description" to "Cheque #${cheque.chequeNumber} (${cheque.partyName})".take(240),
+                                "reconciled" to true,
+                                "recordedByUid" to uid,
+                                "createdAt" to FieldValue.serverTimestamp(),
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
                         )
@@ -1116,7 +1368,26 @@ class BusinessSuiteRepository(
 
                 if (bankRef != null && bankSnap != null && bankSnap.exists()) {
                     val cur = bankSnap.getLong("balanceMinor") ?: 0L
+                    val bName = bankSnap.getString("bankName") ?: "Bank"
                     tx.update(bankRef, mapOf("balanceMinor" to (cur + income.amountMinor), "updatedAt" to FieldValue.serverTimestamp()))
+                    tx.set(
+                        bizRef.collection("bank_transactions").document(newDocId("btx")),
+                        mapOf(
+                            "businessId" to business.id,
+                            "ownerId" to business.ownerId,
+                            "memberUids" to business.memberUids,
+                            "bankAccountId" to income.bankAccountId,
+                            "bankName" to bName.take(100),
+                            "type" to "DEPOSIT",
+                            "amountMinor" to income.amountMinor,
+                            "referenceNo" to incomeId,
+                            "description" to "Other Income: ${income.title}".take(240),
+                            "reconciled" to false,
+                            "recordedByUid" to uid,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
                 }
                 if (sessionRef != null && sessionSnap != null && sessionSnap.exists() && sessionSnap.getString("status") == "OPEN") {
                     val openBal = sessionSnap.getLong("openingBalanceMinor") ?: 0L
@@ -1366,10 +1637,24 @@ class BusinessSuiteRepository(
         return try {
             val uid = requireUserId()
             require(loan.lenderName.isNotBlank() && loan.accountName.isNotBlank()) {
-                "Lender and loan account name are required."
+                "Counterparty and loan account name are required."
             }
             require(loan.principalMinor > 0L) { "Loan principal must be greater than zero." }
             val loanId = if (loan.id.isBlank()) newDocId("loan") else sanitizeId(loan.id)
+            val direction = if (loan.direction == "GIVEN") "GIVEN" else "TAKEN"
+            val tenure = loan.tenureMonths.coerceIn(1L, 360L)
+            val startIso = loan.startDateIso.ifBlank { java.time.LocalDate.now().toString() }
+            val generatedSchedule = if (loan.installments.isEmpty()) {
+                LoanEmiEngine.generateSchedule(
+                    principalMinor = loan.principalMinor,
+                    annualInterestBps = loan.interestRateBps,
+                    tenureMonths = tenure.toInt(),
+                    startDateIso = startIso
+                ).map { it.toMap() }
+            } else loan.installments
+            val computedEmi = if (loan.emiMinor > 0L) loan.emiMinor else {
+                (generatedSchedule.firstOrNull()?.get("emiMinor") as? Number)?.toLong() ?: 0L
+            }
             val outstanding = if (loan.id.isBlank() && loan.outstandingMinor <= 0L) {
                 loan.principalMinor
             } else {
@@ -1384,13 +1669,17 @@ class BusinessSuiteRepository(
                         "businessId" to business.id,
                         "ownerId" to business.ownerId,
                         "memberUids" to business.memberUids,
+                        "direction" to direction,
                         "lenderName" to loan.lenderName.take(120),
                         "accountName" to loan.accountName.take(120),
                         "principalMinor" to loan.principalMinor,
                         "outstandingMinor" to outstanding,
                         "interestRateBps" to loan.interestRateBps.coerceIn(0L, 10000L),
-                        "emiMinor" to loan.emiMinor.coerceAtLeast(0L),
+                        "tenureMonths" to tenure,
+                        "emiMinor" to computedEmi.coerceAtLeast(0L),
+                        "startDateIso" to startIso.take(32),
                         "dueDateIso" to loan.dueDateIso.take(32),
+                        "installments" to generatedSchedule,
                         "status" to status,
                         "notes" to loan.notes.take(300),
                         "recordedByUid" to uid,
@@ -1401,12 +1690,15 @@ class BusinessSuiteRepository(
             } else {
                 ref.update(
                     mapOf(
+                        "direction" to direction,
                         "lenderName" to loan.lenderName.take(120),
                         "accountName" to loan.accountName.take(120),
                         "outstandingMinor" to outstanding,
                         "interestRateBps" to loan.interestRateBps.coerceIn(0L, 10000L),
-                        "emiMinor" to loan.emiMinor.coerceAtLeast(0L),
+                        "tenureMonths" to tenure,
+                        "emiMinor" to computedEmi.coerceAtLeast(0L),
                         "dueDateIso" to loan.dueDateIso.take(32),
+                        "installments" to generatedSchedule,
                         "status" to status,
                         "notes" to loan.notes.take(300),
                         "memberUids" to business.memberUids,
@@ -1418,7 +1710,7 @@ class BusinessSuiteRepository(
                 auditMap(
                     business, uid, actorName, actorRole,
                     "SAVE_LOAN_ACCOUNT", "LOAN_ACCOUNT", loanId,
-                    "${loan.accountName} (${loan.lenderName}): ${loan.principalMinor}",
+                    "[$direction] ${loan.accountName} (${loan.lenderName}): ${loan.principalMinor}",
                     ""
                 )
             ).await()
@@ -1441,13 +1733,15 @@ class BusinessSuiteRepository(
         branchId: String,
         activeCashSessionId: String?,
         actorName: String,
-        actorRole: String
+        actorRole: String,
+        installmentNumber: Int? = null
     ): Result<Unit> {
         return try {
             val uid = requireUserId()
             val totalPaid = principalPaidMinor.coerceAtLeast(0L) + interestPaidMinor.coerceAtLeast(0L)
             require(totalPaid > 0L) { "Repayment amount must be greater than zero." }
             require(principalPaidMinor >= 0L && interestPaidMinor >= 0L) { "Amounts must be non-negative." }
+            val isGiven = loan.direction == "GIVEN"
             val bizRef = db.collection("businesses").document(business.id)
             val loanRef = bizRef.collection("loan_accounts").document(loan.id)
             val bankRef = bankAccountId.takeIf { it.isNotBlank() && method != "CASH" }?.let {
@@ -1468,21 +1762,59 @@ class BusinessSuiteRepository(
                 val nextOut = (curOut - actualPrincipal).coerceAtLeast(0L)
                 val nextStatus = if (nextOut == 0L) "CLOSED" else "ACTIVE"
 
+                val existingInstallments = (loanSnap.get("installments") as? List<*>)
+                    ?.mapNotNull { it as? Map<String, Any> }
+                    ?: loan.installments
+                var marked = false
+                val updatedInstallments = existingInstallments.map { inst ->
+                    val num = (inst["installmentNumber"] as? Number)?.toInt() ?: -1
+                    val curInstStatus = inst["status"] as? String ?: "PENDING"
+                    val shouldMark = when {
+                        installmentNumber != null -> num == installmentNumber
+                        !marked && curInstStatus == "PENDING" -> true
+                        else -> false
+                    }
+                    if (shouldMark) {
+                        marked = true
+                        inst.toMutableMap().apply { put("status", "PAID") }
+                    } else inst
+                }
+
                 tx.update(
                     loanRef,
                     mapOf(
                         "outstandingMinor" to nextOut,
                         "status" to nextStatus,
+                        "installments" to updatedInstallments,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
 
                 if (bankRef != null && bankSnap != null && bankSnap.exists()) {
                     val curBal = bankSnap.getLong("balanceMinor") ?: 0L
+                    val nextBankBal = if (isGiven) curBal + totalPaid else curBal - totalPaid
                     tx.update(
                         bankRef,
                         mapOf(
-                            "balanceMinor" to (curBal - totalPaid),
+                            "balanceMinor" to nextBankBal,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    tx.set(
+                        bizRef.collection("bank_transactions").document(newDocId("btx")),
+                        mapOf(
+                            "businessId" to business.id,
+                            "ownerId" to business.ownerId,
+                            "memberUids" to business.memberUids,
+                            "bankAccountId" to bankAccountId,
+                            "bankName" to (bankSnap.getString("bankName") ?: "Bank").take(100),
+                            "type" to if (isGiven) "PAYMENT_IN" else "PAYMENT_OUT",
+                            "amountMinor" to totalPaid,
+                            "referenceNo" to repayId,
+                            "description" to "Loan EMI (${loan.accountName})".take(240),
+                            "reconciled" to false,
+                            "recordedByUid" to uid,
+                            "createdAt" to FieldValue.serverTimestamp(),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )
@@ -1493,24 +1825,36 @@ class BusinessSuiteRepository(
                     val cashSales = sessionSnap.getLong("cashSalesMinor") ?: 0L
                     val curIn = sessionSnap.getLong("cashInMinor") ?: 0L
                     val curOutCash = sessionSnap.getLong("cashOutMinor") ?: 0L
-                    val nextOutCash = curOutCash + totalPaid
+                    val nextInCash = if (isGiven) curIn + totalPaid else curIn
+                    val nextOutCash = if (!isGiven) curOutCash + totalPaid else curOutCash
                     tx.update(
                         sessionRef,
                         mapOf(
+                            "cashInMinor" to nextInCash,
                             "cashOutMinor" to nextOutCash,
-                            "expectedClosingMinor" to (openBal + cashSales + curIn - nextOutCash),
+                            "expectedClosingMinor" to (openBal + cashSales + nextInCash - nextOutCash),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )
                 }
 
-                val jrn = AccountingEngine.buildLoanRepaymentJournal(
-                    repaymentId = repayId,
-                    lenderName = loan.lenderName,
-                    principalPaidMinor = actualPrincipal,
-                    interestPaidMinor = interestPaidMinor,
-                    paymentMethod = method
-                )
+                val jrn = if (isGiven) {
+                    AccountingEngine.buildLoanGivenRepaymentJournal(
+                        repaymentId = repayId,
+                        borrowerName = loan.lenderName,
+                        principalCollectedMinor = actualPrincipal,
+                        interestCollectedMinor = interestPaidMinor,
+                        paymentMethod = method
+                    )
+                } else {
+                    AccountingEngine.buildLoanRepaymentJournal(
+                        repaymentId = repayId,
+                        lenderName = loan.lenderName,
+                        principalPaidMinor = actualPrincipal,
+                        interestPaidMinor = interestPaidMinor,
+                        paymentMethod = method
+                    )
+                }
                 tx.set(
                     bizRef.collection("journal_entries").document(newDocId("jrn")),
                     mapOf(
@@ -1535,7 +1879,7 @@ class BusinessSuiteRepository(
                     auditMap(
                         business, uid, actorName, actorRole,
                         "LOAN_EMI_REPAYMENT", "LOAN_ACCOUNT", loan.id,
-                        "Paid $totalPaid (principal $actualPrincipal, interest $interestPaidMinor) on ${loan.accountName}",
+                        "[${loan.direction}] EMI $totalPaid (principal $actualPrincipal, interest $interestPaidMinor) on ${loan.accountName}",
                         branchId
                     )
                 )
@@ -1545,6 +1889,313 @@ class BusinessSuiteRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/loan_accounts/${loan.id}")
+            Result.failure(e)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Party-Wise Item Rates & Party-to-Party Journal Transfers
+    // -------------------------------------------------------------------------
+    suspend fun savePartyItemRate(business: Business, rate: PartyItemRate): Result<String> {
+        return try {
+            requireUserId()
+            require(rate.partyId.isNotBlank() && rate.productId.isNotBlank()) { "Select both party and item." }
+            require(rate.customRateMinor >= 0L) { "Rate must be non-negative." }
+            val docId = rate.id.ifBlank { "${sanitizeId(rate.partyId)}__${sanitizeId(rate.productId)}" }
+            val ref = db.collection("businesses").document(business.id)
+                .collection("party_item_rates").document(docId)
+            ref.set(
+                mapOf(
+                    "businessId" to business.id,
+                    "ownerId" to business.ownerId,
+                    "memberUids" to business.memberUids,
+                    "partyId" to rate.partyId,
+                    "partyType" to rate.partyType,
+                    "partyName" to rate.partyName.take(120),
+                    "productId" to rate.productId,
+                    "productName" to rate.productName.take(140),
+                    "customRateMinor" to rate.customRateMinor,
+                    "discountBps" to rate.discountBps.coerceIn(0L, 10000L),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(docId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/party_item_rates")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deletePartyItemRate(businessId: String, rateId: String): Result<Unit> {
+        return try {
+            requireUserId()
+            db.collection("businesses").document(businessId)
+                .collection("party_item_rates").document(rateId)
+                .delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun recordPartyTransferAtomic(
+        business: Business,
+        fromPartyType: String,
+        fromPartyId: String,
+        fromPartyName: String,
+        toPartyType: String,
+        toPartyId: String,
+        toPartyName: String,
+        amountMinor: Long,
+        notes: String,
+        branchId: String,
+        actorName: String,
+        actorRole: String
+    ): Result<String> {
+        return try {
+            val uid = requireUserId()
+            require(fromPartyId.isNotBlank() && toPartyId.isNotBlank()) { "Select both source and destination parties." }
+            require(!(fromPartyType == toPartyType && fromPartyId == toPartyId)) { "Source and destination party must differ." }
+            require(amountMinor > 0L) { "Transfer amount must be positive." }
+
+            val transferId = newDocId("ptr")
+            val transferNumber = "PT-${System.currentTimeMillis().toString().takeLast(6)}"
+            val bizRef = db.collection("businesses").document(business.id)
+            val fromRef = bizRef.collection(if (fromPartyType == "CUSTOMER") "customers" else "suppliers").document(fromPartyId)
+            val toRef = bizRef.collection(if (toPartyType == "CUSTOMER") "customers" else "suppliers").document(toPartyId)
+            val journalId = newDocId("jrn")
+
+            db.runTransaction { tx ->
+                val fromSnap = tx.get(fromRef)
+                val toSnap = tx.get(toRef)
+                if (!fromSnap.exists() || !toSnap.exists()) {
+                    throw IllegalStateException("One or both parties could not be found.")
+                }
+
+                val fromBal = fromSnap.getLong("outstandingBalanceMinor") ?: 0L
+                val toBal = toSnap.getLong("outstandingBalanceMinor") ?: 0L
+                val nextFromBal = (fromBal - amountMinor).coerceAtLeast(0L)
+                val nextToBal = toBal + amountMinor
+
+                tx.update(fromRef, mapOf("outstandingBalanceMinor" to nextFromBal, "updatedAt" to FieldValue.serverTimestamp()))
+                tx.update(toRef, mapOf("outstandingBalanceMinor" to nextToBal, "updatedAt" to FieldValue.serverTimestamp()))
+
+                tx.set(
+                    bizRef.collection("party_transfers").document(transferId),
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "transferNumber" to transferNumber,
+                        "fromPartyType" to fromPartyType,
+                        "fromPartyId" to fromPartyId,
+                        "fromPartyName" to fromPartyName.take(120),
+                        "toPartyType" to toPartyType,
+                        "toPartyId" to toPartyId,
+                        "toPartyName" to toPartyName.take(120),
+                        "amountMinor" to amountMinor,
+                        "journalEntryId" to journalId,
+                        "notes" to notes.take(300),
+                        "recordedByUid" to uid,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                val jrn = AccountingEngine.buildPartyTransferJournal(
+                    transferId = transferId,
+                    transferNumber = transferNumber,
+                    fromPartyType = fromPartyType,
+                    fromPartyName = fromPartyName,
+                    toPartyType = toPartyType,
+                    toPartyName = toPartyName,
+                    amountMinor = amountMinor
+                )
+                tx.set(
+                    bizRef.collection("journal_entries").document(journalId),
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "branchId" to branchId,
+                        "entryNumber" to jrn.entryNumber,
+                        "sourceType" to jrn.sourceType,
+                        "sourceId" to jrn.sourceId,
+                        "description" to jrn.description,
+                        "totalDebitMinor" to jrn.totalDebitMinor,
+                        "totalCreditMinor" to jrn.totalCreditMinor,
+                        "lines" to jrn.lines,
+                        "createdByUid" to uid,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                tx.set(
+                    bizRef.collection("audit_logs").document(newDocId("aud")),
+                    auditMap(
+                        business, uid, actorName, actorRole,
+                        "PARTY_TRANSFER", "PARTY_TRANSFER", transferId,
+                        "Transferred $amountMinor from $fromPartyName to $toPartyName ($transferNumber)",
+                        branchId
+                    )
+                )
+            }.await()
+            Result.success(transferNumber)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/party_transfers")
+            Result.failure(e)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Taxes & Tax Groups CRUD
+    // -------------------------------------------------------------------------
+    suspend fun saveTaxRate(business: Business, rate: TaxRate): Result<String> {
+        return try {
+            requireUserId()
+            require(rate.name.isNotBlank()) { "Tax rate name is required." }
+            val docId = rate.id.ifBlank { newDocId("taxr") }
+            val ref = db.collection("businesses").document(business.id)
+                .collection("tax_rates").document(docId)
+            val payload = mapOf(
+                "businessId" to business.id,
+                "ownerId" to business.ownerId,
+                "memberUids" to business.memberUids,
+                "name" to rate.name.take(80),
+                "rateBps" to rate.rateBps.coerceIn(0L, 10000L),
+                "taxType" to rate.taxType.ifBlank { "PERCENTAGE" }.take(24),
+                "isDefault" to rate.isDefault,
+                "isActive" to rate.isActive,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (rate.id.isBlank()) {
+                ref.set(payload + ("createdAt" to FieldValue.serverTimestamp())).await()
+            } else {
+                ref.update(payload).await()
+            }
+            Result.success(docId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/tax_rates")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteTaxRate(businessId: String, rateId: String): Result<Unit> {
+        return try {
+            requireUserId()
+            db.collection("businesses").document(businessId)
+                .collection("tax_rates").document(rateId)
+                .delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveTaxGroup(business: Business, group: TaxGroup): Result<String> {
+        return try {
+            requireUserId()
+            require(group.name.isNotBlank()) { "Tax group name is required." }
+            val docId = group.id.ifBlank { newDocId("taxg") }
+            val ref = db.collection("businesses").document(business.id)
+                .collection("tax_groups").document(docId)
+            val payload = mapOf(
+                "businessId" to business.id,
+                "ownerId" to business.ownerId,
+                "memberUids" to business.memberUids,
+                "name" to group.name.take(80),
+                "componentRateIds" to group.componentRateIds.take(10),
+                "combinedRateBps" to group.combinedRateBps.coerceIn(0L, 10000L),
+                "isDefault" to group.isDefault,
+                "isActive" to group.isActive,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (group.id.isBlank()) {
+                ref.set(payload + ("createdAt" to FieldValue.serverTimestamp())).await()
+            } else {
+                ref.update(payload).await()
+            }
+            Result.success(docId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/tax_groups")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteTaxGroup(businessId: String, groupId: String): Result<Unit> {
+        return try {
+            requireUserId()
+            db.collection("businesses").document(businessId)
+                .collection("tax_groups").document(groupId)
+                .delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // App & Transaction Notifications Persistence
+    // -------------------------------------------------------------------------
+    suspend fun recordAppNotification(business: Business, record: AppNotificationRecord): Result<String> {
+        return try {
+            requireUserId()
+            val docId = record.id.ifBlank { newDocId("ntf") }
+            db.collection("businesses").document(business.id)
+                .collection("notifications").document(docId)
+                .set(
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "tabType" to if (record.tabType == "TRANSACTION") "TRANSACTION" else "APP",
+                        "severity" to record.severity.ifBlank { "INFO" }.take(20),
+                        "category" to record.category.ifBlank { "System" }.take(50),
+                        "title" to record.title.take(120),
+                        "message" to record.message.take(300),
+                        "targetRoute" to record.targetRoute.ifBlank { "DASHBOARD" }.take(40),
+                        "isRead" to record.isRead,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(docId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markNotificationRead(businessId: String, notificationId: String): Result<Unit> {
+        return try {
+            requireUserId()
+            db.collection("businesses").document(businessId)
+                .collection("notifications").document(notificationId)
+                .update(
+                    mapOf(
+                        "isRead" to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
             Result.failure(e)
         }
     }

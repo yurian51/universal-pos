@@ -5,6 +5,7 @@ import com.example.data.local.AppDatabase
 import com.example.data.local.CustomerCacheDao
 import com.example.data.local.EventDao
 import com.example.data.local.LocalProductRepository
+import com.example.data.local.OfflineExpenseQueueDao
 import com.example.data.local.OfflineSaleQueueDao
 import com.example.data.local.OutboxEventDao
 import com.example.data.local.ParkedCartDao
@@ -42,6 +43,9 @@ object DatabaseModule {
 
     @Provides
     fun provideOfflineSaleQueueDao(database: AppDatabase): OfflineSaleQueueDao = database.offlineSaleQueueDao()
+
+    @Provides
+    fun provideOfflineExpenseQueueDao(database: AppDatabase): OfflineExpenseQueueDao = database.offlineExpenseQueueDao()
 
     @Provides
     fun provideParkedCartDao(database: AppDatabase): ParkedCartDao = database.parkedCartDao()

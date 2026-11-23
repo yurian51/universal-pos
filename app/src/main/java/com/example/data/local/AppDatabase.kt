@@ -13,11 +13,12 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CachedProductEntity::class,
         CachedCustomerEntity::class,
         OfflineSaleQueueEntity::class,
+        OfflineExpenseQueueEntity::class,
         ParkedCartEntity::class,
         OutboxEventEntity::class,
         SimulationScenarioEntity::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -25,6 +26,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun productCacheDao(): ProductCacheDao
     abstract fun customerCacheDao(): CustomerCacheDao
     abstract fun offlineSaleQueueDao(): OfflineSaleQueueDao
+    abstract fun offlineExpenseQueueDao(): OfflineExpenseQueueDao
     abstract fun parkedCartDao(): ParkedCartDao
     abstract fun outboxEventDao(): OutboxEventDao
     abstract fun eventDao(): EventDao
@@ -129,14 +131,67 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE cached_products ADD COLUMN itemType TEXT NOT NULL DEFAULT 'PRODUCT'")
+                db.execSQL("ALTER TABLE cached_products ADD COLUMN description TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE cached_products ADD COLUMN secondaryUnit TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE cached_products ADD COLUMN unitConversionFactor INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE cached_products ADD COLUMN secondaryStockRemainder INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE cached_products ADD COLUMN openingStockQty INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE cached_products ADD COLUMN customFieldsJson TEXT NOT NULL DEFAULT '{}'")
+
+                db.execSQL("ALTER TABLE offline_sale_queue ADD COLUMN invoicePrefix TEXT NOT NULL DEFAULT 'INV'")
+                db.execSQL("ALTER TABLE offline_sale_queue ADD COLUMN taxEnabled INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE offline_sale_queue ADD COLUMN additionalChargeLabel TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE offline_sale_queue ADD COLUMN additionalChargeMinor INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE offline_sale_queue ADD COLUMN roundOffMinor INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE offline_sale_queue ADD COLUMN dueDateIso TEXT NOT NULL DEFAULT ''")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS offline_expense_queue (
+                        localId TEXT NOT NULL PRIMARY KEY,
+                        businessId TEXT NOT NULL,
+                        branchId TEXT NOT NULL,
+                        expenseNumber TEXT NOT NULL,
+                        expenseDateIso TEXT NOT NULL,
+                        expenseTimeLabel TEXT NOT NULL,
+                        firmName TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        category TEXT NOT NULL,
+                        taxEnabled INTEGER NOT NULL,
+                        taxMinor INTEGER NOT NULL,
+                        amountMinor INTEGER NOT NULL,
+                        paymentMethod TEXT NOT NULL,
+                        billedItemsJson TEXT NOT NULL,
+                        notes TEXT NOT NULL,
+                        recordedByUid TEXT NOT NULL,
+                        syncStatus TEXT NOT NULL,
+                        retryCount INTEGER NOT NULL,
+                        lastError TEXT NOT NULL,
+                        createdEpochMs INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     AppDatabase::class.java,
                     "universal_pos_offline.db"
-                ).addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
-                    .build().also { INSTANCE = it }
+                ).addMigrations(
+                    MIGRATION_2_3,
+                    MIGRATION_3_4,
+                    MIGRATION_4_5,
+                    MIGRATION_5_6,
+                    MIGRATION_6_7,
+                    MIGRATION_7_8,
+                    MIGRATION_8_9
+                ).build().also { INSTANCE = it }
             }
         }
     }

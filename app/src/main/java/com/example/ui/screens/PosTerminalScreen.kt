@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -102,6 +103,7 @@ fun PosTerminalScreen(
     var showQuotationsDialog by remember { mutableStateOf(false) }
     var showTablesDialog by remember { mutableStateOf(false) }
     var showSalesHistoryDialog by remember { mutableStateOf(false) }
+    var showInvoiceOptionsDialog by remember { mutableStateOf(false) }
     var showCameraScanner by remember { mutableStateOf(false) }
     var showReceiptScanner by remember { mutableStateOf(false) }
     var scannerCartFeedback by remember { mutableStateOf<String?>(null) }
@@ -224,6 +226,7 @@ fun PosTerminalScreen(
                     onOpenQuotations = { showQuotationsDialog = true },
                     onOpenTables = { showTablesDialog = true },
                     onOpenHistory = { showSalesHistoryDialog = true },
+                    onOpenInvoiceOptions = { showInvoiceOptionsDialog = true },
                     onCheckout = { showCheckoutDialog = true }
                 )
             }
@@ -260,6 +263,7 @@ fun PosTerminalScreen(
                     onOpenQuotations = { showQuotationsDialog = true },
                     onOpenTables = { showTablesDialog = true },
                     onOpenHistory = { showSalesHistoryDialog = true },
+                    onOpenInvoiceOptions = { showInvoiceOptionsDialog = true },
                     onCheckout = { showCheckoutDialog = true }
                 )
             }
@@ -285,8 +289,12 @@ fun PosTerminalScreen(
                 viewModel.applyCartDiscount(discMinor, discPct)
             },
             onDismiss = { showCheckoutDialog = false },
+            onConfirmSaleSaveOnly = { payments, note, rxRef, tableName ->
+                viewModel.submitSale(payments, note, rxRef, tableName, openReceipt = false)
+                showCheckoutDialog = false
+            },
             onConfirmSale = { payments, note, rxRef, tableName ->
-                viewModel.submitSale(payments, note, rxRef, tableName)
+                viewModel.submitSale(payments, note, rxRef, tableName, openReceipt = true)
                 showCheckoutDialog = false
             }
         )
@@ -547,6 +555,22 @@ fun PosTerminalScreen(
             onDismiss = { showReceiptScanner = false }
         )
     }
+
+    if (showInvoiceOptionsDialog) {
+        InvoiceOptionsDialog(
+            state = state,
+            currency = currency,
+            onDismiss = { showInvoiceOptionsDialog = false },
+            onApply = { taxOn, prefix, dueDate, chargeLabel, chargeMinor, roundStep ->
+                viewModel.setTaxEnabled(taxOn)
+                viewModel.setInvoicePrefixOverride(prefix)
+                viewModel.setDueDateIso(dueDate)
+                viewModel.setAdditionalCharges(chargeLabel, chargeMinor)
+                viewModel.setRoundOffStep(roundStep)
+                showInvoiceOptionsDialog = false
+            }
+        )
+    }
 }
 
 @Composable
@@ -711,10 +735,12 @@ private fun CartPane(
     onOpenQuotations: () -> Unit,
     onOpenTables: () -> Unit,
     onOpenHistory: () -> Unit,
+    onOpenInvoiceOptions: () -> Unit,
     onCheckout: () -> Unit
 ) {
     val currency = state.activeBusiness?.currency ?: "TZS"
     val posColors = LocalPosColors.current
+    val activePrefix = state.invoicePrefixOverride.ifBlank { state.activeBusiness?.prefixFor("SALE") ?: "INV" }
 
     Card(
         modifier = modifier,
@@ -768,6 +794,38 @@ private fun CartPane(
                             Icon(Icons.Filled.Receipt, contentDescription = "Sales & Refunds")
                         }
                     }
+                    IconButton(
+                        onClick = onOpenInvoiceOptions,
+                        modifier = Modifier.testTag("pos_invoice_options_button")
+                    ) {
+                        Icon(Icons.Filled.Tune, contentDescription = "Invoice tax, charges & round-off options")
+                    }
+                }
+            }
+
+            LazyRow(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                item {
+                    FilterChip(
+                        selected = state.taxEnabled,
+                        onClick = { viewModel.setTaxEnabled(!state.taxEnabled) },
+                        label = { Text(if (state.taxEnabled) "Tax: ON" else "No Tax", style = MaterialTheme.typography.labelSmall) },
+                        modifier = Modifier.testTag("pos_tax_toggle_chip")
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = false,
+                        onClick = onOpenInvoiceOptions,
+                        label = {
+                            val chg = if (state.selectedAdditionalChargeMinor > 0L) " · +${MoneyFormatter.format(state.selectedAdditionalChargeMinor, currency)}" else ""
+                            val due = if (state.selectedDueDateIso.isNotBlank()) " · Due ${state.selectedDueDateIso}" else ""
+                            Text("#$activePrefix$chg$due", style = MaterialTheme.typography.labelSmall)
+                        },
+                        modifier = Modifier.testTag("pos_invoice_meta_chip")
+                    )
                 }
             }
 
@@ -809,7 +867,19 @@ private fun CartPane(
                         ) {
                             Column(Modifier.weight(1f)) {
                                 Text(item.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${MoneyFormatter.format(item.unitPriceMinor, currency)} x ${item.qty}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                val activeUnitLabel = if (item.isSecondaryUnit && item.secondaryUnitName.isNotBlank()) item.secondaryUnitName else item.unit
+                                Text("${MoneyFormatter.format(item.unitPriceMinor, currency)} x ${item.qty} $activeUnitLabel", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                if (item.secondaryUnitName.isNotBlank() && item.unitConversionFactor > 1L) {
+                                    TextButton(
+                                        onClick = { viewModel.toggleCartItemUnit(item.productId) },
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                                    ) {
+                                        Text(
+                                            "Unit: $activeUnitLabel ⇄ (${item.unitConversionFactor} ${item.secondaryUnitName}/${item.unit})",
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                }
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(onClick = { viewModel.updateCartQuantity(item.productId, -1) }) {
@@ -846,8 +916,23 @@ private fun CartPane(
                     Text(state.strings.taxVat, style = MaterialTheme.typography.bodySmall)
                     Text(MoneyFormatter.format(state.cartTotals.taxMinor, currency), style = MaterialTheme.typography.labelMedium)
                 }
+                if (state.cartTotals.additionalChargeMinor > 0L) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(state.cartTotals.additionalChargeLabel.ifBlank { "Extra Charge" }, style = MaterialTheme.typography.bodySmall)
+                        Text("+${MoneyFormatter.format(state.cartTotals.additionalChargeMinor, currency)}", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                if (state.cartTotals.roundOffMinor != 0L) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Round-off", style = MaterialTheme.typography.bodySmall)
+                        val sign = if (state.cartTotals.roundOffMinor > 0L) "+" else "-"
+                        Text("$sign${MoneyFormatter.format(kotlin.math.abs(state.cartTotals.roundOffMinor), currency)}", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
                 Text(
-                    text = if (state.activeBusiness?.taxInclusivePricing == true) "Tax included in selling prices" else "Tax added on top of selling prices",
+                    text = if (!state.taxEnabled) "Tax disabled for this invoice"
+                    else if (state.activeBusiness?.taxInclusivePricing == true) "Tax included in selling prices"
+                    else "Tax added on top of selling prices",
                     style = MaterialTheme.typography.labelSmall,
                     color = posColors.mutedText
                 )
@@ -1056,3 +1141,112 @@ private fun TablesAndKdsDialog(
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
     )
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun InvoiceOptionsDialog(
+    state: PosUiState,
+    currency: String,
+    onDismiss: () -> Unit,
+    onApply: (
+        taxEnabled: Boolean,
+        prefixOverride: String,
+        dueDateIso: String,
+        chargeLabel: String,
+        chargeMinor: Long,
+        roundOffStepMinor: Long?
+    ) -> Unit
+) {
+    var taxEnabled by remember { mutableStateOf(state.taxEnabled) }
+    var prefix by remember { mutableStateOf(state.invoicePrefixOverride.ifBlank { state.activeBusiness?.prefixFor("SALE") ?: "INV" }) }
+    var dueDate by remember { mutableStateOf(state.selectedDueDateIso) }
+    var chargeLabel by remember { mutableStateOf(state.selectedAdditionalChargeLabel.ifBlank { "Delivery / Packaging" }) }
+    var chargeAmountInput by remember {
+        mutableStateOf(
+            if (state.selectedAdditionalChargeMinor > 0L) {
+                MoneyFormatter.minorToPlainInput(state.selectedAdditionalChargeMinor, currency)
+            } else ""
+        )
+    }
+    var roundStep by remember {
+        mutableStateOf(state.selectedRoundOffStepMinor ?: state.activeBusiness?.roundOffStepMinor ?: 0L)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Invoice Billing Options") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Apply Tax on Invoice", style = MaterialTheme.typography.bodyMedium)
+                    androidx.compose.material3.Switch(
+                        checked = taxEnabled,
+                        onCheckedChange = { taxEnabled = it },
+                        modifier = Modifier.testTag("invoice_opt_tax_switch")
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = prefix,
+                        onValueChange = { prefix = it.uppercase().take(10) },
+                        label = { Text("Invoice Prefix") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("invoice_opt_prefix_input")
+                    )
+                    OutlinedTextField(
+                        value = dueDate,
+                        onValueChange = { dueDate = it },
+                        label = { Text("Due Date (YYYY-MM-DD)") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1.3f).testTag("invoice_opt_due_date_input")
+                    )
+                }
+                OutlinedTextField(
+                    value = chargeLabel,
+                    onValueChange = { chargeLabel = it },
+                    label = { Text("Additional Charge Label") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = chargeAmountInput,
+                    onValueChange = { chargeAmountInput = it },
+                    label = { Text("Additional Charge Amount ($currency)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("invoice_opt_charge_input")
+                )
+                Text("Round-Off Step", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(0L to "Off", 1L to "1", 10L to "10", 50L to "50", 100L to "100").forEach { (step, label) ->
+                        FilterChip(
+                            selected = roundStep == step,
+                            onClick = { roundStep = step },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val chgMinor = MoneyFormatter.parseInputToMinor(chargeAmountInput, currency)
+                    onApply(taxEnabled, prefix.trim(), dueDate.trim(), chargeLabel.trim(), chgMinor, roundStep)
+                },
+                modifier = Modifier.testTag("invoice_opt_apply_button")
+            ) { Text("Apply") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+

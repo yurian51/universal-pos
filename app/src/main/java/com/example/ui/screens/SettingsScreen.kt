@@ -100,11 +100,15 @@ import com.example.domain.engines.BusinessDnaEngine
 import com.example.domain.finance.MoneyFormatter
 import com.example.domain.model.AppBrand
 import com.example.domain.model.Business
+import com.example.domain.model.BusinessDefaults
 import com.example.domain.model.BusinessMember
+import com.example.domain.model.CoreRolePreset
 import com.example.domain.model.IndustryProfile
 import com.example.domain.model.PosPermission
 import com.example.domain.model.PosRole
 import com.example.domain.model.RolePermissionMatrix
+import com.example.domain.model.TaxGroup
+import com.example.domain.model.TaxRate
 import com.example.domain.model.Warehouse
 import com.example.domain.settings.AuditRecordFilter
 import com.example.domain.settings.InvoiceTemplateDefinition
@@ -120,6 +124,7 @@ import com.example.domain.settings.parseAuditDateBounds
 import com.example.domain.settings.parseLongInRange
 import com.example.domain.settings.parseTaxRateBasisPoints
 import com.example.domain.settings.resolveIntegrationStatusAfterEdit
+import com.example.ui.BusinessSuiteUiState
 import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
 import com.example.ui.auth.reauthenticateWithGoogle
@@ -143,6 +148,8 @@ import com.google.firebase.auth.auth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.TimeZone
@@ -151,6 +158,7 @@ import java.util.TimeZone
 fun SettingsScreen(
     state: PosUiState,
     viewModel: PosViewModel,
+    suiteState: BusinessSuiteUiState = BusinessSuiteUiState(),
     prefs: PosLocalPreferences = PosLocalPreferences(),
     prefsStore: PosPreferencesStore? = null,
     onOpenAbout: () -> Unit = {},
@@ -509,10 +517,15 @@ fun SettingsScreen(
                     BusinessSettingsEditor(
                         biz = biz,
                         allBusinesses = state.businesses,
+                        suiteState = suiteState,
                         canManageSettings = state.hasPermission(PosPermission.MANAGE_SETTINGS),
                         isSw = state.language == "sw",
                         onSwitchBusiness = { viewModel.switchBusiness(it) },
                         onOpenCreateBusiness = { showCreateBusiness = true },
+                        onSaveTaxRate = { viewModel.suite.saveTaxRate(it) },
+                        onDeleteTaxRate = { viewModel.suite.deleteTaxRate(it) },
+                        onSaveTaxGroup = { viewModel.suite.saveTaxGroup(it) },
+                        onDeleteTaxGroup = { viewModel.suite.deleteTaxGroup(it) },
                         onSave = { viewModel.updateBusinessSettings(it) }
                     )
                 } else {
@@ -1013,6 +1026,7 @@ fun SettingsScreen(
             else -> {
                 SecurityPrinterBackupTab(
                     state = state,
+                    suiteState = suiteState,
                     viewModel = viewModel,
                     prefs = prefs,
                     prefsStore = prefsStore,
@@ -1519,10 +1533,15 @@ private fun SettingsMetricCard(
 private fun BusinessSettingsEditor(
     biz: Business,
     allBusinesses: List<Business>,
+    suiteState: BusinessSuiteUiState,
     canManageSettings: Boolean,
     isSw: Boolean,
     onSwitchBusiness: (String) -> Unit,
     onOpenCreateBusiness: () -> Unit,
+    onSaveTaxRate: (TaxRate) -> Unit,
+    onDeleteTaxRate: (String) -> Unit,
+    onSaveTaxGroup: (TaxGroup) -> Unit,
+    onDeleteTaxGroup: (String) -> Unit,
     onSave: (Business) -> Unit
 ) {
     val context = LocalContext.current
@@ -1559,6 +1578,26 @@ private fun BusinessSettingsEditor(
     var maxDiscPct by remember(biz.id) { mutableStateOf(biz.profitAlertMaxDiscountPct.toString()) }
     var minMarginPct by remember(biz.id) { mutableStateOf(biz.profitAlertMinMarginPct.toString()) }
     var cashVarLimit by remember(biz.id) { mutableStateOf(biz.profitAlertCashVarianceMinor.toString()) }
+
+    // Prefixes, Automated Reminders & Backup Cadence
+    var prefixSale by remember(biz.id) { mutableStateOf(biz.prefixFor("SALE")) }
+    var prefixPurchase by remember(biz.id) { mutableStateOf(biz.prefixFor("PURCHASE")) }
+    var prefixExpense by remember(biz.id) { mutableStateOf(biz.prefixFor("EXPENSE")) }
+    var prefixOrder by remember(biz.id) { mutableStateOf(biz.prefixFor("ORDER")) }
+    var prefixProforma by remember(biz.id) { mutableStateOf(biz.prefixFor("PROFORMA")) }
+    var prefixChallan by remember(biz.id) { mutableStateOf(biz.prefixFor("CHALLAN")) }
+    var prefixPaymentIn by remember(biz.id) { mutableStateOf(biz.prefixFor("PAYMENT_IN")) }
+    var prefixPaymentOut by remember(biz.id) { mutableStateOf(biz.prefixFor("PAYMENT_OUT")) }
+    var reminderWhatsapp by remember(biz.id) { mutableStateOf(biz.reminderWhatsappEnabled) }
+    var reminderSms by remember(biz.id) { mutableStateOf(biz.reminderSmsEnabled) }
+    var reminderPush by remember(biz.id) { mutableStateOf(biz.reminderPushEnabled) }
+    var autoBackupFrequency by remember(biz.id) { mutableStateOf(biz.autoBackupFrequency.ifBlank { "OFF" }) }
+
+    var showTaxRateDialog by remember { mutableStateOf(false) }
+    var editingTaxRate by remember { mutableStateOf<TaxRate?>(null) }
+    var showTaxGroupDialog by remember { mutableStateOf(false) }
+    var editingTaxGroup by remember { mutableStateOf<TaxGroup?>(null) }
+
     val taxRateResult = remember(taxPct) { parseTaxRateBasisPoints(taxPct) }
     val isTimezoneValid = remember(timezone) { isSupportedTimeZoneId(timezone) }
     val currencyValid = remember(currency) { isSupportedCurrencyCode(currency) }
@@ -1809,9 +1848,23 @@ private fun BusinessSettingsEditor(
                         modifier = Modifier.weight(1f)
                     )
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf("TZS", "KES", "UGX", "USD", "EUR", "GBP").forEach { code ->
+                        FilterChip(
+                            enabled = canManageSettings,
+                            selected = currency == code,
+                            onClick = { currency = code },
+                            label = { Text(code) },
+                            modifier = Modifier.testTag("currency_preset_$code")
+                        )
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
-                    enabled = canManageSettings,value = fxSummary, onValueChange = { fxSummary = it }, label = { Text("FX Rates (e.g. USD=2650)") }, singleLine = true, modifier = Modifier.weight(1f))
+                    enabled = canManageSettings,value = fxSummary, onValueChange = { fxSummary = it }, label = { Text("FX Rates (e.g. USD=2650;KES=20.5)") }, singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(
                     enabled = canManageSettings,value = fiscalPeriod, onValueChange = { fiscalPeriod = it }, label = { Text("Fiscal Period") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
@@ -2105,6 +2158,184 @@ private fun BusinessSettingsEditor(
                 }
             }
         }
+        // Transaction Numbering Prefixes Card
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = cardBorder
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Transaction Numbering Prefixes", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text("Customize automatic prefixes for invoices, purchases, expenses, orders, and receipts.", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(enabled = canManageSettings, value = prefixSale, onValueChange = { prefixSale = it.uppercase().take(10) }, label = { Text("Sale Invoice") }, singleLine = true, modifier = Modifier.weight(1f).testTag("prefix_input_SALE"))
+                    OutlinedTextField(enabled = canManageSettings, value = prefixPurchase, onValueChange = { prefixPurchase = it.uppercase().take(10) }, label = { Text("Purchase") }, singleLine = true, modifier = Modifier.weight(1f).testTag("prefix_input_PURCHASE"))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(enabled = canManageSettings, value = prefixExpense, onValueChange = { prefixExpense = it.uppercase().take(10) }, label = { Text("Expense") }, singleLine = true, modifier = Modifier.weight(1f).testTag("prefix_input_EXPENSE"))
+                    OutlinedTextField(enabled = canManageSettings, value = prefixOrder, onValueChange = { prefixOrder = it.uppercase().take(10) }, label = { Text("Sale Order") }, singleLine = true, modifier = Modifier.weight(1f).testTag("prefix_input_ORDER"))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(enabled = canManageSettings, value = prefixProforma, onValueChange = { prefixProforma = it.uppercase().take(10) }, label = { Text("Proforma") }, singleLine = true, modifier = Modifier.weight(1f).testTag("prefix_input_PROFORMA"))
+                    OutlinedTextField(enabled = canManageSettings, value = prefixChallan, onValueChange = { prefixChallan = it.uppercase().take(10) }, label = { Text("Delivery Challan") }, singleLine = true, modifier = Modifier.weight(1f).testTag("prefix_input_CHALLAN"))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(enabled = canManageSettings, value = prefixPaymentIn, onValueChange = { prefixPaymentIn = it.uppercase().take(10) }, label = { Text("Payment-In") }, singleLine = true, modifier = Modifier.weight(1f).testTag("prefix_input_PAYMENT_IN"))
+                    OutlinedTextField(enabled = canManageSettings, value = prefixPaymentOut, onValueChange = { prefixPaymentOut = it.uppercase().take(10) }, label = { Text("Payment-Out") }, singleLine = true, modifier = Modifier.weight(1f).testTag("prefix_input_PAYMENT_OUT"))
+                }
+            }
+        }
+
+        // Custom Tax Rates & Composite Tax Groups Card
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = cardBorder
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Tax Rates (${suiteState.taxRates.size}) & Tax Groups (${suiteState.taxGroups.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text("Configure VAT, GST, Excise, or composite regional tax groups.", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        enabled = canManageSettings,
+                        onClick = { editingTaxRate = null; showTaxRateDialog = true },
+                        modifier = Modifier.weight(1f).testTag("settings_add_tax_rate_button")
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Tax Rate")
+                    }
+                    OutlinedButton(
+                        enabled = canManageSettings,
+                        onClick = { editingTaxGroup = null; showTaxGroupDialog = true },
+                        modifier = Modifier.weight(1f).testTag("settings_add_tax_group_button")
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Tax Group")
+                    }
+                }
+                if (suiteState.taxRates.isEmpty() && suiteState.taxGroups.isEmpty()) {
+                    Text(
+                        "No custom tax rates defined yet — default workspace rate (${(biz.taxRateBps / 100.0)}%) applies.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = posColors.mutedText
+                    )
+                }
+                suiteState.taxRates.forEach { rate ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "${rate.name} • ${"%.2f".format(rate.rateBps / 100.0)}% (${rate.taxType})" +
+                                        if (rate.isDefault) " • Default" else "",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    if (rate.isActive) "Active tax slab" else "Inactive",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = posColors.mutedText
+                                )
+                            }
+                            if (canManageSettings) {
+                                Row {
+                                    IconButton(onClick = { editingTaxRate = rate; showTaxRateDialog = true }) {
+                                        Icon(Icons.Filled.Edit, contentDescription = "Edit tax rate", modifier = Modifier.size(18.dp))
+                                    }
+                                    IconButton(onClick = { onDeleteTaxRate(rate.id) }) {
+                                        Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete tax rate", tint = posColors.danger, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                suiteState.taxGroups.forEach { group ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "Group: ${group.name} • ${"%.2f".format(group.combinedRateBps / 100.0)}%" +
+                                        if (group.isDefault) " • Default" else "",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    "${group.componentRateIds.size} tax rate(s) combined",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = posColors.mutedText
+                                )
+                            }
+                            if (canManageSettings) {
+                                Row {
+                                    IconButton(onClick = { editingTaxGroup = group; showTaxGroupDialog = true }) {
+                                        Icon(Icons.Filled.Edit, contentDescription = "Edit tax group", modifier = Modifier.size(18.dp))
+                                    }
+                                    IconButton(onClick = { onDeleteTaxGroup(group.id) }) {
+                                        Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete tax group", tint = posColors.danger, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Automated Reminders & Auto-Backup Schedule Card
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = cardBorder
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Payment Reminders & Auto-Backup", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("WhatsApp payment due reminders", style = MaterialTheme.typography.bodySmall)
+                    Switch(enabled = canManageSettings, checked = reminderWhatsapp, onCheckedChange = { reminderWhatsapp = it }, modifier = Modifier.testTag("reminder_whatsapp_toggle"))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("SMS payment due reminders", style = MaterialTheme.typography.bodySmall)
+                    Switch(enabled = canManageSettings, checked = reminderSms, onCheckedChange = { reminderSms = it }, modifier = Modifier.testTag("reminder_sms_toggle"))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("In-app low stock & overdue push alerts", style = MaterialTheme.typography.bodySmall)
+                    Switch(enabled = canManageSettings, checked = reminderPush, onCheckedChange = { reminderPush = it }, modifier = Modifier.testTag("reminder_push_toggle"))
+                }
+                Text("Scheduled Workspace Auto-Backup", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("OFF", "DAILY", "WEEKLY").forEach { freq ->
+                        FilterChip(
+                            enabled = canManageSettings,
+                            selected = autoBackupFrequency == freq,
+                            onClick = { autoBackupFrequency = freq },
+                            label = { Text(freq) },
+                            modifier = Modifier.testTag("auto_backup_chip_$freq")
+                        )
+                    }
+                }
+            }
+        }
+
         Button(
             enabled = canManageSettings && name.isNotBlank() && taxRateResult.isSuccess &&
                 isTimezoneValid && currencyValid && quantityPrecisionResult.isSuccess &&
@@ -2116,6 +2347,23 @@ private fun BusinessSettingsEditor(
                 val maxDiscount = maxDiscountResult.getOrElse { return@Button }
                 val minMargin = minMarginResult.getOrElse { return@Button }
                 val cashVariance = cashVarianceResult.getOrElse { return@Button }
+                val updatedPrefixes = biz.invoicePrefixes.toMutableMap().apply {
+                    put("SALE", prefixSale.trim().ifBlank { BusinessDefaults.DEFAULT_INVOICE_PREFIXES["SALE"] ?: "INV" })
+                    put("PURCHASE", prefixPurchase.trim().ifBlank { BusinessDefaults.DEFAULT_INVOICE_PREFIXES["PURCHASE"] ?: "PUR" })
+                    put("EXPENSE", prefixExpense.trim().ifBlank { BusinessDefaults.DEFAULT_INVOICE_PREFIXES["EXPENSE"] ?: "EXP" })
+                    put("ORDER", prefixOrder.trim().ifBlank { BusinessDefaults.DEFAULT_INVOICE_PREFIXES["ORDER"] ?: "SO" })
+                    put("PROFORMA", prefixProforma.trim().ifBlank { BusinessDefaults.DEFAULT_INVOICE_PREFIXES["PROFORMA"] ?: "PF" })
+                    put("CHALLAN", prefixChallan.trim().ifBlank { BusinessDefaults.DEFAULT_INVOICE_PREFIXES["CHALLAN"] ?: "DC" })
+                    put("PAYMENT_IN", prefixPaymentIn.trim().ifBlank { BusinessDefaults.DEFAULT_INVOICE_PREFIXES["PAYMENT_IN"] ?: "PIN" })
+                    put("PAYMENT_OUT", prefixPaymentOut.trim().ifBlank { BusinessDefaults.DEFAULT_INVOICE_PREFIXES["PAYMENT_OUT"] ?: "POUT" })
+                }
+                if (autoBackupFrequency == "DAILY") {
+                    runCatching { DeviceOperationalBackupScheduler.schedule(context, retentionCount = 7) }
+                } else if (autoBackupFrequency == "WEEKLY") {
+                    runCatching { DeviceOperationalBackupScheduler.schedule(context, retentionCount = 14) }
+                } else {
+                    runCatching { DeviceOperationalBackupScheduler.cancel(context) }
+                }
                 onSave(
                     biz.copy(
                         name = name.trim(),
@@ -2148,7 +2396,12 @@ private fun BusinessSettingsEditor(
                         taxInclusivePricing = taxInclusive,
                         profitAlertMaxDiscountPct = maxDiscount,
                         profitAlertMinMarginPct = minMargin,
-                        profitAlertCashVarianceMinor = cashVariance
+                        profitAlertCashVarianceMinor = cashVariance,
+                        invoicePrefixes = updatedPrefixes,
+                        reminderWhatsappEnabled = reminderWhatsapp,
+                        reminderSmsEnabled = reminderSms,
+                        reminderPushEnabled = reminderPush,
+                        autoBackupFrequency = autoBackupFrequency
                     )
                 )
             },
@@ -2157,6 +2410,29 @@ private fun BusinessSettingsEditor(
             Text(if (canManageSettings) "Save Business Configuration" else "View-Only (MANAGE_SETTINGS Required)")
         }
         AltavoxAttributionFooter()
+    }
+
+    if (showTaxRateDialog) {
+        TaxRateEditorDialog(
+            existing = editingTaxRate,
+            onDismiss = { showTaxRateDialog = false },
+            onSave = { rate ->
+                onSaveTaxRate(rate)
+                showTaxRateDialog = false
+            }
+        )
+    }
+
+    if (showTaxGroupDialog) {
+        TaxGroupEditorDialog(
+            existing = editingTaxGroup,
+            availableRates = suiteState.taxRates,
+            onDismiss = { showTaxGroupDialog = false },
+            onSave = { group ->
+                onSaveTaxGroup(group)
+                showTaxGroupDialog = false
+            }
+        )
     }
 }
 
@@ -2377,9 +2653,11 @@ private fun AltavoxAttributionFooter() {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SecurityPrinterBackupTab(
     state: PosUiState,
+    suiteState: BusinessSuiteUiState,
     viewModel: PosViewModel,
     prefs: PosLocalPreferences,
     prefsStore: PosPreferencesStore?,
@@ -2396,6 +2674,180 @@ private fun SecurityPrinterBackupTab(
     var showPortableBackupDialog by remember { mutableStateOf(false) }
     var portableBackupMode by remember { mutableStateOf("EXPORT") }
     var portableBackupPassword by remember { mutableStateOf("") }
+
+    val manualJsonBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                statusText = "Building manual JSON workspace snapshot..."
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        val root = JSONObject().apply {
+                            put("exportedAtEpochMs", System.currentTimeMillis())
+                            put("app", AppBrand.APP_NAME)
+                            put("business", JSONObject().apply {
+                                put("id", state.activeBusiness?.id.orEmpty())
+                                put("name", state.activeBusiness?.name.orEmpty())
+                                put("currency", state.activeBusiness?.currency ?: "TZS")
+                                put("taxRateBps", state.activeBusiness?.taxRateBps ?: 1800L)
+                            })
+                            put("counts", JSONObject().apply {
+                                put("products", state.products.size)
+                                put("customers", state.customers.size)
+                                put("suppliers", state.suppliers.size)
+                                put("sales", state.sales.size)
+                                put("purchaseOrders", state.purchaseOrders.size)
+                                put("expenses", state.expenses.size)
+                            })
+                            put("products", JSONArray().apply {
+                                state.products.forEach { p ->
+                                    put(JSONObject().apply {
+                                        put("id", p.id)
+                                        put("name", p.name)
+                                        put("sku", p.sku)
+                                        put("barcode", p.barcode)
+                                        put("category", p.category)
+                                        put("unit", p.unit)
+                                        put("purchasePriceMinor", p.purchasePriceMinor)
+                                        put("sellingPriceMinor", p.sellingPriceMinor)
+                                        put("stockQty", p.stockQty)
+                                    })
+                                }
+                            })
+                            put("customers", JSONArray().apply {
+                                state.customers.forEach { c ->
+                                    put(JSONObject().apply {
+                                        put("id", c.id)
+                                        put("name", c.name)
+                                        put("phone", c.phone)
+                                        put("email", c.email)
+                                        put("outstandingBalanceMinor", c.outstandingBalanceMinor)
+                                    })
+                                }
+                            })
+                            put("suppliers", JSONArray().apply {
+                                state.suppliers.forEach { s ->
+                                    put(JSONObject().apply {
+                                        put("id", s.id)
+                                        put("name", s.name)
+                                        put("phone", s.phone)
+                                        put("email", s.email)
+                                        put("outstandingBalanceMinor", s.outstandingBalanceMinor)
+                                    })
+                                }
+                            })
+                            put("sales", JSONArray().apply {
+                                state.sales.forEach { sale ->
+                                    put(JSONObject().apply {
+                                        put("id", sale.id)
+                                        put("receiptNumber", sale.receiptNumber)
+                                        put("customerName", sale.customerName)
+                                        put("status", sale.status)
+                                        put("totalMinor", sale.totalMinor)
+                                        put("paidMinor", sale.paidMinor)
+                                        put("balanceMinor", sale.balanceMinor)
+                                    })
+                                }
+                            })
+                            put("expenses", JSONArray().apply {
+                                state.expenses.forEach { e ->
+                                    put(JSONObject().apply {
+                                        put("id", e.id)
+                                        put("title", e.title)
+                                        put("category", e.category)
+                                        put("amountMinor", e.amountMinor)
+                                    })
+                                }
+                            })
+                        }
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(root.toString(2).toByteArray(Charsets.UTF_8))
+                            out.flush()
+                        } ?: error("Unable to open selected JSON destination.")
+                    }
+                }.onSuccess {
+                    statusText = "Manual JSON workspace snapshot exported (${state.products.size} items, ${state.sales.size} sales, ${state.customers.size + state.suppliers.size} parties)."
+                }.onFailure { err ->
+                    statusText = "JSON export failed: ${err.message}"
+                }
+            }
+        }
+    }
+
+    val exportItemsXlsxLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(ExcelWorkbookEngine.MIME_XLSX)
+    ) { uri ->
+        if (uri != null) {
+            val sheets = ExcelWorkbookEngine.buildProductsWorkbook(state.activeBusiness, state.products)
+            ExcelWorkbookEngine.writeWorkbookToUri(context, uri, sheets)
+                .onSuccess { statusText = "Items exported to Excel (.xlsx)." }
+                .onFailure { statusText = "Items Excel export failed: ${it.message}" }
+        }
+    }
+
+    val importItemsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: error("Unable to open spreadsheet")
+                ExcelWorkbookEngine.parseProductsFromSpreadsheetBytes(bytes, state.activeBranch?.id.orEmpty())
+            }.onSuccess { parsed ->
+                if (parsed.isEmpty()) {
+                    statusText = "No valid product rows found in selected file."
+                } else {
+                    viewModel.importProducts(parsed)
+                    statusText = "Imported ${parsed.size} product rows from spreadsheet."
+                }
+            }.onFailure { err ->
+                statusText = "Item import failed: ${err.message}"
+            }
+        }
+    }
+
+    val exportPartiesXlsxLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(ExcelWorkbookEngine.MIME_XLSX)
+    ) { uri ->
+        if (uri != null) {
+            val sheets = ExcelWorkbookEngine.buildPartiesWorkbook(
+                state.activeBusiness,
+                state.customers,
+                state.suppliers,
+                suiteState.partyPayments
+            )
+            ExcelWorkbookEngine.writeWorkbookToUri(context, uri, sheets)
+                .onSuccess { statusText = "Parties exported to Excel (.xlsx)." }
+                .onFailure { statusText = "Parties Excel export failed: ${it.message}" }
+        }
+    }
+
+    val importPartiesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: error("Unable to open spreadsheet")
+                val table = ExcelWorkbookEngine.parseSpreadsheetBytes(bytes)
+                val header = table.firstOrNull()?.joinToString(" ").orEmpty().lowercase()
+                if (header.contains("supplier") || header.contains("vendor") || header.contains("contactperson")) {
+                    val parsed = ExcelWorkbookEngine.parseSuppliersFromSpreadsheetBytes(bytes)
+                    viewModel.importSuppliers(parsed)
+                    "${parsed.size} suppliers"
+                } else {
+                    val parsed = ExcelWorkbookEngine.parseCustomersFromSpreadsheetBytes(bytes)
+                    viewModel.importCustomers(parsed)
+                    "${parsed.size} customers"
+                }
+            }.onSuccess { summary ->
+                statusText = "Imported $summary from spreadsheet."
+            }.onFailure { err ->
+                statusText = "Party import failed: ${err.message}"
+            }
+        }
+    }
 
     val btLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -2729,6 +3181,43 @@ private fun SecurityPrinterBackupTab(
                             showPortableBackupDialog = true
                         }
                     ) { Text("Portable Restore") }
+                }
+            }
+        }
+
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = cardBorder
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Manual JSON Snapshot & Excel Import / Export", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text(
+                    "Export a readable JSON workspace snapshot or import/export Items and Parties via Excel (.xlsx / .csv).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = posColors.mutedText
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilledTonalButton(
+                        onClick = { manualJsonBackupLauncher.launch("universal_pos_workspace_${System.currentTimeMillis()}.json") },
+                        modifier = Modifier.testTag("export_manual_json_backup_button")
+                    ) { Text("Export JSON Backup") }
+                    OutlinedButton(
+                        onClick = { exportItemsXlsxLauncher.launch("universal_pos_items_${System.currentTimeMillis()}.xlsx") },
+                        modifier = Modifier.testTag("settings_export_items_xlsx_button")
+                    ) { Text("Export Items (.xlsx)") }
+                    OutlinedButton(
+                        onClick = { importItemsLauncher.launch(ExcelWorkbookEngine.SPREADSHEET_IMPORT_MIMES) },
+                        modifier = Modifier.testTag("settings_import_items_button")
+                    ) { Text("Import Items (.xlsx/.csv)") }
+                    OutlinedButton(
+                        onClick = { exportPartiesXlsxLauncher.launch("universal_pos_parties_${System.currentTimeMillis()}.xlsx") },
+                        modifier = Modifier.testTag("settings_export_parties_xlsx_button")
+                    ) { Text("Export Parties (.xlsx)") }
+                    OutlinedButton(
+                        onClick = { importPartiesLauncher.launch(ExcelWorkbookEngine.SPREADSHEET_IMPORT_MIMES) },
+                        modifier = Modifier.testTag("settings_import_parties_button")
+                    ) { Text("Import Parties (.xlsx/.csv)") }
                 }
             }
         }
@@ -3325,22 +3814,28 @@ private fun StaffRoleDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("staff_name_input")
                 )
-                Text("Primary Role", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                Text("Core Role Presets (Quick Assign)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                val activePreset = CoreRolePreset.fromPosRole(role)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    coreRoles.forEach { r ->
+                    CoreRolePreset.entries.forEach { preset ->
                         FilterChip(
-                            selected = role == r,
+                            selected = activePreset == preset,
                             enabled = !isEditingOwner,
                             onClick = {
-                                role = r
-                                selectedPerms = RolePermissionMatrix.defaultPermissionsFor(r).map { it.name }.toSet()
+                                role = preset.mappedRole
+                                selectedPerms = RolePermissionMatrix.defaultPermissionsFor(preset.mappedRole).map { it.name }.toSet()
                             },
-                            label = { Text(r.label) },
-                            modifier = Modifier.testTag("role_chip_${r.name}")
+                            label = { Text(preset.label) },
+                            modifier = Modifier.testTag("core_preset_${preset.name}")
                         )
                     }
                 }
-                Text("All Workspace Roles", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                Text(
+                    activePreset.description,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = posColors.mutedText
+                )
+                Text("All Workspace Roles (${PosRole.entries.size} Granular)", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     PosRole.entries.filterNot { it == PosRole.PLATFORM_SUPER_ADMIN || it == PosRole.ORGANIZATION_OWNER }.forEach { r ->
                         FilterChip(
@@ -3416,4 +3911,180 @@ private fun StaffRoleDialog(
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TaxRateEditorDialog(
+    existing: TaxRate?,
+    onDismiss: () -> Unit,
+    onSave: (TaxRate) -> Unit
+) {
+    var name by remember(existing?.id) { mutableStateOf(existing?.name ?: "") }
+    var ratePctText by remember(existing?.id) {
+        mutableStateOf(if (existing != null) (existing.rateBps / 100.0).toString() else "18.0")
+    }
+    var taxType by remember(existing?.id) { mutableStateOf(existing?.taxType ?: "PERCENTAGE") }
+    var isDefault by remember(existing?.id) { mutableStateOf(existing?.isDefault ?: false) }
+    var isActive by remember(existing?.id) { mutableStateOf(existing?.isActive ?: true) }
+    val parsedBps = remember(ratePctText) {
+        val v = ratePctText.toDoubleOrNull()
+        if (v == null || v < 0.0 || v > 50.0) null else (v * 100.0).toLong()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (existing == null) "Add Tax Rate" else "Edit Tax Rate") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Tax Name (e.g. VAT 18%, Zero-Rated)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("tax_rate_name_input")
+                )
+                OutlinedTextField(
+                    value = ratePctText,
+                    onValueChange = { ratePctText = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                    label = { Text("Rate % (0 - 50)") },
+                    isError = parsedBps == null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("tax_rate_pct_input")
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("PERCENTAGE", "FIXED").forEach { mode ->
+                        FilterChip(
+                            selected = taxType == mode,
+                            onClick = { taxType = mode },
+                            label = { Text(mode) }
+                        )
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Set as default tax rate", style = MaterialTheme.typography.bodySmall)
+                    Switch(checked = isDefault, onCheckedChange = { isDefault = it })
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Active", style = MaterialTheme.typography.bodySmall)
+                    Switch(checked = isActive, onCheckedChange = { isActive = it })
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = name.isNotBlank() && parsedBps != null,
+                onClick = {
+                    val base = existing ?: TaxRate()
+                    onSave(
+                        base.copy(
+                            name = name.trim(),
+                            rateBps = parsedBps ?: 0L,
+                            taxType = taxType,
+                            isDefault = isDefault,
+                            isActive = isActive
+                        )
+                    )
+                },
+                modifier = Modifier.testTag("save_tax_rate_button")
+            ) { Text("Save Tax Rate") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
+private fun TaxGroupEditorDialog(
+    existing: TaxGroup?,
+    availableRates: List<TaxRate>,
+    onDismiss: () -> Unit,
+    onSave: (TaxGroup) -> Unit
+) {
+    var name by remember(existing?.id) { mutableStateOf(existing?.name ?: "") }
+    var selectedRateIds by remember(existing?.id) {
+        mutableStateOf(existing?.componentRateIds?.toSet() ?: emptySet())
+    }
+    var isDefault by remember(existing?.id) { mutableStateOf(existing?.isDefault ?: false) }
+    var isActive by remember(existing?.id) { mutableStateOf(existing?.isActive ?: true) }
+    val combinedBps = remember(selectedRateIds, availableRates) {
+        availableRates.filter { it.id in selectedRateIds }.sumOf { it.rateBps }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (existing == null) "Add Tax Group" else "Edit Tax Group") },
+        text = {
+            Column(
+                modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Group Name (e.g. VAT + Tourism Levy)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("tax_group_name_input")
+                )
+                Text(
+                    "Combined Rate: ${"%.2f".format(combinedBps / 100.0)}%",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                if (availableRates.isEmpty()) {
+                    Text(
+                        "Create individual Tax Rates first before combining them into a group.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                } else {
+                    availableRates.forEach { rate ->
+                        val checked = rate.id in selectedRateIds
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                selectedRateIds = if (checked) selectedRateIds - rate.id else selectedRateIds + rate.id
+                            },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = { c ->
+                                    selectedRateIds = if (c) selectedRateIds + rate.id else selectedRateIds - rate.id
+                                }
+                            )
+                            Text("${rate.name} (${"%.2f".format(rate.rateBps / 100.0)}%)", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Set as default group", style = MaterialTheme.typography.bodySmall)
+                    Switch(checked = isDefault, onCheckedChange = { isDefault = it })
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Active", style = MaterialTheme.typography.bodySmall)
+                    Switch(checked = isActive, onCheckedChange = { isActive = it })
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = name.isNotBlank() && selectedRateIds.isNotEmpty(),
+                onClick = {
+                    val base = existing ?: TaxGroup()
+                    onSave(
+                        base.copy(
+                            name = name.trim(),
+                            componentRateIds = selectedRateIds.toList(),
+                            combinedRateBps = combinedBps,
+                            isDefault = isDefault,
+                            isActive = isActive
+                        )
+                    )
+                },
+                modifier = Modifier.testTag("save_tax_group_button")
+            ) { Text("Save Tax Group") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
 

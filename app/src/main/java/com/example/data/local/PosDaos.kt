@@ -128,3 +128,25 @@ interface SimulationScenarioDao {
     @Query("DELETE FROM simulation_scenarios WHERE id = :id")
     suspend fun deleteById(id: String)
 }
+
+@Dao
+interface OfflineExpenseQueueDao {
+    @Query("SELECT * FROM offline_expense_queue WHERE businessId = :businessId ORDER BY createdEpochMs DESC")
+    fun observeExpenses(businessId: String): Flow<List<OfflineExpenseQueueEntity>>
+
+    @Query(
+        "SELECT * FROM offline_expense_queue WHERE businessId = :businessId " +
+            "AND syncStatus IN ('QUEUED', 'FAILED', 'FAILED_RETRYABLE', 'PENDING') " +
+            "ORDER BY createdEpochMs ASC"
+    )
+    suspend fun getPendingExpenses(businessId: String): List<OfflineExpenseQueueEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: OfflineExpenseQueueEntity)
+
+    @Query("UPDATE offline_expense_queue SET syncStatus = :status, retryCount = :retryCount, lastError = :error WHERE localId = :localId")
+    suspend fun updateSyncState(localId: String, status: String, retryCount: Int, error: String)
+
+    @Query("DELETE FROM offline_expense_queue WHERE localId = :localId")
+    suspend fun deleteById(localId: String)
+}

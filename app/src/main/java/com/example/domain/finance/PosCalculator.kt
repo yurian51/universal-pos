@@ -34,6 +34,11 @@ data class CartItem(
     val taxCalculationType: TaxCalculationType = TaxCalculationType.PERCENTAGE,
     /** Fixed tax charged per sold unit, in the currency minor unit (e.g. cents). */
     val fixedTaxMinorPerUnit: Long = 0L,
+    val taxEnabled: Boolean = true,
+    val isSecondaryUnit: Boolean = false,
+    val unitConversionFactor: Long = 1L,
+    val secondaryUnitName: String = "",
+    val isService: Boolean = false,
     val requiresPrescription: Boolean = false,
     val expiryDateIso: String = ""
 ) {
@@ -41,7 +46,7 @@ data class CartItem(
     val netLineMinor: Long get() = max(0L, grossLineMinor - min(max(0L, lineDiscountMinor), grossLineMinor))
     val lineTaxMinor: Long
         get() {
-            if (netLineMinor <= 0L) return 0L
+            if (!taxEnabled || netLineMinor <= 0L) return 0L
             return when (taxCalculationType) {
                 TaxCalculationType.PERCENTAGE -> if (taxRateBps <= 0L) 0L else BigDecimal.valueOf(netLineMinor)
                     .multiply(BigDecimal.valueOf(taxRateBps.coerceAtLeast(0L)), CALC_MC)
@@ -122,7 +127,7 @@ object PosCalculator {
         if (taxInclusivePricing) {
             var rawInclusiveTaxSum = BigDecimal.ZERO
             for (item in items) {
-                if (item.netLineMinor > 0L) {
+                if (item.taxEnabled && item.netLineMinor > 0L) {
                     val lineTax = when (item.taxCalculationType) {
                         TaxCalculationType.PERCENTAGE -> if (item.taxRateBps <= 0L) BigDecimal.ZERO else {
                             val rateBd = BigDecimal.valueOf(item.taxRateBps)
@@ -146,7 +151,7 @@ object PosCalculator {
             // Proportional tax across taxable items after cart-level discount using exact decimal ratio
             var rawExclusiveTaxSum = BigDecimal.ZERO
             for (item in items) {
-                if (item.netLineMinor > 0L) {
+                if (item.taxEnabled && item.netLineMinor > 0L) {
                     val lineTax = when (item.taxCalculationType) {
                         TaxCalculationType.PERCENTAGE -> if (item.taxRateBps <= 0L) BigDecimal.ZERO else BigDecimal.valueOf(item.netLineMinor)
                             .multiply(BigDecimal.valueOf(item.taxRateBps), CALC_MC).divide(BD_TEN_THOUSAND, CALC_MC)
@@ -239,5 +244,115 @@ object PosCalculator {
 
     fun netProfit(grossProfitMinor: Long, expensesMinor: Long): Long {
         return grossProfitMinor - expensesMinor
+    }
+
+    /**
+     * Exact integer secondary-unit stock deduction:
+     * totalAvailable = currentPrimaryQty * factor + currentRemainder
+     * remaining = totalAvailable - deductSecondaryQty
+     * Returns Pair(newPrimaryQty, newSecondaryRemainder).
+     */
+    fun calculateSecondaryStockDeduction(
+        currentPrimaryQty: Long,
+        currentRemainder: Long,
+        factor: Long,
+        deductSecondaryQty: Long
+    ): Pair<Long, Long> {
+        val safeFactor = factor.coerceAtLeast(1L)
+        val safeRemainder = currentRemainder.coerceIn(0L, safeFactor - 1L)
+        val totalUnits = (currentPrimaryQty.coerceAtLeast(0L) * safeFactor) + safeRemainder
+        val remainingUnits = (totalUnits - deductSecondaryQty.coerceAtLeast(0L)).coerceAtLeast(0L)
+        return (remainingUnits / safeFactor) to (remainingUnits % safeFactor)
+    }
+}
+
+data class LoanInstallmentPlan(
+    val installmentNumber: Int,
+    val dueDateIso: String,
+    val emiMinor: Long,
+    val principalMinor: Long,
+    val interestMinor: Long,
+    val closingBalanceMinor: Long,
+    val status: String = "PENDING"
+) {
+    fun toMap(): Map<String, Any> = mapOf(
+        "installmentNumber" to installmentNumber,
+        "dueDateIso" to dueDateIso,
+        "emiMinor" to emiMinor,
+        "principalMinor" to principalMinor,
+        "interestMinor" to interestMinor,
+        "closingBalanceMinor" to closingBalanceMinor,
+        "status" to status
+    )
+}
+
+object LoanEmiEngine {
+    /**
+     * Decimal-safe amortization generator for both Loan Taken and Loan Given accounts.
+     */
+    fun generateSchedule(
+        principalMinor: Long,
+        annualInterestBps: Long,
+        tenureMonths: Int,
+        startDateIso: String
+    ): List<LoanInstallmentPlan> {
+        val safePrincipal = principalMinor.coerceAtLeast(0L)
+        val safeTenure = tenureMonths.coerceIn(1, 360)
+        if (safePrincipal == 0L) return emptyList()
+
+        val startDate = runCatching { java.time.LocalDate.parse(startDateIso) }
+            .getOrElse { java.time.LocalDate.now() }
+
+        val monthlyRate = if (annualInterestBps <= 0L) {
+            BigDecimal.ZERO
+        } else {
+            BigDecimal.valueOf(annualInterestBps)
+                .divide(BigDecimal(120_000L), CALC_MC) // bps -> decimal / 12 months
+        }
+
+        val computedEmi = if (monthlyRate.compareTo(BigDecimal.ZERO) == 0) {
+            BigDecimal.valueOf(safePrincipal)
+                .divide(BigDecimal.valueOf(safeTenure.toLong()), 0, RoundingMode.HALF_UP)
+                .toSafeMinor()
+                .coerceAtLeast(1L)
+        } else {
+            val onePlusR = BigDecimal.ONE.add(monthlyRate, CALC_MC)
+            val powN = onePlusR.pow(safeTenure, CALC_MC)
+            val numer = BigDecimal.valueOf(safePrincipal).multiply(monthlyRate, CALC_MC).multiply(powN, CALC_MC)
+            val denom = powN.subtract(BigDecimal.ONE, CALC_MC)
+            if (denom.compareTo(BigDecimal.ZERO) <= 0) {
+                safePrincipal / safeTenure
+            } else {
+                numer.divide(denom, 0, RoundingMode.HALF_UP).toSafeMinor().coerceAtLeast(1L)
+            }
+        }
+
+        var remaining = safePrincipal
+        val schedule = mutableListOf<LoanInstallmentPlan>()
+        for (i in 1..safeTenure) {
+            if (remaining <= 0L) break
+            val interest = if (monthlyRate.compareTo(BigDecimal.ZERO) == 0) {
+                0L
+            } else {
+                BigDecimal.valueOf(remaining).multiply(monthlyRate, CALC_MC)
+                    .setScale(0, RoundingMode.HALF_UP).toSafeMinor()
+            }
+            val isLast = i == safeTenure || remaining + interest <= computedEmi
+            val principalPart = if (isLast) remaining else (computedEmi - interest).coerceIn(0L, remaining)
+            val emiAmount = principalPart + interest
+            remaining = max(0L, remaining - principalPart)
+            schedule.add(
+                LoanInstallmentPlan(
+                    installmentNumber = i,
+                    dueDateIso = startDate.plusMonths(i.toLong()).toString(),
+                    emiMinor = emiAmount,
+                    principalMinor = principalPart,
+                    interestMinor = interest,
+                    closingBalanceMinor = remaining,
+                    status = "PENDING"
+                )
+            )
+        }
+        return schedule
     }
 }

@@ -19,6 +19,57 @@ enum class PosRole(val label: String) {
     CUSTOMER_SUPPORT("Customer Support")
 }
 
+/**
+ * Simplified 4-preset role taxonomy layered directly over the 14+ granular enterprise roles.
+ */
+enum class CoreRolePreset(
+    val label: String,
+    val description: String,
+    val mappedRole: PosRole
+) {
+    ADMIN(
+        label = "Admin",
+        description = "Full workspace, billing, inventory, finance, tax, users & backup control",
+        mappedRole = PosRole.ADMIN
+    ),
+    CASHIER(
+        label = "Cashier",
+        description = "Fast billing, receipts, customer lookup, stock scanning & cash drawer shifts",
+        mappedRole = PosRole.CASHIER
+    ),
+    ACCOUNTANT(
+        label = "Accountant",
+        description = "Reports, balance sheet, taxes, party statements, reconciliation, cheques & loans",
+        mappedRole = PosRole.ACCOUNTANT
+    ),
+    VIEWER(
+        label = "Viewer",
+        description = "Read-only audit access to transactions, stock & reports with zero mutations",
+        mappedRole = PosRole.AUDITOR
+    );
+
+    companion object {
+        fun fromPosRole(role: PosRole?): CoreRolePreset = when (role) {
+            PosRole.PLATFORM_SUPER_ADMIN,
+            PosRole.ORGANIZATION_OWNER,
+            PosRole.BUSINESS_OWNER,
+            PosRole.ADMIN,
+            PosRole.GENERAL_MANAGER,
+            PosRole.MANAGER,
+            PosRole.BRANCH_MANAGER -> ADMIN
+            PosRole.ACCOUNTANT,
+            PosRole.FINANCE_MANAGER -> ACCOUNTANT
+            PosRole.CASHIER,
+            PosRole.SALESPERSON,
+            PosRole.INVENTORY_MANAGER,
+            PosRole.WAREHOUSE_MANAGER,
+            PosRole.PROCUREMENT_OFFICER,
+            PosRole.CUSTOMER_SUPPORT -> CASHIER
+            PosRole.AUDITOR, null -> VIEWER
+        }
+    }
+}
+
 enum class PosPermission(val label: String) {
     VIEW_SALES("View Sales & Quotations"),
     CREATE_SALES("Create Sales & Checkout"),
@@ -142,6 +193,7 @@ object RolePermissionMatrix {
             "OWNER" -> PosRole.BUSINESS_OWNER
             "ADMIN", "ADMINISTRATOR", "STORE_ADMIN" -> PosRole.ADMIN
             "MANAGER", "STORE_MANAGER" -> PosRole.MANAGER
+            "VIEWER", "READ_ONLY" -> PosRole.AUDITOR
             else -> null
         }
     }
@@ -151,7 +203,8 @@ object RolePermissionMatrix {
         val parsedRole = resolveRole(member.role)
         if (parsedRole == PosRole.PLATFORM_SUPER_ADMIN ||
             parsedRole == PosRole.ORGANIZATION_OWNER ||
-            parsedRole == PosRole.BUSINESS_OWNER
+            parsedRole == PosRole.BUSINESS_OWNER ||
+            parsedRole == PosRole.ADMIN
         ) {
             return PosPermission.entries.toSet()
         }
@@ -168,7 +221,8 @@ object RolePermissionMatrix {
         val parsedRole = resolveRole(member.role)
         if (parsedRole == PosRole.PLATFORM_SUPER_ADMIN ||
             parsedRole == PosRole.ORGANIZATION_OWNER ||
-            parsedRole == PosRole.BUSINESS_OWNER
+            parsedRole == PosRole.BUSINESS_OWNER ||
+            parsedRole == PosRole.ADMIN
         ) {
             return true
         }
