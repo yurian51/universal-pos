@@ -249,6 +249,8 @@ fun PosTerminalScreen(
                     selectedCategory = selectedCategory,
                     onCategorySelect = { selectedCategory = it },
                     products = filteredProducts,
+                    services = activeBillableServices,
+                    onServiceTap = { viewModel.addBillableServiceToCart(it) },
                     currency = currency,
                     useWholesale = state.selectedCustomer?.priceTier == "WHOLESALE",
                     pharmacyEnabled = pharmacyEnabled,
