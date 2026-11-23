@@ -2048,7 +2048,14 @@ class PosViewModel @AssistedInject constructor(
         }
     }
 
-    fun recordExpense(title: String, category: String, amountMinor: Long, method: String, notes: String) {
+    fun recordExpense(
+        title: String,
+        category: String,
+        amountMinor: Long,
+        method: String,
+        notes: String,
+        idempotencyKey: String? = null
+    ) {
         val state = uiState.value
         val biz = state.activeBusiness ?: return
         val branch = state.activeBranch ?: return
@@ -2066,7 +2073,8 @@ class PosViewModel @AssistedInject constructor(
                 method,
                 notes,
                 state.activeMember?.displayName ?: userDisplayName,
-                state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+                state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name,
+                idempotencyKey
             ).onSuccess { notify("Expense recorded") }
                 .onFailure { notify(it.message ?: "Failed to record expense") }
         }
