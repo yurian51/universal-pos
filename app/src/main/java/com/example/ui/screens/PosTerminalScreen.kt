@@ -213,6 +213,7 @@ fun PosTerminalScreen(
                     products = filteredProducts,
                     services = activeBillableServices,
                     onServiceTap = { viewModel.addBillableServiceToCart(it) },
+                    isSw = state.language == "sw",
                     currency = currency,
                     useWholesale = state.selectedCustomer?.priceTier == "WHOLESALE",
                     pharmacyEnabled = pharmacyEnabled,
@@ -559,7 +560,8 @@ private fun CatalogPane(
     onOpenScanCheckout: () -> Unit,
     onProductTap: (Product) -> Unit,
     services: List<BillableServiceEntity> = emptyList(),
-    onServiceTap: (BillableServiceEntity) -> Unit = {}
+    onServiceTap: (BillableServiceEntity) -> Unit = {},
+    isSw: Boolean = false
 ) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(11.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -618,7 +620,7 @@ private fun CatalogPane(
 
         if (services.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("BILLABLE SERVICES", style = MaterialTheme.typography.labelSmall, color = LocalPosColors.current.accentBlue, fontWeight = FontWeight.Bold)
+                Text(if (isSw) "HUDUMA ZA KULIPIA" else "BILLABLE SERVICES", style = MaterialTheme.typography.labelSmall, color = LocalPosColors.current.accentBlue, fontWeight = FontWeight.Bold)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(services, key = { it.id }) { service ->
                         Card(
@@ -632,7 +634,7 @@ private fun CatalogPane(
                                 Text(MoneyFormatter.format(service.sellingRateMinor, currency), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                                 OutlinedButton(onClick = { onServiceTap(service) }, modifier = Modifier.fillMaxWidth()) {
                                     Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Text(" Add service")
+                                    Text(if (isSw) " Ongeza huduma" else " Add service")
                                 }
                             }
                         }
@@ -827,7 +829,7 @@ private fun CartPane(
                         ) {
                             Column(Modifier.weight(1f)) {
                                 Text(item.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                if (!item.inventoryTracked) Text("SERVICE • ${item.unit}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                if (!item.inventoryTracked) Text(if (state.language == "sw") "HUDUMA • ${item.unit}" else "SERVICE • ${item.unit}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                                 Text("${MoneyFormatter.format(item.unitPriceMinor, currency)} x ${item.qty}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
