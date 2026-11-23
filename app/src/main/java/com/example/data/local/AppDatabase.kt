@@ -4,7 +4,7 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
-import androidx.room.migration.Migration
+import com.example.data.local.BillableServiceEntity\nimport androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
@@ -30,7 +30,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun eventDao(): EventDao
     abstract fun simulationScenarioDao(): SimulationScenarioDao
 
-    companion object {
+    companion object {\n        val MIGRATION_8_9 = object : Migration(8, 9) {\n            override fun migrate(db: SupportSQLiteDatabase) {\n                db.execSQL("""\n                    CREATE TABLE IF NOT EXISTS billable_services (\n                        id TEXT NOT NULL PRIMARY KEY,\n                        businessId TEXT NOT NULL,\n                        branchId TEXT NOT NULL,\n                        name TEXT NOT NULL,\n                        category TEXT NOT NULL,\n                        unit TEXT NOT NULL,\n                        sellingRateMinor INTEGER NOT NULL,\n                        estimatedCostMinor INTEGER NOT NULL,\n                        active INTEGER NOT NULL,\n                        createdAtEpochMs INTEGER NOT NULL,\n                        updatedAtEpochMs INTEGER NOT NULL\n                    )\n                """.trimIndent())\n                db.execSQL("CREATE INDEX IF NOT EXISTS index_billable_services_businessId_branchId_active ON billable_services (businessId, branchId, active)")\n                db.execSQL("CREATE INDEX IF NOT EXISTS index_billable_services_businessId_name ON billable_services (businessId, name)")\n            }\n        }\n
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -135,7 +135,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "universal_pos_offline.db"
-                ).addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+                ).addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                     .build().also { INSTANCE = it }
             }
         }
