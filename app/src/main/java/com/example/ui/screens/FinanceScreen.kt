@@ -105,6 +105,7 @@ fun FinanceScreen(
     var financeBanner by remember { mutableStateOf<String?>(null) }
 
     val currency = state.activeBusiness?.currency ?: "TZS"
+    val isSw = state.language == "sw"
     val bizName = state.activeBusiness?.name ?: "Universal POS"
     val dateFormat = state.activeBusiness?.dateFormat ?: "DD/MM/YYYY"
     val tz = state.activeBusiness?.timezone?.takeIf { it.isNotBlank() } ?: TimeZone.getDefault().id
@@ -414,10 +415,10 @@ fun FinanceScreen(
                         item {
                             Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text("Category Breakdown", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    Text(if (isSw) "Muhtasari wa Makundi" else "Category Breakdown", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                     HorizontalDivider()
                                     categoryTotals.forEach { (cat, sum) ->
-                                        FinanceLine(cat, MoneyFormatter.format(sum, currency))
+                                        FinanceLine(ExpenseCategoryCatalog.displayLabel(cat, isSw), MoneyFormatter.format(sum, currency))
                                     }
                                 }
                             }
@@ -428,7 +429,7 @@ fun FinanceScreen(
                             Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(exp.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                    Text("${exp.category} • ${exp.paymentMethod} • ${MoneyFormatter.formatTimestamp(exp.createdAt, tz, state.activeBusiness?.dateFormat ?: "DD/MM/YYYY")}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                    Text("${ExpenseCategoryCatalog.displayLabel(exp.category, isSw)} • ${exp.paymentMethod} • ${MoneyFormatter.formatTimestamp(exp.createdAt, tz, state.activeBusiness?.dateFormat ?: "DD/MM/YYYY")}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                                 }
                                 Text(MoneyFormatter.format(exp.amountMinor, currency), style = MaterialTheme.typography.titleSmall, color = posColors.danger, fontWeight = FontWeight.Bold)
                             }
@@ -891,7 +892,6 @@ fun FinanceScreen(
         var amountStr by remember { mutableStateOf("") }
         var method by remember { mutableStateOf("CASH") }
         var notes by remember { mutableStateOf("") }
-        val isSw = state.language == "sw"
         AlertDialog(
             onDismissRequest = { showExpenseDialog = false },
             title = { Text(if (isSw) "Rekodi Gharama za Biashara" else "Record Business Expense") },
