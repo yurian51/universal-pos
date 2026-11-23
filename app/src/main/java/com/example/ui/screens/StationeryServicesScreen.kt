@@ -71,9 +71,9 @@ fun StationeryServicesScreen(
     val services by servicesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    var editing by remember { mutableStateOf<BillableServiceEntity?>(null) }
-    var showEditor by remember { mutableStateOf(false) }
-    var categoryFilter by remember { mutableStateOf("ALL") }
+    var editing by remember(businessId, branchId) { mutableStateOf<BillableServiceEntity?>(null) }
+    var showEditor by remember(businessId, branchId) { mutableStateOf(false) }
+    var categoryFilter by remember(businessId, branchId) { mutableStateOf("ALL") }
 
     val visible = services.filter { it.active && (categoryFilter == "ALL" || it.category == categoryFilter) }
     val totalActive = services.count { it.active }
