@@ -65,4 +65,25 @@ class ExpenseValidationEngineTest {
             ExpenseValidationEngine.validate("Repair", "  Special   Workshop Cost ", 8_000, "CASH", "").category
         )
     }
+
+    @Test
+    fun stableExpenseIdIsDeterministicForTheSameBusinessBranchAndKey() {
+        val first = ExpenseValidationEngine.stableExpenseId("biz-1", "branch-1", "expense-request-0001")
+        val retry = ExpenseValidationEngine.stableExpenseId("biz-1", "branch-1", "expense-request-0001")
+        assertEquals(first, retry)
+        assertTrue(first.startsWith("exp_"))
+    }
+
+    @Test
+    fun stableExpenseIdIsScopedToBusinessAndBranch() {
+        val original = ExpenseValidationEngine.stableExpenseId("biz-1", "branch-1", "expense-request-0001")
+        assertTrue(original != ExpenseValidationEngine.stableExpenseId("biz-2", "branch-1", "expense-request-0001"))
+        assertTrue(original != ExpenseValidationEngine.stableExpenseId("biz-1", "branch-2", "expense-request-0001"))
+    }
+
+    @Test
+    fun stableExpenseIdRejectsInvalidIdempotencyKeys() {
+        assertTrue(runCatching { ExpenseValidationEngine.stableExpenseId("biz", "branch", "short") }.isFailure)
+        assertTrue(runCatching { ExpenseValidationEngine.stableExpenseId("", "branch", "expense-request-0001") }.isFailure)
+    }
 }
