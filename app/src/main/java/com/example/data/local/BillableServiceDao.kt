@@ -28,6 +28,22 @@ interface BillableServiceDao {
     @Query("SELECT * FROM billable_services WHERE id = :id AND businessId = :businessId LIMIT 1")
     suspend fun getById(id: String, businessId: String): BillableServiceEntity?
 
+    /** Counts case-insensitive active-name collisions in the branch-visible catalogue. */
+    @Query("""
+        SELECT COUNT(*) FROM billable_services
+        WHERE businessId = :businessId
+          AND (branchId = '' OR branchId = :branchId)
+          AND active = 1
+          AND lower(trim(name)) = lower(trim(:name))
+          AND id != :excludingId
+    """)
+    suspend fun countActiveNameConflicts(
+        businessId: String,
+        branchId: String,
+        name: String,
+        excludingId: String
+    ): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(service: BillableServiceEntity)
 
