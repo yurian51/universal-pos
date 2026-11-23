@@ -32,7 +32,7 @@ data class BillableServiceEntity(
     init {
         require(id.isNotBlank() && businessId.isNotBlank()) { "Service and business IDs are required" }
         require(name.isNotBlank()) { "Service name is required" }
-        require(sellingRateMinor >= 0L && estimatedCostMinor >= 0L) { "Rates cannot be negative" }
+        require(sellingRateMinor > 0L && estimatedCostMinor >= 0L) { "Selling rate must be positive and costs cannot be negative" }
         require(category in CATEGORIES) { "Unsupported service category: $category" }
         require(unit in UNITS) { "Unsupported service unit: $unit" }
     }
