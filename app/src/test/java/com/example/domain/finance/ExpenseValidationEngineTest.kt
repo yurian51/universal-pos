@@ -41,4 +41,28 @@ class ExpenseValidationEngineTest {
         assertEquals(80, result.category.length)
         assertEquals(300, result.notes.length)
     }
+
+    @Test
+    fun mapsLocalizedCategoryLabelsToStableCodes() {
+        assertEquals(
+            ExpenseCategoryCatalog.OFFICE_SUPPLIES,
+            ExpenseValidationEngine.validate("Printer ink", "Office Supplies", 5_000, "CASH", "").category
+        )
+        assertEquals(
+            ExpenseCategoryCatalog.OFFICE_SUPPLIES,
+            ExpenseValidationEngine.validate("Wino", "Vifaa vya Ofisi", 5_000, "CASH", "").category
+        )
+        assertEquals(
+            ExpenseCategoryCatalog.OFFICE_SUPPLIES,
+            ExpenseValidationEngine.validate("Paper", "office_supplies", 5_000, "CASH", "").category
+        )
+    }
+
+    @Test
+    fun keepsCustomCategoriesAsNormalizedCustomText() {
+        assertEquals(
+            "Special Workshop Cost",
+            ExpenseValidationEngine.validate("Repair", "  Special   Workshop Cost ", 8_000, "CASH", "").category
+        )
+    }
 }
