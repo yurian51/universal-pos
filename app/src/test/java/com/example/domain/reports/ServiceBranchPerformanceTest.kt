@@ -55,6 +55,7 @@ class ServiceBranchPerformanceTest {
 
         val branchA = rows.single { it.branchId == "branch-a" }
         assertEquals(4L, branchA.serviceUnits)
+        assertEquals(1L, branchA.refundedUnits)
         assertEquals(1, branchA.serviceCount)
         assertEquals(2_000L, branchA.grossRevenueMinor)
         assertEquals(500L, branchA.refundsMinor)
