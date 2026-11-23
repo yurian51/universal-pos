@@ -84,7 +84,7 @@ class BillableServiceSyncWorker(
             Result.success()
         } catch (error: Exception) {
             Log.w(TAG, "Billable service sync will retry.", error)
-            if (runAttemptCount >= MAX_ATTEMPTS) Result.failure() else Result.retry()
+            Result.retry()
         }
     }
 
@@ -131,7 +131,6 @@ class BillableServiceSyncWorker(
         private const val TAG = "BillableServiceSync"
         private const val SYNCED = "SYNCED"
         private const val PENDING = "PENDING"
-        private const val MAX_ATTEMPTS = 8
     }
 }
 
