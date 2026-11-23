@@ -4,7 +4,7 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
-import com.example.data.local.BillableServiceEntity\nimport androidx.room.migration.Migration
+import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
@@ -15,9 +15,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         OfflineSaleQueueEntity::class,
         ParkedCartEntity::class,
         OutboxEventEntity::class,
-        SimulationScenarioEntity::class
+        SimulationScenarioEntity::class,
+        BillableServiceEntity::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -29,8 +30,31 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun outboxEventDao(): OutboxEventDao
     abstract fun eventDao(): EventDao
     abstract fun simulationScenarioDao(): SimulationScenarioDao
+    abstract fun billableServiceDao(): BillableServiceDao
 
-    companion object {\n        val MIGRATION_8_9 = object : Migration(8, 9) {\n            override fun migrate(db: SupportSQLiteDatabase) {\n                db.execSQL("""\n                    CREATE TABLE IF NOT EXISTS billable_services (\n                        id TEXT NOT NULL PRIMARY KEY,\n                        businessId TEXT NOT NULL,\n                        branchId TEXT NOT NULL,\n                        name TEXT NOT NULL,\n                        category TEXT NOT NULL,\n                        unit TEXT NOT NULL,\n                        sellingRateMinor INTEGER NOT NULL,\n                        estimatedCostMinor INTEGER NOT NULL,\n                        active INTEGER NOT NULL,\n                        createdAtEpochMs INTEGER NOT NULL,\n                        updatedAtEpochMs INTEGER NOT NULL\n                    )\n                """.trimIndent())\n                db.execSQL("CREATE INDEX IF NOT EXISTS index_billable_services_businessId_branchId_active ON billable_services (businessId, branchId, active)")\n                db.execSQL("CREATE INDEX IF NOT EXISTS index_billable_services_businessId_name ON billable_services (businessId, name)")\n            }\n        }\n
+    companion object {
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS billable_services (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        businessId TEXT NOT NULL,
+                        branchId TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        category TEXT NOT NULL,
+                        unit TEXT NOT NULL,
+                        sellingRateMinor INTEGER NOT NULL,
+                        estimatedCostMinor INTEGER NOT NULL,
+                        active INTEGER NOT NULL,
+                        createdAtEpochMs INTEGER NOT NULL,
+                        updatedAtEpochMs INTEGER NOT NULL
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_billable_services_businessId_branchId_active ON billable_services (businessId, branchId, active)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_billable_services_businessId_name ON billable_services (businessId, name)")
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
