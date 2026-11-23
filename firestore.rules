@@ -848,7 +848,7 @@ service cloud.firestore {
         allow update: if isSignedIn() &&
                          isValidId(businessId) && isValidId(serviceId) &&
                          isValidBillableService(incoming()) &&
-                         isMemberOfDoc(existing()) &&
+                         isActiveMember(businessId) &&
                          immutableTenantFields() &&
                          incoming().businessId == businessId &&
                          (incoming().branchId == '' || exists(/databases/$(database)/documents/businesses/$(businessId)/branches/$(incoming().branchId))) &&
