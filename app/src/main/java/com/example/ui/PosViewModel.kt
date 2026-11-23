@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.export.FirestoreDataExportService
 import com.example.data.export.FirestoreExportSummary
+import com.example.data.local.BillableServiceEntity
 import com.example.data.local.CachedProductEntity
 import com.example.data.local.OfflineSaleQueueEntity
 import com.example.data.local.ParkedCartEntity
@@ -649,6 +650,42 @@ class PosViewModel @AssistedInject constructor(
                     fixedTaxMinorPerUnit = product.fixedTaxMinorPerUnit,
                     requiresPrescription = product.requiresPrescription,
                     expiryDateIso = product.expiryDateIso
+                )
+            }
+            cur.copy(cartItems = nextCart)
+        }
+    }
+
+    fun addBillableServiceToCart(service: BillableServiceEntity) {
+        val state = uiState.value
+        val business = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.CREATE_SALES)) {
+            notify("Permission denied: CREATE_SALES required")
+            return
+        }
+        if (service.businessId != business.id || !service.active) {
+            notify("This service is not active in the current business")
+            return
+        }
+        val cartLineId = "service_${service.id}"
+        localState.update { cur ->
+            val existing = cur.cartItems.firstOrNull { it.productId == cartLineId }
+            val nextCart = if (existing != null) {
+                cur.cartItems.map { line ->
+                    if (line.productId == cartLineId) line.copy(qty = line.qty + 1L) else line
+                }
+            } else {
+                cur.cartItems + CartItem(
+                    productId = cartLineId,
+                    name = service.name,
+                    sku = "SRV-${service.id.take(8)}",
+                    unit = service.unit,
+                    qty = 1L,
+                    availableStock = Long.MAX_VALUE,
+                    unitCostMinor = service.estimatedCostMinor,
+                    unitPriceMinor = service.sellingRateMinor,
+                    taxRateBps = business.taxRateBps,
+                    inventoryTracked = false
                 )
             }
             cur.copy(cartItems = nextCart)
