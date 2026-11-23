@@ -1,9 +1,11 @@
 package com.example.domain.finance
 
 /**
- * Stable expense category identifiers shared by the Finance UI, expense register and reports.
- * Categories classify operating expenses only; resale goods must be recorded through inventory
- * purchases so that stock and cost of goods sold are not double-counted.
+ * Shared expense categories for every Universal POS business profile.
+ *
+ * These are operating/direct-cost classifications, not product types. The catalogue is deliberately
+ * business-agnostic so retail, hospitality, professional services, manufacturing and other tenants
+ * use the same Finance workflow. Goods acquired for resale remain in Purchases/Inventory.
  */
 object ExpenseCategoryCatalog {
     const val OFFICE_SUPPLIES = "OFFICE_SUPPLIES"
@@ -11,8 +13,25 @@ object ExpenseCategoryCatalog {
     const val UTILITIES = "UTILITIES"
     const val WAGES = "WAGES"
     const val TRANSPORT = "TRANSPORT"
-    const val MAINTENANCE = "MAINTENANCE"
+    const val FUEL = "FUEL"
+    const val DELIVERY_DISTRIBUTION = "DELIVERY_DISTRIBUTION"
+    const val MAINTENANCE_REPAIRS = "MAINTENANCE_REPAIRS"
+    const val EQUIPMENT_TOOLS = "EQUIPMENT_TOOLS"
+    const val RAW_MATERIALS = "RAW_MATERIALS"
+    const val PACKAGING = "PACKAGING"
+    const val DIRECT_SERVICE_COSTS = "DIRECT_SERVICE_COSTS"
     const val MARKETING = "MARKETING"
+    const val INTERNET_COMMUNICATION = "INTERNET_COMMUNICATION"
+    const val INSURANCE = "INSURANCE"
+    const val LICENSES_PERMITS = "LICENSES_PERMITS"
+    const val BANK_CHARGES = "BANK_CHARGES"
+    const val PROFESSIONAL_FEES = "PROFESSIONAL_FEES"
+    const val CLEANING_SECURITY = "CLEANING_SECURITY"
+    const val TAXES_DUTIES = "TAXES_DUTIES"
+    const val TRAINING = "TRAINING"
+    const val STAFF_WELFARE = "STAFF_WELFARE"
+    const val SOFTWARE_SUBSCRIPTIONS = "SOFTWARE_SUBSCRIPTIONS"
+    const val DEPRECIATION = "DEPRECIATION"
     const val OPERATIONS = "OPERATIONS"
     const val OTHER = "OTHER"
 
@@ -24,15 +43,33 @@ object ExpenseCategoryCatalog {
         fun label(isSwahili: Boolean): String = if (isSwahili) swahili else english
     }
 
+    /** Ordered, shared catalogue shown in Finance for every business type. */
     val options = listOf(
+        Option(DIRECT_SERVICE_COSTS, "Direct Service Costs", "Gharama za Moja kwa Moja za Huduma"),
+        Option(RAW_MATERIALS, "Raw Materials", "Malighafi"),
+        Option(PACKAGING, "Packaging", "Vifungashio"),
         Option(OFFICE_SUPPLIES, "Office Supplies", "Vifaa vya Ofisi"),
         Option(RENT, "Rent", "Kodi ya Pango"),
         Option(UTILITIES, "Utilities", "Umeme na Maji"),
-        Option(WAGES, "Wages", "Mishahara"),
-        Option(TRANSPORT, "Transport", "Usafiri"),
-        Option(MAINTENANCE, "Maintenance", "Matengenezo"),
-        Option(MARKETING, "Marketing", "Masoko"),
-        Option(OPERATIONS, "Operations", "Uendeshaji"),
+        Option(WAGES, "Wages & Salaries", "Mishahara"),
+        Option(TRANSPORT, "Transport & Travel", "Usafiri na Safari"),
+        Option(FUEL, "Fuel", "Mafuta"),
+        Option(DELIVERY_DISTRIBUTION, "Delivery & Distribution", "Usafirishaji na Ugaw वितरण"),
+        Option(MAINTENANCE_REPAIRS, "Maintenance & Repairs", "Matengenezo na Marekebisho"),
+        Option(EQUIPMENT_TOOLS, "Equipment & Tools", "Vifaa na Zana"),
+        Option(MARKETING, "Marketing & Advertising", "Masoko na Matangazo"),
+        Option(INTERNET_COMMUNICATION, "Internet & Communication", "Intaneti na Mawasiliano"),
+        Option(INSURANCE, "Insurance", "Bima"),
+        Option(LICENSES_PERMITS, "Licences & Permits", "Leseni na Vibali"),
+        Option(BANK_CHARGES, "Bank & Payment Charges", "Ada za Benki na Malipo"),
+        Option(PROFESSIONAL_FEES, "Professional Fees", "Ada za Huduma za Kitaalamu"),
+        Option(CLEANING_SECURITY, "Cleaning & Security", "Usafi na Ulinzi"),
+        Option(TAXES_DUTIES, "Taxes & Duties", "Kodi na Ushuru"),
+        Option(TRAINING, "Training", "Mafunzo"),
+        Option(STAFF_WELFARE, "Staff Welfare", "Ustawi wa Wafanyakazi"),
+        Option(SOFTWARE_SUBSCRIPTIONS, "Software & Subscriptions", "Programu na Usajili"),
+        Option(DEPRECIATION, "Depreciation", "Upungufu wa Thamani ya Mali"),
+        Option(OPERATIONS, "General Operations", "Uendeshaji wa Jumla"),
         Option(OTHER, "Other", "Nyingine")
     )
 
