@@ -16,7 +16,7 @@ class ServiceProfitReportTest {
                 status = "COMPLETED",
                 items = listOf(
                     mapOf(
-                        "productId" to "service-copy",
+                        "productId" to "service_copy",
                         "name" to "Photocopy A4",
                         "qty" to 3L,
                         "unitPriceMinor" to 1_000L,
@@ -42,7 +42,7 @@ class ServiceProfitReportTest {
                 saleId = "sale-1",
                 returnedItems = listOf(
                     mapOf(
-                        "productId" to "service-copy",
+                        "productId" to "service_copy",
                         "name" to "Photocopy A4",
                         "returnedQty" to 1L,
                         "unitPriceMinor" to 900L,
