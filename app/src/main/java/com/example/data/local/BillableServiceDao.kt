@@ -61,7 +61,7 @@ interface BillableServiceDao {
 
     @Query("""
         UPDATE billable_services
-        SET active = 0, updatedAtEpochMs = :updatedAtEpochMs
+        SET active = 0, updatedAtEpochMs = :updatedAtEpochMs, syncStatus = 'PENDING'
         WHERE id = :id AND businessId = :businessId
     """)
     suspend fun archive(id: String, businessId: String, updatedAtEpochMs: Long): Int
