@@ -58,7 +58,6 @@ class StationeryServicesViewModel @Inject constructor(
                         branchScopes.forEach { scopeBranch ->
                             launch {
                                 serviceCollection
-                                    .whereArrayContains("memberUids", uid)
                                     .whereEqualTo("branchId", scopeBranch)
                                     .snapshots()
                                     .collect { snapshot ->
