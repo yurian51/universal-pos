@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import java.text.SimpleDateFormat
 import java.util.Date
+import java.util.UUID
 import java.util.Locale
 import java.util.TimeZone
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -887,6 +888,7 @@ fun FinanceScreen(
     }
 
     if (showExpenseDialog) {
+        val expenseRequestKey = remember { UUID.randomUUID().toString() }
         var title by remember { mutableStateOf("") }
         var category by remember { mutableStateOf(ExpenseCategoryCatalog.OPERATIONS) }
         var amountStr by remember { mutableStateOf("") }
@@ -935,7 +937,7 @@ fun FinanceScreen(
             confirmButton = {
                 val amt = MoneyFormatter.parseInputToMinor(amountStr, currency)
                 Button(enabled = title.isNotBlank() && amt > 0L, onClick = {
-                    viewModel.recordExpense(title.trim(), category.trim(), amt, method, notes.trim())
+                    viewModel.recordExpense(title.trim(), category.trim(), amt, method, notes.trim(), expenseRequestKey)
                     showExpenseDialog = false
                 }) { Text("Save") }
             },
