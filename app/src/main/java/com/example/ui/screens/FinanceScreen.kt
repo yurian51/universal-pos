@@ -61,6 +61,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.finance.MoneyFormatter
+import com.example.domain.finance.ExpenseCategoryCatalog
 import com.example.domain.model.PaymentRecord
 import com.example.domain.model.PosPermission
 import com.example.domain.reports.UniversalReportBuilder
@@ -886,17 +887,42 @@ fun FinanceScreen(
 
     if (showExpenseDialog) {
         var title by remember { mutableStateOf("") }
-        var category by remember { mutableStateOf("Operations") }
+        var category by remember { mutableStateOf(ExpenseCategoryCatalog.OPERATIONS) }
         var amountStr by remember { mutableStateOf("") }
         var method by remember { mutableStateOf("CASH") }
         var notes by remember { mutableStateOf("") }
+        val isSw = state.language == "sw"
         AlertDialog(
             onDismissRequest = { showExpenseDialog = false },
-            title = { Text("Record Business Expense") },
+            title = { Text(if (isSw) "Rekodi Gharama za Biashara" else "Record Business Expense") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Expense Title*") }, singleLine = true)
-                    OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Category (Rent/Utilities/Wages)") }, singleLine = true)
+                    OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text(if (isSw) "Jina la gharama*" else "Expense Title*") }, singleLine = true)
+                    Text(if (isSw) "Chagua kundi la gharama" else "Choose expense category", style = MaterialTheme.typography.labelMedium)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ExpenseCategoryCatalog.options.forEach { option ->
+                            FilterChip(
+                                selected = category == option.code,
+                                onClick = { category = option.code },
+                                label = { Text(option.label(isSw)) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = category,
+                        onValueChange = { category = it },
+                        label = { Text(if (isSw) "Msimbo/jina la kundi" else "Category code or custom name") },
+                        singleLine = true
+                    )
+                    Text(
+                        if (isSw) "Wino na karatasi za matumizi ya ndani ziwekwe Vifaa vya Ofisi. Bidhaa za kuuza ziingizwe Inventory/Purchases, si gharama."
+                        else "Use Office Supplies for ink and paper consumed by the business. Items bought for resale belong in Inventory/Purchases, not expenses.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     OutlinedTextField(value = amountStr, onValueChange = { amountStr = it }, label = { Text("Amount ($currency)*") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("CASH", "BANK_TRANSFER", "MPESA").forEach { m ->
