@@ -1046,6 +1046,7 @@ class PosViewModel @AssistedInject constructor(
                 put(
                     JSONObject().apply {
                         put("productId", item.productId)
+                        put("inventoryTracked", item.inventoryTracked)
                         put("sku", item.sku)
                         put("qty", item.qty)
                         put("unitPriceMinor", item.unitPriceMinor)
