@@ -113,21 +113,6 @@ Workflow: [`.github/workflows/android-release.yml`](.github/workflows/android-re
 - Detailed behavior and boundaries: [docs/EXPENSE_POSTING_CONTROLS.md](docs/EXPENSE_POSTING_CONTROLS.md).
 
 
-## Stationery & Services Vertical
-
-The Stationery & Services domain foundation is available under `app/src/main/java/com/example/domain/stationery`.
-It models stationery stock items separately from billable services (photocopying, printing, scanning,
-typing, lamination, binding, passport photos and computer/internet use), while allowing both line types
-to be priced together in one sale. Monetary arithmetic uses checked `Long` TZS values rather than
-floating-point numbers. The service templates intentionally start with zero rates so each business
-must configure its own prices and costs before selling.
-
-The initial domain tests cover mixed baskets, discounts, negative gross profit, quantity validation,
-reorder thresholds and arithmetic overflow. This is a domain-layer foundation; persistence, Compose
-screens, navigation, inventory/checkout wiring, permissions and sync integration remain follow-up
-integration work and are not represented as completed.
-
-
 ## Stationery & Business Services
 
 The dedicated `STATIONERY_SERVICES` industry profile is selectable from Business OS settings and is resolved by `BusinessDnaEngine`. When enabled, the inventory product editor offers stationery-oriented categories (notebooks and paper, writing supplies, school supplies, files and folders, office equipment, art and craft, books, printer consumables) and units (piece, pack, box, ream, dozen, set, roll, cartridge).
