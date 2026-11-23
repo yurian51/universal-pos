@@ -26,7 +26,8 @@ data class BillableServiceEntity(
     val estimatedCostMinor: Long = 0L,
     val active: Boolean = true,
     val createdAtEpochMs: Long,
-    val updatedAtEpochMs: Long
+    val updatedAtEpochMs: Long,
+    @androidx.room.ColumnInfo(defaultValue = "'PENDING'") val syncStatus: String = "PENDING"
 ) {
     init {
         require(id.isNotBlank() && businessId.isNotBlank()) { "Service and business IDs are required" }
