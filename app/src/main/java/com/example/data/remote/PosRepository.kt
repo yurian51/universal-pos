@@ -2642,6 +2642,7 @@ class PosRepository(
             cartItems.forEach { ci ->
                 put(JSONObject().apply {
                     put("productId", ci.productId)
+                    put("inventoryTracked", ci.inventoryTracked)
                     put("name", ci.name)
                     put("sku", ci.sku)
                     put("unit", ci.unit)
