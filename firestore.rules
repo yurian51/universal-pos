@@ -836,9 +836,9 @@ service cloud.firestore {
 
       // Billable services (non-stock stationery and shop services)
       match /billable_services/{serviceId} {
-        allow get, list: if isSignedIn() && isValidId(businessId) &&
-                            isBusinessMember(businessId) &&
-                            isMemberOfDoc(existing());
+        allow get: if isSignedIn() && isValidId(businessId) && isBusinessMember(businessId);
+        allow list: if isSignedIn() && isValidId(businessId) &&
+                       isBusinessMember(businessId) && isMemberOfDoc(existing());
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(serviceId) &&
                          isValidBillableService(incoming()) &&
