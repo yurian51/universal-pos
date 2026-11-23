@@ -35,7 +35,18 @@ class StationeryServicesViewModel @Inject constructor(
                 require(cleanName.isNotEmpty()) { "Service name is required" }
                 require(category in BillableServiceEntity.CATEGORIES) { "Select a valid service category" }
                 require(unit in BillableServiceEntity.UNITS) { "Select a valid billing unit" }
-                require(sellingRateMinor >= 0L && estimatedCostMinor >= 0L) { "Prices cannot be negative" }
+                require(sellingRateMinor > 0L) { "Selling price must be greater than zero" }
+                require(estimatedCostMinor >= 0L) { "Estimated cost cannot be negative" }
+                val targetBranchId = existing?.branchId ?: branchId
+                val excludedId = existing?.id.orEmpty()
+                require(
+                    serviceDao.countActiveNameConflicts(
+                        businessId = businessId,
+                        branchId = targetBranchId,
+                        name = cleanName,
+                        excludingId = excludedId
+                    ) == 0
+                ) { "A service with this name already exists in the selected business/branch" }
                 if (existing != null) {
                     val stored = serviceDao.getById(existing.id, businessId)
                         ?: error("This service no longer belongs to the active business")
@@ -48,7 +59,7 @@ class StationeryServicesViewModel @Inject constructor(
                     BillableServiceEntity(
                         id = existing?.id ?: UUID.randomUUID().toString(),
                         businessId = businessId,
-                        branchId = existing?.branchId ?: branchId,
+                        branchId = targetBranchId,
                         name = cleanName,
                         category = category,
                         unit = unit,
