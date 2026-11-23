@@ -18,7 +18,7 @@ object ExpenseValidationEngine {
         notes: String
     ): ValidatedExpenseInput {
         val safeTitle = title.trim().replace(Regex("\\s+"), " ")
-        val safeCategory = category.trim().replace(Regex("\\s+"), " ")
+        val safeCategory = ExpenseCategoryCatalog.normalizeCodeOrCustom(category)
         val safeMethod = paymentMethod.trim().uppercase()
         val safeNotes = notes.trim()
 
