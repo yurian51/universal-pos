@@ -7,11 +7,24 @@ import org.junit.Test
 
 class ExpenseCategoryCatalogTest {
     @Test
-    fun officeSuppliesIsAStandardExpenseCategory() {
+    fun officeSuppliesIsAStandardCategoryAvailableToEveryBusiness() {
         assertTrue(ExpenseCategoryCatalog.isKnown(ExpenseCategoryCatalog.OFFICE_SUPPLIES))
         val option = ExpenseCategoryCatalog.options.first { it.code == ExpenseCategoryCatalog.OFFICE_SUPPLIES }
         assertEquals("Office Supplies", option.label(false))
         assertEquals("Vifaa vya Ofisi", option.label(true))
+    }
+
+    @Test
+    fun catalogueCoversDifferentBusinessOperatingCosts() {
+        listOf(
+            ExpenseCategoryCatalog.DIRECT_SERVICE_COSTS,
+            ExpenseCategoryCatalog.RAW_MATERIALS,
+            ExpenseCategoryCatalog.PACKAGING,
+            ExpenseCategoryCatalog.DELIVERY_DISTRIBUTION,
+            ExpenseCategoryCatalog.FUEL,
+            ExpenseCategoryCatalog.BANK_CHARGES,
+            ExpenseCategoryCatalog.LICENSES_PERMITS
+        ).forEach { assertTrue("Missing shared category: $it", ExpenseCategoryCatalog.isKnown(it)) }
     }
 
     @Test
