@@ -32,6 +32,8 @@ sealed interface UnitConversionValidation {
 object UnitConversionEngine {
     private val ZERO = BigInteger.ZERO
     private val ONE = BigInteger.ONE
+    private val LONG_MIN = BigInteger.valueOf(Long.MIN_VALUE)
+    private val LONG_MAX = BigInteger.valueOf(Long.MAX_VALUE)
 
     fun validate(units: List<UnitDefinition>): UnitConversionValidation {
         if (units.isEmpty()) return UnitConversionValidation.Invalid("At least one unit is required.")
@@ -83,7 +85,7 @@ object UnitConversionEngine {
             .multiply(BigInteger.valueOf(to.denominatorToBase))
         val denominator = BigInteger.valueOf(from.denominatorToBase)
             .multiply(BigInteger.valueOf(to.numeratorToBase))
-        return divideHalfUp(numerator, denominator).longValueExact()
+        return divideHalfUp(numerator, denominator).toExactLong()
     }
 
     /**
@@ -117,6 +119,13 @@ object UnitConversionEngine {
             UnitConversionValidation.Valid -> Unit
             is UnitConversionValidation.Invalid -> throw IllegalArgumentException(result.reason)
         }
+    }
+
+    private fun BigInteger.toExactLong(): Long {
+        if (this < LONG_MIN || this > LONG_MAX) {
+            throw ArithmeticException("Converted quantity or price exceeds the supported 64-bit range.")
+        }
+        return toLong()
     }
 
     private fun divideHalfUp(numerator: BigInteger, denominator: BigInteger): BigInteger {
