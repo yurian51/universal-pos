@@ -37,4 +37,8 @@ object ExpenseCategoryCatalog {
     )
 
     fun isKnown(code: String): Boolean = options.any { it.code == code }
+
+    fun displayLabel(code: String, isSwahili: Boolean): String =
+        options.firstOrNull { it.code == code }?.label(isSwahili)
+            ?: code.replace('_', ' ').ifBlank { if (isSwahili) "Uendeshaji" else "Operations" }
 }
