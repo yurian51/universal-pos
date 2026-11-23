@@ -54,7 +54,7 @@ object ExpenseCategoryCatalog {
         Option(WAGES, "Wages & Salaries", "Mishahara"),
         Option(TRANSPORT, "Transport & Travel", "Usafiri na Safari"),
         Option(FUEL, "Fuel", "Mafuta"),
-        Option(DELIVERY_DISTRIBUTION, "Delivery & Distribution", "Usafirishaji na Ugaw वितरण"),
+        Option(DELIVERY_DISTRIBUTION, "Delivery & Distribution", "Usafirishaji na Ugawaji"),
         Option(MAINTENANCE_REPAIRS, "Maintenance & Repairs", "Matengenezo na Marekebisho"),
         Option(EQUIPMENT_TOOLS, "Equipment & Tools", "Vifaa na Zana"),
         Option(MARKETING, "Marketing & Advertising", "Masoko na Matangazo"),
