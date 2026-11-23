@@ -23,7 +23,7 @@ import java.util.UUID
 
 /**
  * Room remains the source of truth for the UI. Cloud writes are queued locally
- * by syncStatus=PENDING and retried when the catalogue screen is opened online.
+ * by syncStatus=PENDING and retried by the active Firestore listener when connectivity returns.
  */
 @HiltViewModel
 class StationeryServicesViewModel @Inject constructor(
