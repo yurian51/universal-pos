@@ -14,6 +14,7 @@ import com.example.ui.VyaparUiState
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 enum class VyaparReportType(
     val titleEn: String,
@@ -298,7 +299,8 @@ object VyaparReportBuilder {
                 val performance = computeServiceBranchPerformance(filteredSales, state.refunds)
                 val branchNames = state.branches.associate { it.id to it.name }
                 val rows = performance.map { row ->
-                    val day = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(row.dayEpoch * 86_400_000L))
+                    val dayFormatter = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
+                    val day = dayFormatter.format(Date(row.dayEpoch * 86_400_000L))
                     listOf(
                         branchNames[row.branchId] ?: if (row.branchId == "UNASSIGNED") "Unassigned" else row.branchId,
                         day,
