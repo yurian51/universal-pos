@@ -51,6 +51,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.BillableServiceEntity
 import com.example.domain.finance.MoneyFormatter
+import com.example.domain.model.PosPermission
 import com.example.ui.PosUiState
 import com.example.ui.StationeryServicesViewModel
 import kotlinx.coroutines.launch
@@ -65,6 +66,7 @@ fun StationeryServicesScreen(
     val branchId = state.activeBranch?.id.orEmpty()
     val currency = state.activeBusiness?.currency ?: "TZS"
     val isSw = state.language == "sw"
+    val canManage = state.hasPermission(PosPermission.MANAGE_INVENTORY) || state.hasPermission(PosPermission.MANAGE_SETTINGS)
     val servicesFlow = remember(businessId, branchId) {
         viewModel.observeServices(businessId, branchId)
     }
@@ -104,7 +106,7 @@ fun StationeryServicesScreen(
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                 Text(if (isSw) "Orodha ya huduma" else "Service catalogue", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Button(onClick = { editing = null; showEditor = true }, enabled = businessId.isNotBlank()) {
+                Button(onClick = { editing = null; showEditor = true }, enabled = businessId.isNotBlank() && canManage) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Text(if (isSw) " Ongeza" else " Add")
                 }
@@ -158,23 +160,33 @@ fun StationeryServicesScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                IconButton(onClick = { editing = service; showEditor = true }) {
-                                    Icon(Icons.Default.Edit, contentDescription = if (isSw) "Hariri" else "Edit")
-                                }
-                                IconButton(onClick = {
-                                    viewModel.archiveService(service) { result ->
-                                        scope.launch { snackbar.showSnackbar(result.fold(
-                                            { if (isSw) "Huduma imehifadhiwa kwenye kumbukumbu" else "Service archived" },
-                                            { it.message ?: "Unable to archive service" }
-                                        )) }
+                                if (canManage) {
+                                    IconButton(onClick = { editing = service; showEditor = true }) {
+                                        Icon(Icons.Default.Edit, contentDescription = if (isSw) "Hariri" else "Edit")
                                     }
-                                }) {
-                                    Icon(Icons.Default.Archive, contentDescription = if (isSw) "Hifadhi" else "Archive")
+                                    IconButton(onClick = {
+                                        viewModel.archiveService(service) { result ->
+                                            scope.launch { snackbar.showSnackbar(result.fold(
+                                                { if (isSw) "Huduma imehifadhiwa kwenye kumbukumbu" else "Service archived" },
+                                                { it.message ?: "Unable to archive service" }
+                                            )) }
+                                        }
+                                    }) {
+                                        Icon(Icons.Default.Archive, contentDescription = if (isSw) "Hifadhi" else "Archive")
+                                    }
                                 }
                             }
                         }
                     }
                 }
+            }
+            if (!canManage) {
+                Text(
+                    if (isSw) "Una ruhusa ya kuona huduma pekee. Wasiliana na msimamizi ili kubadilisha katalogi."
+                    else "You have view-only access. Ask a business manager for permission to edit the service catalogue.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
             Text(
                 if (isSw) "Kumbuka: huduma hizi zinahifadhiwa ndani ya kifaa na zinafanya kazi bila intaneti. Kuziunganisha na mauzo na usawazishaji wa cloud ni hatua inayofuata."
