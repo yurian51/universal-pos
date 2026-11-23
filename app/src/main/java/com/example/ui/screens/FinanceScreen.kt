@@ -918,8 +918,8 @@ fun FinanceScreen(
                         singleLine = true
                     )
                     Text(
-                        if (isSw) "Wino na karatasi za matumizi ya ndani ziwekwe Vifaa vya Ofisi. Bidhaa za kuuza ziingizwe Inventory/Purchases, si gharama."
-                        else "Use Office Supplies for ink and paper consumed by the business. Items bought for resale belong in Inventory/Purchases, not expenses.",
+                        if (isSw) "Chagua kundi linalofanana na gharama ya biashara yako. Bidhaa zilizonunuliwa kwa ajili ya kuuza ziwekwe Inventory/Purchases, si gharama za uendeshaji."
+                        else "Choose the category that best describes the cost for your business. Goods purchased for resale belong in Inventory/Purchases, not operating expenses.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
