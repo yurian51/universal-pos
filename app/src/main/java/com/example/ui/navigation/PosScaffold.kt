@@ -44,7 +44,7 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.PointOfSale
+import androidx.compose.material.icons.filled.PointOfSale\nimport androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Science
@@ -118,7 +118,7 @@ import com.example.ui.screens.PosTerminalScreen
 import com.example.ui.screens.ReceiptPreviewDialog
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.SaleDocumentsScreen
-import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.SettingsScreen\nimport com.example.ui.screens.StationeryServicesScreen
 import com.example.ui.screens.automation.AutomationCenterScreen
 import com.example.ui.screens.engines.CommandCenterScreen
 import com.example.ui.screens.engines.DigitalTwinScreen
@@ -152,7 +152,7 @@ enum class PosNavDestination(
     SCAN_CHECKOUT(Icons.Filled.QrCodeScanner, NavGroup.COMMERCE, "Scan & Sell"),
     DOCUMENTS(Icons.AutoMirrored.Filled.ReceiptLong, NavGroup.COMMERCE, "Bills & Orders"),
     ONLINE_STORE(Icons.Filled.Storefront, NavGroup.COMMERCE, "Online Store"),
-    INVENTORY(Icons.Filled.Inventory2, NavGroup.OPERATIONS, "Stock"),
+    INVENTORY(Icons.Filled.Inventory2, NavGroup.OPERATIONS, "Stock"),\n    STATIONERY_SERVICES(Icons.Filled.Print, NavGroup.COMMERCE, "Stationery"),
     OPERATIONS_HUB(Icons.Filled.Factory, NavGroup.OPERATIONS, "BOM & Restock"),
     CRM_SUPPLY(Icons.Filled.Groups, NavGroup.OPERATIONS, "CRM & Supply"),
     FINANCE(Icons.Filled.AccountBalance, NavGroup.FINANCE, "Finance"),
@@ -219,7 +219,7 @@ fun PosAppScaffold(
         PosNavDestination.POS -> state.strings.pos
         PosNavDestination.DOCUMENTS -> state.strings.documents
         PosNavDestination.ONLINE_STORE -> state.strings.onlineStore
-        PosNavDestination.INVENTORY -> state.strings.inventory
+        PosNavDestination.INVENTORY -> state.strings.inventory\n        PosNavDestination.STATIONERY_SERVICES -> if (state.language == "sw") "Stationery & Huduma" else "Stationery & Services"
         PosNavDestination.CRM_SUPPLY -> state.strings.contacts
         PosNavDestination.FINANCE -> state.strings.finance
         PosNavDestination.REPORTS -> state.strings.reports
@@ -234,7 +234,7 @@ fun PosAppScaffold(
             "SCAN_CHECKOUT", "BARCODE_CHECKOUT" -> PosNavDestination.SCAN_CHECKOUT
             "DOCUMENTS", "SALE_ORDERS", "BILLS" -> PosNavDestination.DOCUMENTS
             "ONLINE_STORE", "STORE" -> PosNavDestination.ONLINE_STORE
-            "INVENTORY" -> PosNavDestination.INVENTORY
+            "INVENTORY" -> PosNavDestination.INVENTORY\n            "STATIONERY_SERVICES", "STATIONERY", "PRINTING_SERVICES" -> PosNavDestination.STATIONERY_SERVICES
             "OPERATIONS_HUB" -> PosNavDestination.OPERATIONS_HUB
             "CRM_SUPPLY" -> PosNavDestination.CRM_SUPPLY
             "FINANCE" -> PosNavDestination.FINANCE
@@ -594,7 +594,7 @@ fun PosAppScaffold(
                                 viewModel = viewModel,
                                 onNavigateToPos = { activeDest = PosNavDestination.POS }
                             )
-                            PosNavDestination.INVENTORY -> InventoryScreen(state = state, viewModel = viewModel)
+                            PosNavDestination.INVENTORY -> InventoryScreen(state = state, viewModel = viewModel)\n                            PosNavDestination.STATIONERY_SERVICES -> StationeryServicesScreen(state = state)
                             PosNavDestination.OPERATIONS_HUB -> OperationsHubScreen(
                                 posState = state,
                                 engineState = engineState,
