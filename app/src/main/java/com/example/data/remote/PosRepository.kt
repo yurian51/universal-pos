@@ -150,6 +150,7 @@ class PosRepository(
                     put(
                         JSONObject().apply {
                             put("productId", item.productId)
+                            put("inventoryTracked", item.inventoryTracked)
                             put("sku", item.sku)
                             put("qty", item.qty)
                             put("unitPriceMinor", item.unitPriceMinor)
@@ -1991,7 +1992,7 @@ class PosRepository(
 
                 // 1. Read & verify all cloud product stocks (local Room items are decremented locally)
                 val productSnaps = cartItems
-                    .filterNot { it.productId.startsWith("local_room_") }
+                    .filter { it.inventoryTracked && !it.productId.startsWith("local_room_") }
                     .map { item ->
                         val ref = bizRef.collection("products").document(item.productId)
                         item to (ref to tx.get(ref))
@@ -2161,6 +2162,7 @@ class PosRepository(
                 val itemMaps = cartItems.map { ci ->
                     mapOf(
                         "productId" to ci.productId,
+                        "inventoryTracked" to ci.inventoryTracked,
                         "name" to ci.name,
                         "sku" to ci.sku,
                         "qty" to ci.qty,
@@ -2376,6 +2378,7 @@ class PosRepository(
             cartItems.forEach { ci ->
                 put(JSONObject().apply {
                     put("productId", ci.productId)
+                    put("inventoryTracked", ci.inventoryTracked)
                     put("name", ci.name)
                     put("sku", ci.sku)
                     put("unit", ci.unit)
@@ -2474,7 +2477,7 @@ class PosRepository(
                     }
                     existing to false
                 } else {
-                    cartItems.forEach { item ->
+                    cartItems.filter { it.inventoryTracked }.forEach { item ->
                         val updatedRows = productDao.decrementLocalStock(
                             businessId = business.id,
                             branchId = branchId,
@@ -2688,7 +2691,8 @@ class PosRepository(
                 lineDiscountMinor = obj.optLong("lineDiscountMinor", 0L),
                 taxRateBps = obj.optLong("taxRateBps", 1800L),
                 taxCalculationType = runCatching { TaxCalculationType.valueOf(obj.optString("taxCalculationType", "PERCENTAGE")) }.getOrDefault(TaxCalculationType.PERCENTAGE),
-                fixedTaxMinorPerUnit = obj.optLong("fixedTaxMinorPerUnit", 0L)
+                fixedTaxMinorPerUnit = obj.optLong("fixedTaxMinorPerUnit", 0L),
+                inventoryTracked = obj.optBoolean("inventoryTracked", true)
             )
         }
     }
