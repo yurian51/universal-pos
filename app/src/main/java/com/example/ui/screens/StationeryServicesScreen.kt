@@ -203,7 +203,7 @@ fun StationeryServicesScreen(
             currency = currency,
             isSw = isSw,
             onDismiss = { showEditor = false },
-            onSave = { name, category, unit, rate, cost ->
+            onSave = { name, category, unit, rate, cost, onComplete ->
                 viewModel.saveService(
                     businessId = businessId,
                     branchId = branchId,
@@ -214,14 +214,13 @@ fun StationeryServicesScreen(
                     sellingRateMinor = MoneyFormatter.parseInputToMinor(rate, currency),
                     estimatedCostMinor = MoneyFormatter.parseInputToMinor(cost, currency)
                 ) { result ->
-                    scope.launch {
-                        snackbar.showSnackbar(result.fold(
-                            { if (isSw) "Huduma imehifadhiwa" else "Service saved" },
-                            { it.message ?: "Unable to save service" }
-                        ))
+                    onComplete(result)
+                    if (result.isSuccess) {
+                        scope.launch {
+                            snackbar.showSnackbar(if (isSw) "Huduma imehifadhiwa" else "Service saved")
+                        }
                     }
                 }
-                showEditor = false
             }
         )
     }
@@ -243,7 +242,7 @@ private fun ServiceEditorDialog(
     currency: String,
     isSw: Boolean,
     onDismiss: () -> Unit,
-    onSave: (String, String, String, String, String) -> Unit
+    onSave: (String, String, String, String, String, (Result<Unit>) -> Unit) -> Unit
 ) {
     var name by remember(existing?.id) { mutableStateOf(existing?.name.orEmpty()) }
     var category by remember(existing?.id) { mutableStateOf(existing?.category ?: "PHOTOCOPY") }
@@ -284,9 +283,14 @@ private fun ServiceEditorDialog(
                 val parsedCost = parseServiceMoney(cost, currency)
                 when {
                     name.isBlank() -> error = if (isSw) "Jina linahitajika" else "Service name is required"
-                    parsedRate == null -> error = if (isSw) "Weka bei sahihi" else "Enter a valid selling rate"
+                    parsedRate == null || parsedRate <= 0L -> error = if (isSw) "Bei ya kuuza lazima iwe zaidi ya sifuri" else "Selling rate must be greater than zero"
                     parsedCost == null -> error = if (isSw) "Weka gharama sahihi" else "Enter a valid cost"
-                    else -> onSave(name, category, unit, rate, cost)
+                    else -> onSave(name, category, unit, rate, cost) { result ->
+                        result.fold(
+                            onSuccess = { onDismiss() },
+                            onFailure = { error = it.message ?: if (isSw) "Imeshindikana kuhifadhi huduma" else "Unable to save service" }
+                        )
+                    }
                 }
             }) { Text(if (isSw) "Hifadhi" else "Save service") }
         },
