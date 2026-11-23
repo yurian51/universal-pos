@@ -33,7 +33,7 @@ class TallyXmlExportEngineTest {
         assertTrue(result.xml.contains("<NARRATION>Sale &amp; service &lt;local&gt;</NARRATION>"))
         assertTrue(result.xml.contains("<AMOUNT>-125.00</AMOUNT>"))
         assertTrue(result.xml.contains("<AMOUNT>125.00</AMOUNT>"))
-        assertTrue(result.xml.contains("<SVEXPORTFORMAT>$SysName:XML</SVEXPORTFORMAT>"))
+        assertTrue(result.xml.contains("<SVEXPORTFORMAT>${'$'}${'$'}SysName:XML</SVEXPORTFORMAT>"))
         val parser = DocumentBuilderFactory.newInstance().newDocumentBuilder()
         parser.parse(ByteArrayInputStream(result.xml.toByteArray(Charsets.UTF_8)))
     }

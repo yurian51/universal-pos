@@ -200,7 +200,7 @@ class EngineRepository(
                 mapOf(
                     "name" to name.take(120),
                     "businessType" to businessType.ifBlank { "Retail" }.take(60),
-                    "industryProfiles" to industryProfiles.take(16),
+                    "industryProfiles" to industryProfiles.take(24),
                     "country" to country.ifBlank { "Tanzania" }.take(80),
                     "currency" to currency.ifBlank { "TZS" }.take(10),
                     "baseCurrency" to currency.ifBlank { "TZS" }.take(10),

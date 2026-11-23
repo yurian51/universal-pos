@@ -41,6 +41,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
@@ -190,7 +194,7 @@ fun InventoryScreen(
     ) { uri ->
         if (uri != null) {
             val sheets = ExcelWorkbookEngine.buildProductsWorkbook(state.activeBusiness, state.products)
-            ExcelWorkbookEngine.writeWorkbookToUri(context, uri, sheets)
+            ExcelWorkbookEngine.writeWorkbookToUri(context, uri, sheets, business = state.activeBusiness)
                 .onSuccess { viewModel.notify("Products exported to Excel (.xlsx)") }
                 .onFailure { viewModel.notify("Excel export failed: ${it.message}") }
         }
@@ -1564,19 +1568,60 @@ private fun ProductEditorDialog(
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = wholesalePrice, onValueChange = { wholesalePrice = it }, label = { Text("Wholesale") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = unit, onValueChange = { unit = it }, label = { Text("Unit") }, singleLine = true, modifier = Modifier.weight(1f))
+                val allUnitChoices = remember(unitOptions) {
+                    val presetUnits = listOf(
+                        "Pcs", "Unit", "Packet", "Box", "Carton", "Ream", "Dozen",
+                        "Set", "Pair", "Roll", "Bundle", "Pad", "Book",
+                        "Bottle", "Can", "Jar", "Bag", "Sack",
+                        "Kg", "Gram", "Litre", "ml", "Meter", "Sqm",
+                        "Page", "Copy", "Print", "Sheet", "Service", "Hour", "Day", "Job"
+                    )
+                    (unitOptions + presetUnits)
+                        .map { it.trim() }
+                        .filter { it.isNotBlank() }
+                        .distinctBy { it.lowercase() }
                 }
-                if (unitOptions.isNotEmpty()) {
-                    Text("Common units", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        unitOptions.take(12).forEach { option ->
-                            FilterChip(
-                                selected = unit.equals(option, ignoreCase = true),
-                                onClick = { unit = option },
-                                label = { Text(option) }
-                            )
+                var unitDropdownExpanded by remember { mutableStateOf(false) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = wholesalePrice,
+                        onValueChange = { wholesalePrice = it },
+                        label = { Text("Wholesale") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    @OptIn(ExperimentalMaterial3Api::class)
+                    ExposedDropdownMenuBox(
+                        expanded = unitDropdownExpanded,
+                        onExpandedChange = { unitDropdownExpanded = it },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        OutlinedTextField(
+                            value = unit,
+                            onValueChange = { unit = it },
+                            label = { Text("Unit") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = unitDropdownExpanded) },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .menuAnchor()
+                                .testTag("product_unit_input")
+                        )
+                        ExposedDropdownMenu(
+                            expanded = unitDropdownExpanded,
+                            onDismissRequest = { unitDropdownExpanded = false }
+                        ) {
+                            allUnitChoices.forEach { option ->
+                                DropdownMenuItem(
+                                    text = { Text(option) },
+                                    onClick = {
+                                        unit = option
+                                        unitDropdownExpanded = false
+                                    },
+                                    modifier = Modifier.testTag("product_unit_option_${option.lowercase()}")
+                                )
+                            }
                         }
                     }
                 }

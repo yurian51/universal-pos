@@ -179,7 +179,7 @@ class InvoiceTemplateSelectionScreenTest {
         composeRule.onNodeWithTag("invoice_templates_save_button").performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        assertEquals(VyaparInvoiceTemplateStyle.PREMIUM_GOLD.code, savedBusiness?.invoiceTemplateStyle)
+        assertEquals(UniversalInvoiceTemplateStyle.PREMIUM_GOLD.code, savedBusiness?.invoiceTemplateStyle)
         assertEquals("#A66B16", savedBusiness?.invoiceAccentColorHex)
     }
 

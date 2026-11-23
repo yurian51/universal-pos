@@ -111,7 +111,7 @@ fun CrmSupplyScreen(
                 suppliers = state.suppliers,
                 vouchers = suiteState.partyPayments
             )
-            ExcelWorkbookEngine.writeWorkbookToUri(context, uri, sheets)
+            ExcelWorkbookEngine.writeWorkbookToUri(context, uri, sheets, business = state.activeBusiness)
                 .onSuccess { viewModel.notify("Parties & vouchers exported (.xlsx)") }
                 .onFailure { viewModel.notify("Excel export failed: ${it.message}") }
         }
@@ -180,7 +180,8 @@ fun CrmSupplyScreen(
                 kpis = listOf("Records" to rows.size.toString()),
                 headers = headers,
                 rows = rows,
-                rightAlignedColumns = setOf(headers.lastIndex)
+                rightAlignedColumns = setOf(headers.lastIndex),
+                business = state.activeBusiness
             ).onSuccess { viewModel.notify("$title exported (.pdf)") }
                 .onFailure { viewModel.notify("PDF export failed: ${it.message}") }
         }

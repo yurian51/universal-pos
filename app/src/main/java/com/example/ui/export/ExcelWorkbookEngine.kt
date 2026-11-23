@@ -57,8 +57,15 @@ object ExcelWorkbookEngine {
         "*/*"
     )
 
-    fun writeWorkbookToUri(context: Context, uri: Uri, sheets: List<ExcelSheet>): Result<Unit> = runCatching {
-        val bytes = buildWorkbookBytes(sheets)
+    fun writeWorkbookToUri(
+        context: Context,
+        uri: Uri,
+        sheets: List<ExcelSheet>,
+        business: Business? = null,
+        accentColorHex: String? = null
+    ): Result<Unit> = runCatching {
+        val resolvedHex = accentColorHex ?: business?.invoiceAccentColorHex ?: "#1E3A8A"
+        val bytes = buildWorkbookBytes(sheets, resolvedHex)
         val out = if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
             val f = java.io.File(uri.path!!)
             f.parentFile?.mkdirs()
@@ -70,11 +77,24 @@ object ExcelWorkbookEngine {
         out.use { it.write(bytes) }
     }
 
-    fun writeWorkbookToStream(sheets: List<ExcelSheet>, output: OutputStream) {
-        output.write(buildWorkbookBytes(sheets))
+    fun writeWorkbookToStream(
+        sheets: List<ExcelSheet>,
+        output: OutputStream,
+        accentColorHex: String = "#1E3A8A"
+    ) {
+        output.write(buildWorkbookBytes(sheets, accentColorHex))
     }
 
-    fun buildWorkbookBytes(sheets: List<ExcelSheet>): ByteArray {
+    fun buildWorkbookBytes(
+        sheets: List<ExcelSheet>,
+        accentColorHex: String = "#1E3A8A"
+    ): ByteArray {
+        val sanitizedHex = accentColorHex
+            .removePrefix("#")
+            .takeIf { it.matches(Regex("(?i)^[0-9a-f]{6}$")) }
+            ?.uppercase(Locale.US)
+            ?: "1E3A8A"
+        val accentArgb = "FF$sanitizedHex"
         val safeSheets = (sheets.ifEmpty {
             listOf(ExcelSheet("Sheet1", listOf("Info"), listOf(listOf("No data"))))
         }).mapIndexed { idx, s ->
@@ -169,7 +189,7 @@ $sheetDefs
 </workbook>"""
             )
 
-            // xl/styles.xml (0 = body, 1 = styled header white on #1E3A8A, 2 = numeric right-aligned)
+            // xl/styles.xml (0 = body, 1 = styled header white on business accent, 2 = numeric right-aligned)
             putEntry(
                 "xl/styles.xml",
                 """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -181,7 +201,7 @@ $sheetDefs
   <fills count="3">
     <fill><patternFill patternType="none"/></fill>
     <fill><patternFill patternType="gray125"/></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FF1E3A8A"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="$accentArgb"/><bgColor indexed="64"/></patternFill></fill>
   </fills>
   <borders count="2">
     <border><left/><right/><top/><bottom/><diagonal/></border>

@@ -11,9 +11,11 @@ import dagger.hilt.android.HiltAndroidApp
 class UniversalPosApplication : Application() {
     override fun onCreate() {
         super.onCreate()
-        runCatching { DeviceBackupRestoreManager.installPendingRestore(this, Firebase.auth.currentUser?.uid) }
-            .onFailure { error ->
-                Log.e("UniversalPosRestore", "Staged device restore could not be activated; existing database was preserved.", error)
-            }
+        if (DeviceBackupRestoreManager.hasPendingOrRollback(this)) {
+            runCatching { DeviceBackupRestoreManager.installPendingRestore(this, Firebase.auth.currentUser?.uid) }
+                .onFailure { error ->
+                    Log.e("UniversalPosRestore", "Staged device restore could not be activated; existing database was preserved.", error)
+                }
+        }
     }
 }

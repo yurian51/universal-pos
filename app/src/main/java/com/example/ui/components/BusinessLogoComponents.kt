@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -35,13 +35,13 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 object BusinessLogoUtils {
-    const val MAX_LOGO_DIMENSION_PX = 160
-    const val MAX_LOGO_BASE64_LENGTH = 48_000
+    const val MAX_LOGO_DIMENSION_PX = 640
+    const val MAX_LOGO_BASE64_LENGTH = 960_000
 
     /**
      * Reads a picked gallery/photo URI (via Android Photo Picker - zero storage permissions),
-     * downscales cleanly to fit within [MAX_LOGO_DIMENSION_PX] x [MAX_LOGO_DIMENSION_PX],
-     * and encodes a compact crisp Base64 string safe for Firestore & HTML/Compose receipts.
+     * scales cleanly within [MAX_LOGO_DIMENSION_PX] x [MAX_LOGO_DIMENSION_PX], and encodes up to
+     * ~960 KB Base64 (safe within Firestore's 1 MiB document ceiling) for sharp circular display.
      */
     fun processPickedLogoBase64(context: Context, uri: Uri): Result<String> = runCatching {
         val resolver = context.contentResolver
@@ -73,44 +73,50 @@ object BusinessLogoUtils {
 
     internal fun encodeScaledBitmap(source: Bitmap): String {
         val longest = max(source.width, source.height).coerceAtLeast(1)
-        val scale = (MAX_LOGO_DIMENSION_PX.toFloat() / longest.toFloat()).coerceAtMost(1f)
-        val targetW = (source.width * scale).roundToInt().coerceAtLeast(1)
-        val targetH = (source.height * scale).roundToInt().coerceAtLeast(1)
+        val baseScale = (MAX_LOGO_DIMENSION_PX.toFloat() / longest.toFloat()).coerceAtMost(1f)
+        val dimensionScales = listOf(baseScale, baseScale * 0.75f, baseScale * 0.55f)
 
-        val resized = if (targetW == source.width && targetH == source.height) {
-            source
-        } else {
-            Bitmap.createScaledBitmap(source, targetW, targetH, true)
-        }
+        for (stepIdx in dimensionScales.indices) {
+            val scale = dimensionScales[stepIdx]
+            val targetW = (source.width * scale).roundToInt().coerceAtLeast(1)
+            val targetH = (source.height * scale).roundToInt().coerceAtLeast(1)
 
-        // Composite onto clean white background so transparent PNGs stay legible in dark & light themes
-        val composited = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
-        try {
-            val canvas = Canvas(composited)
-            canvas.drawColor(Color.WHITE)
-            canvas.drawBitmap(resized, 0f, 0f, null)
-
-            // Try compact PNG first, fall back to tuned JPEG if needed
-            val pngOut = ByteArrayOutputStream()
-            composited.compress(Bitmap.CompressFormat.PNG, 100, pngOut)
-            val pngB64 = Base64.encodeToString(pngOut.toByteArray(), Base64.NO_WRAP)
-            if (pngB64.length <= MAX_LOGO_BASE64_LENGTH) {
-                return pngB64
+            val resized = if (targetW == source.width && targetH == source.height) {
+                source
+            } else {
+                Bitmap.createScaledBitmap(source, targetW, targetH, true)
             }
 
-            for (quality in listOf(90, 78, 65, 50)) {
-                val jpgOut = ByteArrayOutputStream()
-                composited.compress(Bitmap.CompressFormat.JPEG, quality, jpgOut)
-                val jpgB64 = Base64.encodeToString(jpgOut.toByteArray(), Base64.NO_WRAP)
-                if (jpgB64.length <= MAX_LOGO_BASE64_LENGTH) {
-                    return jpgB64
+            // Composite onto clean white background so transparent PNGs stay legible in dark & light themes
+            val composited = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+            try {
+                val canvas = Canvas(composited)
+                canvas.drawColor(Color.WHITE)
+                canvas.drawBitmap(resized, 0f, 0f, null)
+
+                if (stepIdx == 0) {
+                    val pngOut = ByteArrayOutputStream()
+                    composited.compress(Bitmap.CompressFormat.PNG, 100, pngOut)
+                    val pngB64 = Base64.encodeToString(pngOut.toByteArray(), Base64.NO_WRAP)
+                    if (pngB64.length <= MAX_LOGO_BASE64_LENGTH) {
+                        return pngB64
+                    }
                 }
+
+                for (quality in listOf(95, 88, 78, 66, 52, 40)) {
+                    val jpgOut = ByteArrayOutputStream()
+                    composited.compress(Bitmap.CompressFormat.JPEG, quality, jpgOut)
+                    val jpgB64 = Base64.encodeToString(jpgOut.toByteArray(), Base64.NO_WRAP)
+                    if (jpgB64.length <= MAX_LOGO_BASE64_LENGTH) {
+                        return jpgB64
+                    }
+                }
+            } finally {
+                if (resized !== source) resized.recycle()
+                composited.recycle()
             }
-            error("Logo image is too complex to fit within receipt storage limits")
-        } finally {
-            if (resized !== source) resized.recycle()
-            composited.recycle()
         }
+        error("Logo image is too large to fit within the 1 MB storage limit")
     }
 
     fun decodeImageBitmap(logoBase64: String): ImageBitmap? {
@@ -133,7 +139,7 @@ fun BusinessLogoBadge(
     logoBase64: String,
     businessName: String,
     sizeDp: Dp = 36.dp,
-    cornerRadius: Dp = 8.dp,
+    @Suppress("UNUSED_PARAMETER") cornerRadius: Dp = 8.dp,
     modifier: Modifier = Modifier
 ) {
     val imageBitmap = remember(logoBase64) {
@@ -141,19 +147,20 @@ fun BusinessLogoBadge(
     }
     if (imageBitmap != null) {
         Surface(
-            modifier = modifier.size(sizeDp),
-            shape = RoundedCornerShape(cornerRadius),
-            color = androidx.compose.ui.graphics.Color.White,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+            modifier = modifier
+                .size(sizeDp)
+                .clip(CircleShape),
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
         ) {
             Image(
                 bitmap = imageBitmap,
                 contentDescription = "$businessName logo",
-                contentScale = ContentScale.Fit,
+                contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(2.dp)
-                    .clip(RoundedCornerShape((cornerRadius - 2.dp).coerceAtLeast(2.dp)))
+                    .clip(CircleShape)
             )
         }
     } else {
@@ -167,7 +174,7 @@ fun BusinessLogoBadge(
         Box(
             modifier = modifier
                 .size(sizeDp)
-                .clip(RoundedCornerShape(cornerRadius))
+                .clip(CircleShape)
                 .background(MaterialTheme.colorScheme.primaryContainer),
             contentAlignment = Alignment.Center
         ) {
@@ -175,7 +182,7 @@ fun BusinessLogoBadge(
                 text = initials,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                 fontWeight = FontWeight.Bold,
-                fontSize = (sizeDp.value * 0.36f).coerceIn(10f, 22f).sp
+                fontSize = (sizeDp.value * 0.36f).coerceIn(10f, 24f).sp
             )
         }
     }

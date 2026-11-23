@@ -81,8 +81,10 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -91,6 +93,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.domain.engines.ParsedScannedCode
 import com.example.domain.engines.ScannedCodeKind
@@ -117,12 +121,12 @@ data class BarcodeScanResult(
     val isContinuousScan: Boolean = false
 )
 
-private fun buildResolvedScanResult(
+internal fun resolveBarcodeScanResult(
     rawValue: String,
     formatLabel: String,
     products: List<Product>,
-    localProducts: List<com.example.data.local.Product>,
-    sales: List<Sale>,
+    localProducts: List<com.example.data.local.Product> = emptyList(),
+    sales: List<Sale> = emptyList(),
     isContinuousScan: Boolean = false
 ): BarcodeScanResult {
     val parsed = ScannedCodeParser.parse(rawValue)
@@ -179,21 +183,12 @@ fun ProductBarcodeScannerView(
     initialContinuousMode: Boolean = false,
     autoRequestPermission: Boolean = false,
     onBarcodeScanned: (BarcodeScanResult) -> Unit,
-    onManualSubmit: (String) -> Unit = { code ->
-        onBarcodeScanned(
-            buildResolvedScanResult(
-                rawValue = code,
-                formatLabel = "MANUAL",
-                products = products,
-                localProducts = localProducts,
-                sales = sales
-            )
-        )
-    }
+    onManualSubmit: ((String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val isInspectionMode = LocalInspectionMode.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val haptic = LocalHapticFeedback.current
     val posColors = LocalPosColors.current
     val latestOnScanned by rememberUpdatedState(onBarcodeScanned)
     val latestProducts by rememberUpdatedState(products)
@@ -265,13 +260,14 @@ fun ProductBarcodeScannerView(
                             val raw = detected?.rawValue?.trim().orEmpty()
                             if (raw.isNotEmpty()) {
                                 scannerError = null
-                                val scanResult = buildResolvedScanResult(
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                val scanResult = resolveBarcodeScanResult(
                                     rawValue = raw,
                                     formatLabel = barcodeFormatLabel(detected?.format ?: Barcode.FORMAT_UNKNOWN),
                                     products = latestProducts,
                                     localProducts = latestLocalProducts,
                                     sales = latestSales,
-                                    isContinuousScan = false
+                                    isContinuousScan = continuousModeState
                                 )
                                 lastScanResult = scanResult
                                 latestOnScanned(scanResult)
@@ -287,6 +283,17 @@ fun ProductBarcodeScannerView(
                     scannerError = err.localizedMessage ?: "Unable to read selected image."
                 }
         }
+    }
+
+    DisposableEffect(lifecycleOwner, boundCamera) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                torchEnabled = false
+                runCatching { boundCamera?.cameraControl?.enableTorch(false) }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     DisposableEffect(barcodeScanner, analysisExecutor) {
@@ -351,98 +358,102 @@ fun ProductBarcodeScannerView(
                             scaleType = PreviewView.ScaleType.FILL_CENTER
                         }
                         previewViewRef = previewView
-                        val providerFuture = ProcessCameraProvider.getInstance(ctx)
-                        providerFuture.addListener({
-                            runCatching {
-                                val provider = providerFuture.get()
-                                cameraProvider = provider
-                                val preview = Preview.Builder().build().also {
-                                    it.surfaceProvider = previewView.surfaceProvider
-                                }
-                                val analysis = ImageAnalysis.Builder()
-                                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                                    .build()
-                                analysis.setAnalyzer(analysisExecutor) { imageProxy ->
-                                    val mediaImage = imageProxy.image
-                                    if (mediaImage == null) {
-                                        imageProxy.close()
-                                        return@setAnalyzer
+                        previewView.post {
+                            val providerFuture = ProcessCameraProvider.getInstance(ctx)
+                            providerFuture.addListener({
+                                runCatching {
+                                    val provider = providerFuture.get()
+                                    cameraProvider = provider
+                                    val preview = Preview.Builder().build().also {
+                                        it.surfaceProvider = previewView.surfaceProvider
                                     }
-                                    if (!continuousModeState && singleScanConsumed.get()) {
-                                        imageProxy.close()
-                                        return@setAnalyzer
-                                    }
-                                    val input = InputImage.fromMediaImage(
-                                        mediaImage,
-                                        imageProxy.imageInfo.rotationDegrees
-                                    )
-                                    barcodeScanner.process(input)
-                                        .addOnSuccessListener(mainExecutor) { barcodes ->
-                                            val barcode = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }
-                                            val raw = barcode?.rawValue?.trim().orEmpty()
-                                            if (raw.isNotEmpty()) {
-                                                val now = SystemClock.elapsedRealtime()
-                                                val isDuplicateCooldown =
-                                                    raw == lastScannedRaw && (now - lastScanElapsedMs) < 1500L
-                                                if (continuousModeState) {
-                                                    if (!isDuplicateCooldown) {
+                                    val analysis = ImageAnalysis.Builder()
+                                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                                        .build()
+                                    analysis.setAnalyzer(analysisExecutor) { imageProxy ->
+                                        val mediaImage = imageProxy.image
+                                        if (mediaImage == null) {
+                                            imageProxy.close()
+                                            return@setAnalyzer
+                                        }
+                                        if (!continuousModeState && singleScanConsumed.get()) {
+                                            imageProxy.close()
+                                            return@setAnalyzer
+                                        }
+                                        val input = InputImage.fromMediaImage(
+                                            mediaImage,
+                                            imageProxy.imageInfo.rotationDegrees
+                                        )
+                                        barcodeScanner.process(input)
+                                            .addOnSuccessListener(mainExecutor) { barcodes ->
+                                                val barcode = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }
+                                                val raw = barcode?.rawValue?.trim().orEmpty()
+                                                if (raw.isNotEmpty()) {
+                                                    val now = SystemClock.elapsedRealtime()
+                                                    val isDuplicateCooldown =
+                                                        raw == lastScannedRaw && (now - lastScanElapsedMs) < 1000L
+                                                    if (continuousModeState) {
+                                                        if (!isDuplicateCooldown) {
+                                                            lastScannedRaw = raw
+                                                            lastScanElapsedMs = now
+                                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                            val scanResult = resolveBarcodeScanResult(
+                                                                rawValue = raw,
+                                                                formatLabel = barcodeFormatLabel(barcode?.format ?: Barcode.FORMAT_UNKNOWN),
+                                                                products = latestProducts,
+                                                                localProducts = latestLocalProducts,
+                                                                sales = latestSales,
+                                                                isContinuousScan = true
+                                                            )
+                                                            lastScanResult = scanResult
+                                                            latestOnScanned(scanResult)
+                                                        }
+                                                    } else if (singleScanConsumed.compareAndSet(false, true)) {
                                                         lastScannedRaw = raw
                                                         lastScanElapsedMs = now
-                                                        val scanResult = buildResolvedScanResult(
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        val scanResult = resolveBarcodeScanResult(
                                                             rawValue = raw,
                                                             formatLabel = barcodeFormatLabel(barcode?.format ?: Barcode.FORMAT_UNKNOWN),
                                                             products = latestProducts,
                                                             localProducts = latestLocalProducts,
                                                             sales = latestSales,
-                                                            isContinuousScan = true
+                                                            isContinuousScan = false
                                                         )
                                                         lastScanResult = scanResult
                                                         latestOnScanned(scanResult)
                                                     }
-                                                } else if (singleScanConsumed.compareAndSet(false, true)) {
-                                                    lastScannedRaw = raw
-                                                    lastScanElapsedMs = now
-                                                    val scanResult = buildResolvedScanResult(
-                                                        rawValue = raw,
-                                                        formatLabel = barcodeFormatLabel(barcode?.format ?: Barcode.FORMAT_UNKNOWN),
-                                                        products = latestProducts,
-                                                        localProducts = latestLocalProducts,
-                                                        sales = latestSales,
-                                                        isContinuousScan = false
-                                                    )
-                                                    lastScanResult = scanResult
-                                                    latestOnScanned(scanResult)
                                                 }
                                             }
-                                        }
-                                        .addOnFailureListener(mainExecutor) { err ->
-                                            scannerError = err.localizedMessage ?: "Barcode detection error."
-                                        }
-                                        .addOnCompleteListener {
-                                            imageProxy.close()
-                                        }
-                                }
+                                            .addOnFailureListener(mainExecutor) { err ->
+                                                scannerError = err.localizedMessage ?: "Barcode detection error."
+                                            }
+                                            .addOnCompleteListener {
+                                                imageProxy.close()
+                                            }
+                                    }
 
-                                val cameraSelector = when {
-                                    provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) -> CameraSelector.DEFAULT_BACK_CAMERA
-                                    provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) -> CameraSelector.DEFAULT_FRONT_CAMERA
-                                    else -> throw IllegalStateException("No camera hardware available on this device.")
+                                    val cameraSelector = when {
+                                        provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) -> CameraSelector.DEFAULT_BACK_CAMERA
+                                        provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) -> CameraSelector.DEFAULT_FRONT_CAMERA
+                                        else -> throw IllegalStateException("No camera hardware available on this device.")
+                                    }
+                                    provider.unbindAll()
+                                    val camera = provider.bindToLifecycle(
+                                        lifecycleOwner,
+                                        cameraSelector,
+                                        preview,
+                                        analysis
+                                    )
+                                    boundCamera = camera
+                                    hasFlashUnit = camera.cameraInfo.hasFlashUnit()
+                                    scannerError = null
+                                }.onFailure { err ->
+                                    scannerError = err.localizedMessage
+                                        ?: "Camera initialization unavailable on this device."
                                 }
-                                provider.unbindAll()
-                                val camera = provider.bindToLifecycle(
-                                    lifecycleOwner,
-                                    cameraSelector,
-                                    preview,
-                                    analysis
-                                )
-                                boundCamera = camera
-                                hasFlashUnit = camera.cameraInfo.hasFlashUnit()
-                                scannerError = null
-                            }.onFailure { err ->
-                                scannerError = err.localizedMessage
-                                    ?: "Camera initialization unavailable on this device."
-                            }
-                        }, mainExecutor)
+                            }, mainExecutor)
+                        }
                         previewView
                     },
                     modifier = Modifier.fillMaxSize()
@@ -740,7 +751,20 @@ fun ProductBarcodeScannerView(
                     onDone = {
                         val trimmed = manualCode.trim()
                         if (trimmed.isNotEmpty()) {
-                            onManualSubmit(trimmed)
+                            if (onManualSubmit != null) {
+                                onManualSubmit(trimmed)
+                            } else {
+                                val scanResult = resolveBarcodeScanResult(
+                                    rawValue = trimmed,
+                                    formatLabel = "MANUAL",
+                                    products = latestProducts,
+                                    localProducts = latestLocalProducts,
+                                    sales = latestSales,
+                                    isContinuousScan = continuousModeState
+                                )
+                                lastScanResult = scanResult
+                                latestOnScanned(scanResult)
+                            }
                             manualCode = ""
                         }
                     }
@@ -754,7 +778,20 @@ fun ProductBarcodeScannerView(
                 onClick = {
                     val trimmed = manualCode.trim()
                     if (trimmed.isNotEmpty()) {
-                        onManualSubmit(trimmed)
+                        if (onManualSubmit != null) {
+                            onManualSubmit(trimmed)
+                        } else {
+                            val scanResult = resolveBarcodeScanResult(
+                                rawValue = trimmed,
+                                formatLabel = "MANUAL",
+                                products = latestProducts,
+                                localProducts = latestLocalProducts,
+                                sales = latestSales,
+                                isContinuousScan = continuousModeState
+                            )
+                            lastScanResult = scanResult
+                            latestOnScanned(scanResult)
+                        }
                         manualCode = ""
                     }
                 },

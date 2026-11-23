@@ -34,10 +34,12 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                     "$DEBUG_STORE_PREFIX$persistenceKey",
                     Context.MODE_PRIVATE
                 )
-                // Synchronous commit is required so DebugAppCheckProviderFactory reads the secret immediately.
-                prefs.edit()
-                    .putString(DEBUG_SECRET_KEY, debugToken)
-                    .commit()
+                if (prefs.getString(DEBUG_SECRET_KEY, null) != debugToken) {
+                    // Synchronous commit only when secret changed so DebugAppCheckProviderFactory reads it immediately.
+                    prefs.edit()
+                        .putString(DEBUG_SECRET_KEY, debugToken)
+                        .commit()
+                }
                 Log.d(TAG, "App Check debug secret configured successfully.")
             } else {
                 Log.w(TAG, "No debug token found in Intent extra.")

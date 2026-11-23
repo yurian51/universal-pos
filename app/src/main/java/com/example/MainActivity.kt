@@ -10,6 +10,8 @@ import android.net.NetworkRequest
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -59,11 +61,15 @@ import com.example.ui.theme.LocalPosColors
 import com.example.ui.theme.UniversalPosTheme
 import com.google.firebase.FirebaseApp
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -86,8 +92,10 @@ class MainActivity : ComponentActivity() {
             var showSplash by remember { mutableStateOf(true) }
 
             LaunchedEffect(Unit) {
-                prefsStore.ensureDeviceSessionId()
-                delay(700L)
+                withContext(Dispatchers.IO) {
+                    prefsStore.ensureDeviceSessionId()
+                }
+                delay(240L)
                 showSplash = false
             }
 
@@ -96,18 +104,24 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    if (showSplash) {
-                        SplashScreenView(onDismiss = { showSplash = false })
-                    } else {
-                        AppNavigation(
-                            isDarkTheme = isDarkTheme,
-                            hasInternet = hasInternet,
-                            prefs = prefs,
-                            prefsStore = prefsStore,
-                            onToggleDarkTheme = {
-                                scope.launch { prefsStore.setDarkTheme(!isDarkTheme) }
-                            }
-                        )
+                    Crossfade(
+                        targetState = showSplash,
+                        animationSpec = tween(durationMillis = 200),
+                        label = "root_splash_crossfade"
+                    ) { splashing ->
+                        if (splashing) {
+                            SplashScreenView(onDismiss = { showSplash = false })
+                        } else {
+                            AppNavigation(
+                                isDarkTheme = isDarkTheme,
+                                hasInternet = hasInternet,
+                                prefs = prefs,
+                                prefsStore = prefsStore,
+                                onToggleDarkTheme = {
+                                    scope.launch { prefsStore.setDarkTheme(!isDarkTheme) }
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -197,7 +211,6 @@ fun AppNavigation(
     }
     val authViewModel: AuthViewModel = hiltViewModel()
     val authState by authViewModel.uiState.collectAsStateWithLifecycle()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
 
     val signedInUser = authState.currentUser
     if (signedInUser == null) {
@@ -245,7 +258,7 @@ fun AppNavigation(
                     prefs = prefs,
                     prefsStore = prefsStore,
                     onSignOut = {
-                        authViewModel.signOut(credentialManager = credentialManager)
+                        authViewModel.signOut(credentialManager = CredentialManager.create(context))
                     }
                 )
             }
@@ -324,4 +337,4 @@ private fun Context.networkConnectivityFlow(): Flow<Boolean> = callbackFlow {
             runCatching { cm.unregisterNetworkCallback(callback) }
         }
     }
-}
+}.flowOn(Dispatchers.IO).conflate()

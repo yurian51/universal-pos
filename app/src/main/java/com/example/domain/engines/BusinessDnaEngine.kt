@@ -13,6 +13,21 @@ import com.example.domain.model.ProductionBom
  */
 object BusinessDnaEngine {
 
+    fun findMatchingProfile(businessType: String): IndustryProfile? {
+        val trimmed = businessType.trim()
+        if (trimmed.isBlank()) return null
+        return IndustryProfile.entries.firstOrNull {
+            trimmed.equals(it.displayName, ignoreCase = true) ||
+                trimmed.equals(it.name, ignoreCase = true)
+        } ?: IndustryProfile.entries
+            .sortedByDescending { it.displayName.length }
+            .firstOrNull {
+                trimmed.contains(it.name.replace("_", " "), ignoreCase = true) ||
+                    trimmed.contains(it.name, ignoreCase = true) ||
+                    trimmed.contains(it.displayName.substringBefore(" "), ignoreCase = true)
+            }
+    }
+
     fun activeProfiles(business: Business?): Set<IndustryProfile> {
         if (business == null) return setOf(IndustryProfile.RETAIL)
         val parsed = business.industryProfiles.mapNotNull { key ->
@@ -21,10 +36,7 @@ object BusinessDnaEngine {
 
         if (business.enableRestaurantModule) parsed.add(IndustryProfile.RESTAURANT)
         if (business.enablePharmacyModule) parsed.add(IndustryProfile.PHARMACY)
-        IndustryProfile.entries.firstOrNull {
-            business.businessType.contains(it.name, ignoreCase = true) ||
-                business.businessType.contains(it.displayName.substringBefore(" "), ignoreCase = true)
-        }?.let { parsed.add(it) }
+        findMatchingProfile(business.businessType)?.let { parsed.add(it) }
 
         if (parsed.isEmpty()) parsed.add(IndustryProfile.RETAIL)
         return parsed

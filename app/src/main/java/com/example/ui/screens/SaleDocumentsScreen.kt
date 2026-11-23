@@ -115,7 +115,7 @@ fun SaleDocumentsScreen(
                 refunds = state.refunds,
                 returnedPos = returnedPos
             )
-            ExcelWorkbookEngine.writeWorkbookToUri(context, uri, sheets)
+            ExcelWorkbookEngine.writeWorkbookToUri(context, uri, sheets, business = state.activeBusiness)
                 .onSuccess { viewModel.notify("Billing & Sale Documents exported (.xlsx)") }
                 .onFailure { viewModel.notify("Excel export failed: ${it.message}") }
         }
@@ -158,7 +158,8 @@ fun SaleDocumentsScreen(
                 kpis = listOf("Documents" to rows.size.toString()),
                 headers = listOf("Doc#", "Type", "Customer", "Status", "Amount ($currency)"),
                 rows = rows,
-                rightAlignedColumns = setOf(4)
+                rightAlignedColumns = setOf(4),
+                business = state.activeBusiness
             ).onSuccess { viewModel.notify("Sale documents exported (.pdf)") }
                 .onFailure { viewModel.notify("PDF export failed: ${it.message}") }
         }

@@ -105,7 +105,7 @@ object ReceiptAndExportHelper {
         } else ""
         val logoHtml = if (business.showLogoOnReceipt && business.logoBase64.isNotBlank()) {
             val mime = if (business.logoBase64.trimStart().startsWith("iVBOR")) "image/png" else "image/jpeg"
-            """<img src="data:$mime;base64,${business.logoBase64}" style="width:42px;height:42px;object-fit:contain;border-radius:6px;display:block;margin:0 auto 6px;border:1px solid #E2E8F0;background:#FFFFFF;padding:2px;" alt="Logo" />"""
+            """<img src="data:$mime;base64,${business.logoBase64}" style="width:42px;height:42px;object-fit:cover;border-radius:50%;display:block;margin:0 auto 6px;border:1px solid #CBD5E1;background:#FFFFFF;" alt="Logo" />"""
         } else ""
         val headerNoteHtml = if (business.receiptHeaderNote.isNotBlank()) {
             """<p style="font-size:10px;color:#475569;font-style:italic;">${escapeHtml(business.receiptHeaderNote)}</p>"""
@@ -126,25 +126,40 @@ object ReceiptAndExportHelper {
             "<tr><td>$name</td><td style='text-align:right;'>$qty</td><td style='text-align:right;'>${MoneyFormatter.format(price, currency)}</td><td style='text-align:right;'>${MoneyFormatter.format(net, currency)}</td></tr>"
         }
         val title = if (isA4Invoice) "TAX INVOICE" else "POS RECEIPT"
+        val style = UniversalInvoiceTemplateStyle.fromCode(business.invoiceTemplateStyle)
+        val accent = UniversalInvoiceTemplateEngine.resolveAccentColorHex(business, style)
+        val frameCss = if (isA4Invoice) {
+            when (style) {
+                UniversalInvoiceTemplateStyle.TALLY_DOUBLE_BORDER -> "border: 3px double $accent; padding: 14px;"
+                UniversalInvoiceTemplateStyle.EXECUTIVE_SIDEBAR -> "border: 1px solid #CBD5E1; border-left: 8px solid $accent; padding: 14px;"
+                UniversalInvoiceTemplateStyle.PREMIUM_GOLD -> "border: 1.5px solid $accent; background: #FFFDF7; padding: 14px;"
+                else -> "border: 1px solid #CBD5E1; border-top: 4px solid $accent; border-radius: 6px; padding: 14px;"
+            }
+        } else {
+            "border-top: 3px solid $accent; border-bottom: 3px solid $accent; padding-top: 8px; padding-bottom: 8px;"
+        }
         return """
             <html><head><style>
             body { font-family: monospace; max-width: $maxWidth; margin: 0 auto; padding: 12px; color: #0F172A; }
+            .receipt-frame { $frameCss }
             h2, p { margin: 2px 0; text-align: center; }
+            h2 { color: $accent; }
             table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 12px; }
             th, td { padding: 4px 2px; border-bottom: 1px dashed #CBD5E1; text-align: left; }
+            th { color: $accent; }
             .totals { margin-top: 8px; font-size: 13px; }
-            .bold { font-weight: bold; font-size: 15px; }
-            .qr-row { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 10px auto 6px; padding: 6px 8px; border: 1px solid #E2E8F0; border-radius: 6px; background: #FFFFFF; }
+            .bold { font-weight: bold; font-size: 15px; color: $accent; }
+            .qr-row { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 10px auto 6px; padding: 6px 8px; border: 1px solid ${accent}44; border-radius: 6px; background: #FFFFFF; }
             .qr-svg-wrap { flex-shrink: 0; line-height: 0; }
             .qr-caption { font-size: 9px; color: #334155; text-align: left; line-height: 1.35; word-break: break-word; }
             .brand { margin-top: 8px; font-size: 10px; color: #64748B; text-align: center; }
-            </style></head><body>
+            </style></head><body><div class="receipt-frame">
             $logoHtml
             <h2>${escapeHtml(business.name)}</h2>
             $headerNoteHtml
             <p>${escapeHtml(branch?.name ?: "")} | ${escapeHtml(business.address)}</p>
             <p>Tel: ${escapeHtml(business.phone)} | TIN: ${escapeHtml(business.tinNumber)} | VAT: ${escapeHtml(business.vatNumber)}</p>
-            <hr/>
+            <hr style="border:none;border-top:1px dashed ${accent}88;"/>
             <p class="bold">$title #${escapeHtml(sale.receiptNumber)}</p>
             <p>${MoneyFormatter.formatTimestamp(sale.createdAt, business.timezone)}</p>
             <p>Cashier: ${escapeHtml(sale.cashierName)} | Customer: ${escapeHtml(sale.customerName.ifBlank { "Walk-in" })}</p>
@@ -160,11 +175,11 @@ object ReceiptAndExportHelper {
               <div>Payment (${escapeHtml(sale.paymentSummary)}): ${MoneyFormatter.format(sale.paidMinor, currency)}</div>
               <div>Change: ${MoneyFormatter.format(sale.balanceMinor, currency)}</div>
             </div>
-            <hr/>
+            <hr style="border:none;border-top:1px dashed ${accent}88;"/>
             $qrSectionHtml
             <p>${escapeHtml(business.receiptFooter)}</p>
             <div class="brand">${escapeHtml(AppBrand.DEVELOPER_ATTRIBUTION)} &bull; ${escapeHtml(AppBrand.OFFICIAL_WEBSITE)}</div>
-            </body></html>
+            </div></body></html>
         """.trimIndent()
     }
 
@@ -655,37 +670,16 @@ object ReceiptAndExportHelper {
     }
 
     fun buildSaleDocumentHtml(business: Business, doc: SaleDocument): String {
-        val currency = business.currency.ifBlank { "TZS" }
-        val docLabel = when (doc.docType) {
-            "SALE_ORDER" -> "SALE ORDER"
-            "PROFORMA" -> "PRO-FORMA INVOICE"
-            "DELIVERY_CHALLAN" -> "DELIVERY CHALLAN"
-            else -> "RECURRING INVOICE"
+        val payload = UniversalInvoiceTemplateEngine.fromSaleDocument(business, doc)
+        val style = UniversalInvoiceTemplateStyle.fromCode(business.invoiceTemplateStyle).let {
+            if (it == UniversalInvoiceTemplateStyle.THERMAL_80MM) UniversalInvoiceTemplateStyle.MODERN_ACCENT else it
         }
-        val rows = doc.items.joinToString("") { m ->
-            val name = escapeHtml(m["name"] as? String ?: "Item")
-            val qty = (m["qty"] as? Number)?.toLong() ?: 1L
-            val price = (m["unitPriceMinor"] as? Number)?.toLong() ?: 0L
-            val net = (m["netLineMinor"] as? Number)?.toLong() ?: (qty * price)
-            "<tr><td>$name</td><td style='text-align:right;'>$qty</td><td style='text-align:right;'>${escapeHtml(MoneyFormatter.format(price, currency))}</td><td style='text-align:right;'>${escapeHtml(MoneyFormatter.format(net, currency))}</td></tr>"
-        }
-        return """
-            <!doctype html><html><head><meta charset='utf-8'/>
-            <style>body{font-family:sans-serif;max-width:740px;margin:20px auto;color:#0f172a;}
-            table{width:100%;border-collapse:collapse;margin-top:14px;}
-            th,td{border-bottom:1px solid #cbd5e1;padding:6px;font-size:12px;}
-            th{background:#f1f5f9;text-align:left;}</style></head><body>
-            <h2>${escapeHtml(business.name)} — $docLabel</h2>
-            <p><strong>No:</strong> ${escapeHtml(doc.docNumber)} | <strong>Status:</strong> ${escapeHtml(doc.status)}<br/>
-            <strong>Customer:</strong> ${escapeHtml(doc.customerName)} ${escapeHtml(doc.customerPhone)}<br/>
-            ${if (doc.shippingAddress.isNotBlank()) "<strong>Delivery:</strong> ${escapeHtml(doc.shippingAddress)}<br/>" else ""}
-            ${if (doc.dueDateIso.isNotBlank()) "<strong>Due Date:</strong> ${escapeHtml(doc.dueDateIso)}" else ""}</p>
-            <table><thead><tr><th>Item</th><th style='text-align:right;'>Qty</th><th style='text-align:right;'>Rate</th><th style='text-align:right;'>Amount</th></tr></thead>
-            <tbody>$rows</tbody></table>
-            <h3 style='text-align:right;'>Total: ${escapeHtml(MoneyFormatter.format(doc.totalMinor, currency))}</h3>
-            ${if (doc.notes.isNotBlank()) "<p><em>${escapeHtml(doc.notes)}</em></p>" else ""}
-            </body></html>
-        """.trimIndent()
+        return UniversalInvoiceTemplateEngine.buildStyledHtml(
+            business = business,
+            branch = null,
+            payload = payload,
+            overrideStyle = style
+        )
     }
 
     fun printBarcodeLabels(
@@ -695,6 +689,11 @@ object ReceiptAndExportHelper {
         copiesEach: Int = 1
     ) {
         val currency = business.currency.ifBlank { "TZS" }
+        val accent = UniversalInvoiceTemplateEngine.resolveAccentColorHex(business)
+        val logoHtml = UniversalInvoiceTemplateEngine.buildSafeLogoImgHtml(
+            business = business,
+            inlineStyle = "width:16px;height:16px;object-fit:cover;border-radius:50%;vertical-align:middle;margin-right:4px;"
+        )
         val labelsHtml = buildString {
             products.forEach { prod ->
                 val codeVal = prod.barcode.ifBlank { prod.sku }.ifBlank { prod.id.takeLast(8) }
@@ -707,7 +706,7 @@ object ReceiptAndExportHelper {
                     append(
                         """
                         <div class='label'>
-                          <div class='biz'>${escapeHtml(business.name.take(24))}</div>
+                          <div class='biz'>$logoHtml${escapeHtml(business.name.take(24))}</div>
                           <div class='pname'>${escapeHtml(prod.name.take(28))}</div>
                           <div class='mid'>
                             <div class='qr'>$qrSvg</div>
@@ -728,12 +727,12 @@ object ReceiptAndExportHelper {
             <style>
               body{font-family:sans-serif;margin:8px;}
               .grid{display:flex;flex-wrap:wrap;gap:8px;}
-              .label{width:210px;border:1px dashed #64748b;border-radius:6px;padding:8px;page-break-inside:avoid;}
-              .biz{font-size:9px;color:#475569;text-transform:uppercase;letter-spacing:0.5px;}
+              .label{width:210px;border:1px solid #CBD5E1;border-top:3px solid $accent;border-radius:6px;padding:8px;page-break-inside:avoid;}
+              .biz{font-size:9px;color:$accent;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;}
               .pname{font-size:12px;font-weight:700;margin:2px 0 6px;color:#0f172a;}
               .mid{display:flex;align-items:center;gap:8px;}
               .qr svg{width:54px;height:54px;}
-              .price{font-size:13px;font-weight:800;color:#0f172a;}
+              .price{font-size:13px;font-weight:800;color:$accent;}
               .code{font-family:monospace;font-size:10px;margin-top:2px;}
               .sku{font-size:9px;color:#64748b;}
             </style></head>
@@ -753,7 +752,8 @@ object ReceiptAndExportHelper {
         headers: List<String>,
         rows: List<List<String>>,
         totalsRow: List<String> = emptyList(),
-        rightAlignedColumns: Set<Int> = emptySet()
+        rightAlignedColumns: Set<Int> = emptySet(),
+        business: Business? = null
     ): Result<Unit> {
         return try {
             val isLandscape = headers.size >= 6
@@ -761,22 +761,27 @@ object ReceiptAndExportHelper {
             val pageH = if (isLandscape) 595 else 842
             val margin = 28f
             val tableW = pageW - (margin * 2f)
+            val templateStyle = UniversalInvoiceTemplateStyle.fromCode(business?.invoiceTemplateStyle)
+            val brandColor = UniversalInvoiceTemplateEngine.resolveAccentColorInt(business, templateStyle)
+            val kpiTintColor = UniversalInvoiceTemplateEngine.tintColorInt(brandColor, 0.10f)
+            val logoBmp = if (business?.showLogoOnReceipt != false) UniversalInvoiceTemplateEngine.decodeLogoBitmap(business) else null
 
             val pdfBytesResult = runCatching {
                 val doc = PdfDocument()
                 try {
-                    val bannerBg = Paint().apply { color = android.graphics.Color.rgb(15, 23, 42); style = Paint.Style.FILL }
-                    val thBg = Paint().apply { color = android.graphics.Color.rgb(30, 41, 59); style = Paint.Style.FILL }
+                    val bannerBg = Paint().apply { color = brandColor; style = Paint.Style.FILL }
+                    val accentStroke = Paint().apply { color = brandColor; style = Paint.Style.STROKE; strokeWidth = 1.5f }
+                    val thBg = Paint().apply { color = brandColor; style = Paint.Style.FILL }
                     val zebraBg = Paint().apply { color = android.graphics.Color.rgb(248, 250, 252); style = Paint.Style.FILL }
                     val totalBg = Paint().apply { color = android.graphics.Color.rgb(226, 232, 240); style = Paint.Style.FILL }
-                    val kpiBg = Paint().apply { color = android.graphics.Color.rgb(238, 242, 255); style = Paint.Style.FILL }
+                    val kpiBg = Paint().apply { color = kpiTintColor; style = Paint.Style.FILL }
                     val borderPaint = Paint().apply {
                         color = android.graphics.Color.rgb(203, 213, 225)
                         style = Paint.Style.STROKE
                         strokeWidth = 0.8f
                     }
                     val totalRulePaint = Paint().apply {
-                        color = android.graphics.Color.rgb(30, 41, 59)
+                        color = brandColor
                         style = Paint.Style.STROKE
                         strokeWidth = 1.4f
                     }
@@ -786,7 +791,7 @@ object ReceiptAndExportHelper {
                         isFakeBoldText = true
                     }
                     val bannerSubPaint = Paint().apply {
-                        color = android.graphics.Color.rgb(203, 213, 225)
+                        color = android.graphics.Color.rgb(226, 232, 240)
                         textSize = 8.5f
                     }
                     val thTextPaint = Paint().apply {
@@ -808,7 +813,7 @@ object ReceiptAndExportHelper {
                         textSize = 7.5f
                     }
                     val kpiValPaint = Paint().apply {
-                        color = android.graphics.Color.rgb(15, 23, 42)
+                        color = brandColor
                         textSize = 10f
                         isFakeBoldText = true
                     }
@@ -840,10 +845,26 @@ object ReceiptAndExportHelper {
                     }
 
                     fun drawBanner(c: android.graphics.Canvas, pageNum: Int): Float {
-                        c.drawRect(margin, margin, margin + tableW, margin + 48f, bannerBg)
-                        c.drawText(clipTextToWidth("$businessName — $title", bannerTitlePaint, tableW - 24f), margin + 12f, margin + 21f, bannerTitlePaint)
+                        UniversalInvoiceTemplateEngine.drawTemplateFrame(
+                            canvas = c,
+                            pageWidth = pageW,
+                            pageHeight = pageH,
+                            style = templateStyle,
+                            accentPaint = bannerBg,
+                            accentStroke = accentStroke,
+                            borderPaint = borderPaint
+                        )
+                        c.drawRoundRect(android.graphics.RectF(margin, margin, margin + tableW, margin + 48f), 5f, 5f, bannerBg)
+                        var textStartX = margin + 12f
+                        if (logoBmp != null) {
+                            val logoDst = android.graphics.RectF(margin + 10f, margin + 7f, margin + 44f, margin + 41f)
+                            UniversalInvoiceTemplateEngine.drawCircularLogo(c, logoBmp, logoDst, borderPaint)
+                            textStartX = margin + 54f
+                        }
+                        val availableW = (margin + tableW - 12f) - textStartX
+                        c.drawText(clipTextToWidth("$businessName — $title", bannerTitlePaint, availableW), textStartX, margin + 21f, bannerTitlePaint)
                         val metaLine = listOfNotNull(businessMeta.takeIf { it.isNotBlank() }, subtitle.takeIf { it.isNotBlank() }).joinToString("  |  ")
-                        c.drawText(clipTextToWidth(metaLine, bannerSubPaint, tableW - 24f), margin + 12f, margin + 38f, bannerSubPaint)
+                        c.drawText(clipTextToWidth(metaLine, bannerSubPaint, availableW), textStartX, margin + 38f, bannerSubPaint)
                         return margin + 56f
                     }
 
@@ -868,8 +889,9 @@ object ReceiptAndExportHelper {
                     }
 
                     fun drawFooter(c: android.graphics.Canvas, pageNum: Int) {
+                        val footerNote = business?.receiptFooter?.takeIf { it.isNotBlank() }?.let { " | $it" }.orEmpty()
                         c.drawText(
-                            "${AppBrand.APP_NAME} | ${AppBrand.FOOTER_LINE} | Page $pageNum",
+                            clipTextToWidth("${business?.name ?: AppBrand.APP_NAME} | ${AppBrand.FOOTER_LINE}$footerNote | Page $pageNum", footerPaint, tableW),
                             margin,
                             pageH - 14f,
                             footerPaint
@@ -1015,8 +1037,27 @@ object ReceiptAndExportHelper {
         headers: List<String>,
         rows: List<List<String>>,
         totalsRow: List<String> = emptyList(),
-        rightAlignedColumns: Set<Int> = emptySet()
+        rightAlignedColumns: Set<Int> = emptySet(),
+        business: Business? = null
     ): String {
+        val style = UniversalInvoiceTemplateStyle.fromCode(business?.invoiceTemplateStyle)
+        val accent = UniversalInvoiceTemplateEngine.resolveAccentColorHex(business, style)
+        val logoHtml = business?.let {
+            UniversalInvoiceTemplateEngine.buildSafeLogoImgHtml(
+                business = it,
+                inlineStyle = "width:42px;height:42px;object-fit:cover;border-radius:50%;background:#FFFFFF;border:1px solid #CBD5E1;flex-shrink:0;"
+            )
+        }.orEmpty()
+        val frameCss = when (style) {
+            UniversalInvoiceTemplateStyle.TALLY_DOUBLE_BORDER -> "border: 4px double $accent; padding: 14px; background: #FFFFFF;"
+            UniversalInvoiceTemplateStyle.EXECUTIVE_SIDEBAR -> "border: 1px solid #CBD5E1; border-left: 12px solid $accent; border-radius: 6px; padding: 16px; background: #FFFFFF;"
+            UniversalInvoiceTemplateStyle.PREMIUM_GOLD -> "border: 1.5px solid $accent; border-radius: 4px; padding: 16px; background: #FFFDF7;"
+            UniversalInvoiceTemplateStyle.CLASSIC_GST -> "border: 1.5px solid #334155; padding: 14px; background: #FFFFFF;"
+            else -> "border: 1px solid #CBD5E1; border-radius: 8px; padding: 14px; background: #FFFFFF;"
+        }
+        val sigLabel = business?.invoiceSignatureLabel?.takeIf { it.isNotBlank() } ?: "Authorized Signatory"
+        val footerNote = business?.receiptFooter?.takeIf { it.isNotBlank() }.orEmpty()
+
         val kpiCards = kpis.joinToString("") { (k, v) ->
             "<div class='kpi'><div class='kl'>${escapeHtml(k)}</div><div class='kv'>${escapeHtml(v)}</div></div>"
         }
@@ -1042,24 +1083,29 @@ object ReceiptAndExportHelper {
         return """
             <!doctype html><html><head><meta charset='utf-8'/>
             <style>
-              body{font-family:sans-serif;margin:18px;color:#0f172a;font-size:12px;}
-              .hdr{background:#0f172a;color:#fff;padding:14px 16px;border-radius:8px;margin-bottom:12px;}
+              body{font-family:'Helvetica Neue',Arial,sans-serif;margin:16px;color:#0f172a;font-size:12px;}
+              .frame{ $frameCss }
+              .hdr{background:$accent;color:#fff;padding:14px 16px;border-radius:6px;margin-bottom:12px;display:flex;align-items:center;gap:12px;}
               .hdr h2{margin:0;font-size:16px;}
-              .hdr p{margin:4px 0 0;font-size:10px;color:#cbd5e1;}
+              .hdr p{margin:4px 0 0;font-size:10px;opacity:0.9;}
               .kpis{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;}
-              .kpi{flex:1 1 130px;background:#eef2ff;border:1px solid #cbd5e1;border-radius:6px;padding:8px 10px;}
+              .kpi{flex:1 1 130px;background:${accent}14;border:1px solid ${accent}44;border-radius:6px;padding:8px 10px;}
               .kl{font-size:9px;color:#475569;text-transform:uppercase;}
-              .kv{font-size:13px;font-weight:700;margin-top:2px;}
+              .kv{font-size:13px;font-weight:700;color:$accent;margin-top:2px;}
               table{width:100%;border-collapse:collapse;font-size:11px;}
-              th{background:#1e293b;color:#fff;padding:7px 8px;border:1px solid #334155;font-size:10px;text-transform:uppercase;}
+              th{background:$accent;color:#fff;padding:7px 8px;border:1px solid ${accent};font-size:10px;text-transform:uppercase;}
               td{padding:6px 8px;border:1px solid #cbd5e1;font-variant-numeric:tabular-nums;}
               tbody tr:nth-child(even){background:#f8fafc;}
-              tfoot td{background:#e2e8f0;font-weight:700;border-top:2px solid #1e293b;border-bottom:3px double #1e293b;}
-              .foot{margin-top:14px;font-size:9px;color:#64748b;}
-            </style></head><body>
+              tfoot td{background:#e2e8f0;font-weight:700;border-top:2px solid $accent;border-bottom:3px double $accent;}
+              .foot-row{margin-top:14px;padding-top:10px;border-top:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:flex-end;font-size:9.5px;color:#64748b;}
+              .sig{text-align:center;min-width:140px;padding-top:20px;border-top:1px solid #475569;color:#334155;font-weight:600;}
+            </style></head><body><div class='frame'>
               <div class='hdr'>
-                <h2>${escapeHtml(businessName)} — ${escapeHtml(title)}</h2>
-                <p>${escapeHtml(businessMeta)} | ${escapeHtml(subtitle)}</p>
+                $logoHtml
+                <div>
+                  <h2>${escapeHtml(businessName)} — ${escapeHtml(title)}</h2>
+                  <p>${escapeHtml(businessMeta)} | ${escapeHtml(subtitle)}</p>
+                </div>
               </div>
               <div class='kpis'>$kpiCards</div>
               <table>
@@ -1067,8 +1113,11 @@ object ReceiptAndExportHelper {
                 <tbody>$bodyHtml</tbody>
                 $tfootHtml
               </table>
-              <div class='foot'>${escapeHtml(AppBrand.APP_NAME)} | ${escapeHtml(AppBrand.FOOTER_LINE)}</div>
-            </body></html>
+              <div class='foot-row'>
+                <div>${if (footerNote.isNotBlank()) "<div>${escapeHtml(footerNote)}</div>" else ""}<div>${escapeHtml(AppBrand.APP_NAME)} | ${escapeHtml(AppBrand.FOOTER_LINE)}</div></div>
+                <div class='sig'>For ${escapeHtml(businessName)}<br/>${escapeHtml(sigLabel)}</div>
+              </div>
+            </div></body></html>
         """.trimIndent()
     }
 

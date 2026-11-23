@@ -60,42 +60,48 @@ object TallyXmlExportEngine {
                     if (credit > 0L) append(ledgerEntryXml(name, credit, false))
                 }
             }
-            """
-            <TALLYMESSAGE xmlns:UDF="TallyUDF">
-              <VOUCHER VCHTYPE="Journal" ACTION="Create" OBJVIEW="Accounting Voucher View">
-                <DATE>$date</DATE>
-                <VOUCHERTYPENAME>Journal</VOUCHERTYPENAME>
-                <VOUCHERNUMBER>${xmlEscape(label)}</VOUCHERNUMBER>
-                <NARRATION>${xmlEscape(entry.description)}</NARRATION>
-                <PERSISTEDVIEW>Accounting Voucher View</PERSISTEDVIEW>
-                <ISINVOICE>No</ISINVOICE>
-                $ledgerEntries
-              </VOUCHER>
-            </TALLYMESSAGE>
-            """.trimIndent()
+            buildString {
+                appendLine("""<TALLYMESSAGE xmlns:UDF="TallyUDF">""")
+                appendLine("""  <VOUCHER VCHTYPE="Journal" ACTION="Create" OBJVIEW="Accounting Voucher View">""")
+                appendLine("""    <DATE>$date</DATE>""")
+                appendLine("""    <VOUCHERTYPENAME>Journal</VOUCHERTYPENAME>""")
+                appendLine("""    <VOUCHERNUMBER>${xmlEscape(label)}</VOUCHERNUMBER>""")
+                appendLine("""    <NARRATION>${xmlEscape(entry.description)}</NARRATION>""")
+                appendLine("""    <PERSISTEDVIEW>Accounting Voucher View</PERSISTEDVIEW>""")
+                appendLine("""    <ISINVOICE>No</ISINVOICE>""")
+                ledgerEntries.lines().filter { it.isNotBlank() }.forEach { line ->
+                    appendLine("    $line")
+                }
+                appendLine("""  </VOUCHER>""")
+                append("""</TALLYMESSAGE>""")
+            }
         }
-        val xml = """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <ENVELOPE>
-              <HEADER>
-                <TALLYREQUEST>Import Data</TALLYREQUEST>
-              </HEADER>
-              <BODY>
-                <IMPORTDATA>
-                  <REQUESTDESC>
-                    <REPORTNAME>Vouchers</REPORTNAME>
-                    <STATICVARIABLES>
-                      <SVCURRENTCOMPANY>${xmlEscape(companyName)}</SVCURRENTCOMPANY>
-                      <SVEXPORTFORMAT>${'$'}${'$'}SysName:XML</SVEXPORTFORMAT>
-                    </STATICVARIABLES>
-                  </REQUESTDESC>
-                  <REQUESTDATA>
-                    ${vouchers.joinToString("\n")}
-                  </REQUESTDATA>
-                </IMPORTDATA>
-              </BODY>
-            </ENVELOPE>
-        """.trimIndent()
+        val xml = buildString {
+            appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
+            appendLine("<ENVELOPE>")
+            appendLine("  <HEADER>")
+            appendLine("    <TALLYREQUEST>Import Data</TALLYREQUEST>")
+            appendLine("  </HEADER>")
+            appendLine("  <BODY>")
+            appendLine("    <IMPORTDATA>")
+            appendLine("      <REQUESTDESC>")
+            appendLine("        <REPORTNAME>Vouchers</REPORTNAME>")
+            appendLine("        <STATICVARIABLES>")
+            appendLine("          <SVCURRENTCOMPANY>${xmlEscape(companyName)}</SVCURRENTCOMPANY>")
+            appendLine("          <SVEXPORTFORMAT>${'$'}${'$'}SysName:XML</SVEXPORTFORMAT>")
+            appendLine("        </STATICVARIABLES>")
+            appendLine("      </REQUESTDESC>")
+            appendLine("      <REQUESTDATA>")
+            vouchers.forEach { voucherXml ->
+                voucherXml.lines().forEach { line ->
+                    appendLine("        $line")
+                }
+            }
+            appendLine("      </REQUESTDATA>")
+            appendLine("    </IMPORTDATA>")
+            appendLine("  </BODY>")
+            append("</ENVELOPE>")
+        }
         return TallyXmlExportResult(xml, vouchers.size, skipped.size, skipped)
     }
 
@@ -103,13 +109,13 @@ object TallyXmlExportEngine {
         val amount = BigDecimal.valueOf(minor, 2).setScale(2, RoundingMode.UNNECESSARY)
         val signed = if (isDebit) amount.negate() else amount
         val positive = if (isDebit) "Yes" else "No"
-        return """
-            <ALLLEDGERENTRIES.LIST>
-              <LEDGERNAME>${xmlEscape(name)}</LEDGERNAME>
-              <ISDEEMEDPOSITIVE>$positive</ISDEEMEDPOSITIVE>
-              <AMOUNT>$signed</AMOUNT>
-            </ALLLEDGERENTRIES.LIST>
-        """.trimIndent()
+        return buildString {
+            appendLine("<ALLLEDGERENTRIES.LIST>")
+            appendLine("  <LEDGERNAME>${xmlEscape(name)}</LEDGERNAME>")
+            appendLine("  <ISDEEMEDPOSITIVE>$positive</ISDEEMEDPOSITIVE>")
+            appendLine("  <AMOUNT>$signed</AMOUNT>")
+            append("</ALLLEDGERENTRIES.LIST>")
+        }
     }
 
     private fun xmlEscape(value: String): String = value

@@ -23,7 +23,7 @@ import java.util.UUID
  */
 object DeviceBackupRestoreManager {
     private const val DATABASE_NAME = "universal_pos_offline.db"
-    private const val EXPECTED_SCHEMA_VERSION = 6
+    private const val EXPECTED_SCHEMA_VERSION = 8
     private const val RESTORE_PACKAGE_VERSION = 1
     private const val PENDING_NAME = "pending-device-restore.pkg"
     private const val ROLLBACK_NAME = "universal_pos_offline.pre-restore.db"
@@ -128,6 +128,13 @@ object DeviceBackupRestoreManager {
         throw lastFailure ?: IllegalStateException("No valid scheduled device backup could be restored.")
     }
 
+    fun hasPendingOrRollback(context: Context): Boolean {
+        val pending = File(context.noBackupFilesDir, PENDING_NAME)
+        val database = context.getDatabasePath(DATABASE_NAME)
+        val rollback = database.parentFile?.let { File(it, ROLLBACK_NAME) }
+        return pending.isFile || (rollback?.exists() == true && !database.exists())
+    }
+
     /**
      * Must be called from Application.onCreate before any code opens Room.
      * Returns false when no restore is waiting.
@@ -137,9 +144,10 @@ object DeviceBackupRestoreManager {
         val pending = File(context.noBackupFilesDir, PENDING_NAME)
         val database = context.getDatabasePath(DATABASE_NAME)
         val parent = database.parentFile ?: error("Database directory is unavailable.")
+        val rollback = File(parent, ROLLBACK_NAME)
+        if (!pending.isFile && !(rollback.exists() && !database.exists())) return false
         check(parent.isDirectory || parent.mkdirs()) { "Unable to access database directory." }
         val replacement = File(parent, "$DATABASE_NAME.restore-tmp")
-        val rollback = File(parent, ROLLBACK_NAME)
 
         // Recover an interrupted prior install before attempting another restore.
         if (!database.exists() && rollback.exists()) {

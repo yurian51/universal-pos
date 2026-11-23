@@ -144,7 +144,7 @@ fun FinanceScreen(
                 otherIncomes = suiteState.otherIncomes,
                 trialBalance = state.trialBalance
             )
-            ExcelWorkbookEngine.writeWorkbookToUri(context, uri, sheets)
+            ExcelWorkbookEngine.writeWorkbookToUri(context, uri, sheets, business = state.activeBusiness)
                 .onSuccess { financeBanner = "Exported 6-sheet Finance Ledger (.xlsx)" }
                 .onFailure { err -> financeBanner = "Finance Excel export failed: ${err.message}" }
         }
@@ -158,6 +158,8 @@ fun FinanceScreen(
                 context = context,
                 uri = uri,
                 businessName = bizName,
+                businessLogoBase64 = state.activeBusiness?.logoBase64.orEmpty(),
+                accentColorHex = state.activeBusiness?.invoiceAccentColorHex ?: "#1D4ED8",
                 sheets = listOf(
                     ExcelSheetData(
                         sheetName = "General Ledger",
@@ -208,7 +210,8 @@ fun FinanceScreen(
                 headers = activeAccountingExport.headers,
                 rows = activeAccountingExport.rows,
                 totalsRow = activeAccountingExport.totalsRow,
-                rightAlignedColumns = activeAccountingExport.rightAlignedColumns
+                rightAlignedColumns = activeAccountingExport.rightAlignedColumns,
+                business = state.activeBusiness
             )
             financeBanner = if (res.isSuccess) "${activeAccountingExport.title} PDF exported" else "PDF export failed"
         }
@@ -502,7 +505,8 @@ fun FinanceScreen(
                                     headers = plTable.headers,
                                     rows = plTable.rows,
                                     totalsRow = plTable.totalsRow,
-                                    rightAlignedColumns = plTable.rightAlignedColumns
+                                    rightAlignedColumns = plTable.rightAlignedColumns,
+                                    business = state.activeBusiness
                                 )
                                 ReceiptAndExportHelper.printHtmlDocument(context, plTable.title, html, isA4 = true)
                             },
@@ -602,7 +606,8 @@ fun FinanceScreen(
                                     headers = generalLedgerTable.headers,
                                     rows = generalLedgerTable.rows,
                                     totalsRow = generalLedgerTable.totalsRow,
-                                    rightAlignedColumns = generalLedgerTable.rightAlignedColumns
+                                    rightAlignedColumns = generalLedgerTable.rightAlignedColumns,
+                                    business = state.activeBusiness
                                 )
                                 ReceiptAndExportHelper.printHtmlDocument(context, generalLedgerTable.title, html, isA4 = true)
                             },

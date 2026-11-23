@@ -70,6 +70,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.finance.MoneyFormatter
 import com.example.domain.finance.PosCalculator
 import com.example.domain.model.DiningTable
@@ -103,9 +104,16 @@ fun PosTerminalScreen(
     var showSalesHistoryDialog by remember { mutableStateOf(false) }
     var showCameraScanner by remember { mutableStateOf(false) }
     var showReceiptScanner by remember { mutableStateOf(false) }
+    var scannerCartFeedback by remember { mutableStateOf<String?>(null) }
+    var scannerCartError by remember { mutableStateOf(false) }
     var refundTargetSale by remember { mutableStateOf<Sale?>(null) }
+    val localProducts by viewModel.localProducts.collectAsStateWithLifecycle()
     val launchBarcodeScanner = rememberCameraPermissionForScanner(
-        onLaunchScanner = { showCameraScanner = true }
+        onLaunchScanner = {
+            scannerCartFeedback = null
+            scannerCartError = false
+            showCameraScanner = true
+        }
     )
     val launchReceiptScanner = rememberCameraPermissionForScanner(
         onLaunchScanner = { showReceiptScanner = true }
@@ -474,25 +482,45 @@ fun PosTerminalScreen(
     }
 
     if (showCameraScanner) {
+        val totalCartUnits = state.cartItems.sumOf { it.qty }.toInt()
+        val totalCartFormatted = MoneyFormatter.format(state.cartTotals.totalMinor, currency)
+        fun processPosBarcodeScan(rawCode: String, keepOpen: Boolean) {
+            val matchedCloud = viewModel.findProductByScannedCode(rawCode)
+            val matchedRoom = if (matchedCloud == null) viewModel.findLocalProductByScannedCode(rawCode) else null
+            val added = viewModel.scanBarcodeOrSku(rawCode)
+            if (added) {
+                val label = matchedCloud?.name ?: matchedRoom?.name ?: rawCode
+                scannerCartFeedback = "Added $label to cart"
+                scannerCartError = false
+                if (!keepOpen) {
+                    showCameraScanner = false
+                }
+            } else {
+                val parsed = com.example.domain.engines.ScannedCodeParser.parse(rawCode)
+                val lookup = parsed.primaryLookupCode.ifBlank { rawCode.trim() }
+                scannerCartFeedback = "No catalog match for '$lookup'"
+                scannerCartError = true
+                searchQuery = lookup
+                if (!keepOpen) {
+                    showCameraScanner = false
+                }
+            }
+        }
         BarcodeScannerDialog(
             title = "Scan Product / Receipt QR",
             products = branchProducts,
+            localProducts = localProducts,
             sales = state.sales,
             currency = currency,
             allowContinuousMode = true,
-            onBarcodeDetected = { code ->
-                showCameraScanner = false
-                if (!viewModel.scanBarcodeOrSku(code)) {
-                    searchQuery = com.example.domain.engines.ScannedCodeParser.parse(code).primaryLookupCode
-                }
-            },
+            initialContinuousMode = true,
+            cartItemCount = totalCartUnits,
+            cartTotalFormatted = totalCartFormatted,
+            lastCartFeedback = scannerCartFeedback,
+            lastFeedbackIsError = scannerCartError,
+            onBarcodeDetected = { code -> processPosBarcodeScan(code, keepOpen = false) },
             onScanResult = { result ->
-                if (!result.isContinuousScan) {
-                    showCameraScanner = false
-                }
-                if (!viewModel.scanBarcodeOrSku(result.rawValue)) {
-                    searchQuery = result.parsedCode.primaryLookupCode
-                }
+                processPosBarcodeScan(result.rawValue, keepOpen = result.isContinuousScan)
             },
             onDismiss = { showCameraScanner = false }
         )

@@ -39,7 +39,7 @@ class DatabaseSnapshotExporterTest {
                 }
                 copy.rawQuery("PRAGMA user_version", null).use { cursor ->
                     assertTrue(cursor.moveToFirst())
-                    assertEquals(6, cursor.getInt(0))
+                    assertEquals(8, cursor.getInt(0))
                 }
             } finally {
                 copy.close()

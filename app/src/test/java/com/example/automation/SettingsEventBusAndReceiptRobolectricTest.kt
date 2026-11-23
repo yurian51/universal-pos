@@ -203,6 +203,7 @@ class SettingsEventBusAndReceiptRobolectricTest {
         oversized.recycle()
 
         assertTrue(encoded.isNotBlank())
+        assertTrue(BusinessLogoUtils.MAX_LOGO_BASE64_LENGTH >= 900_000)
         assertTrue(encoded.length <= BusinessLogoUtils.MAX_LOGO_BASE64_LENGTH)
         val decoded = BusinessLogoUtils.decodeImageBitmap(encoded)
         assertNotNull(decoded)
@@ -240,6 +241,8 @@ class SettingsEventBusAndReceiptRobolectricTest {
         val html = ReceiptAndExportHelper.buildReceiptHtml(biz, branch, sale, isA4Invoice = false)
         assertTrue(html.contains("data:image/"))
         assertTrue(html.contains("width:42px;height:42px"))
+        assertTrue(html.contains("object-fit:cover"))
+        assertTrue(html.contains("border-radius:50%"))
         assertTrue(html.contains("Quality Goods Every Day"))
         assertTrue(html.contains("""class="qr-row""""))
 

@@ -214,6 +214,18 @@ class EnginesUnitTest {
         )
         val cost = BusinessDnaEngine.computeBomBatchCostMinor(bom, sampleProducts().associateBy { it.id }, batchCount = 3L)
         assertEquals((2L * 600L + 1L * 400L) * 3L, cost)
+
+        val stationeryBiz = Business(
+            id = "biz_stat",
+            name = "Kibo Stationery & Printing",
+            businessType = IndustryProfile.STATIONERY_AND_SERVICES.displayName
+        )
+        val stationeryProfiles = BusinessDnaEngine.activeProfiles(stationeryBiz)
+        assertTrue(stationeryProfiles.contains(IndustryProfile.STATIONERY_AND_SERVICES))
+        assertEquals(
+            IndustryProfile.STATIONERY,
+            BusinessDnaEngine.findMatchingProfile("Stationery")
+        )
     }
 
     @Test

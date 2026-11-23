@@ -736,16 +736,13 @@ object FinancialStatementExportModule {
             snapshot.business.fiscalPeriodLabel.takeIf { it.isNotBlank() }?.let { append(" | $it") }
         }
 
-        val logoBitmap = runCatching {
-            val encoded = snapshot.business.logoBase64
-            if (encoded.isBlank()) null else {
-                val imageBytes = java.util.Base64.getDecoder().decode(encoded)
-                BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
-            }
-        }.getOrNull()
-        val brandColor = runCatching {
-            android.graphics.Color.parseColor(snapshot.business.invoiceAccentColorHex)
-        }.getOrDefault(android.graphics.Color.rgb(29, 78, 216))
+        val templateStyle = UniversalInvoiceTemplateStyle.fromCode(snapshot.business.invoiceTemplateStyle)
+        val logoBitmap = if (snapshot.business.showLogoOnReceipt) {
+            UniversalInvoiceTemplateEngine.decodeLogoBitmap(snapshot.business)
+        } else null
+        val brandColor = UniversalInvoiceTemplateEngine.resolveAccentColorInt(snapshot.business, templateStyle)
+        val secBannerTint = UniversalInvoiceTemplateEngine.tintColorInt(brandColor, 0.14f)
+        val kpiTint = UniversalInvoiceTemplateEngine.tintColorInt(brandColor, 0.09f)
 
         val androidPdfResult = runCatching {
             val doc = PdfDocument()
@@ -756,29 +753,30 @@ object FinancialStatementExportModule {
                 val contentW = pageW - (margin * 2f)
 
                 val bannerBg = Paint().apply { color = brandColor; style = Paint.Style.FILL }
-                val secBannerBg = Paint().apply { color = android.graphics.Color.rgb(224, 231, 255); style = Paint.Style.FILL }
+                val accentStroke = Paint().apply { color = brandColor; style = Paint.Style.STROKE; strokeWidth = 1.5f }
+                val secBannerBg = Paint().apply { color = secBannerTint; style = Paint.Style.FILL }
                 val thBg = Paint().apply { color = brandColor; style = Paint.Style.FILL }
                 val zebraBg = Paint().apply { color = android.graphics.Color.rgb(248, 250, 252); style = Paint.Style.FILL }
                 val totalBg = Paint().apply { color = android.graphics.Color.rgb(226, 232, 240); style = Paint.Style.FILL }
-                val kpiBg = Paint().apply { color = android.graphics.Color.rgb(238, 242, 255); style = Paint.Style.FILL }
+                val kpiBg = Paint().apply { color = kpiTint; style = Paint.Style.FILL }
                 val borderPaint = Paint().apply {
                     color = android.graphics.Color.rgb(203, 213, 225)
                     style = Paint.Style.STROKE
                     strokeWidth = 0.7f
                 }
                 val rulePaint = Paint().apply {
-                    color = android.graphics.Color.rgb(15, 23, 42)
+                    color = brandColor
                     style = Paint.Style.STROKE
                     strokeWidth = 1.3f
                 }
                 val bannerTitlePaint = Paint().apply { color = android.graphics.Color.WHITE; textSize = 13.5f; isFakeBoldText = true }
-                val bannerSubPaint = Paint().apply { color = android.graphics.Color.rgb(203, 213, 225); textSize = 8f }
-                val secTitlePaint = Paint().apply { color = android.graphics.Color.rgb(15, 23, 42); textSize = 11.5f; isFakeBoldText = true }
+                val bannerSubPaint = Paint().apply { color = android.graphics.Color.rgb(226, 232, 240); textSize = 8f }
+                val secTitlePaint = Paint().apply { color = brandColor; textSize = 11.5f; isFakeBoldText = true }
                 val thTextPaint = Paint().apply { color = android.graphics.Color.WHITE; textSize = 8f; isFakeBoldText = true }
                 val cellTextPaint = Paint().apply { color = android.graphics.Color.rgb(15, 23, 42); textSize = 7.8f }
                 val boldCellPaint = Paint().apply { color = android.graphics.Color.rgb(15, 23, 42); textSize = 8f; isFakeBoldText = true }
                 val kpiLabelPaint = Paint().apply { color = android.graphics.Color.rgb(71, 85, 105); textSize = 7.2f }
-                val kpiValPaint = Paint().apply { color = android.graphics.Color.rgb(15, 23, 42); textSize = 9.5f; isFakeBoldText = true }
+                val kpiValPaint = Paint().apply { color = brandColor; textSize = 9.5f; isFakeBoldText = true }
                 val footerPaint = Paint().apply { color = android.graphics.Color.rgb(100, 116, 139); textSize = 7.5f }
 
                 fun clip(text: String, paint: Paint, maxPx: Float): String {
@@ -787,6 +785,10 @@ object FinancialStatementExportModule {
                     while (len > 1 && paint.measureText(text.substring(0, len) + "..") > maxPx) len--
                     return if (len <= 1) text.take(1) else text.substring(0, len) + ".."
                 }
+
+                val sigLabel = snapshot.business.invoiceSignatureLabel.ifBlank { "Authorized Signatory" }
+                val bizFooterNote = snapshot.business.receiptFooter.takeIf { it.isNotBlank() }?.let { " | $it" }.orEmpty()
+                val footerLineText = "$bizName | ${AppBrand.FOOTER_LINE}$bizFooterNote | $sigLabel"
 
                 var pageNum = 0
                 var page: PdfDocument.Page? = null
@@ -797,7 +799,7 @@ object FinancialStatementExportModule {
                 fun startNewPage(sectionHeader: String): Float {
                     page?.let { p ->
                         canvas?.drawText(
-                            "${AppBrand.APP_NAME} | Financial Statements & Ledgers | Page $pageNum",
+                            clip("$footerLineText | Page $pageNum", footerPaint, contentW),
                             margin,
                             pageH - 12f,
                             footerPaint
@@ -809,14 +811,26 @@ object FinancialStatementExportModule {
                     page = newPage
                     val c = newPage.canvas
                     canvas = c
-                    c.drawRect(margin, margin, margin + contentW, margin + 42f, bannerBg)
-                    c.drawText(clip("$bizName — $sectionHeader", bannerTitlePaint, contentW - 20f), margin + 10f, margin + 18f, bannerTitlePaint)
-                    c.drawText(clip(meta, bannerSubPaint, contentW - 92f), margin + 10f, margin + 33f, bannerSubPaint)
-                    logoBitmap?.let { bitmap ->
-                        val logoRect = RectF(margin + contentW - 58f, margin + 5f, margin + contentW - 8f, margin + 37f)
-                        c.drawBitmap(bitmap, null, logoRect, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+                    UniversalInvoiceTemplateEngine.drawTemplateFrame(
+                        canvas = c,
+                        pageWidth = pageW,
+                        pageHeight = pageH,
+                        style = templateStyle,
+                        accentPaint = bannerBg,
+                        accentStroke = accentStroke,
+                        borderPaint = borderPaint
+                    )
+                    c.drawRoundRect(RectF(margin, margin, margin + contentW, margin + 44f), 5f, 5f, bannerBg)
+                    var textStartX = margin + 10f
+                    if (logoBitmap != null) {
+                        val logoDst = RectF(margin + 8f, margin + 5f, margin + 42f, margin + 39f)
+                        UniversalInvoiceTemplateEngine.drawCircularLogo(c, logoBitmap, logoDst, borderPaint)
+                        textStartX = margin + 50f
                     }
-                    return margin + 52f
+                    val availW = (margin + contentW - 10f) - textStartX
+                    c.drawText(clip("$bizName — $sectionHeader", bannerTitlePaint, availW), textStartX, margin + 18f, bannerTitlePaint)
+                    c.drawText(clip(meta, bannerSubPaint, availW), textStartX, margin + 33f, bannerSubPaint)
+                    return margin + 54f
                 }
 
                 sections.forEach { sec ->
@@ -942,7 +956,7 @@ object FinancialStatementExportModule {
 
                 page?.let { p ->
                     canvas?.drawText(
-                        "${AppBrand.APP_NAME} | Financial Statements & Ledgers | Page $pageNum",
+                        clip("$footerLineText | Page $pageNum", footerPaint, contentW),
                         margin,
                         pageH - 12f,
                         footerPaint

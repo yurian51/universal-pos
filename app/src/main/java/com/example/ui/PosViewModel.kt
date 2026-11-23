@@ -158,6 +158,7 @@ data class DashboardMetrics(
     val netProfitMinor: Long = 0L,
     val totalExpensesMinor: Long = 0L,
     val transactionCount: Int = 0,
+    val todayTransactionCount: Int = 0,
     val inventoryValuationMinor: Long = 0L,
     val lowStockProducts: List<Product> = emptyList(),
     val outOfStockProducts: List<Product> = emptyList(),
@@ -174,6 +175,8 @@ data class PosLocalState(
     val activeBranchId: String = "",
     val language: String = "en",
     val isOfflineMode: Boolean = false,
+    val isDashboardRefreshing: Boolean = false,
+    val lastDashboardSyncEpochMs: Long? = null,
     val cartItems: List<CartItem> = emptyList(),
     val selectedCustomer: Customer? = null,
     val cartDiscountMinor: Long = 0L,
@@ -222,6 +225,8 @@ data class PosUiState(
     val offlineQueue: List<OfflineSaleQueueEntity> = emptyList(),
     val parkedCarts: List<ParkedCartEntity> = emptyList(),
     val isOfflineMode: Boolean = false,
+    val isDashboardRefreshing: Boolean = false,
+    val lastDashboardSyncEpochMs: Long? = null,
     val language: String = "en",
     val strings: PosStrings = PosLocalization.english,
     val cartItems: List<CartItem> = emptyList(),
@@ -535,6 +540,8 @@ class PosViewModel @AssistedInject constructor(
             offlineQueue = ledger.offlineQueue,
             parkedCarts = ledger.parkedCarts,
             isOfflineMode = local.isOfflineMode,
+            isDashboardRefreshing = local.isDashboardRefreshing,
+            lastDashboardSyncEpochMs = local.lastDashboardSyncEpochMs,
             language = local.language,
             strings = PosLocalization.forLanguage(local.language),
             cartItems = local.cartItems,
@@ -569,6 +576,39 @@ class PosViewModel @AssistedInject constructor(
         baseStateFlow = uiState,
         notifyFn = { notify(it) }
     )
+
+    // -------------------------------------------------------------------------
+    // Dashboard Cloud Firestore Refresh
+    // -------------------------------------------------------------------------
+    fun refreshDashboardFromFirestore() {
+        val bizId = uiState.value.activeBusiness?.id ?: localState.value.activeBusinessId
+        if (bizId.isBlank()) {
+            notify("No active business workspace selected")
+            return
+        }
+        viewModelScope.launch {
+            localState.update { it.copy(isDashboardRefreshing = true) }
+            val result = withContext(Dispatchers.IO) {
+                repository.refreshDashboardData(bizId)
+            }
+            result.onSuccess {
+                localState.update {
+                    it.copy(
+                        isDashboardRefreshing = false,
+                        lastDashboardSyncEpochMs = System.currentTimeMillis(),
+                        snackbarMessage = if (it.language == "sw") "Dashibodi imesasishwa kutoka Firestore" else "Dashboard synced from Firestore"
+                    )
+                }
+            }.onFailure { err ->
+                localState.update {
+                    it.copy(
+                        isDashboardRefreshing = false,
+                        snackbarMessage = err.message ?: "Unable to sync dashboard from Firestore"
+                    )
+                }
+            }
+        }
+    }
 
     // -------------------------------------------------------------------------
     // Firestore Collection -> Excel (.xlsx) & Financial Statements (.pdf) Export
@@ -2405,6 +2445,7 @@ class PosViewModel @AssistedInject constructor(
         val validSales = sales.filter { it.status == "COMPLETED" || it.status == "PARTIALLY_REFUNDED" || it.status == "REFUNDED" }
 
         var todaySales = 0L
+        var todayTxCount = 0
         var monthSales = 0L
         var totalRevenue = 0L
         var totalRefunded = 0L
@@ -2425,6 +2466,7 @@ class PosViewModel @AssistedInject constructor(
                 val saleCal = Calendar.getInstance(tz).apply { time = saleDate }
                 if (saleCal.get(Calendar.YEAR) == todayYear && saleCal.get(Calendar.DAY_OF_YEAR) == todayDay) {
                     todaySales += netSale
+                    todayTxCount += 1
                 }
                 if (saleCal.get(Calendar.YEAR) == todayYear && saleCal.get(Calendar.MONTH) == todayMonth) {
                     monthSales += netSale
@@ -2477,6 +2519,7 @@ class PosViewModel @AssistedInject constructor(
             netProfitMinor = netProfit,
             totalExpensesMinor = totalExpenses,
             transactionCount = validSales.size,
+            todayTransactionCount = todayTxCount,
             inventoryValuationMinor = inventoryValuation,
             lowStockProducts = lowStock,
             outOfStockProducts = outOfStock,

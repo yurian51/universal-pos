@@ -68,17 +68,17 @@ import com.example.domain.finance.MoneyFormatter
 import com.example.domain.model.Business
 import com.example.domain.model.PosPermission
 import com.example.ui.PosUiState
-import com.example.ui.VyaparUiState
+import com.example.ui.BusinessSuiteUiState
 import com.example.ui.components.BusinessLogoBadge
 import com.example.ui.components.BusinessLogoUtils
 import com.example.ui.components.PosStatusBadge
 import com.example.ui.export.InvoiceTemplateCategory
 import com.example.ui.export.NumberToWordsConverter
 import com.example.ui.export.ReceiptAndExportHelper
-import com.example.ui.export.VYAPAR_ACCENT_PRESETS
-import com.example.ui.export.VyaparInvoiceRenderPayload
-import com.example.ui.export.VyaparInvoiceTemplateEngine
-import com.example.ui.export.VyaparInvoiceTemplateStyle
+import com.example.ui.export.INVOICE_ACCENT_PRESETS
+import com.example.ui.export.UniversalInvoiceRenderPayload
+import com.example.ui.export.UniversalInvoiceTemplateEngine
+import com.example.ui.export.UniversalInvoiceTemplateStyle
 import com.example.ui.screens.engines.QrMatrixCanvas
 import com.example.ui.theme.LocalPosColors
 
@@ -86,7 +86,7 @@ import com.example.ui.theme.LocalPosColors
 @Composable
 fun InvoiceTemplateSelectionScreen(
     state: PosUiState,
-    vyaparState: VyaparUiState = VyaparUiState(),
+    suiteState: BusinessSuiteUiState = BusinessSuiteUiState(),
     onSaveBusiness: (Business) -> Unit,
     onBack: () -> Unit,
     isSw: Boolean = state.language == "sw"
@@ -100,7 +100,7 @@ fun InvoiceTemplateSelectionScreen(
 
     var selectedCategory by remember { mutableStateOf<InvoiceTemplateCategory?>(null) }
     var selectedStyle by remember(baseBiz.id, baseBiz.invoiceTemplateStyle) {
-        mutableStateOf(VyaparInvoiceTemplateStyle.fromCode(baseBiz.invoiceTemplateStyle))
+        mutableStateOf(UniversalInvoiceTemplateStyle.fromCode(baseBiz.invoiceTemplateStyle))
     }
     var accentHex by remember(baseBiz.id, baseBiz.invoiceAccentColorHex) {
         mutableStateOf(baseBiz.invoiceAccentColorHex.ifBlank { selectedStyle.defaultAccentHex })
@@ -173,9 +173,9 @@ fun InvoiceTemplateSelectionScreen(
     val previewPayload = remember(draftBusiness, realSale, state.customers) {
         if (realSale != null) {
             val party = state.customers.firstOrNull { it.id == realSale.customerId }
-            VyaparInvoiceTemplateEngine.fromSale(draftBusiness, realSale, party)
+            UniversalInvoiceTemplateEngine.fromSale(draftBusiness, realSale, party)
         } else {
-            VyaparInvoiceRenderPayload(
+            UniversalInvoiceRenderPayload(
                 docTitle = "TAX INVOICE",
                 docNumber = "PREVIEW-LAYOUT",
                 status = "SAMPLE",
@@ -210,13 +210,13 @@ fun InvoiceTemplateSelectionScreen(
         contract = ActivityResultContracts.CreateDocument("application/pdf")
     ) { uri ->
         if (uri != null) {
-            VyaparInvoiceTemplateEngine.writeStyledInvoicePdfToUri(
+            UniversalInvoiceTemplateEngine.writeStyledInvoicePdfToUri(
                 context = context,
                 uri = uri,
                 business = draftBusiness,
                 branch = state.activeBranch,
                 payload = previewPayload,
-                bankAccounts = vyaparState.bankAccounts,
+                bankAccounts = suiteState.bankAccounts,
                 overrideStyle = selectedStyle
             ).onSuccess {
                 actionFeedback = if (isSw) "PDF ya mfano imehifadhiwa" else "Sample PDF saved (${selectedStyle.displayName})"
@@ -231,8 +231,8 @@ fun InvoiceTemplateSelectionScreen(
     }
 
     val filteredStyles = remember(selectedCategory) {
-        if (selectedCategory == null) VyaparInvoiceTemplateStyle.entries
-        else VyaparInvoiceTemplateStyle.entries.filter { it.category == selectedCategory }
+        if (selectedCategory == null) UniversalInvoiceTemplateStyle.entries
+        else UniversalInvoiceTemplateStyle.entries.filter { it.category == selectedCategory }
     }
 
     Column(
@@ -286,7 +286,7 @@ fun InvoiceTemplateSelectionScreen(
                 TextButton(
                     onClick = {
                         selectedCategory = null
-                        selectedStyle = VyaparInvoiceTemplateStyle.fromCode(baseBiz.invoiceTemplateStyle)
+                        selectedStyle = UniversalInvoiceTemplateStyle.fromCode(baseBiz.invoiceTemplateStyle)
                         accentHex = baseBiz.invoiceAccentColorHex.ifBlank { selectedStyle.defaultAccentHex }
                         showLogo = baseBiz.showLogoOnReceipt
                         showQr = baseBiz.showQrOnReceipt
@@ -321,18 +321,18 @@ fun InvoiceTemplateSelectionScreen(
                 }
                 OutlinedButton(
                     onClick = {
-                        val html = VyaparInvoiceTemplateEngine.buildStyledHtml(
+                        val html = UniversalInvoiceTemplateEngine.buildStyledHtml(
                             business = draftBusiness,
                             branch = state.activeBranch,
                             payload = previewPayload,
                             overrideStyle = selectedStyle,
-                            bankAccounts = vyaparState.bankAccounts
+                            bankAccounts = suiteState.bankAccounts
                         )
                         ReceiptAndExportHelper.printHtmlDocument(
                             context = context,
                             jobName = "${draftBusiness.name} - ${selectedStyle.displayName}",
                             html = html,
-                            isA4 = selectedStyle != VyaparInvoiceTemplateStyle.THERMAL_80MM
+                            isA4 = selectedStyle != UniversalInvoiceTemplateStyle.THERMAL_80MM
                         )
                     },
                     modifier = Modifier.testTag("invoice_templates_print_button")
@@ -391,14 +391,14 @@ fun InvoiceTemplateSelectionScreen(
                             onClick = { selectedCategory = null },
                             label = {
                                 Text(
-                                    if (isSw) "Zote (${VyaparInvoiceTemplateStyle.entries.size})"
-                                    else "All (${VyaparInvoiceTemplateStyle.entries.size})"
+                                    if (isSw) "Zote (${UniversalInvoiceTemplateStyle.entries.size})"
+                                    else "All (${UniversalInvoiceTemplateStyle.entries.size})"
                                 )
                             },
                             modifier = Modifier.testTag("tpl_cat_ALL")
                         )
                         InvoiceTemplateCategory.entries.forEach { cat ->
-                            val count = VyaparInvoiceTemplateStyle.entries.count { it.category == cat }
+                            val count = UniversalInvoiceTemplateStyle.entries.count { it.category == cat }
                             FilterChip(
                                 selected = selectedCategory == cat,
                                 onClick = { selectedCategory = cat },
@@ -481,7 +481,7 @@ fun InvoiceTemplateSelectionScreen(
                                 accentColor = accentColor,
                                 payload = previewPayload,
                                 bankDetails = bankDetails.ifBlank {
-                                    vyaparState.bankAccounts.firstOrNull { it.isDefault }?.let { b ->
+                                    suiteState.bankAccounts.firstOrNull { it.isDefault }?.let { b ->
                                         "${b.bankName} • ${b.accountName} • A/C: ${b.accountNumber}"
                                     }.orEmpty()
                                 },
@@ -508,14 +508,14 @@ fun InvoiceTemplateSelectionScreen(
                             onClick = { selectedCategory = null },
                             label = {
                                 Text(
-                                    if (isSw) "Zote (${VyaparInvoiceTemplateStyle.entries.size})"
-                                    else "All (${VyaparInvoiceTemplateStyle.entries.size})"
+                                    if (isSw) "Zote (${UniversalInvoiceTemplateStyle.entries.size})"
+                                    else "All (${UniversalInvoiceTemplateStyle.entries.size})"
                                 )
                             },
                             modifier = Modifier.testTag("tpl_cat_ALL")
                         )
                         InvoiceTemplateCategory.entries.forEach { cat ->
-                            val count = VyaparInvoiceTemplateStyle.entries.count { it.category == cat }
+                            val count = UniversalInvoiceTemplateStyle.entries.count { it.category == cat }
                             FilterChip(
                                 selected = selectedCategory == cat,
                                 onClick = { selectedCategory = cat },
@@ -548,7 +548,7 @@ fun InvoiceTemplateSelectionScreen(
                         accentColor = accentColor,
                         payload = previewPayload,
                         bankDetails = bankDetails.ifBlank {
-                            vyaparState.bankAccounts.firstOrNull { it.isDefault }?.let { b ->
+                            suiteState.bankAccounts.firstOrNull { it.isDefault }?.let { b ->
                                 "${b.bankName} • ${b.accountName} • A/C: ${b.accountNumber}"
                             }.orEmpty()
                         },
@@ -593,7 +593,7 @@ fun InvoiceTemplateSelectionScreen(
 
 @Composable
 private fun TemplateWireframeCard(
-    style: VyaparInvoiceTemplateStyle,
+    style: UniversalInvoiceTemplateStyle,
     selected: Boolean,
     accentColor: Color,
     isSw: Boolean,
@@ -624,8 +624,8 @@ private fun TemplateWireframeCard(
                 shape = RoundedCornerShape(6.dp),
                 color = Color.White,
                 border = when (style) {
-                    VyaparInvoiceTemplateStyle.TALLY_DOUBLE_BORDER -> BorderStroke(2.dp, effectiveAccent)
-                    VyaparInvoiceTemplateStyle.CLASSIC_GST -> BorderStroke(1.2.dp, Color(0xFF334155))
+                    UniversalInvoiceTemplateStyle.TALLY_DOUBLE_BORDER -> BorderStroke(2.dp, effectiveAccent)
+                    UniversalInvoiceTemplateStyle.CLASSIC_GST -> BorderStroke(1.2.dp, Color(0xFF334155))
                     else -> BorderStroke(0.8.dp, Color(0xFFCBD5E1))
                 },
                 modifier = Modifier
@@ -633,7 +633,7 @@ private fun TemplateWireframeCard(
                     .height(84.dp)
             ) {
                 when (style) {
-                    VyaparInvoiceTemplateStyle.MODERN_ACCENT -> {
+                    UniversalInvoiceTemplateStyle.MODERN_ACCENT -> {
                         Column(Modifier.fillMaxSize()) {
                             Box(Modifier.fillMaxWidth().height(20.dp).background(effectiveAccent)) {
                                 Box(Modifier.padding(4.dp).size(10.dp).background(Color.White.copy(alpha = 0.85f), RoundedCornerShape(2.dp)))
@@ -641,7 +641,7 @@ private fun TemplateWireframeCard(
                             WireframeLines(accent = effectiveAccent, zebra = true)
                         }
                     }
-                    VyaparInvoiceTemplateStyle.EXECUTIVE_SIDEBAR -> {
+                    UniversalInvoiceTemplateStyle.EXECUTIVE_SIDEBAR -> {
                         Row(Modifier.fillMaxSize()) {
                             Box(Modifier.width(9.dp).fillMaxHeight().background(effectiveAccent))
                             Column(Modifier.weight(1f).padding(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -650,7 +650,7 @@ private fun TemplateWireframeCard(
                             }
                         }
                     }
-                    VyaparInvoiceTemplateStyle.LANDSCAPE_PRO -> {
+                    UniversalInvoiceTemplateStyle.LANDSCAPE_PRO -> {
                         Column(Modifier.fillMaxSize()) {
                             Box(Modifier.fillMaxWidth().height(5.dp).background(effectiveAccent))
                             Row(Modifier.padding(5.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -660,7 +660,7 @@ private fun TemplateWireframeCard(
                             WireframeLines(accent = effectiveAccent, zebra = false)
                         }
                     }
-                    VyaparInvoiceTemplateStyle.MINIMAL_ELEGANT -> {
+                    UniversalInvoiceTemplateStyle.MINIMAL_ELEGANT -> {
                         Column(Modifier.fillMaxSize().padding(6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             Box(Modifier.fillMaxWidth().height(2.dp).background(effectiveAccent))
                             Spacer(Modifier.height(2.dp))
@@ -668,14 +668,14 @@ private fun TemplateWireframeCard(
                             WireframeLines(accent = Color(0xFF94A3B8), zebra = false)
                         }
                     }
-                    VyaparInvoiceTemplateStyle.COMPACT_HALF_PAGE -> {
+                    UniversalInvoiceTemplateStyle.COMPACT_HALF_PAGE -> {
                         Column(Modifier.fillMaxSize().padding(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Box(Modifier.fillMaxWidth().height(12.dp).background(effectiveAccent.copy(alpha = 0.2f), RoundedCornerShape(3.dp)))
                             WireframeLines(accent = effectiveAccent, zebra = false)
                             Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFCBD5E1)))
                         }
                     }
-                    VyaparInvoiceTemplateStyle.THERMAL_80MM -> {
+                    UniversalInvoiceTemplateStyle.THERMAL_80MM -> {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Surface(
                                 shape = RoundedCornerShape(3.dp),
@@ -698,7 +698,7 @@ private fun TemplateWireframeCard(
                             }
                         }
                     }
-                    VyaparInvoiceTemplateStyle.CLASSIC_GST -> {
+                    UniversalInvoiceTemplateStyle.CLASSIC_GST -> {
                         Column(Modifier.fillMaxSize().padding(4.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Box(Modifier.fillMaxWidth().height(12.dp).background(Color(0xFFE2E8F0)))
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -708,7 +708,7 @@ private fun TemplateWireframeCard(
                             WireframeLines(accent = Color(0xFF334155), zebra = false)
                         }
                     }
-                    VyaparInvoiceTemplateStyle.TALLY_DOUBLE_BORDER -> {
+                    UniversalInvoiceTemplateStyle.TALLY_DOUBLE_BORDER -> {
                         Surface(
                             color = Color.Transparent,
                             border = BorderStroke(0.8.dp, effectiveAccent.copy(alpha = 0.65f)),
@@ -724,15 +724,15 @@ private fun TemplateWireframeCard(
                         Column(Modifier.fillMaxSize().padding(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Box(
                                 Modifier.fillMaxWidth().height(
-                                    if (style == VyaparInvoiceTemplateStyle.PREMIUM_GRADIENT ||
-                                        style == VyaparInvoiceTemplateStyle.EXECUTIVE_DARK) 20.dp else 7.dp
+                                    if (style == UniversalInvoiceTemplateStyle.PREMIUM_GRADIENT ||
+                                        style == UniversalInvoiceTemplateStyle.EXECUTIVE_DARK) 20.dp else 7.dp
                                 ).background(effectiveAccent, RoundedCornerShape(3.dp))
                             )
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Box(Modifier.weight(1f).height(12.dp).background(effectiveAccent.copy(alpha = 0.08f), RoundedCornerShape(2.dp)))
                                 Box(Modifier.weight(1f).height(12.dp).background(Color(0xFFF1F5F9), RoundedCornerShape(2.dp)))
                             }
-                            WireframeLines(accent = effectiveAccent, zebra = style == VyaparInvoiceTemplateStyle.TEAL_WAVE)
+                            WireframeLines(accent = effectiveAccent, zebra = style == UniversalInvoiceTemplateStyle.TEAL_WAVE)
                         }
                     }
                 }
@@ -782,7 +782,7 @@ private fun WireframeLines(accent: Color, zebra: Boolean) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TemplateCustomizationPanel(
-    selectedStyle: VyaparInvoiceTemplateStyle,
+    selectedStyle: UniversalInvoiceTemplateStyle,
     accentHex: String,
     onAccentHexChange: (String) -> Unit,
     showLogo: Boolean,
@@ -829,7 +829,7 @@ private fun TemplateCustomizationPanel(
                 color = posColors.mutedText
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                VYAPAR_ACCENT_PRESETS.forEach { preset ->
+                INVOICE_ACCENT_PRESETS.forEach { preset ->
                     val dotColor = parseComposeColor(preset.hex, posColors.accentBlue)
                     FilterChip(
                         selected = accentHex.equals(preset.hex, ignoreCase = true),
@@ -954,16 +954,16 @@ private fun TemplateCustomizationPanel(
 @Composable
 private fun LiveInvoicePaperPreview(
     business: Business,
-    style: VyaparInvoiceTemplateStyle,
+    style: UniversalInvoiceTemplateStyle,
     accentColor: Color,
-    payload: VyaparInvoiceRenderPayload,
+    payload: UniversalInvoiceRenderPayload,
     bankDetails: String,
     isSampleWireframe: Boolean,
     isSw: Boolean
 ) {
     val currency = business.currency.ifBlank { "TZS" }
     val posColors = LocalPosColors.current
-    val isThermal = style == VyaparInvoiceTemplateStyle.THERMAL_80MM
+    val isThermal = style == UniversalInvoiceTemplateStyle.THERMAL_80MM
     val qrSizeDp = BusinessLogoUtils.resolveReceiptQrSizeDp(business.receiptQrSize)
         .let { if (isThermal) (it * 0.85f).coerceAtLeast(48.dp) else it }
 
@@ -993,13 +993,13 @@ private fun LiveInvoicePaperPreview(
         val paperWidthCap = when {
             isThermal && business.printerWidthMm == 58L -> 250.dp
             isThermal -> 320.dp
-            style == VyaparInvoiceTemplateStyle.COMPACT_HALF_PAGE -> 440.dp
-            style == VyaparInvoiceTemplateStyle.LANDSCAPE_PRO -> 760.dp
+            style == UniversalInvoiceTemplateStyle.COMPACT_HALF_PAGE -> 440.dp
+            style == UniversalInvoiceTemplateStyle.LANDSCAPE_PRO -> 760.dp
             else -> 600.dp
         }
         val paperBorder = when (style) {
-            VyaparInvoiceTemplateStyle.TALLY_DOUBLE_BORDER -> BorderStroke(3.dp, accentColor)
-            VyaparInvoiceTemplateStyle.CLASSIC_GST -> BorderStroke(1.5.dp, Color(0xFF334155))
+            UniversalInvoiceTemplateStyle.TALLY_DOUBLE_BORDER -> BorderStroke(3.dp, accentColor)
+            UniversalInvoiceTemplateStyle.CLASSIC_GST -> BorderStroke(1.5.dp, Color(0xFF334155))
             else -> BorderStroke(1.dp, Color(0xFFCBD5E1))
         }
 
@@ -1016,14 +1016,14 @@ private fun LiveInvoicePaperPreview(
                 .testTag("live_invoice_paper_preview")
         ) {
             val contentModifier = when (style) {
-                VyaparInvoiceTemplateStyle.TALLY_DOUBLE_BORDER -> Modifier
+                UniversalInvoiceTemplateStyle.TALLY_DOUBLE_BORDER -> Modifier
                     .padding(4.dp)
                     .background(Color.White)
                 else -> Modifier
             }
 
             Row(modifier = contentModifier.fillMaxWidth()) {
-                if (style == VyaparInvoiceTemplateStyle.EXECUTIVE_SIDEBAR) {
+                if (style == UniversalInvoiceTemplateStyle.EXECUTIVE_SIDEBAR) {
                     Box(
                         modifier = Modifier
                             .width(10.dp)
@@ -1068,9 +1068,9 @@ private fun LiveInvoicePaperPreview(
                     } else {
                         // Styled Header by template family
                         when (style) {
-                            VyaparInvoiceTemplateStyle.MODERN_ACCENT,
-                            VyaparInvoiceTemplateStyle.PREMIUM_GRADIENT,
-                            VyaparInvoiceTemplateStyle.EXECUTIVE_DARK -> {
+                            UniversalInvoiceTemplateStyle.MODERN_ACCENT,
+                            UniversalInvoiceTemplateStyle.PREMIUM_GRADIENT,
+                            UniversalInvoiceTemplateStyle.EXECUTIVE_DARK -> {
                                 Surface(
                                     color = accentColor,
                                     shape = RoundedCornerShape(6.dp),
@@ -1079,29 +1079,29 @@ private fun LiveInvoicePaperPreview(
                                     PreviewHeaderRow(business, payload, onDark = true, accentColor = Color.White)
                                 }
                             }
-                            VyaparInvoiceTemplateStyle.MINIMAL_ELEGANT -> {
+                            UniversalInvoiceTemplateStyle.MINIMAL_ELEGANT -> {
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Box(Modifier.fillMaxWidth().height(3.dp).background(accentColor))
                                     PreviewHeaderRow(business, payload, onDark = false, accentColor = accentColor)
                                     HorizontalDivider(color = Color(0xFFE2E8F0))
                                 }
                             }
-                            VyaparInvoiceTemplateStyle.LANDSCAPE_PRO -> {
+                            UniversalInvoiceTemplateStyle.LANDSCAPE_PRO -> {
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Box(Modifier.fillMaxWidth().height(5.dp).background(accentColor))
                                     PreviewHeaderRow(business, payload, onDark = false, accentColor = accentColor)
                                 }
                             }
-                            VyaparInvoiceTemplateStyle.CORPORATE_CLASSIC -> {
+                            UniversalInvoiceTemplateStyle.CORPORATE_CLASSIC -> {
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Box(Modifier.fillMaxWidth().height(4.dp).background(accentColor))
                                     PreviewHeaderRow(business, payload, onDark = false, accentColor = accentColor)
                                     HorizontalDivider(color = Color(0xFFD7DFEA))
                                 }
                             }
-                            VyaparInvoiceTemplateStyle.TEAL_WAVE -> {
+                            UniversalInvoiceTemplateStyle.TEAL_WAVE -> {
                                 Surface(
-                                    color = Color(0xFFEAF6F5),
+                                    color = accentColor.copy(alpha = 0.10f),
                                     border = BorderStroke(1.dp, accentColor.copy(alpha = 0.35f)),
                                     shape = RoundedCornerShape(6.dp),
                                     modifier = Modifier.fillMaxWidth()
@@ -1109,7 +1109,7 @@ private fun LiveInvoicePaperPreview(
                                     PreviewHeaderRow(business, payload, onDark = false, accentColor = accentColor)
                                 }
                             }
-                            VyaparInvoiceTemplateStyle.PREMIUM_GOLD -> {
+                            UniversalInvoiceTemplateStyle.PREMIUM_GOLD -> {
                                 Surface(
                                     color = Color(0xFFFFFBF2),
                                     border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f)),
@@ -1185,7 +1185,7 @@ private fun LiveInvoicePaperPreview(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(if (style == VyaparInvoiceTemplateStyle.MODERN_ACCENT && idx % 2 == 1) Color(0xFFF8FAFC) else Color.White)
+                                .background(if (style == UniversalInvoiceTemplateStyle.MODERN_ACCENT && idx % 2 == 1) Color(0xFFF8FAFC) else Color.White)
                                 .padding(horizontal = 8.dp, vertical = 4.dp),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -1280,7 +1280,7 @@ private fun LiveInvoicePaperPreview(
 @Composable
 private fun PreviewHeaderRow(
     business: Business,
-    payload: VyaparInvoiceRenderPayload,
+    payload: UniversalInvoiceRenderPayload,
     onDark: Boolean,
     accentColor: Color
 ) {

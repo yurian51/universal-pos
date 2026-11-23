@@ -672,6 +672,75 @@ class PosRepository(
         }
     }
 
+    suspend fun refreshDashboardData(businessId: String): Result<Unit> {
+        if (businessId.isBlank()) {
+            return Result.failure(IllegalArgumentException("No active business selected"))
+        }
+        return try {
+            val uid = requireUserId()
+            val bizRef = db.collection("businesses").document(businessId)
+            val prodSnap = bizRef.collection("products")
+                .whereArrayContains("memberUids", uid)
+                .get()
+                .await()
+            val products = prodSnap.toObjects(Product::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            localDb?.productCacheDao()?.upsertAll(
+                products.map { p ->
+                    CachedProductEntity(
+                        id = p.id,
+                        businessId = p.businessId,
+                        branchId = p.branchId,
+                        name = p.name,
+                        sku = p.sku,
+                        barcode = p.barcode,
+                        hsnCode = p.hsnCode,
+                        mrpMinor = p.mrpMinor,
+                        category = p.category,
+                        brand = p.brand,
+                        variantName = p.variantName,
+                        unit = p.unit,
+                        purchasePriceMinor = p.purchasePriceMinor,
+                        sellingPriceMinor = p.sellingPriceMinor,
+                        wholesalePriceMinor = p.wholesalePriceMinor,
+                        taxRateBps = p.taxRateBps,
+                        taxCalculationType = p.taxCalculationType,
+                        fixedTaxMinorPerUnit = p.fixedTaxMinorPerUnit,
+                        stockQty = p.stockQty,
+                        minStockLevel = p.minStockLevel,
+                        damagedQty = p.damagedQty,
+                        expiredQty = p.expiredQty,
+                        batchNumber = p.batchNumber,
+                        expiryDateIso = p.expiryDateIso,
+                        requiresPrescription = p.requiresPrescription,
+                        manufacturer = p.manufacturer,
+                        registrationRef = p.registrationRef,
+                        isQuarantined = p.isQuarantined,
+                        size = p.size,
+                        color = p.color,
+                        weightOrMeasure = p.weightOrMeasure,
+                        warrantyMonths = p.warrantyMonths,
+                        isActive = p.isActive
+                    )
+                }
+            )
+            // Also refresh sales and expenses collections from Firestore so real-time listeners stay warm
+            bizRef.collection("sales")
+                .whereArrayContains("memberUids", uid)
+                .get()
+                .await()
+            bizRef.collection("expenses")
+                .whereArrayContains("memberUids", uid)
+                .get()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, "businesses/$businessId/dashboard")
+            Result.failure(e)
+        }
+    }
+
     fun observeCachedProducts(businessId: String): Flow<List<CachedProductEntity>> =
         localDb?.productCacheDao()?.observeProducts(businessId) ?: flow { emit(emptyList()) }
 
@@ -856,7 +925,7 @@ class PosRepository(
                 mapOf(
                     "name" to business.name.take(120),
                     "businessType" to business.businessType.take(60),
-                    "industryProfiles" to business.industryProfiles.take(16),
+                    "industryProfiles" to business.industryProfiles.take(24),
                     "country" to business.country.take(80),
                     "currency" to business.currency.take(10),
                     "baseCurrency" to business.baseCurrency.ifBlank { business.currency }.take(10),
@@ -872,7 +941,7 @@ class PosRepository(
                     "vatNumber" to business.vatNumber.take(60),
                     "address" to business.address.take(240),
                     "phone" to business.phone.take(40),
-                    "logoBase64" to business.logoBase64.take(65536),
+                    "logoBase64" to business.logoBase64.take(980_000),
                     "receiptHeaderNote" to business.receiptHeaderNote.take(180),
                     "receiptFooter" to business.receiptFooter.take(240),
                     "showLogoOnReceipt" to business.showLogoOnReceipt,

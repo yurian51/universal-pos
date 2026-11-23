@@ -67,8 +67,8 @@ The current Android app already has substantial foundations:
 | Parties | `CrmSupplyScreen`, `Customer`, `Supplier` | Customer/supplier, statements, payments and reminders exist; next: unified groups, full TIN/email/address/credit fields and duplicate-safe import |
 | Sales / POS | `PosTerminalScreen`, `SaleDocumentsScreen`, `PosCalculator` | POS, quotations/orders, returns, discounts, split/partial payment and receipts exist; next: document numbering, invoice tax groups, delivery challans and immutable line snapshots |
 | Purchases | `CrmSupplyScreen`, `PurchaseOrder`, `PurchaseReturn` | Purchase orders/receipts/returns exist; next: purchase invoice lifecycle, line snapshots, supplier credit and approval |
-| Accounting / cash-bank | `FinanceScreen`, `AccountingEngine`, `VyaparModels` | Cash drawer, ledgers and statements exist; next: multiple account types, reconciliation, cheques and loan schedules |
-| Reports | `ReportsScreen`, `VyaparReportBuilder` | Date filters, core reports and exports exist; next: full report catalogue, saved filters, schedules and role-scoped exports |
+| Accounting / cash-bank | `FinanceScreen`, `AccountingEngine`, `BusinessSuiteModels` | Cash drawer, ledgers and statements exist; next: multiple account types, reconciliation, cheques and loan schedules |
+| Reports | `ReportsScreen`, `UniversalReportBuilder` | Date filters, core reports and exports exist; next: full report catalogue, saved filters, schedules and role-scoped exports |
 | Online store | `OnlineStoreScreen`, `StoreOrder` | Store surface and order model exist; next: public catalogue API, QR/link, stock reservation and verified payment flow |
 | Security & backup | `AndroidKeystoreVault`, `PortableBackupArchive`, `DeviceBackupRestoreManager` | Keystore, encrypted archive, audit and device backup foundations exist; full cloud business backup and tested restore drill remain separate work |
 

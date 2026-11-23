@@ -60,6 +60,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -103,6 +104,7 @@ fun AuthScreen(
     val authState by authViewModel.uiState.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
+        withFrameNanos { }
         authViewModel.attemptAutoSignIn(context, credentialManager)
     }
 

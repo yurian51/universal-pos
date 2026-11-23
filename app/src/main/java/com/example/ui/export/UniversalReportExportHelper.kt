@@ -85,6 +85,9 @@ object UniversalReportExportHelper {
     ): Result<Unit> {
         val currency = business.currency.ifBlank { "TZS" }
         val items = products.filter { it.isActive }.take(120)
+        val templateStyle = UniversalInvoiceTemplateStyle.fromCode(business.invoiceTemplateStyle)
+        val accentInt = UniversalInvoiceTemplateEngine.resolveAccentColorInt(business, templateStyle)
+        val logoBmp = if (business.showLogoOnReceipt) UniversalInvoiceTemplateEngine.decodeLogoBitmap(business) else null
         return try {
             val doc = PdfDocument()
             try {
@@ -94,13 +97,16 @@ object UniversalReportExportHelper {
                 val colW = 170f
                 val rowH = 104f
                 val leftMargin = 36f
-                val topMargin = 48f
+                val topMargin = 62f
 
-                val titlePaint = Paint().apply { textSize = 11f; isFakeBoldText = true }
-                val skuPaint = Paint().apply { textSize = 8.5f }
-                val pricePaint = Paint().apply { textSize = 11f; isFakeBoldText = true }
+                val bannerPaint = Paint().apply { color = accentInt; style = Paint.Style.FILL }
+                val accentStroke = Paint().apply { color = accentInt; style = Paint.Style.STROKE; strokeWidth = 1.4f }
+                val headerPaint = Paint().apply { color = android.graphics.Color.WHITE; textSize = 11.5f; isFakeBoldText = true }
+                val titlePaint = Paint().apply { color = android.graphics.Color.rgb(15, 23, 42); textSize = 10.5f; isFakeBoldText = true }
+                val skuPaint = Paint().apply { color = android.graphics.Color.rgb(71, 85, 105); textSize = 8.2f }
+                val pricePaint = Paint().apply { color = accentInt; textSize = 11f; isFakeBoldText = true }
                 val borderPaint = Paint().apply {
-                    color = android.graphics.Color.LTGRAY
+                    color = android.graphics.Color.rgb(203, 213, 225)
                     style = Paint.Style.STROKE
                     strokeWidth = 0.8f
                 }
@@ -114,11 +120,31 @@ object UniversalReportExportHelper {
                     val pageInfo = PdfDocument.PageInfo.Builder(595, 842, pageIdx + 1).create()
                     val page = doc.startPage(pageInfo)
                     val canvas = page.canvas
+                    UniversalInvoiceTemplateEngine.drawTemplateFrame(
+                        canvas = canvas,
+                        pageWidth = 595,
+                        pageHeight = 842,
+                        style = templateStyle,
+                        accentPaint = bannerPaint,
+                        accentStroke = accentStroke,
+                        borderPaint = borderPaint
+                    )
+                    canvas.drawRoundRect(android.graphics.RectF(leftMargin, 24f, 595f - leftMargin, 52f), 4f, 4f, bannerPaint)
+                    var hdrX = leftMargin + 8f
+                    if (logoBmp != null) {
+                        UniversalInvoiceTemplateEngine.drawCircularLogo(
+                            canvas,
+                            logoBmp,
+                            android.graphics.RectF(leftMargin + 6f, 27f, leftMargin + 28f, 49f),
+                            borderPaint
+                        )
+                        hdrX = leftMargin + 34f
+                    }
                     canvas.drawText(
-                        "${business.name} — Barcode & Price Stickers (${pageIdx + 1}/${pages.size})",
-                        leftMargin,
-                        30f,
-                        titlePaint
+                        "${business.name.ifBlank { AppBrand.APP_NAME }} — Barcode & Price Stickers (${pageIdx + 1}/${pages.size})",
+                        hdrX,
+                        42f,
+                        headerPaint
                     )
                     chunk.forEachIndexed { idx, prod ->
                         val r = idx / cols
@@ -126,6 +152,7 @@ object UniversalReportExportHelper {
                         val x = leftMargin + c * (colW + 8f)
                         val y = topMargin + r * (rowH + 6f)
                         canvas.drawRect(x, y, x + colW, y + rowH, borderPaint)
+                        canvas.drawRect(x, y, x + colW, y + 3f, bannerPaint)
                         canvas.drawText(prod.name.take(22), x + 8f, y + 18f, titlePaint)
                         canvas.drawText("SKU: ${prod.sku.take(18)}", x + 8f, y + 32f, skuPaint)
 
@@ -148,16 +175,24 @@ object UniversalReportExportHelper {
                         canvas.drawText(code.take(20), x + 8f, y + 78f, skuPaint)
                         canvas.drawText(MoneyFormatter.format(prod.sellingPriceMinor, currency), x + 8f, y + 95f, pricePaint)
                     }
-                    canvas.drawText("${AppBrand.APP_NAME} | ${AppBrand.FOOTER_LINE}", leftMargin, 824f, skuPaint)
+                    val footerExtra = business.receiptFooter.takeIf { it.isNotBlank() }?.let { " | $it" }.orEmpty()
+                    canvas.drawText("${business.name.ifBlank { AppBrand.APP_NAME }} | ${AppBrand.FOOTER_LINE}$footerExtra", leftMargin, 824f, skuPaint)
                     doc.finishPage(page)
                 }
 
                 val baos = java.io.ByteArrayOutputStream()
                 doc.writeTo(baos)
-                val out = context.contentResolver.openOutputStream(uri) ?: error("Unable to open output stream")
-                out.use { it.write(baos.toByteArray()) }
+                val outStream = if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
+                    val f = java.io.File(uri.path!!)
+                    f.parentFile?.mkdirs()
+                    f.outputStream()
+                } else {
+                    context.contentResolver.openOutputStream(uri) ?: error("Unable to open output stream")
+                }
+                outStream.use { it.write(baos.toByteArray()) }
                 Result.success(Unit)
             } finally {
+                logoBmp?.recycle()
                 runCatching { doc.close() }
             }
         } catch (e: Exception) {
@@ -173,20 +208,39 @@ object UniversalReportExportHelper {
     ): Result<Unit> {
         val currency = business.currency.ifBlank { "TZS" }
         val active = products.filter { it.isActive }
-        val lines = buildList {
-            add("Business: ${business.name} | Tel: ${business.phone}")
-            if (business.address.isNotBlank()) add("Address: ${business.address}")
-            add("Catalog Items: ${active.size}")
-            add("------------------------------------------------------------")
-            active.forEachIndexed { idx, p ->
-                add("${idx + 1}. ${p.name} [${p.category}] | ${MoneyFormatter.format(p.sellingPriceMinor, currency)}/${p.unit} | Stock: ${p.stockQty}")
-            }
+        val meta = listOfNotNull(
+            business.phone.takeIf { it.isNotBlank() }?.let { "Tel: $it" },
+            business.address.takeIf { it.isNotBlank() },
+            business.tinNumber.takeIf { it.isNotBlank() }?.let { "TIN: $it" },
+            "Currency: $currency"
+        ).joinToString(" | ")
+        val headers = listOf("SKU", "Product Name", "Category", "Unit", "Price ($currency)", "Stock")
+        val rows = active.map { p ->
+            listOf(
+                p.sku,
+                p.name,
+                p.category.ifBlank { "General" },
+                p.unit.ifBlank { "Pcs" },
+                MoneyFormatter.format(p.sellingPriceMinor, currency),
+                p.stockQty.toString()
+            )
         }
-        return ReceiptAndExportHelper.writeReportPdfToUri(
+        val inStockCount = active.count { it.stockQty > 0L }
+        return ReceiptAndExportHelper.writeTabularReportPdfToUri(
             context = context,
             uri = uri,
-            title = "${business.name} — Product Price List & Catalog",
-            lines = lines
+            businessName = business.name.ifBlank { AppBrand.APP_NAME },
+            businessMeta = meta,
+            title = "Product Price List & Catalog",
+            subtitle = "${active.size} active items",
+            kpis = listOf(
+                "Catalog Items" to active.size.toString(),
+                "In Stock SKUs" to inStockCount.toString()
+            ),
+            headers = headers,
+            rows = rows,
+            rightAlignedColumns = setOf(4, 5),
+            business = business
         )
     }
 

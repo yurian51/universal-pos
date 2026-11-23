@@ -182,7 +182,19 @@ object ExcelWorkbookExporter {
      * 12 = Statement section banner (#E0E7FF bold navy) + border
      */
     private fun buildStylesXml(accentColorHex: String): String {
-        val accent = "FF" + accentColorHex.removePrefix("#").takeIf { it.matches(Regex("(?i)^[0-9a-f]{6}$")) }.orEmpty().ifBlank { "1D4ED8" }.uppercase(Locale.US)
+        val hexClean = accentColorHex.removePrefix("#").takeIf { it.matches(Regex("(?i)^[0-9a-f]{6}$")) }.orEmpty().ifBlank { "1D4ED8" }.uppercase(Locale.US)
+        val accent = "FF$hexClean"
+        val r = hexClean.substring(0, 2).toInt(16)
+        val g = hexClean.substring(2, 4).toInt(16)
+        val b = hexClean.substring(4, 6).toInt(16)
+        fun tintHex(weight: Float): String {
+            val tr = (r * weight + 255f * (1f - weight)).toInt().coerceIn(0, 255)
+            val tg = (g * weight + 255f * (1f - weight)).toInt().coerceIn(0, 255)
+            val tb = (b * weight + 255f * (1f - weight)).toInt().coerceIn(0, 255)
+            return String.format(Locale.US, "FF%02X%02X%02X", tr, tg, tb)
+        }
+        val kpiTint = tintHex(0.08f)
+        val sectionTint = tintHex(0.15f)
         return """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
   <fonts count="5">
@@ -198,8 +210,8 @@ object ExcelWorkbookExporter {
     <fill><patternFill patternType="solid"><fgColor rgb="$accent"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFF8FAFC"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFE2E8F0"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFEEF2FF"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFE0E7FF"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="$kpiTint"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="$sectionTint"/></patternFill></fill>
   </fills>
   <borders count="3">
     <border><left/><right/><top/><bottom/><diagonal/></border>
@@ -271,7 +283,7 @@ object ExcelWorkbookExporter {
     <xdr:pic>
       <xdr:nvPicPr><xdr:cNvPr id="1" name="Business Logo" descr="Business logo"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>
       <xdr:blipFill><a:blip r:embed="rId1" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>
-      <xdr:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr>
+      <xdr:spPr><a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom></xdr:spPr>
     </xdr:pic>
     <xdr:clientData/>
   </xdr:twoCellAnchor>

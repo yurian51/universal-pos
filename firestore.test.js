@@ -1406,3 +1406,28 @@ test("RBAC system supports Admin/Manager/Cashier assignment, user_directory look
     })
   );
 });
+
+// 16. Business logo supports up to 1MB Base64 and Stationery & Services industry profiles
+test("Business accepts ~900KB logoBase64 and Stationery & Services profile while rejecting >1MB logoBase64", async () => {
+  await seedBusiness("biz_1", [ALICE_UID]);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const nearOneMbLogo = "A".repeat(900000);
+  const overLimitLogo = "A".repeat(1000001);
+
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc("biz_1").update({
+      businessType: "Stationery & Services",
+      industryProfiles: ["STATIONERY_AND_SERVICES", "STATIONERY"],
+      logoBase64: nearOneMbLogo,
+      updatedAt: nowTs(),
+    })
+  );
+
+  await assertFails(
+    aliceDb.collection("businesses").doc("biz_1").update({
+      logoBase64: overLimitLogo,
+      updatedAt: nowTs(),
+    })
+  );
+});
+

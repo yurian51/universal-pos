@@ -154,6 +154,8 @@ fun ReportsScreen(
                 context = context,
                 uri = uri,
                 businessName = bizName,
+                businessLogoBase64 = state.activeBusiness?.logoBase64.orEmpty(),
+                accentColorHex = state.activeBusiness?.invoiceAccentColorHex ?: "#1D4ED8",
                 sheets = listOf(
                     ExcelSheetData(
                         sheetName = activeReport.title,
@@ -215,7 +217,8 @@ fun ReportsScreen(
                 headers = activeReport.headers,
                 rows = activeReport.rows,
                 totalsRow = activeReport.totalsRow,
-                rightAlignedColumns = activeReport.rightAlignedColumns
+                rightAlignedColumns = activeReport.rightAlignedColumns,
+                business = state.activeBusiness
             )
             statusBanner = if (res.isSuccess) "${activeReport.title} PDF exported" else "PDF export failed"
         }
@@ -335,7 +338,8 @@ fun ReportsScreen(
                         headers = activeReport.headers,
                         rows = activeReport.rows,
                         totalsRow = activeReport.totalsRow,
-                        rightAlignedColumns = activeReport.rightAlignedColumns
+                        rightAlignedColumns = activeReport.rightAlignedColumns,
+                        business = state.activeBusiness
                     )
                     ReceiptAndExportHelper.printHtmlDocument(context, activeReport.title, html, isA4 = true)
                 },

@@ -188,6 +188,8 @@ enum class IndustryProfile(
     MANUFACTURING("Manufacturing & Bakery", "Production", "Raw material BOMs & finished goods orders"),
     DISTRIBUTION("Distribution / Field Sales", "Supply", "Van stock transfers, regional pricing"),
     LOGISTICS("Warehouse & Logistics", "Supply", "Multi-warehouse bins & transfer manifests"),
+    STATIONERY("Stationery & Bookshop", "Services", "Notebooks, school supplies, office stationery & books"),
+    STATIONERY_AND_SERVICES("Stationery & Services", "Services", "Stationery retail, printing, photocopying, binding & secretarial services"),
     SERVICES("Professional Services", "Services", "Time/service billing, appointments & quotes"),
     ECOMMERCE("Omnichannel E-Commerce", "Digital", "QR catalog verification & external sync hooks")
 }

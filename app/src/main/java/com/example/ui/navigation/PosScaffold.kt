@@ -366,8 +366,7 @@ fun PosAppScaffold(
                                         BusinessLogoBadge(
                                             logoBase64 = bizLogo,
                                             businessName = state.activeBusiness?.name ?: "Business",
-                                            sizeDp = 20.dp,
-                                            cornerRadius = 5.dp
+                                            sizeDp = 28.dp
                                         )
                                     } else {
                                         Icon(
@@ -614,7 +613,8 @@ fun PosAppScaffold(
                                 onNavigateToInventory = { activeDest = PosNavDestination.INVENTORY },
                                 onViewReceipt = { viewModel.showReceiptPreview(it) },
                                 onOpenQrScanner = launchGlobalScanner,
-                                onNavigateRoute = ::navigateByRouteName
+                                onNavigateRoute = ::navigateByRouteName,
+                                onRefreshDashboard = { viewModel.refreshDashboardFromFirestore() }
                             )
                             PosNavDestination.POS -> PosTerminalScreen(
                                 state = state,
@@ -762,6 +762,7 @@ fun PosAppScaffold(
     }
 
     if (showGlobalScanner) {
+        val localProducts by viewModel.localProducts.collectAsStateWithLifecycle()
         fun handleUniversalScan(rawCode: String) {
             showGlobalScanner = false
             val parsed = ScannedCodeParser.parse(rawCode)
@@ -775,11 +776,8 @@ fun PosAppScaffold(
                     viewModel.notify("Receipt '${parsed.receiptNumber.ifBlank { rawCode }}' not in local ledger")
                 }
             } else {
-                val prod = viewModel.findProductByScannedCode(rawCode)
-                if (prod != null) {
-                    viewModel.addProductToCart(prod)
+                if (viewModel.scanBarcodeOrSku(rawCode)) {
                     activeDest = PosNavDestination.POS
-                    viewModel.notify("Added ${prod.name} to POS cart")
                 } else {
                     activeDest = PosNavDestination.INVENTORY
                     viewModel.notify("No catalog match for '${parsed.primaryLookupCode}'. Open Scan & Load in Inventory to add it.")
@@ -790,8 +788,11 @@ fun PosAppScaffold(
         BarcodeScannerDialog(
             title = "Universal QR / Barcode Scanner",
             products = state.products,
+            localProducts = localProducts,
             sales = state.sales,
             currency = state.activeBusiness?.currency ?: "TZS",
+            cartItemCount = state.cartItems.sumOf { it.qty }.toInt(),
+            cartTotalFormatted = MoneyFormatter.format(state.cartTotals.totalMinor, state.activeBusiness?.currency ?: "TZS"),
             onBarcodeDetected = ::handleUniversalScan,
             onScanResult = { res -> handleUniversalScan(res.rawValue) },
             onDismiss = { showGlobalScanner = false }

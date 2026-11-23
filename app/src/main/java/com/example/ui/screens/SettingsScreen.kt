@@ -54,6 +54,10 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -222,7 +226,7 @@ fun SettingsScreen(
                 tz = state.activeBusiness?.timezone ?: "Africa/Dar_es_Salaam",
                 dateFormat = state.activeBusiness?.dateFormat ?: "DD/MM/YYYY"
             )
-            ExcelWorkbookEngine.writeWorkbookToUri(context, uri, sheets)
+            ExcelWorkbookEngine.writeWorkbookToUri(context, uri, sheets, business = state.activeBusiness)
                 .onSuccess { viewModel.notify("Audit logs exported to Excel (.xlsx)") }
                 .onFailure { viewModel.notify("Audit Excel failed: ${it.message}") }
         }
@@ -1384,20 +1388,54 @@ fun SettingsScreen(
         var newBizCurrency by remember { mutableStateOf(state.activeBusiness?.currency ?: "TZS") }
         var newBizCountry by remember { mutableStateOf(state.activeBusiness?.country ?: "Tanzania") }
         var newProfile by remember { mutableStateOf(IndustryProfile.RETAIL) }
+        var createTypeExpanded by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { showCreateBusiness = false },
             title = { Text("Create Business Workspace") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                @OptIn(ExperimentalMaterial3Api::class)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(value = newBizName, onValueChange = { newBizName = it }, label = { Text("Business Name*") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("new_business_name_input"))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(value = newBizCountry, onValueChange = { newBizCountry = it }, label = { Text("Country") }, singleLine = true, modifier = Modifier.weight(1f))
                         OutlinedTextField(value = newBizCurrency, onValueChange = { newBizCurrency = it.uppercase() }, label = { Text("Currency") }, singleLine = true, modifier = Modifier.weight(1f))
                     }
-                    Text("Primary Industry DNA:", style = MaterialTheme.typography.labelMedium)
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        IndustryProfile.entries.forEach { prof ->
-                            FilterChip(selected = newProfile == prof, onClick = { newProfile = prof }, label = { Text(prof.displayName) })
+                    ExposedDropdownMenuBox(
+                        expanded = createTypeExpanded,
+                        onExpandedChange = { createTypeExpanded = it }
+                    ) {
+                        OutlinedTextField(
+                            value = newProfile.displayName,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Business Type / Industry DNA") },
+                            supportingText = { Text(newProfile.highlights) },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = createTypeExpanded) },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .menuAnchor()
+                                .testTag("create_business_type_dropdown")
+                        )
+                        ExposedDropdownMenu(
+                            expanded = createTypeExpanded,
+                            onDismissRequest = { createTypeExpanded = false }
+                        ) {
+                            IndustryProfile.entries.forEach { prof ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(prof.displayName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                            Text(prof.categoryGroup, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    },
+                                    onClick = {
+                                        newProfile = prof
+                                        createTypeExpanded = false
+                                    },
+                                    modifier = Modifier.testTag("create_business_type_option_${prof.name}")
+                                )
+                            }
                         }
                     }
                 }
@@ -1641,13 +1679,12 @@ private fun BusinessSettingsEditor(
                     BusinessLogoBadge(
                         logoBase64 = logoBase64,
                         businessName = name.ifBlank { biz.name },
-                        sizeDp = 56.dp,
-                        cornerRadius = 12.dp,
+                        sizeDp = 76.dp,
                         modifier = Modifier.testTag("settings_logo_preview")
                     )
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = if (logoBase64.isNotBlank()) "Custom logo ready (auto-fitted for crisp receipts & header)" else "Upload a sharp logo tailored neatly for receipts & header",
+                            text = if (logoBase64.isNotBlank()) "Circular logo ready (up to 1 MB, cropped to fit header & receipts)" else "Upload a business photo or logo (up to 1 MB, fitted in a circle)",
                             style = MaterialTheme.typography.bodySmall,
                             color = posColors.mutedText
                         )
@@ -1707,6 +1744,55 @@ private fun BusinessSettingsEditor(
                 Text("Registered Business Profile", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 OutlinedTextField(
                     enabled = canManageSettings,value = name, onValueChange = { name = it }, label = { Text("Business Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                @OptIn(ExperimentalMaterial3Api::class)
+                run {
+                    var bizTypeExpanded by remember { mutableStateOf(false) }
+                    ExposedDropdownMenuBox(
+                        expanded = bizTypeExpanded && canManageSettings,
+                        onExpandedChange = { if (canManageSettings) bizTypeExpanded = it }
+                    ) {
+                        OutlinedTextField(
+                            enabled = canManageSettings,
+                            value = bizType,
+                            onValueChange = { typed ->
+                                bizType = typed
+                                BusinessDnaEngine.findMatchingProfile(typed)?.let { matched ->
+                                    activeProfiles = activeProfiles + matched
+                                }
+                            },
+                            label = { Text("Business Type / Category") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = bizTypeExpanded && canManageSettings) },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .menuAnchor()
+                                .testTag("settings_business_type_input")
+                        )
+                        ExposedDropdownMenu(
+                            expanded = bizTypeExpanded && canManageSettings,
+                            onDismissRequest = { bizTypeExpanded = false }
+                        ) {
+                            IndustryProfile.entries.forEach { prof ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(prof.displayName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                            Text(prof.highlights, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText, maxLines = 1)
+                                        }
+                                    },
+                                    onClick = {
+                                        bizType = prof.displayName
+                                        activeProfiles = activeProfiles + prof
+                                        if (prof == IndustryProfile.RESTAURANT || prof == IndustryProfile.HOSPITALITY) enableRestaurant = true
+                                        if (prof == IndustryProfile.PHARMACY || prof == IndustryProfile.HEALTHCARE) enablePharmacy = true
+                                        bizTypeExpanded = false
+                                    },
+                                    modifier = Modifier.testTag("settings_business_type_option_${prof.name}")
+                                )
+                            }
+                        }
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                     enabled = canManageSettings,value = country, onValueChange = { country = it }, label = { Text("Country") }, singleLine = true, modifier = Modifier.weight(1f))
@@ -1930,7 +2016,7 @@ private fun BusinessSettingsEditor(
             border = cardBorder
         ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Universal Business DNA (${activeProfiles.size}/15 Active)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text("Universal Business DNA (${activeProfiles.size}/${IndustryProfile.entries.size} Active)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Text("Activate any combination of industry profiles simultaneously without hard-coded silos.", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     IndustryProfile.entries.forEach { prof ->
@@ -2420,7 +2506,7 @@ private fun SecurityPrinterBackupTab(
                             }
                             val archive = PortableBackupArchive.seal(
                                 businessId = PortableBackupArchive.ownerScopeId(Firebase.auth.currentUser?.uid ?: error("Sign in before creating a portable backup.")),
-                                schemaVersion = 6,
+                                schemaVersion = 8,
                                 payload = snapshot.readBytes(),
                                 password = password
                             )
