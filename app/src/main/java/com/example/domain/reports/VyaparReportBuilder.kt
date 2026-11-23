@@ -170,6 +170,71 @@ object VyaparReportBuilder {
         return AgeingBuckets(b30, b60, b90, b90p)
     }
 
+    fun computeServiceBranchPerformance(
+        sales: List<Sale>,
+        refunds: List<RefundRecord>
+    ): List<ServiceBranchPerformance> {
+        data class Key(val branchId: String, val dayEpoch: Long)
+        data class Acc(
+            var units: Long = 0L,
+            var returnedUnits: Long = 0L,
+            val serviceIds: MutableSet<String> = mutableSetOf(),
+            var revenue: Long = 0L,
+            var refunds: Long = 0L,
+            var cost: Long = 0L
+        )
+        val aggregates = linkedMapOf<Key, Acc>()
+        val eligibleSales = sales.filter { it.status !in setOf("QUOTATION", "HELD", "CANCELLED") }
+        val saleById = eligibleSales.associateBy { it.id }
+        eligibleSales.forEach { sale ->
+            val key = Key(sale.branchId.ifBlank { "UNASSIGNED" }, (sale.createdAt?.seconds ?: 0L) / 86_400L)
+            sale.items.forEach itemLoop@{ item ->
+                val productId = (item["productId"] as? String).orEmpty()
+                if ((item["inventoryTracked"] as? Boolean) != false && !productId.startsWith("service_")) return@itemLoop
+                val serviceId = productId.removePrefix("service_").ifBlank {
+                    (item["name"] as? String).orEmpty().trim().lowercase()
+                }
+                if (serviceId.isBlank()) return@itemLoop
+                val qty = (item["qty"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+                val revenue = (item["netLineMinor"] as? Number)?.toLong()?.coerceAtLeast(0L)
+                    ?: (((item["unitPriceMinor"] as? Number)?.toLong() ?: 0L) * qty).coerceAtLeast(0L)
+                val cost = ((item["unitCostMinor"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L) * qty
+                val acc = aggregates.getOrPut(key) { Acc() }
+                acc.units += qty
+                acc.serviceIds += serviceId
+                acc.revenue += revenue
+                acc.cost += cost
+            }
+        }
+        refunds.forEach { refund ->
+            val sale = saleById[refund.saleId] ?: return@forEach
+            val key = Key(sale.branchId.ifBlank { "UNASSIGNED" }, (sale.createdAt?.seconds ?: 0L) / 86_400L)
+            val acc = aggregates[key] ?: return@forEach
+            refund.returnedItems.forEach itemLoop@{ item ->
+                val productId = (item["productId"] as? String).orEmpty()
+                if ((item["inventoryTracked"] as? Boolean) != false && !productId.startsWith("service_")) return@itemLoop
+                val qty = (item["returnedQty"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+                val unitPrice = (item["unitPriceMinor"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+                val unitCost = (item["unitCostMinor"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+                acc.returnedUnits += qty
+                acc.refunds += unitPrice * qty
+                acc.cost = (acc.cost - unitCost * qty).coerceAtLeast(0L)
+            }
+        }
+        return aggregates.map { (key, acc) ->
+            ServiceBranchPerformance(
+                branchId = key.branchId,
+                dayEpoch = key.dayEpoch,
+                serviceUnits = acc.units,
+                refundedUnits = acc.returnedUnits,
+                serviceCount = acc.serviceIds.size,
+                grossRevenueMinor = acc.revenue,
+                refundsMinor = acc.refunds.coerceAtMost(acc.revenue),
+                estimatedCostMinor = acc.cost
+            )
+        }.sortedWith(compareByDescending<ServiceBranchPerformance> { it.dayEpoch }.thenBy { it.branchId })
+    }
+
     fun computeServiceProfitLoss(
         sales: List<Sale>,
         refunds: List<RefundRecord>
