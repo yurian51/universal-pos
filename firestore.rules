@@ -233,8 +233,8 @@ service cloud.firestore {
              data.estimatedCostMinor is int && data.estimatedCostMinor >= 0 &&
              data.active is bool &&
              data.createdAt is timestamp && data.updatedAt is timestamp &&
-             data.createdByUid is string && data.createdByUid in data.memberUids &&
-             data.updatedByUid is string && data.updatedByUid in data.memberUids;
+             data.createdByUid is string &&
+             data.updatedByUid is string;
     }
 
     function isValidProduct(data) {
@@ -837,9 +837,8 @@ service cloud.firestore {
 
       // Billable services (non-stock stationery and shop services)
       match /billable_services/{serviceId} {
-        allow get: if isSignedIn() && isValidId(businessId) && isBusinessMember(businessId);
-        allow list: if isSignedIn() && isValidId(businessId) &&
-                       isBusinessMember(businessId) && isMemberOfDoc(existing());
+        allow get: if isSignedIn() && isValidId(businessId) && isActiveMember(businessId);
+        allow list: if isSignedIn() && isValidId(businessId) && isActiveMember(businessId);
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(serviceId) &&
                          isValidBillableService(incoming()) &&
