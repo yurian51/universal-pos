@@ -70,6 +70,11 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.hilt.navigation.compose.hiltViewModel
+import com.example.data.local.BillableServiceEntity
+import com.example.domain.engines.BusinessDnaEngine
+import com.example.ui.StationeryServicesViewModel
 import com.example.domain.finance.MoneyFormatter
 import com.example.domain.finance.PosCalculator
 import com.example.domain.model.DiningTable
@@ -116,6 +121,16 @@ fun PosTerminalScreen(
     val branchId = state.activeBranch?.id
     val pharmacyEnabled = state.activeBusiness?.enablePharmacyModule == true
     val restaurantEnabled = state.activeBusiness?.enableRestaurantModule == true
+    val businessId = state.activeBusiness?.id.orEmpty()
+    val servicesViewModel: StationeryServicesViewModel = hiltViewModel()
+    val servicesFlow = remember(businessId, branchId) {
+        servicesViewModel.observeServices(businessId, branchId.orEmpty())
+    }
+    val configuredServices by servicesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val stationeryEnabled = BusinessDnaEngine.supportsStationeryServices(
+        BusinessDnaEngine.activeProfiles(state.activeBusiness)
+    )
+    val activeBillableServices = if (stationeryEnabled) configuredServices.filter { it.active } else emptyList()
 
     val branchProducts = remember(state.products, branchId) {
         state.products.filter { branchId == null || it.branchId == branchId || it.branchId.isBlank() }
@@ -196,6 +211,8 @@ fun PosTerminalScreen(
                     selectedCategory = selectedCategory,
                     onCategorySelect = { selectedCategory = it },
                     products = filteredProducts,
+                    services = activeBillableServices,
+                    onServiceTap = { servicesViewModel.addToCart(it, viewModel) },
                     currency = currency,
                     useWholesale = state.selectedCustomer?.priceTier == "WHOLESALE",
                     pharmacyEnabled = pharmacyEnabled,
@@ -538,7 +555,9 @@ private fun CatalogPane(
     searchFocus: FocusRequester,
     onOpenCameraScanner: () -> Unit,
     onOpenScanCheckout: () -> Unit,
-    onProductTap: (Product) -> Unit
+    onProductTap: (Product) -> Unit,
+    services: List<BillableServiceEntity> = emptyList(),
+    onServiceTap: (BillableServiceEntity) -> Unit = {}
 ) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(11.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -592,6 +611,31 @@ private fun CatalogPane(
                     onClick = { onCategorySelect(cat) },
                     label = { Text(cat) }
                 )
+            }
+        }
+
+        if (services.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("BILLABLE SERVICES", style = MaterialTheme.typography.labelSmall, color = LocalPosColors.current.accentBlue, fontWeight = FontWeight.Bold)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(services, key = { it.id }) { service ->
+                        Card(
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                            modifier = Modifier.width(190.dp)
+                        ) {
+                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Text(service.name, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text("${service.unit.lowercase()} • ${service.category.lowercase().replace('_', ' ')}", style = MaterialTheme.typography.labelSmall)
+                                Text(MoneyFormatter.format(service.sellingRateMinor, currency), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                OutlinedButton(onClick = { onServiceTap(service) }, modifier = Modifier.fillMaxWidth()) {
+                                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Text(" Add service")
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
