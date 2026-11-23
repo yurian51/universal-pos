@@ -912,7 +912,7 @@ fun FinanceScreen(
                         }
                     }
                     OutlinedTextField(
-                        value = category,
+                        value = ExpenseCategoryCatalog.displayLabel(category, isSw),
                         onValueChange = { category = it },
                         label = { Text(if (isSw) "Msimbo/jina la kundi" else "Category code or custom name") },
                         singleLine = true
