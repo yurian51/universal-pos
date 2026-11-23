@@ -663,8 +663,15 @@ class PosViewModel @AssistedInject constructor(
             notify("Permission denied: CREATE_SALES required")
             return
         }
-        if (service.businessId != business.id || !service.active) {
-            notify("This service is not active in the current business")
+        val activeBranchId = state.activeBranch?.id.orEmpty()
+        if (service.businessId != business.id || !service.active ||
+            (service.branchId.isNotBlank() && service.branchId != activeBranchId)
+        ) {
+            notify("This service is not active in the current business and branch")
+            return
+        }
+        if (service.sellingRateMinor <= 0L) {
+            notify("Set a selling rate above zero before adding this service")
             return
         }
         val cartLineId = "service_${service.id}"
