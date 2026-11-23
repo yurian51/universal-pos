@@ -745,7 +745,8 @@ private data class EditableReturnRow(
     val unitPriceMinor: Long,
     val unitCostMinor: Long,
     val returnedQty: Long = 0L,
-    val disposition: String = "SELLABLE"
+    val disposition: String = "SELLABLE",
+    val inventoryTracked: Boolean = true
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -765,7 +766,8 @@ fun RefundDialog(
             val qty = (m["qty"] as? Number)?.toLong() ?: 1L
             val price = (m["unitPriceMinor"] as? Number)?.toLong() ?: 0L
             val cost = (m["unitCostMinor"] as? Number)?.toLong() ?: 0L
-            EditableReturnRow(pid, name, sku, qty, price, cost, returnedQty = 0L, disposition = "SELLABLE")
+            val inventoryTracked = m["inventoryTracked"] as? Boolean ?: !pid.startsWith("service_")
+            EditableReturnRow(pid, name, sku, qty, price, cost, returnedQty = 0L, disposition = "SELLABLE", inventoryTracked = inventoryTracked)
         }
     }
     var returnRows by remember(sale.id) { mutableStateOf(initialLines) }
@@ -790,7 +792,8 @@ fun RefundDialog(
                 returnedQty = it.returnedQty,
                 unitPriceMinor = it.unitPriceMinor,
                 unitCostMinor = it.unitCostMinor,
-                disposition = it.disposition
+                disposition = it.disposition,
+                inventoryTracked = it.inventoryTracked
             )
         }
     }
@@ -844,6 +847,7 @@ fun RefundDialog(
                                     Column(Modifier.weight(1f)) {
                                         Text(row.name, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                                         Text("Sold: ${row.soldQty} × ${MoneyFormatter.format(row.unitPriceMinor, currency)}", style = MaterialTheme.typography.labelSmall)
+                                        if (!row.inventoryTracked) Text("SERVICE • no stock return", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                                     }
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         IconButton(
@@ -869,7 +873,7 @@ fun RefundDialog(
                                         ) { Icon(Icons.Filled.Add, contentDescription = "Increase return qty") }
                                     }
                                 }
-                                if (row.returnedQty > 0L) {
+                                if (row.returnedQty > 0L && row.inventoryTracked) {
                                     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                         listOf("SELLABLE", "DAMAGED", "EXPIRED", "NO_RESTOCK").forEach { disp ->
                                             FilterChip(
