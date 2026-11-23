@@ -3,7 +3,7 @@
 **Developed by Altavox Tech**  
 Website: [https://altavox.space](https://altavox.space)
 
-**Universal POS** (`space.altavox.universalpos`) is a multi-tenant, offline-first Android Point of Sale and Business Operating Platform engineered with **Kotlin + Jetpack Compose (Material 3)**, **Hilt DI**, **Room SQLite v8 (`AppDatabase`)**, **WorkManager**, **Android Keystore AES-256-GCM**, **DataStore**, **CameraX + ML Kit Barcode Scanning**, **Bluetooth SPP / USB ESC-POS Thermal Printing**, **OkHttp n8n Automation**, and **Firebase Authentication + Cloud Firestore + Firebase AI Logic**, configured initially for **Tanzania & East Africa** (`TZS`, 18% VAT, Swahili `sw` + English `en`, and Tanzania Mobile Money rails).
+**Universal POS** (`space.altavox.universalpos`) is a multi-tenant, offline-first Android Point of Sale and Business Operating Platform engineered with **Kotlin + Jetpack Compose (Material 3)**, **Hilt DI**, **Room SQLite v9 (`AppDatabase`)**, **WorkManager**, **Android Keystore AES-256-GCM**, **DataStore**, **CameraX + ML Kit Barcode Scanning**, **Bluetooth SPP / USB ESC-POS Thermal Printing**, **OkHttp n8n Automation**, and **Firebase Authentication + Cloud Firestore + Firebase AI Logic**, configured initially for **Tanzania & East Africa** (`TZS`, 18% VAT, Swahili `sw` + English `en`, and Tanzania Mobile Money rails).
 
 ---
 
@@ -35,8 +35,8 @@ Website: [https://altavox.space](https://altavox.space)
    - Real-time Chart of Accounts posting balanced immutable `JournalEntry` records enforcing **`TOTAL DEBITS == TOTAL CREDITS`** in both Kotlin (`AccountingEngine`) and `firestore.rules`.
    - Live **Trial Balance**, **Balance Sheet (`Assets = Liabilities + Retained Earnings`)**, Cash Drawer Reconciliation, and **P&L**.
    - Country fiscalization readiness (`TraFiscalEngine`) supporting Tanzania TRA VFD, Kenya KRA eTIMS, Uganda URA eFRIS, and International VAT with deterministic SHA-256 digests and honest `NOT_CONFIGURED` / `PENDING_SUBMISSION` status gating.
-4. **Offline-First Room v8, n8n Automation Outbox & 10 Innovation Engines**:
-   - Room SQLite v8 (`AppDatabase`, `MIGRATION_2_3`..`MIGRATION_4_5`, `ProductDao`, `EventDao`) offline queueing with idempotency keys (`offline_sale_queue`, `outbox_events`, `local_events`, `simulation_scenarios`), WorkManager `BackgroundSyncService`, and interactive **Retry** / **Acknowledge & Clear** recovery controls inside `SyncAndOutboxDialog`.
+4. **Offline-First Room v9, n8n Automation Outbox & 10 Innovation Engines**:
+   - Room SQLite v9 (`AppDatabase`, `MIGRATION_2_3`..`MIGRATION_4_5`, `ProductDao`, `EventDao`) offline queueing with idempotency keys (`offline_sale_queue`, `outbox_events`, `local_events`, `simulation_scenarios`), WorkManager `BackgroundSyncService`, and interactive **Retry** / **Acknowledge & Clear** recovery controls inside `SyncAndOutboxDialog`.
    - Secure OkHttp **`N8nClientManager`** + transactional **`LocalEventBus`** + **Automation Center** (22 workflow templates, JSON import/export, webhook & credential management).
    - 10 domain & AI engines: Business Intelligence (with grounded **AI Daily Brief**), Digital Twin, Profit Protection, Business DNA & Manufacturing BOM, Voice Commerce (Swahili/English), Commerce Identity QR & Warranties, Autonomous Replenishment, Command Center Chat (grounded `@PosBot` via `AiOrchestrator` with deterministic fallback), Business Health Score, and Marketplace Integration Catalog.
 5. **14-Role Enterprise RBAC**:
@@ -89,7 +89,7 @@ Workflow: [`.github/workflows/android-release.yml`](.github/workflows/android-re
 
 ## Project Structure
 - `app/src/main/java/com/example/domain/` — `AppBrand`, models, RBAC matrix, `PosCalculator`, `MoneyFormatter`, `AccountingEngine`, `CurrencyExchangeEngine`, `TraFiscalEngine`, `PaymentGatewayRegistry`, `AiOrchestrator`, and 10 engines
-- `app/src/main/java/com/example/data/` — Room v8 `AppDatabase` (`ProductDao`, `EventDao`, `ProductRepository`, `BackgroundSyncService`), `AndroidKeystoreVault` + `PosPreferencesStore`, `PosRepository`, `EngineRepository`
+- `app/src/main/java/com/example/data/` — Room v9 `AppDatabase` (`ProductDao`, `EventDao`, `ProductRepository`, `BackgroundSyncService`), `AndroidKeystoreVault` + `PosPreferencesStore`, `PosRepository`, `EngineRepository`
 - `app/src/main/java/com/example/automation/` — `LocalEventBus`, `N8nClientManager` (OkHttp), n8n models & catalog templates
 - `app/src/main/java/com/example/ui/` — Splash, Auth, `PosViewModel`, `EngineViewModelDelegate`, M3 themes, `PosScaffold`, `ThermalPrinterManager`, `BarcodeScannerDialog`, `ReceiptAndExportHelper`, Settings/About/Engine screens
 - `.github/workflows/android-release.yml` & `build_release.sh` — CI/CD and release build/checksum scripts
@@ -126,3 +126,14 @@ The initial domain tests cover mixed baskets, discounts, negative gross profit, 
 reorder thresholds and arithmetic overflow. This is a domain-layer foundation; persistence, Compose
 screens, navigation, inventory/checkout wiring, permissions and sync integration remain follow-up
 integration work and are not represented as completed.
+
+
+## Stationery & Business Services
+
+The dedicated `STATIONERY_SERVICES` industry profile is selectable from Business OS settings and is resolved by `BusinessDnaEngine`. When enabled, the inventory product editor offers stationery-oriented categories (notebooks and paper, writing supplies, school supplies, files and folders, office equipment, art and craft, books, printer consumables) and units (piece, pack, box, ream, dozen, set, roll, cartridge).
+
+A dedicated **Stationery & Services** workspace screen is available from the Commerce navigation group. Its billable-service catalogue supports photocopying, printing, scanning, typing, lamination, binding, passport photos, internet/computer use and custom services. Each service stores a billing unit, selling rate and estimated unit cost. Services can be edited or archived, and are scoped to a business with optional branch-specific overrides.
+
+The offline catalogue is persisted in Room `billable_services` through database migration `MIGRATION_8_9` (AppDatabase v9). The initial test coverage checks tenant/branch isolation, archive behavior, entity validation and Business DNA profile resolution.
+
+**Scope boundary:** the catalogue is currently local-first and supports offline management. Service lines have not yet been wired into the main POS cart, sale posting, accounting journal, receipt line rendering, refunds, or cloud/outbox synchronisation. Those workflows must be integrated before the vertical is considered production-complete.
