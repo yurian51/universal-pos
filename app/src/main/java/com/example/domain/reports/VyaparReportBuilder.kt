@@ -5,6 +5,7 @@ import com.example.domain.finance.PosCalculator
 import com.example.domain.model.Customer
 import com.example.domain.model.JournalEntry
 import com.example.domain.model.Product
+import com.example.domain.model.RefundRecord
 import com.example.domain.model.PurchaseOrder
 import com.example.domain.model.Sale
 import com.example.domain.model.Supplier
@@ -13,6 +14,7 @@ import com.example.ui.VyaparUiState
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 enum class VyaparReportType(
     val titleEn: String,
@@ -39,8 +41,37 @@ enum class VyaparReportType(
     CASH_BANK_FLOW("Cash, Bank & Cheques", "Mtiririko wa Fedha & Benki", "Finance"),
     BALANCE_SHEET("Balance Sheet", "Mizania ya Biashara", "Finance"),
     CASH_FLOW("Cash Flow Statement", "Mzunguko wa Fedha", "Finance"),
-    LOAN_EMI_REPORT("Loan & EMI Summary", "Ripoti ya Mikopo & EMI", "Finance")
+    LOAN_EMI_REPORT("Loan & EMI Summary", "Ripoti ya Mikopo & EMI", "Finance"),
+    SERVICE_PROFIT_LOSS("Service Revenue & Profit", "Mapato na Faida za Huduma", "Service"),
+    SERVICE_PERFORMANCE("Service Branch Performance", "Utendaji wa Huduma kwa Tawi", "Service")
 }
+
+data class ServiceBranchPerformance(
+    val branchId: String,
+    val dayEpoch: Long,
+    val serviceUnits: Long,
+    val refundedUnits: Long,
+    val serviceCount: Int,
+    val grossRevenueMinor: Long,
+    val refundsMinor: Long,
+    val estimatedCostMinor: Long
+) {
+    val netRevenueMinor: Long get() = (grossRevenueMinor - refundsMinor).coerceAtLeast(0L)
+    val grossProfitMinor: Long get() = netRevenueMinor - estimatedCostMinor
+}
+
+data class ServiceProfitRow(
+    val serviceId: String,
+    val serviceName: String,
+    val quantitySold: Long,
+    val quantityRefunded: Long,
+    val grossRevenueMinor: Long,
+    val refundsMinor: Long,
+    val netRevenueMinor: Long,
+    val estimatedCostMinor: Long,
+    val grossProfitMinor: Long,
+    val marginPct: Double
+)
 
 data class VyaparReportResult(
     val type: VyaparReportType,
@@ -139,6 +170,143 @@ object VyaparReportBuilder {
         return AgeingBuckets(b30, b60, b90, b90p)
     }
 
+    fun computeServiceBranchPerformance(
+        sales: List<Sale>,
+        refunds: List<RefundRecord>
+    ): List<ServiceBranchPerformance> {
+        data class Key(val branchId: String, val dayEpoch: Long)
+        data class Acc(
+            var units: Long = 0L,
+            var returnedUnits: Long = 0L,
+            val serviceIds: MutableSet<String> = mutableSetOf(),
+            var revenue: Long = 0L,
+            var refunds: Long = 0L,
+            var cost: Long = 0L
+        )
+        val aggregates = linkedMapOf<Key, Acc>()
+        val eligibleSales = sales.filter { it.status !in setOf("QUOTATION", "HELD", "CANCELLED") }
+        val saleById = eligibleSales.associateBy { it.id }
+        eligibleSales.forEach { sale ->
+            val key = Key(sale.branchId.ifBlank { "UNASSIGNED" }, (sale.createdAt?.seconds ?: 0L) / 86_400L)
+            sale.items.forEach itemLoop@{ item ->
+                val productId = (item["productId"] as? String).orEmpty()
+                if ((item["inventoryTracked"] as? Boolean) != false && !productId.startsWith("service_")) return@itemLoop
+                val serviceId = productId.removePrefix("service_").ifBlank {
+                    (item["name"] as? String).orEmpty().trim().lowercase()
+                }
+                if (serviceId.isBlank()) return@itemLoop
+                val qty = (item["qty"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+                val revenue = (item["netLineMinor"] as? Number)?.toLong()?.coerceAtLeast(0L)
+                    ?: (((item["unitPriceMinor"] as? Number)?.toLong() ?: 0L) * qty).coerceAtLeast(0L)
+                val cost = ((item["unitCostMinor"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L) * qty
+                val acc = aggregates.getOrPut(key) { Acc() }
+                acc.units += qty
+                acc.serviceIds += serviceId
+                acc.revenue += revenue
+                acc.cost += cost
+            }
+        }
+        refunds.forEach { refund ->
+            val sale = saleById[refund.saleId] ?: return@forEach
+            val key = Key(sale.branchId.ifBlank { "UNASSIGNED" }, (sale.createdAt?.seconds ?: 0L) / 86_400L)
+            val acc = aggregates[key] ?: return@forEach
+            refund.returnedItems.forEach itemLoop@{ item ->
+                val productId = (item["productId"] as? String).orEmpty()
+                if ((item["inventoryTracked"] as? Boolean) != false && !productId.startsWith("service_")) return@itemLoop
+                val qty = (item["returnedQty"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+                val unitPrice = (item["unitPriceMinor"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+                val unitCost = (item["unitCostMinor"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+                acc.returnedUnits += qty
+                acc.refunds += unitPrice * qty
+                acc.cost = (acc.cost - unitCost * qty).coerceAtLeast(0L)
+            }
+        }
+        return aggregates.map { (key, acc) ->
+            ServiceBranchPerformance(
+                branchId = key.branchId,
+                dayEpoch = key.dayEpoch,
+                serviceUnits = acc.units,
+                refundedUnits = acc.returnedUnits,
+                serviceCount = acc.serviceIds.size,
+                grossRevenueMinor = acc.revenue,
+                refundsMinor = acc.refunds.coerceAtMost(acc.revenue),
+                estimatedCostMinor = acc.cost
+            )
+        }.sortedWith(compareByDescending<ServiceBranchPerformance> { it.dayEpoch }.thenBy { it.branchId })
+    }
+
+    fun computeServiceProfitLoss(
+        sales: List<Sale>,
+        refunds: List<RefundRecord>
+    ): List<ServiceProfitRow> {
+        data class Accumulator(
+            var name: String = "",
+            var soldQty: Long = 0L,
+            var refundedQty: Long = 0L,
+            var grossRevenue: Long = 0L,
+            var refundAmount: Long = 0L,
+            var estimatedCost: Long = 0L
+        )
+        val totals = linkedMapOf<String, Accumulator>()
+        val saleIds = sales.mapTo(mutableSetOf()) { it.id }
+        sales.filter { it.status !in setOf("QUOTATION", "HELD", "CANCELLED") }.forEach { sale ->
+            sale.items.forEach itemLoop@{ item ->
+                val id = (item["productId"] as? String).orEmpty()
+                val isService = (item["inventoryTracked"] as? Boolean) == false ||
+                    id.startsWith("service_")
+                if (!isService) return@itemLoop
+                val serviceId = id.removePrefix("service_").ifBlank {
+                    (item["name"] as? String).orEmpty().trim().lowercase()
+                }
+                if (serviceId.isBlank()) return@itemLoop
+                val qty = (item["qty"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+                val revenue = (item["netLineMinor"] as? Number)?.toLong()?.coerceAtLeast(0L)
+                    ?: (((item["unitPriceMinor"] as? Number)?.toLong() ?: 0L) * qty).coerceAtLeast(0L)
+                val unitCost = (item["unitCostMinor"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+                val row = totals.getOrPut(serviceId) { Accumulator() }
+                row.name = (item["name"] as? String).orEmpty().ifBlank { "Service" }
+                row.soldQty += qty
+                row.grossRevenue += revenue
+                row.estimatedCost += unitCost * qty
+            }
+        }
+        refunds.filter { it.saleId in saleIds }.forEach { refund ->
+            refund.returnedItems.forEach itemLoop@{ item ->
+                val id = (item["productId"] as? String).orEmpty()
+                val isService = (item["inventoryTracked"] as? Boolean) == false ||
+                    id.startsWith("service_")
+                if (!isService) return@itemLoop
+                val serviceId = id.removePrefix("service_").ifBlank {
+                    (item["name"] as? String).orEmpty().trim().lowercase()
+                }
+                val row = totals[serviceId] ?: return@itemLoop
+                val qty = (item["returnedQty"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+                val unitPrice = (item["unitPriceMinor"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+                val unitCost = (item["unitCostMinor"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+                row.refundedQty += qty
+                row.refundAmount += unitPrice * qty
+                row.estimatedCost = (row.estimatedCost - unitCost * qty).coerceAtLeast(0L)
+            }
+        }
+        return totals.map { (id, row) ->
+            val refundsMinor = row.refundAmount.coerceAtMost(row.grossRevenue)
+            val netRevenue = (row.grossRevenue - refundsMinor).coerceAtLeast(0L)
+            val profit = netRevenue - row.estimatedCost
+            ServiceProfitRow(
+                serviceId = id,
+                serviceName = row.name,
+                quantitySold = row.soldQty,
+                quantityRefunded = row.refundedQty,
+                grossRevenueMinor = row.grossRevenue,
+                refundsMinor = refundsMinor,
+                netRevenueMinor = netRevenue,
+                estimatedCostMinor = row.estimatedCost,
+                grossProfitMinor = profit,
+                marginPct = if (netRevenue > 0L) profit.toDouble() * 100.0 / netRevenue else 0.0
+            )
+        }.sortedByDescending { it.grossProfitMinor }
+    }
+
     fun buildReport(
         type: VyaparReportType,
         state: PosUiState,
@@ -155,6 +323,84 @@ object VyaparReportBuilder {
         val completedSales = filteredSales.filter { it.status in setOf("COMPLETED", "PARTIALLY_REFUNDED", "REFUNDED") }
 
         return when (type) {
+            VyaparReportType.SERVICE_PROFIT_LOSS -> {
+                val rowsData = computeServiceProfitLoss(filteredSales, state.refunds)
+                val grossRevenue = rowsData.sumOf { it.grossRevenueMinor }
+                val refundsTotal = rowsData.sumOf { it.refundsMinor }
+                val netRevenue = rowsData.sumOf { it.netRevenueMinor }
+                val estimatedCost = rowsData.sumOf { it.estimatedCostMinor }
+                val grossProfit = netRevenue - estimatedCost
+                val fmt = { minor: Long -> MoneyFormatter.format(minor, currency) }
+                val rows = rowsData.map { row ->
+                    listOf(
+                        row.serviceName,
+                        row.quantitySold.toString(),
+                        row.quantityRefunded.toString(),
+                        fmt(row.grossRevenueMinor),
+                        fmt(row.refundsMinor),
+                        fmt(row.netRevenueMinor),
+                        fmt(row.estimatedCostMinor),
+                        fmt(row.grossProfitMinor),
+                        String.format(Locale.US, "%.1f%%", row.marginPct)
+                    )
+                }
+                VyaparReportResult(
+                    type = type,
+                    title = if (isSwahili) type.titleSw else type.titleEn,
+                    subtitle = "${rowsData.size} billable services • estimated direct costs",
+                    kpis = listOf(
+                        (if (isSwahili) "Mapato halisi" else "Net service revenue") to fmt(netRevenue),
+                        (if (isSwahili) "Gharama za makadirio" else "Estimated direct cost") to fmt(estimatedCost),
+                        (if (isSwahili) "Faida ghafi" else "Gross service profit") to fmt(grossProfit)
+                    ),
+                    headers = listOf("Service", "Qty Sold", "Qty Refunded", "Gross Revenue", "Refunds", "Net Revenue", "Est. Cost", "Gross Profit", "Margin"),
+                    rows = rows,
+                    totalsRow = listOf("TOTAL", rowsData.sumOf { it.quantitySold }.toString(), rowsData.sumOf { it.quantityRefunded }.toString(), fmt(grossRevenue), fmt(refundsTotal), fmt(netRevenue), fmt(estimatedCost), fmt(grossProfit), if (netRevenue > 0L) String.format(Locale.US, "%.1f%%", grossProfit.toDouble() * 100.0 / netRevenue) else "0.0%"),
+                    rightAlignedColumns = setOf(1, 2, 3, 4, 5, 6, 7, 8),
+                    printableLines = listOf("Net service revenue: ${fmt(netRevenue)} | Estimated cost: ${fmt(estimatedCost)} | Gross profit: ${fmt(grossProfit)}") + rows.map { it.joinToString(" | ") }
+                )
+            }
+
+            VyaparReportType.SERVICE_PERFORMANCE -> {
+                val performance = computeServiceBranchPerformance(filteredSales, state.refunds)
+                val branchNames = state.branches.associate { it.id to it.name }
+                val rows = performance.map { row ->
+                    val dayFormatter = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
+                    val day = dayFormatter.format(Date(row.dayEpoch * 86_400_000L))
+                    listOf(
+                        branchNames[row.branchId] ?: if (row.branchId == "UNASSIGNED") "Unassigned" else row.branchId,
+                        day,
+                        row.serviceCount.toString(),
+                        row.serviceUnits.toString(),
+                        row.refundedUnits.toString(),
+                        fmt(row.grossRevenueMinor),
+                        fmt(row.refundsMinor),
+                        fmt(row.netRevenueMinor),
+                        fmt(row.estimatedCostMinor),
+                        fmt(row.grossProfitMinor)
+                    )
+                }
+                val revenue = performance.sumOf { it.netRevenueMinor }
+                val refundsTotal = performance.sumOf { it.refundsMinor }
+                val cost = performance.sumOf { it.estimatedCostMinor }
+                val profit = revenue - cost
+                VyaparReportResult(
+                    type = type,
+                    title = if (isSwahili) type.titleSw else type.titleEn,
+                    subtitle = "${performance.size} branch-day service performance records • day grouped in UTC",
+                    kpis = listOf(
+                        (if (isSwahili) "Mapato halisi" else "Net service revenue") to fmt(revenue),
+                        (if (isSwahili) "Marejesho" else "Service refunds") to fmt(refundsTotal),
+                        (if (isSwahili) "Faida ghafi" else "Gross service profit") to fmt(profit)
+                    ),
+                    headers = listOf("Branch", "Day (UTC)", "Services", "Units Sold", "Units Refunded", "Gross Revenue", "Refunds", "Net Revenue", "Est. Cost", "Gross Profit"),
+                    rows = rows,
+                    totalsRow = listOf("TOTAL", "${performance.size} branch-days", performance.sumOf { it.serviceCount }.toString(), performance.sumOf { it.serviceUnits }.toString(), performance.sumOf { it.refundedUnits }.toString(), fmt(performance.sumOf { it.grossRevenueMinor }), fmt(refundsTotal), fmt(revenue), fmt(cost), fmt(profit)),
+                    rightAlignedColumns = setOf(2, 3, 4, 5, 6, 7, 8, 9),
+                    printableLines = listOf("Net service revenue: ${fmt(revenue)} | Estimated cost: ${fmt(cost)} | Gross profit: ${fmt(profit)}") + rows.map { it.joinToString(" | ") }
+                )
+            }
+
             VyaparReportType.DAY_BOOK -> {
                 data class DayRow(val ts: Long, val date: String, val type: String, val party: String, val ref: String, val inMinor: Long, val outMinor: Long)
                 val entries = mutableListOf<DayRow>()

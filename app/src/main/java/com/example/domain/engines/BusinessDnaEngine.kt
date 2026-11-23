@@ -47,6 +47,9 @@ object BusinessDnaEngine {
     fun supportsManufacturingBoms(profiles: Set<IndustryProfile>): Boolean =
         profiles.contains(IndustryProfile.MANUFACTURING) || profiles.contains(IndustryProfile.RESTAURANT)
 
+    fun supportsStationeryServices(profiles: Set<IndustryProfile>): Boolean =
+        profiles.contains(IndustryProfile.STATIONERY_SERVICES)
+
     fun computeBomBatchCostMinor(
         bom: ProductionBom,
         productsById: Map<String, Product>,

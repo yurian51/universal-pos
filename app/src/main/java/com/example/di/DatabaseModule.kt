@@ -2,6 +2,7 @@ package com.example.di
 
 import android.content.Context
 import com.example.data.local.AppDatabase
+import com.example.data.local.BillableServiceDao
 import com.example.data.local.CustomerCacheDao
 import com.example.data.local.EventDao
 import com.example.data.local.LocalProductRepository
@@ -54,6 +55,9 @@ object DatabaseModule {
 
     @Provides
     fun provideSimulationScenarioDao(database: AppDatabase): SimulationScenarioDao = database.simulationScenarioDao()
+
+    @Provides
+    fun provideBillableServiceDao(database: AppDatabase): BillableServiceDao = database.billableServiceDao()
 
     @Provides
     @Singleton

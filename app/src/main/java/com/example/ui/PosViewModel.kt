@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.export.FirestoreDataExportService
 import com.example.data.export.FirestoreExportSummary
+import com.example.data.local.BillableServiceEntity
 import com.example.data.local.CachedProductEntity
 import com.example.data.local.OfflineSaleQueueEntity
 import com.example.data.local.ParkedCartEntity
@@ -655,6 +656,49 @@ class PosViewModel @AssistedInject constructor(
         }
     }
 
+    fun addBillableServiceToCart(service: BillableServiceEntity) {
+        val state = uiState.value
+        val business = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.CREATE_SALES)) {
+            notify("Permission denied: CREATE_SALES required")
+            return
+        }
+        val activeBranchId = state.activeBranch?.id.orEmpty()
+        if (service.businessId != business.id || !service.active ||
+            (service.branchId.isNotBlank() && service.branchId != activeBranchId)
+        ) {
+            notify("This service is not active in the current business and branch")
+            return
+        }
+        if (service.sellingRateMinor <= 0L) {
+            notify("Set a selling rate above zero before adding this service")
+            return
+        }
+        val cartLineId = "service_${service.id}"
+        localState.update { cur ->
+            val existing = cur.cartItems.firstOrNull { it.productId == cartLineId }
+            val nextCart = if (existing != null) {
+                cur.cartItems.map { line ->
+                    if (line.productId == cartLineId) line.copy(qty = line.qty + 1L) else line
+                }
+            } else {
+                cur.cartItems + CartItem(
+                    productId = cartLineId,
+                    name = service.name,
+                    sku = "SRV-${service.id.take(8)}",
+                    unit = service.unit,
+                    qty = 1L,
+                    availableStock = Long.MAX_VALUE,
+                    unitCostMinor = service.estimatedCostMinor,
+                    unitPriceMinor = service.sellingRateMinor,
+                    taxRateBps = business.taxRateBps,
+                    inventoryTracked = false
+                )
+            }
+            cur.copy(cartItems = nextCart)
+        }
+    }
+
     fun addProductQtyToCart(product: Product, qtyToAdd: Long) {
         if (qtyToAdd <= 0L) return
         if (product.isQuarantined) {
@@ -1009,6 +1053,7 @@ class PosViewModel @AssistedInject constructor(
                 put(
                     JSONObject().apply {
                         put("productId", item.productId)
+                        put("inventoryTracked", item.inventoryTracked)
                         put("sku", item.sku)
                         put("qty", item.qty)
                         put("unitPriceMinor", item.unitPriceMinor)
@@ -1166,6 +1211,7 @@ class PosViewModel @AssistedInject constructor(
                         items = state.cartItems.map { item ->
                             mapOf(
                                 "productId" to item.productId,
+                                "inventoryTracked" to item.inventoryTracked,
                                 "name" to item.name,
                                 "qty" to item.qty,
                                 "unitPriceMinor" to item.unitPriceMinor,

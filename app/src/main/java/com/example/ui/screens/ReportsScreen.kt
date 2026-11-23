@@ -303,7 +303,7 @@ fun ReportsScreen(
         }
     }
 
-    val categories = remember { listOf("All", "Transaction", "Party", "Tax", "Stock", "Finance") }
+    val categories = remember { listOf("All", "Transaction", "Party", "Tax", "Stock", "Finance", "Service") }
     val reportChoices = remember(selectedCategory) {
         VyaparReportType.entries.filter { selectedCategory == "All" || it.categoryEn == selectedCategory }
     }

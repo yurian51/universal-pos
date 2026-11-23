@@ -68,6 +68,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.domain.engines.BusinessDnaEngine
 import com.example.domain.engines.CommerceIdentityEngine
 import com.example.domain.engines.ScannedCodeParser
 import com.example.domain.finance.MoneyFormatter
@@ -590,8 +591,18 @@ fun InventoryScreen(
             currency = currency,
             defaultTaxBps = state.activeBusiness?.taxRateBps ?: 1800L,
             pharmacyEnabled = state.activeBusiness?.enablePharmacyModule == true,
-            categoryOptions = state.products.map { it.category.trim() }.filter { it.isNotBlank() }.distinct().sorted(),
-            unitOptions = state.products.map { it.unit.trim() }.filter { it.isNotBlank() }.distinct().sorted(),
+            categoryOptions = (
+                state.products.map { it.category.trim() }.filter { it.isNotBlank() } +
+                    if (BusinessDnaEngine.supportsStationeryServices(BusinessDnaEngine.activeProfiles(state.activeBusiness))) {
+                        listOf("Notebooks & Paper", "Writing Supplies", "School Supplies", "Files & Folders", "Office Equipment", "Art & Craft", "Books", "Printer Consumables")
+                    } else emptyList()
+                ).distinct().sorted(),
+            unitOptions = (
+                state.products.map { it.unit.trim() }.filter { it.isNotBlank() } +
+                    if (BusinessDnaEngine.supportsStationeryServices(BusinessDnaEngine.activeProfiles(state.activeBusiness))) {
+                        listOf("Piece", "Pack", "Box", "Ream", "Dozen", "Set", "Roll", "Cartridge")
+                    } else emptyList()
+                ).distinct().sorted(),
             existingProducts = state.products,
             onDismiss = {
                 showAddProduct = false

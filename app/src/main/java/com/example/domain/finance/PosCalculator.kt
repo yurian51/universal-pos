@@ -35,7 +35,9 @@ data class CartItem(
     /** Fixed tax charged per sold unit, in the currency minor unit (e.g. cents). */
     val fixedTaxMinorPerUnit: Long = 0L,
     val requiresPrescription: Boolean = false,
-    val expiryDateIso: String = ""
+    val expiryDateIso: String = "",
+    /** False for billable services: they contribute revenue/cost but never reserve or deduct stock. */
+    val inventoryTracked: Boolean = true
 ) {
     val grossLineMinor: Long get() = safeMultiply(max(0L, unitPriceMinor), max(0L, qty))
     val netLineMinor: Long get() = max(0L, grossLineMinor - min(max(0L, lineDiscountMinor), grossLineMinor))

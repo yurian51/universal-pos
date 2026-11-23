@@ -194,11 +194,12 @@ data class ReturnLineItem(
     val returnedQty: Long,
     val unitPriceMinor: Long,
     val unitCostMinor: Long,
-    val disposition: String = "SELLABLE" // SELLABLE, DAMAGED, EXPIRED, NO_RESTOCK
+    val disposition: String = "SELLABLE", // SELLABLE, DAMAGED, EXPIRED, NO_RESTOCK
+    val inventoryTracked: Boolean = true
 ) {
     val lineRefundMinor: Long get() = (unitPriceMinor * returnedQty).coerceAtLeast(0L)
     val lineCogsRestoreMinor: Long
-        get() = if (disposition == "SELLABLE") (unitCostMinor * returnedQty).coerceAtLeast(0L) else 0L
+        get() = if (inventoryTracked && disposition == "SELLABLE") (unitCostMinor * returnedQty).coerceAtLeast(0L) else 0L
 
     fun toMap(): Map<String, Any> = mapOf(
         "productId" to productId,
@@ -208,7 +209,8 @@ data class ReturnLineItem(
         "returnedQty" to returnedQty,
         "unitPriceMinor" to unitPriceMinor,
         "unitCostMinor" to unitCostMinor,
-        "disposition" to disposition
+        "disposition" to disposition,
+        "inventoryTracked" to inventoryTracked
     )
 }
 
