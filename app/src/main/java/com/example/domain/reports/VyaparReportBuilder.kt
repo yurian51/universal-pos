@@ -41,7 +41,21 @@ enum class VyaparReportType(
     BALANCE_SHEET("Balance Sheet", "Mizania ya Biashara", "Finance"),
     CASH_FLOW("Cash Flow Statement", "Mzunguko wa Fedha", "Finance"),
     LOAN_EMI_REPORT("Loan & EMI Summary", "Ripoti ya Mikopo & EMI", "Finance"),
-    SERVICE_PROFIT_LOSS("Service Revenue & Profit", "Mapato na Faida za Huduma", "Service")
+    SERVICE_PROFIT_LOSS("Service Revenue & Profit", "Mapato na Faida za Huduma", "Service"),
+    SERVICE_PERFORMANCE("Service Branch Performance", "Utendaji wa Huduma kwa Tawi", "Service")
+}
+
+data class ServiceBranchPerformance(
+    val branchId: String,
+    val dayEpoch: Long,
+    val serviceUnits: Long,
+    val serviceCount: Int,
+    val grossRevenueMinor: Long,
+    val refundsMinor: Long,
+    val estimatedCostMinor: Long
+) {
+    val netRevenueMinor: Long get() = (grossRevenueMinor - refundsMinor).coerceAtLeast(0L)
+    val grossProfitMinor: Long get() = netRevenueMinor - estimatedCostMinor
 }
 
 data class ServiceProfitRow(
@@ -277,6 +291,44 @@ object VyaparReportBuilder {
                     totalsRow = listOf("TOTAL", rowsData.sumOf { it.quantitySold }.toString(), rowsData.sumOf { it.quantityRefunded }.toString(), fmt(grossRevenue), fmt(refundsTotal), fmt(netRevenue), fmt(estimatedCost), fmt(grossProfit), if (netRevenue > 0L) String.format(Locale.US, "%.1f%%", grossProfit.toDouble() * 100.0 / netRevenue) else "0.0%"),
                     rightAlignedColumns = setOf(1, 2, 3, 4, 5, 6, 7, 8),
                     printableLines = listOf("Net service revenue: ${fmt(netRevenue)} | Estimated cost: ${fmt(estimatedCost)} | Gross profit: ${fmt(grossProfit)}") + rows.map { it.joinToString(" | ") }
+                )
+            }
+
+            VyaparReportType.SERVICE_PERFORMANCE -> {
+                val performance = computeServiceBranchPerformance(filteredSales, state.refunds)
+                val branchNames = state.branches.associate { it.id to it.name }
+                val rows = performance.map { row ->
+                    val day = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(row.dayEpoch * 86_400_000L))
+                    listOf(
+                        branchNames[row.branchId] ?: if (row.branchId == "UNASSIGNED") "Unassigned" else row.branchId,
+                        day,
+                        row.serviceCount.toString(),
+                        row.serviceUnits.toString(),
+                        fmt(row.grossRevenueMinor),
+                        fmt(row.refundsMinor),
+                        fmt(row.netRevenueMinor),
+                        fmt(row.estimatedCostMinor),
+                        fmt(row.grossProfitMinor)
+                    )
+                }
+                val revenue = performance.sumOf { it.netRevenueMinor }
+                val refundsTotal = performance.sumOf { it.refundsMinor }
+                val cost = performance.sumOf { it.estimatedCostMinor }
+                val profit = revenue - cost
+                VyaparReportResult(
+                    type = type,
+                    title = if (isSwahili) type.titleSw else type.titleEn,
+                    subtitle = "${performance.size} branch-day service performance records • day grouped in UTC",
+                    kpis = listOf(
+                        (if (isSwahili) "Mapato halisi" else "Net service revenue") to fmt(revenue),
+                        (if (isSwahili) "Marejesho" else "Service refunds") to fmt(refundsTotal),
+                        (if (isSwahili) "Faida ghafi" else "Gross service profit") to fmt(profit)
+                    ),
+                    headers = listOf("Branch", "Day (UTC)", "Services", "Units", "Gross Revenue", "Refunds", "Net Revenue", "Est. Cost", "Gross Profit"),
+                    rows = rows,
+                    totalsRow = listOf("TOTAL", "${performance.size} days", performance.sumOf { it.serviceCount }.toString(), performance.sumOf { it.serviceUnits }.toString(), fmt(performance.sumOf { it.grossRevenueMinor }), fmt(refundsTotal), fmt(revenue), fmt(cost), fmt(profit)),
+                    rightAlignedColumns = setOf(2, 3, 4, 5, 6, 7, 8),
+                    printableLines = listOf("Net service revenue: ${fmt(revenue)} | Estimated cost: ${fmt(cost)} | Gross profit: ${fmt(profit)}") + rows.map { it.joinToString(" | ") }
                 )
             }
 
