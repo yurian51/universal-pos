@@ -1,34 +1,34 @@
-# Office Supplies, Resale Inventory and Service Revenue
+# Universal Expense Categories for All Business Profiles
 
-Use separate accounting paths for items consumed by the business, goods bought for resale, and services sold to customers.
+The Finance expense workflow and category catalogue are shared by every business profile in Universal POS. They are not limited to stationery or any single industry. Retail, wholesale, supermarkets, restaurants, hotels, pharmacies, hardware, fashion, salons, electronics, professional services, manufacturing, distributors, e-commerce and other businesses use the same Finance → Record Business Expense workflow.
 
-## Office-use consumables
+## Shared bilingual categories
 
-Use **Finance → Record Business Expense → Office Supplies** for printer ink, office paper and similar supplies consumed by the business. Enter the actual expense amount, payment method, receipt/reference and item breakdown in Notes. These items must not be recorded as resale stock.
+The catalogue covers direct service costs, raw materials, packaging, office supplies, rent, utilities, wages and salaries, transport and travel, fuel, delivery and distribution, maintenance and repairs, equipment and tools, marketing and advertising, internet and communication, insurance, licences and permits, bank and payment charges, professional fees, cleaning and security, taxes and duties, training, staff welfare, software subscriptions, depreciation, general operations and other expenses.
 
-## Goods bought for resale
+A business can also enter a custom category where a more specific label is required.
 
-Use **Purchases / Inventory** for goods that will be sold to customers. Record quantity, unit purchase cost and selling price.
+## Correct accounting treatment
 
-Example:
-- Envelopes: 100 pieces purchased for TSh 5,000.
-- Unit purchase cost: TSh 50.
-- Selling price: TSh 200 per piece.
-- Expected gross margin before other costs: TSh 150 per piece.
+- **Operating expenses:** Record goods and services consumed while running the business in Finance → Record Business Expense under the best matching category.
+- **Goods bought for resale:** Record through Purchases / Inventory with quantities and costs. Do not also post the same purchase as an operating expense.
+- **Production inputs:** Materials consumed in production should follow the configured inventory/materials and production-cost workflow; do not classify resale stock as office supplies.
+- **Service revenue:** Record services sold through the POS service-sale workflow as revenue, not as expenses.
+- **Fixed assets:** Significant long-life equipment may need to be recorded as an asset rather than expensed immediately; follow the business's accounting policy.
 
-Do not also record the envelope purchase as an Office Supplies expense; that would double-count the same purchase.
+## Examples across industries
 
-## Printing and scanning income
+| Business activity | Typical classification |
+|---|---|
+| Retail shop buying goods to resell | Purchases / Inventory |
+| Restaurant ingredients consumed in meal production | Raw Materials / configured production cost |
+| Hotel electricity and water | Utilities |
+| Salon products consumed while providing a service | Direct Service Costs |
+| Distributor delivery fuel | Fuel / Delivery & Distribution |
+| Manufacturer packaging used for finished goods | Packaging |
+| Professional services internet bill | Internet & Communication |
+| Any business office paper and printer ink used internally | Office Supplies |
 
-Record printing and scanning through the service-sale / POS revenue workflow where the service catalogue is enabled. Service revenue is not an expense or an inventory purchase. Do not invent a split between printing and scanning when the source only provides a combined amount.
+## Scope and controls
 
-## Example classification from the user's actual records
-
-| Item | Treatment | Amount |
-|---|---|---:|
-| Epson 103 ink bottles (4 colours) for internal use | Office Supplies expense | TSh 20,000 |
-| One ream of paper for internal use | Office Supplies expense | TSh 12,000 |
-| 100 envelopes for resale | Inventory purchase | TSh 5,000 |
-| Printing and scanning performed | Service revenue | TSh 5,000 |
-
-The TSh 25,000 EFD receipt covers the ink and envelopes according to the item breakdown provided; the TSh 12,000 ream was purchased separately. Allocate the receipt between the TSh 20,000 office-use expense and TSh 5,000 resale inventory purchase. Do not post the full TSh 25,000 twice.
+The shared category catalogue is industry-neutral and bilingual (English and Swahili). It classifies expenses only; it does not replace stock purchases, service sales, fixed-asset accounting, payroll, tax filing or production costing. Existing expense posting continues to use the Finance module's transaction and journal controls.
