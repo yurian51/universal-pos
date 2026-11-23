@@ -44,6 +44,18 @@ interface BillableServiceDao {
         excludingId: String
     ): Int
 
+    @Query("SELECT * FROM billable_services WHERE businessId = :businessId AND syncStatus = 'PENDING' ORDER BY updatedAtEpochMs ASC")
+    suspend fun getPendingSync(businessId: String): List<BillableServiceEntity>
+
+    @Query("SELECT * FROM billable_services WHERE id = :id AND businessId = :businessId LIMIT 1")
+    suspend fun getByIdForSync(id: String, businessId: String): BillableServiceEntity?
+
+    @Query("UPDATE billable_services SET syncStatus = :status WHERE id = :id AND businessId = :businessId")
+    suspend fun updateSyncStatus(id: String, businessId: String, status: String): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(services: List<BillableServiceEntity>)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(service: BillableServiceEntity)
 
