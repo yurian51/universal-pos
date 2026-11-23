@@ -52,6 +52,20 @@ class BillableServiceDaoTest {
         assertEquals(1, dao.observeAll("biz-a", "").first().size)
     }
 
+    @Test fun archiveAndPendingCloudSyncStateAreDurable() = runBlocking {
+        val dao = db.billableServiceDao()
+        dao.upsert(service("svc-pending", "biz-a", "", "Photocopy"))
+        assertEquals(1, dao.getPendingSync("biz-a").size)
+        assertEquals(1, dao.updateSyncStatus("svc-pending", "biz-a", "SYNCED"))
+        assertEquals(0, dao.getPendingSync("biz-a").size)
+
+        assertEquals(1, dao.archive("svc-pending", "biz-a", 3L))
+        val archived = dao.getByIdForSync("svc-pending", "biz-a")
+        assertEquals(false, archived?.active)
+        assertEquals("PENDING", archived?.syncStatus)
+        assertEquals(1, dao.getPendingSync("biz-a").size)
+    }
+
     @Test fun activeServiceNamesAreUniqueIgnoringCaseWithinVisibleBranchScope() = runBlocking {
         val dao = db.billableServiceDao()
         dao.upsert(service("global-copy", "biz-a", "", "Photocopy"))
