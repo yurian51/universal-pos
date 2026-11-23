@@ -2791,7 +2791,7 @@ class PosRepository(
 
                 // Read products first before any writes
                 val itemLevelReads = if (activeReturnLines.isNotEmpty()) {
-                    activeReturnLines.map { line ->
+                    activeReturnLines.filter { it.inventoryTracked }.map { line ->
                         val pRef = bizRef.collection("products").document(line.productId)
                         line to (pRef to tx.get(pRef))
                     }
@@ -2799,7 +2799,9 @@ class PosRepository(
 
                 val fullBasketReads = if (activeReturnLines.isEmpty() && restoreInventory) {
                     authItems.mapNotNull { itemMap ->
+                        if (itemMap["inventoryTracked"] == false) return@mapNotNull null
                         val pid = itemMap["productId"] as? String ?: return@mapNotNull null
+                        if (pid.startsWith("service_")) return@mapNotNull null
                         val qty = (itemMap["qty"] as? Number)?.toLong() ?: 0L
                         val name = itemMap["name"] as? String ?: "Item"
                         val pRef = bizRef.collection("products").document(pid)
