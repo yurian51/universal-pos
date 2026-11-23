@@ -32,7 +32,7 @@ interface BillableServiceDao {
     @Query("""
         SELECT COUNT(*) FROM billable_services
         WHERE businessId = :businessId
-          AND (branchId = '' OR branchId = :branchId)
+          AND (:branchId = '' OR branchId = '' OR branchId = :branchId)
           AND active = 1
           AND lower(trim(name)) = lower(trim(:name))
           AND id != :excludingId
