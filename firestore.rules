@@ -233,7 +233,8 @@ service cloud.firestore {
              data.estimatedCostMinor is int && data.estimatedCostMinor >= 0 &&
              data.active is bool &&
              data.createdAt is timestamp && data.updatedAt is timestamp &&
-             data.createdByUid is string && data.updatedByUid is string;
+             data.createdByUid is string && data.createdByUid in data.memberUids &&
+             data.updatedByUid is string && data.updatedByUid in data.memberUids;
     }
 
     function isValidProduct(data) {
@@ -843,6 +844,7 @@ service cloud.firestore {
                          isValidId(businessId) && isValidId(serviceId) &&
                          isValidBillableService(incoming()) &&
                          hasBusinessTenantFields(incoming(), businessId) &&
+                         (incoming().branchId == '' || exists(/databases/$(database)/documents/businesses/$(businessId)/branches/$(incoming().branchId))) &&
                          hasAnyPermission(businessId, ['MANAGE_INVENTORY', 'MANAGE_SETTINGS']);
         allow update: if isSignedIn() &&
                          isValidId(businessId) && isValidId(serviceId) &&
@@ -850,6 +852,7 @@ service cloud.firestore {
                          isMemberOfDoc(existing()) &&
                          immutableTenantFields() &&
                          incoming().businessId == businessId &&
+                         (incoming().branchId == '' || exists(/databases/$(database)/documents/businesses/$(businessId)/branches/$(incoming().branchId))) &&
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'branchId', 'name', 'category', 'unit', 'sellingRateMinor',
                            'estimatedCostMinor', 'active', 'updatedByUid', 'updatedAt'
