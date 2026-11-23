@@ -4,18 +4,121 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.BillableServiceDao
 import com.example.data.local.BillableServiceEntity
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import java.util.UUID
 
+/**
+ * Room remains the source of truth for the UI. Cloud writes are queued locally
+ * by syncStatus=PENDING and retried when the catalogue screen is opened online.
+ */
 @HiltViewModel
 class StationeryServicesViewModel @Inject constructor(
-    private val serviceDao: BillableServiceDao
+    private val serviceDao: BillableServiceDao,
+    private val firestore: FirebaseFirestore,
+    private val auth: FirebaseAuth
 ) : ViewModel() {
     fun observeServices(businessId: String, branchId: String): Flow<List<BillableServiceEntity>> =
         serviceDao.observeAll(businessId, branchId)
+
+    fun syncNow(businessId: String, branchId: String) {
+        if (businessId.isBlank() || auth.currentUser == null) return
+        viewModelScope.launch {
+            runCatching {
+                val businessRef = firestore.collection("businesses").document(businessId)
+                val business = businessRef.get().await()
+                check(business.exists()) { "Business workspace not found" }
+                val uid = auth.currentUser?.uid ?: error("Authentication required")
+                val ownerId = business.getString("ownerId").orEmpty()
+                val memberUids = (business.get("memberUids") as? List<*>)?.filterIsInstance<String>().orEmpty()
+                check(uid == ownerId || uid in memberUids) { "You are not a member of this business" }
+                val serviceCollection = businessRef.collection("billable_services")
+
+                // Upload locally committed changes first. A failure leaves them pending for retry.
+                serviceDao.getPendingSync(businessId).forEach { service ->
+                    runCatching { pushService(service, ownerId, memberUids) }
+                        .onSuccess { serviceDao.updateSyncStatus(service.id, businessId, "SYNCED") }
+                }
+
+                // Fetch business-wide and selected-branch records independently.
+                val remoteDocs = mutableMapOf<String, com.google.firebase.firestore.DocumentSnapshot>()
+                listOfNotNull("", branchId.takeIf { it.isNotBlank() }).distinct().forEach { scopeBranch ->
+                    val snapshot = serviceCollection
+                        .whereArrayContains("memberUids", uid)
+                        .whereEqualTo("branchId", scopeBranch)
+                        .get().await()
+                    snapshot.documents.forEach { remoteDocs[it.id] = it }
+                }
+
+                remoteDocs.values.forEach { doc ->
+                    val current = serviceDao.getByIdForSync(doc.id, businessId)
+                    if (current?.syncStatus == "PENDING") return@forEach
+                    val createdAt = doc.getTimestamp("createdAt")?.toDate()?.time ?: System.currentTimeMillis()
+                    val updatedAt = doc.getTimestamp("updatedAt")?.toDate()?.time ?: createdAt
+                    val service = BillableServiceEntity(
+                        id = doc.id,
+                        businessId = businessId,
+                        branchId = doc.getString("branchId").orEmpty(),
+                        name = doc.getString("name").orEmpty(),
+                        category = doc.getString("category").orEmpty(),
+                        unit = doc.getString("unit").orEmpty(),
+                        sellingRateMinor = doc.getLong("sellingRateMinor") ?: 0L,
+                        estimatedCostMinor = doc.getLong("estimatedCostMinor") ?: 0L,
+                        active = doc.getBoolean("active") ?: true,
+                        createdAtEpochMs = createdAt,
+                        updatedAtEpochMs = updatedAt,
+                        syncStatus = "SYNCED"
+                    )
+                    serviceDao.upsert(service)
+                }
+            }
+        }
+    }
+
+    private suspend fun pushService(
+        service: BillableServiceEntity,
+        ownerId: String,
+        memberUids: List<String>
+    ) {
+        val uid = auth.currentUser?.uid ?: error("Authentication required")
+        require(uid == ownerId || uid in memberUids) { "Business membership changed" }
+        val ref = firestore.collection("businesses")
+            .document(service.businessId)
+            .collection("billable_services")
+            .document(service.id)
+        val existing = ref.get().await()
+        val mutableFields = mapOf(
+            "branchId" to service.branchId,
+            "name" to service.name.take(120),
+            "category" to service.category,
+            "unit" to service.unit,
+            "sellingRateMinor" to service.sellingRateMinor,
+            "estimatedCostMinor" to service.estimatedCostMinor,
+            "active" to service.active,
+            "updatedByUid" to uid,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        if (existing.exists()) {
+            require(existing.getString("businessId") == service.businessId) { "Service belongs to another business" }
+            ref.update(mutableFields).await()
+        } else {
+            ref.set(
+                mutableFields + mapOf(
+                    "businessId" to service.businessId,
+                    "ownerId" to ownerId,
+                    "memberUids" to memberUids,
+                    "createdByUid" to uid,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+    }
 
     fun saveService(
         businessId: String,
@@ -55,21 +158,30 @@ class StationeryServicesViewModel @Inject constructor(
                     }
                 }
                 val now = System.currentTimeMillis()
-                serviceDao.upsert(
-                    BillableServiceEntity(
-                        id = existing?.id ?: UUID.randomUUID().toString(),
-                        businessId = businessId,
-                        branchId = targetBranchId,
-                        name = cleanName,
-                        category = category,
-                        unit = unit,
-                        sellingRateMinor = sellingRateMinor,
-                        estimatedCostMinor = estimatedCostMinor,
-                        active = true,
-                        createdAtEpochMs = existing?.createdAtEpochMs ?: now,
-                        updatedAtEpochMs = now
-                    )
+                val service = BillableServiceEntity(
+                    id = existing?.id ?: UUID.randomUUID().toString(),
+                    businessId = businessId,
+                    branchId = targetBranchId,
+                    name = cleanName,
+                    category = category,
+                    unit = unit,
+                    sellingRateMinor = sellingRateMinor,
+                    estimatedCostMinor = estimatedCostMinor,
+                    active = true,
+                    createdAtEpochMs = existing?.createdAtEpochMs ?: now,
+                    updatedAtEpochMs = now,
+                    syncStatus = "PENDING"
                 )
+                serviceDao.upsert(service)
+                runCatching {
+                    val business = firestore.collection("businesses").document(businessId).get().await()
+                    check(business.exists()) { "Business workspace not found" }
+                    val ownerId = business.getString("ownerId").orEmpty()
+                    val members = (business.get("memberUids") as? List<*>)?.filterIsInstance<String>().orEmpty()
+                    pushService(service, ownerId, members)
+                    serviceDao.updateSyncStatus(service.id, businessId, "SYNCED")
+                }
+                // Local save succeeds even while offline; syncNow retries the pending cloud write.
             }
             onComplete(result)
         }
@@ -77,10 +189,20 @@ class StationeryServicesViewModel @Inject constructor(
 
     fun archiveService(service: BillableServiceEntity, onComplete: (Result<Unit>) -> Unit = {}) {
         viewModelScope.launch {
-            onComplete(runCatching {
+            val result = runCatching {
                 serviceDao.archive(service.id, service.businessId, System.currentTimeMillis())
-                Unit
-            })
+                runCatching {
+                    val business = firestore.collection("businesses").document(service.businessId).get().await()
+                    check(business.exists()) { "Business workspace not found" }
+                    val ownerId = business.getString("ownerId").orEmpty()
+                    val members = (business.get("memberUids") as? List<*>)?.filterIsInstance<String>().orEmpty()
+                    val archived = serviceDao.getByIdForSync(service.id, service.businessId)
+                        ?: error("Service not found")
+                    pushService(archived, ownerId, members)
+                    serviceDao.updateSyncStatus(service.id, service.businessId, "SYNCED")
+                }
+            }
+            onComplete(result)
         }
     }
 }
