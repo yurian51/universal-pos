@@ -75,6 +75,20 @@ object ExpenseCategoryCatalog {
 
     fun isKnown(code: String): Boolean = options.any { it.code == code }
 
+    /**
+     * Persist stable category codes even when a user edits a visible English/Swahili label.
+     * Unknown values remain normalized custom categories for backward compatibility.
+     */
+    fun normalizeCodeOrCustom(value: String): String {
+        val normalized = value.trim().replace(Regex("\\s+"), " ")
+        val match = options.firstOrNull { option ->
+            option.code.equals(normalized, ignoreCase = true) ||
+                option.label(false).equals(normalized, ignoreCase = true) ||
+                option.label(true).equals(normalized, ignoreCase = true)
+        }
+        return match?.code ?: normalized
+    }
+
     fun displayLabel(code: String, isSwahili: Boolean): String =
         options.firstOrNull { it.code == code }?.label(isSwahili)
             ?: code.replace('_', ' ').ifBlank { if (isSwahili) "Uendeshaji" else "Operations" }
