@@ -29,4 +29,11 @@ class ExpenseCategoryCatalogTest {
             assertTrue(it.label(true).isNotBlank())
         }
     }
+
+    @Test
+    fun displayLabelLocalizesKnownCategoriesAndPreservesCustomNames() {
+        assertEquals("Office Supplies", ExpenseCategoryCatalog.displayLabel("OFFICE_SUPPLIES", false))
+        assertEquals("Vifaa vya Ofisi", ExpenseCategoryCatalog.displayLabel("OFFICE_SUPPLIES", true))
+        assertEquals("Custom Expense", ExpenseCategoryCatalog.displayLabel("Custom Expense", false))
+    }
 }
