@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import java.text.SimpleDateFormat
 import java.util.Date
+import java.util.UUID
 import java.util.Locale
 import java.util.TimeZone
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -61,6 +62,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.finance.MoneyFormatter
+import com.example.domain.finance.ExpenseCategoryCatalog
 import com.example.domain.model.PaymentRecord
 import com.example.domain.model.PosPermission
 import com.example.domain.reports.UniversalReportBuilder
@@ -104,6 +106,7 @@ fun FinanceScreen(
     var financeBanner by remember { mutableStateOf<String?>(null) }
 
     val currency = state.activeBusiness?.currency ?: "TZS"
+    val isSw = state.language == "sw"
     val bizName = state.activeBusiness?.name ?: "Universal POS"
     val dateFormat = state.activeBusiness?.dateFormat ?: "DD/MM/YYYY"
     val tz = state.activeBusiness?.timezone?.takeIf { it.isNotBlank() } ?: TimeZone.getDefault().id
@@ -413,10 +416,10 @@ fun FinanceScreen(
                         item {
                             Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text("Category Breakdown", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    Text(if (isSw) "Muhtasari wa Makundi" else "Category Breakdown", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                     HorizontalDivider()
                                     categoryTotals.forEach { (cat, sum) ->
-                                        FinanceLine(cat, MoneyFormatter.format(sum, currency))
+                                        FinanceLine(ExpenseCategoryCatalog.displayLabel(cat, isSw), MoneyFormatter.format(sum, currency))
                                     }
                                 }
                             }
@@ -427,7 +430,7 @@ fun FinanceScreen(
                             Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(exp.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                    Text("${exp.category} • ${exp.paymentMethod} • ${MoneyFormatter.formatTimestamp(exp.createdAt, tz, state.activeBusiness?.dateFormat ?: "DD/MM/YYYY")}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                    Text("${ExpenseCategoryCatalog.displayLabel(exp.category, isSw)} • ${exp.paymentMethod} • ${MoneyFormatter.formatTimestamp(exp.createdAt, tz, state.activeBusiness?.dateFormat ?: "DD/MM/YYYY")}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                                 }
                                 Text(MoneyFormatter.format(exp.amountMinor, currency), style = MaterialTheme.typography.titleSmall, color = posColors.danger, fontWeight = FontWeight.Bold)
                             }
@@ -885,18 +888,43 @@ fun FinanceScreen(
     }
 
     if (showExpenseDialog) {
+        val expenseRequestKey = remember { UUID.randomUUID().toString() }
         var title by remember { mutableStateOf("") }
-        var category by remember { mutableStateOf("Operations") }
+        var category by remember { mutableStateOf(ExpenseCategoryCatalog.OPERATIONS) }
         var amountStr by remember { mutableStateOf("") }
         var method by remember { mutableStateOf("CASH") }
         var notes by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showExpenseDialog = false },
-            title = { Text("Record Business Expense") },
+            title = { Text(if (isSw) "Rekodi Gharama za Biashara" else "Record Business Expense") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Expense Title*") }, singleLine = true)
-                    OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Category (Rent/Utilities/Wages)") }, singleLine = true)
+                    OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text(if (isSw) "Jina la gharama*" else "Expense Title*") }, singleLine = true)
+                    Text(if (isSw) "Chagua kundi la gharama" else "Choose expense category", style = MaterialTheme.typography.labelMedium)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ExpenseCategoryCatalog.options.forEach { option ->
+                            FilterChip(
+                                selected = category == option.code,
+                                onClick = { category = option.code },
+                                label = { Text(option.label(isSw)) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = ExpenseCategoryCatalog.displayLabel(category, isSw),
+                        onValueChange = { category = it },
+                        label = { Text(if (isSw) "Msimbo/jina la kundi" else "Category code or custom name") },
+                        singleLine = true
+                    )
+                    Text(
+                        if (isSw) "Chagua kundi linalofanana na gharama ya biashara yako. Bidhaa zilizonunuliwa kwa ajili ya kuuza ziwekwe Inventory/Purchases, si gharama za uendeshaji."
+                        else "Choose the category that best describes the cost for your business. Goods purchased for resale belong in Inventory/Purchases, not operating expenses.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     OutlinedTextField(value = amountStr, onValueChange = { amountStr = it }, label = { Text("Amount ($currency)*") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("CASH", "BANK_TRANSFER", "MPESA").forEach { m ->
@@ -909,7 +937,7 @@ fun FinanceScreen(
             confirmButton = {
                 val amt = MoneyFormatter.parseInputToMinor(amountStr, currency)
                 Button(enabled = title.isNotBlank() && amt > 0L, onClick = {
-                    viewModel.recordExpense(title.trim(), category.trim(), amt, method, notes.trim())
+                    viewModel.recordExpense(title.trim(), category.trim(), amt, method, notes.trim(), expenseRequestKey)
                     showExpenseDialog = false
                 }) { Text("Save") }
             },
