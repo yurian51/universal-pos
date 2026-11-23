@@ -36,6 +36,13 @@ class StationeryServicesViewModel @Inject constructor(
                 require(category in BillableServiceEntity.CATEGORIES) { "Select a valid service category" }
                 require(unit in BillableServiceEntity.UNITS) { "Select a valid billing unit" }
                 require(sellingRateMinor >= 0L && estimatedCostMinor >= 0L) { "Prices cannot be negative" }
+                if (existing != null) {
+                    val stored = serviceDao.getById(existing.id, businessId)
+                        ?: error("This service no longer belongs to the active business")
+                    require(stored.branchId == existing.branchId) {
+                        "Service branch changed. Reload the catalogue before editing."
+                    }
+                }
                 val now = System.currentTimeMillis()
                 serviceDao.upsert(
                     BillableServiceEntity(
