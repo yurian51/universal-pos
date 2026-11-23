@@ -843,7 +843,7 @@ service cloud.firestore {
                          isValidId(businessId) && isValidId(serviceId) &&
                          isValidBillableService(incoming()) &&
                          hasBusinessTenantFields(incoming(), businessId) &&
-                         hasPermission(businessId, 'MANAGE_INVENTORY');
+                         hasAnyPermission(businessId, ['MANAGE_INVENTORY', 'MANAGE_SETTINGS']);
         allow update: if isSignedIn() &&
                          isValidId(businessId) && isValidId(serviceId) &&
                          isValidBillableService(incoming()) &&
