@@ -33,6 +33,15 @@ class BillableServiceEntityTest {
     }
 
     @Test(expected = IllegalArgumentException::class)
+    fun rejectsZeroSellingRate() {
+        BillableServiceEntity(
+            id = "svc-zero", businessId = "biz-1", name = "Scanning",
+            category = "SCANNING", unit = "PAGE",
+            sellingRateMinor = 0L, createdAtEpochMs = 1L, updatedAtEpochMs = 1L
+        )
+    }
+
+    @Test(expected = IllegalArgumentException::class)
     fun rejectsNegativeRates() {
         BillableServiceEntity(
             id = "svc-3", businessId = "biz-1", name = "Printing",
