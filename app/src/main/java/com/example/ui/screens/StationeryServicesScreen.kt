@@ -191,8 +191,8 @@ fun StationeryServicesScreen(
                 )
             }
             Text(
-                if (isSw) "Kumbuka: huduma hizi zinahifadhiwa ndani ya kifaa na zinafanya kazi bila intaneti. Kuziunganisha na mauzo na usawazishaji wa cloud ni hatua inayofuata."
-                else "Note: this catalogue is stored locally and works offline. Checkout posting and cloud synchronisation are separate integration work.",
+                if (isSw) "Katalogi huhifadhiwa kwenye kifaa na husawazishwa na biashara yako mtandaoni. Bila intaneti, mabadiliko hubaki yanasubiri kusawazishwa."
+                else "The catalogue is stored locally and synchronises with your business cloud workspace. Offline changes remain queued until connectivity returns.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
