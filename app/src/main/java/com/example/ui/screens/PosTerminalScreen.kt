@@ -827,6 +827,7 @@ private fun CartPane(
                         ) {
                             Column(Modifier.weight(1f)) {
                                 Text(item.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (!item.inventoryTracked) Text("SERVICE • ${item.unit}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                                 Text("${MoneyFormatter.format(item.unitPriceMinor, currency)} x ${item.qty}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
