@@ -4107,6 +4107,7 @@ class PosRepository(
             val itemMaps = cartItems.map { ci ->
                 mapOf(
                     "productId" to ci.productId,
+                    "inventoryTracked" to ci.inventoryTracked,
                     "name" to ci.name,
                     "sku" to ci.sku,
                     "qty" to ci.qty,
