@@ -12,6 +12,9 @@ import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collect
 import com.google.firebase.firestore.snapshots
@@ -37,56 +40,63 @@ class StationeryServicesViewModel @Inject constructor(
         if (businessId.isBlank() || auth.currentUser == null) return
         syncJob?.cancel()
         syncJob = viewModelScope.launch {
-            runCatching {
-                val businessRef = firestore.collection("businesses").document(businessId)
-                val business = businessRef.get().await()
-                check(business.exists()) { "Business workspace not found" }
-                val uid = auth.currentUser?.uid ?: error("Authentication required")
-                val ownerId = business.getString("ownerId").orEmpty()
-                val memberUids = (business.get("memberUids") as? List<*>)?.filterIsInstance<String>().orEmpty()
-                check(uid == ownerId || uid in memberUids) { "You are not a member of this business" }
-                val serviceCollection = businessRef.collection("billable_services")
-                val branchScopes = listOfNotNull("", branchId.takeIf { it.isNotBlank() }).distinct()
+            val uid = auth.currentUser?.uid ?: return@launch
+            while (isActive && auth.currentUser?.uid == uid) {
+                try {
+                    val businessRef = firestore.collection("businesses").document(businessId)
+                    val business = businessRef.get().await()
+                    check(business.exists()) { "Business workspace not found" }
+                    val ownerId = business.getString("ownerId").orEmpty()
+                    val memberUids = (business.get("memberUids") as? List<*>)?.filterIsInstance<String>().orEmpty()
+                    check(uid == ownerId || uid in memberUids) { "You are not a member of this business" }
+                    val serviceCollection = businessRef.collection("billable_services")
+                    val branchScopes = listOfNotNull("", branchId.takeIf { it.isNotBlank() }).distinct()
 
-                // Snapshot listeners keep other signed-in devices' catalogues current.
-                // Each snapshot also retries local pending writes after connectivity returns.
-                coroutineScope {
-                    branchScopes.forEach { scopeBranch ->
-                        launch {
-                            serviceCollection
-                                .whereArrayContains("memberUids", uid)
-                                .whereEqualTo("branchId", scopeBranch)
-                                .snapshots()
-                                .collect { snapshot ->
-                                    serviceDao.getPendingSync(businessId).forEach { pending ->
-                                        runCatching { pushService(pending, ownerId, memberUids) }
-                                            .onSuccess { serviceDao.updateSyncStatus(pending.id, businessId, "SYNCED") }
-                                    }
-                                    snapshot.documents.forEach { doc ->
-                                        val current = serviceDao.getByIdForSync(doc.id, businessId)
-                                        if (current?.syncStatus != "PENDING") {
-                                            val createdAt = doc.getTimestamp("createdAt")?.toDate()?.time ?: System.currentTimeMillis()
-                                            val updatedAt = doc.getTimestamp("updatedAt")?.toDate()?.time ?: createdAt
-                                            val service = BillableServiceEntity(
-                                                id = doc.id,
-                                                businessId = businessId,
-                                                branchId = doc.getString("branchId").orEmpty(),
-                                                name = doc.getString("name").orEmpty(),
-                                                category = doc.getString("category").orEmpty(),
-                                                unit = doc.getString("unit").orEmpty(),
-                                                sellingRateMinor = doc.getLong("sellingRateMinor") ?: 0L,
-                                                estimatedCostMinor = doc.getLong("estimatedCostMinor") ?: 0L,
-                                                active = doc.getBoolean("active") ?: true,
-                                                createdAtEpochMs = createdAt,
-                                                updatedAtEpochMs = updatedAt,
-                                                syncStatus = "SYNCED"
-                                            )
-                                            serviceDao.upsert(service)
+                    // Snapshot listeners keep other signed-in devices' catalogues current.
+                    // Pending local writes are retried after connectivity returns or a remote change arrives.
+                    coroutineScope {
+                        branchScopes.forEach { scopeBranch ->
+                            launch {
+                                serviceCollection
+                                    .whereArrayContains("memberUids", uid)
+                                    .whereEqualTo("branchId", scopeBranch)
+                                    .snapshots()
+                                    .collect { snapshot ->
+                                        serviceDao.getPendingSync(businessId).forEach { pending ->
+                                            runCatching { pushService(pending, ownerId, memberUids) }
+                                                .onSuccess { serviceDao.updateSyncStatus(pending.id, businessId, "SYNCED") }
+                                        }
+                                        snapshot.documents.forEach { doc ->
+                                            val current = serviceDao.getByIdForSync(doc.id, businessId)
+                                            if (current?.syncStatus != "PENDING") {
+                                                val createdAt = doc.getTimestamp("createdAt")?.toDate()?.time ?: System.currentTimeMillis()
+                                                val updatedAt = doc.getTimestamp("updatedAt")?.toDate()?.time ?: createdAt
+                                                val service = BillableServiceEntity(
+                                                    id = doc.id,
+                                                    businessId = businessId,
+                                                    branchId = doc.getString("branchId").orEmpty(),
+                                                    name = doc.getString("name").orEmpty(),
+                                                    category = doc.getString("category").orEmpty(),
+                                                    unit = doc.getString("unit").orEmpty(),
+                                                    sellingRateMinor = doc.getLong("sellingRateMinor") ?: 0L,
+                                                    estimatedCostMinor = doc.getLong("estimatedCostMinor") ?: 0L,
+                                                    active = doc.getBoolean("active") ?: true,
+                                                    createdAtEpochMs = createdAt,
+                                                    updatedAtEpochMs = updatedAt,
+                                                    syncStatus = "SYNCED"
+                                                )
+                                                serviceDao.upsert(service)
+                                            }
                                         }
                                     }
-                                }
+                            }
                         }
                     }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Keep the Room catalogue usable offline and retry the cloud session.
+                    delay(10_000L)
                 }
             }
         }
