@@ -1,13 +1,16 @@
 package com.example.ui
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.BillableServiceDao
 import com.example.data.local.BillableServiceEntity
+import com.example.data.stationery.BillableServiceSyncScheduler
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
@@ -29,7 +32,8 @@ import java.util.UUID
 class StationeryServicesViewModel @Inject constructor(
     private val serviceDao: BillableServiceDao,
     private val firestore: FirebaseFirestore,
-    private val auth: FirebaseAuth
+    private val auth: FirebaseAuth,
+    @ApplicationContext private val appContext: Context
 ) : ViewModel() {
     private var syncJob: Job? = null
 
@@ -38,6 +42,7 @@ class StationeryServicesViewModel @Inject constructor(
 
     fun syncNow(businessId: String, branchId: String) {
         if (businessId.isBlank() || auth.currentUser == null) return
+        BillableServiceSyncScheduler.schedulePeriodic(appContext, businessId, branchId)
         syncJob?.cancel()
         syncJob = viewModelScope.launch {
             val uid = auth.currentUser?.uid ?: return@launch
@@ -193,6 +198,7 @@ class StationeryServicesViewModel @Inject constructor(
                     syncStatus = "PENDING"
                 )
                 serviceDao.upsert(service)
+                BillableServiceSyncScheduler.enqueueNow(appContext, businessId, targetBranchId)
                 runCatching {
                     val business = firestore.collection("businesses").document(businessId).get().await()
                     check(business.exists()) { "Business workspace not found" }
@@ -211,6 +217,7 @@ class StationeryServicesViewModel @Inject constructor(
         viewModelScope.launch {
             val result = runCatching {
                 serviceDao.archive(service.id, service.businessId, System.currentTimeMillis())
+                BillableServiceSyncScheduler.enqueueNow(appContext, service.businessId, service.branchId)
                 runCatching {
                     val business = firestore.collection("businesses").document(service.businessId).get().await()
                     check(business.exists()) { "Business workspace not found" }
