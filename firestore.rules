@@ -220,6 +220,22 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidBillableService(data) {
+      return data.businessId is string &&
+             data.ownerId is string &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 50 &&
+             data.ownerId in data.memberUids &&
+             data.branchId is string && data.branchId.size() <= 128 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             data.category in ['PHOTOCOPY', 'PRINTING', 'SCANNING', 'TYPING', 'LAMINATION', 'BINDING', 'PASSPORT_PHOTO', 'INTERNET', 'OTHER'] &&
+             data.unit in ['PAGE', 'COPY', 'SET', 'PHOTO', 'MINUTE', 'HOUR', 'JOB'] &&
+             data.sellingRateMinor is int && data.sellingRateMinor > 0 &&
+             data.estimatedCostMinor is int && data.estimatedCostMinor >= 0 &&
+             data.active is bool &&
+             data.createdAt is timestamp && data.updatedAt is timestamp &&
+             data.createdByUid is string && data.updatedByUid is string;
+    }
+
     function isValidProduct(data) {
       return isValidId(data.branchId) &&
              optStr(data, 'warehouseId', 128) &&
@@ -816,6 +832,30 @@ service cloud.firestore {
                             hasPermission(businessId, 'MANAGE_INVENTORY'))
                          );
         allow delete: if isSignedIn() && isValidId(businessId) && isValidId(productId) && isBusinessOwner(businessId);
+      }
+
+      // Billable services (non-stock stationery and shop services)
+      match /billable_services/{serviceId} {
+        allow get, list: if isSignedIn() && isValidId(businessId) &&
+                            isBusinessMember(businessId) &&
+                            isMemberOfDoc(existing());
+        allow create: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(serviceId) &&
+                         isValidBillableService(incoming()) &&
+                         hasBusinessTenantFields(incoming(), businessId) &&
+                         hasPermission(businessId, 'MANAGE_INVENTORY');
+        allow update: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(serviceId) &&
+                         isValidBillableService(incoming()) &&
+                         isMemberOfDoc(existing()) &&
+                         immutableTenantFields() &&
+                         incoming().businessId == businessId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'branchId', 'name', 'category', 'unit', 'sellingRateMinor',
+                           'estimatedCostMinor', 'active', 'updatedByUid', 'updatedAt'
+                         ]) &&
+                         hasAnyPermission(businessId, ['MANAGE_INVENTORY', 'MANAGE_SETTINGS']);
+        allow delete: if false;
       }
 
       // Stock Movements (Immutable Audit Ledger)
