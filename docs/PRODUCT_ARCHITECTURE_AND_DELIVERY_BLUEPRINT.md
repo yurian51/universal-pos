@@ -156,3 +156,8 @@ All tenant tables must enforce Row-Level Security using the active business cont
 - Accessibility, tablet/phone layout and keyboard/scanner flow.
 - Unit + repository + Compose tests pass; CI builds APK/AAB.
 - Device test on Android hardware. External provider flows require sandbox/production evidence before being marked connected.
+
+
+## Complete 12-module contract
+
+The consolidated module boundaries, logical data model, endpoint matrix, cross-module event catalogue, permission domains, offline/sync rules and approval boundary are documented in [UNIVERSAL_POS_12_MODULE_ARCHITECTURE.md](UNIVERSAL_POS_12_MODULE_ARCHITECTURE.md). This is a design artifact only; implementation remains gated on owner approval.
