@@ -122,7 +122,7 @@ object UnitConversionEngine {
     private fun divideHalfUp(numerator: BigInteger, denominator: BigInteger): BigInteger {
         require(denominator > ZERO) { "Conversion denominator must be positive." }
         val parts = numerator.divideAndRemainder(denominator)
-        if (parts[1].abs().multiply(BigInteger.TWO) < denominator) return parts[0]
+        if (parts[1].abs().multiply(BigInteger.valueOf(2L)) < denominator) return parts[0]
         return parts[0].add(if (numerator.signum() < 0) ONE.negate() else ONE)
     }
 }
