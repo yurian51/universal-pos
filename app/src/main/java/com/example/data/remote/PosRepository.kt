@@ -3795,12 +3795,15 @@ class PosRepository(
         paymentMethod: String,
         notes: String,
         actorName: String = "",
-        actorRole: String = ""
+        actorRole: String = "",
+        idempotencyKey: String? = null
     ): Result<String> {
         return try {
             val uid = requireUserId()
             val input = ExpenseValidationEngine.validate(title, category, amountMinor, paymentMethod, notes)
-            val expId = newDocId("exp")
+            val expId = idempotencyKey?.takeIf { it.isNotBlank() }?.let {
+                ExpenseValidationEngine.stableExpenseId(business.id, branchId, it)
+            } ?: newDocId("exp")
             val bizRef = db.collection("businesses").document(business.id)
             val expJournal = AccountingEngine.buildExpenseJournal(
                 expenseId = expId,
@@ -3822,12 +3825,13 @@ class PosRepository(
                         "branchId" to branchId,
                         "recordedByUid" to uid,
                         "notes" to input.notes,
+                        "idempotencyKey" to idempotencyKey?.trim().orEmpty(),
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
                 tx.set(
-                    bizRef.collection("journal_entries").document(newDocId("jrn")),
+                    bizRef.collection("journal_entries").document("jrn_$expId"),
                     mapOf(
                         "businessId" to business.id,
                         "ownerId" to business.ownerId,
@@ -3845,7 +3849,7 @@ class PosRepository(
                     )
                 )
                 tx.set(
-                    bizRef.collection("audit_logs").document(newDocId("aud")),
+                    bizRef.collection("audit_logs").document("aud_$expId"),
                     auditMap(
                         business,
                         uid,
