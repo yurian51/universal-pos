@@ -1211,6 +1211,7 @@ class PosViewModel @AssistedInject constructor(
                         items = state.cartItems.map { item ->
                             mapOf(
                                 "productId" to item.productId,
+                                "inventoryTracked" to item.inventoryTracked,
                                 "name" to item.name,
                                 "qty" to item.qty,
                                 "unitPriceMinor" to item.unitPriceMinor,
