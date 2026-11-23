@@ -64,24 +64,25 @@ class StationeryServicesViewModel @Inject constructor(
                                     }
                                     snapshot.documents.forEach { doc ->
                                         val current = serviceDao.getByIdForSync(doc.id, businessId)
-                                        if (current?.syncStatus == "PENDING") return@forEach
-                                        val createdAt = doc.getTimestamp("createdAt")?.toDate()?.time ?: System.currentTimeMillis()
-                                        val updatedAt = doc.getTimestamp("updatedAt")?.toDate()?.time ?: createdAt
-                                        val service = BillableServiceEntity(
-                                            id = doc.id,
-                                            businessId = businessId,
-                                            branchId = doc.getString("branchId").orEmpty(),
-                                            name = doc.getString("name").orEmpty(),
-                                            category = doc.getString("category").orEmpty(),
-                                            unit = doc.getString("unit").orEmpty(),
-                                            sellingRateMinor = doc.getLong("sellingRateMinor") ?: 0L,
-                                            estimatedCostMinor = doc.getLong("estimatedCostMinor") ?: 0L,
-                                            active = doc.getBoolean("active") ?: true,
-                                            createdAtEpochMs = createdAt,
-                                            updatedAtEpochMs = updatedAt,
-                                            syncStatus = "SYNCED"
-                                        )
-                                        serviceDao.upsert(service)
+                                        if (current?.syncStatus != "PENDING") {
+                                            val createdAt = doc.getTimestamp("createdAt")?.toDate()?.time ?: System.currentTimeMillis()
+                                            val updatedAt = doc.getTimestamp("updatedAt")?.toDate()?.time ?: createdAt
+                                            val service = BillableServiceEntity(
+                                                id = doc.id,
+                                                businessId = businessId,
+                                                branchId = doc.getString("branchId").orEmpty(),
+                                                name = doc.getString("name").orEmpty(),
+                                                category = doc.getString("category").orEmpty(),
+                                                unit = doc.getString("unit").orEmpty(),
+                                                sellingRateMinor = doc.getLong("sellingRateMinor") ?: 0L,
+                                                estimatedCostMinor = doc.getLong("estimatedCostMinor") ?: 0L,
+                                                active = doc.getBoolean("active") ?: true,
+                                                createdAtEpochMs = createdAt,
+                                                updatedAtEpochMs = updatedAt,
+                                                syncStatus = "SYNCED"
+                                            )
+                                            serviceDao.upsert(service)
+                                        }
                                     }
                                 }
                         }
