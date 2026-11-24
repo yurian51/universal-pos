@@ -25,7 +25,8 @@ data class PosSemanticColors(
     val accentBlue: Color,
     val accentBlueContainer: Color,
     val chatBubbleIncoming: Color,
-    val chatBubbleOutgoing: Color
+    val chatBubbleOutgoing: Color,
+    val elevatedSurface: Color
 )
 
 val LocalPosColors = staticCompositionLocalOf {
@@ -42,7 +43,8 @@ val LocalPosColors = staticCompositionLocalOf {
         accentBlue = AzurePrimary600,
         accentBlueContainer = AzureContainerLight,
         chatBubbleIncoming = PureWhiteSurface,
-        chatBubbleOutgoing = AzureContainerLight
+        chatBubbleOutgoing = AzureContainerLight,
+        elevatedSurface = SoftElevated
     )
 }
 
@@ -57,13 +59,17 @@ private val LightColorScheme = lightColorScheme(
     onSecondaryContainer = Emerald900,
     tertiary = Cobalt600,
     onTertiary = Color.White,
+    tertiaryContainer = Cobalt100,
+    onTertiaryContainer = Cobalt900,
     background = IvoryBackground,
     onBackground = SlateNavy900,
     surface = PureWhiteSurface,
     onSurface = SlateNavy900,
     surfaceVariant = SoftSlateSurface,
     onSurfaceVariant = SlateNavy700,
+    surfaceBright = SoftElevated,
     outline = SlateBorder200,
+    outlineVariant = SlateBorder300,
     error = CrimsonError,
     onError = Color.White,
     errorContainer = CrimsonErrorContainer,
@@ -72,34 +78,38 @@ private val LightColorScheme = lightColorScheme(
 
 private val DarkColorScheme = darkColorScheme(
     primary = AzurePrimary500,
-    onPrimary = SlateNavy900,
+    onPrimary = SlateNavy950,
     primaryContainer = AzureContainerDark,
     onPrimaryContainer = AzureContainerLight,
     secondary = Emerald500,
-    onSecondary = SlateNavy900,
+    onSecondary = SlateNavy950,
     secondaryContainer = Emerald900,
     onSecondaryContainer = Emerald100,
-    tertiary = Color(0xFF8DA5FF),
-    onTertiary = SlateNavy900,
+    tertiary = Cobalt500,
+    onTertiary = SlateNavy950,
+    tertiaryContainer = Cobalt900,
+    onTertiaryContainer = Cobalt100,
     background = DarkBackground,
     onBackground = Color(0xFFF2F4F7),
     surface = DarkSurface,
     onSurface = Color(0xFFF2F4F7),
     surfaceVariant = DarkSurfaceVariant,
     onSurfaceVariant = Color(0xFFD0D5DD),
+    surfaceBright = DarkElevated,
     outline = SlateBorderDark,
-    error = Color(0xFFFF7B83),
-    onError = SlateNavy900,
+    outlineVariant = Color(0xFF2A3A4A),
+    error = CrimsonErrorDark,
+    onError = SlateNavy950,
     errorContainer = Color(0xFF69252B),
     onErrorContainer = Color(0xFFFFD9DC)
 )
 
 private val AppShapes = Shapes(
     extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(9.dp),
-    medium = RoundedCornerShape(13.dp),
-    large = RoundedCornerShape(17.dp),
-    extraLarge = RoundedCornerShape(22.dp)
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(18.dp),
+    extraLarge = RoundedCornerShape(24.dp)
 )
 
 @Composable
@@ -112,17 +122,18 @@ fun UniversalPosTheme(
         PosSemanticColors(
             success = Emerald500,
             successContainer = Emerald900,
-            warning = Color(0xFFFFD166),
+            warning = AmberWarningDark,
             warningContainer = Color(0xFF5B4315),
-            danger = Color(0xFFFF7B83),
+            danger = CrimsonErrorDark,
             dangerContainer = Color(0xFF69252B),
             border = SlateBorderDark,
-            mutedText = Color(0xFF98A2B3),
+            mutedText = SlateMuted400,
             headerNavy = DarkSurface,
             accentBlue = AzurePrimary500,
             accentBlueContainer = AzureContainerDark,
             chatBubbleIncoming = DarkSurfaceVariant,
-            chatBubbleOutgoing = AzureContainerDark
+            chatBubbleOutgoing = AzureContainerDark,
+            elevatedSurface = DarkElevated
         )
     } else {
         PosSemanticColors(
@@ -138,7 +149,8 @@ fun UniversalPosTheme(
             accentBlue = AzurePrimary600,
             accentBlueContainer = AzureContainerLight,
             chatBubbleIncoming = PureWhiteSurface,
-            chatBubbleOutgoing = AzureContainerLight
+            chatBubbleOutgoing = AzureContainerLight,
+            elevatedSurface = SoftElevated
         )
     }
 
