@@ -3,6 +3,7 @@ package com.example.domain.ai
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import java.io.ByteArrayInputStream
 
 class CsvDatasetParserTest {
     @Test
@@ -41,4 +42,25 @@ class CsvDatasetParserTest {
             CsvDatasetParser.parse("a\n12345", maxChars = 3)
         }
     }
+    @Test
+    fun rejectsRowsWithMoreColumnsThanHeader() {
+        assertThrows(IllegalArgumentException::class.java) {
+            CsvDatasetParser.parse("name\nPen,Blue")
+        }
+    }
+
+    @Test
+    fun readsUtf8InputWithinByteLimit() {
+        val input = ByteArrayInputStream("jina,bei\nKalamu,500".toByteArray(Charsets.UTF_8))
+        assertEquals("jina,bei\nKalamu,500", CsvDatasetParser.readUtf8Limited(input, maxBytes = 100))
+    }
+
+    @Test
+    fun rejectsStreamLargerThanByteLimit() {
+        val input = ByteArrayInputStream("123456".toByteArray())
+        assertThrows(IllegalArgumentException::class.java) {
+            CsvDatasetParser.readUtf8Limited(input, maxBytes = 5)
+        }
+    }
+
 }
