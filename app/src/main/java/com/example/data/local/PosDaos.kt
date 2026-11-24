@@ -150,3 +150,16 @@ interface OfflineExpenseQueueDao {
     @Query("DELETE FROM offline_expense_queue WHERE localId = :localId")
     suspend fun deleteById(localId: String)
 }
+
+
+@Dao
+interface CsvDatasetDao {
+    @Query("SELECT * FROM bi_csv_datasets WHERE businessId = :businessId LIMIT 1")
+    suspend fun getForBusiness(businessId: String): CsvDatasetEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(dataset: CsvDatasetEntity)
+
+    @Query("DELETE FROM bi_csv_datasets WHERE businessId = :businessId")
+    suspend fun deleteForBusiness(businessId: String): Int
+}
