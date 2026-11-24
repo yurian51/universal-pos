@@ -5,6 +5,7 @@ import androidx.room.withTransaction
 import com.example.R
 import com.example.data.local.CachedCustomerEntity
 import com.example.data.local.CachedProductEntity
+import com.example.data.local.OfflineExpenseQueueEntity
 import com.example.data.local.OfflineSaleQueueEntity
 import com.example.data.local.OfflineSyncStates
 import com.example.data.local.OutboxEventEntity
@@ -25,6 +26,7 @@ import com.example.domain.finance.SplitPaymentEntry
 import com.example.domain.model.AuditLog
 import com.example.domain.model.Branch
 import com.example.domain.model.Business
+import com.example.domain.model.BusinessDefaults
 import com.example.domain.model.BusinessMember
 import com.example.domain.model.CashSession
 import com.example.domain.model.Customer
@@ -747,6 +749,9 @@ class PosRepository(
     fun observeOfflineQueue(businessId: String): Flow<List<OfflineSaleQueueEntity>> =
         localDb?.offlineSaleQueueDao()?.observeQueue(businessId) ?: flow { emit(emptyList()) }
 
+    fun observeOfflineExpenses(businessId: String): Flow<List<OfflineExpenseQueueEntity>> =
+        localDb?.offlineExpenseQueueDao()?.observeExpenses(businessId) ?: flow { emit(emptyList()) }
+
     fun observeOutboxEvents(businessId: String): Flow<List<OutboxEventEntity>> =
         localDb?.outboxEventDao()?.observeOutbox(businessId) ?: flow { emit(emptyList()) }
 
@@ -963,6 +968,9 @@ class PosRepository(
                     "profitAlertMaxDiscountPct" to business.profitAlertMaxDiscountPct.coerceIn(1L, 95L),
                     "profitAlertMinMarginPct" to business.profitAlertMinMarginPct.coerceIn(0L, 90L),
                     "profitAlertCashVarianceMinor" to business.profitAlertCashVarianceMinor.coerceAtLeast(0L),
+                    "expenseCategories" to business.expenseCategories.distinct().take(40),
+                    "syncShareCode" to business.syncShareCode.take(32),
+                    "roundOffStepMinor" to business.roundOffStepMinor.coerceIn(0L, 1000L),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -971,6 +979,87 @@ class PosRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addExpenseCategory(business: Business, categoryName: String): Result<List<String>> {
+        val clean = categoryName.trim().replace(Regex("\\s+"), " ").take(60)
+        if (clean.length < 2) {
+            return Result.failure(IllegalArgumentException("Category name must contain at least 2 characters."))
+        }
+        return try {
+            requireUserId()
+            val updated = (business.expenseCategories.ifEmpty { BusinessDefaults.DEFAULT_EXPENSE_CATEGORIES } + clean)
+                .distinctBy { it.lowercase() }
+                .take(40)
+            db.collection("businesses").document(business.id)
+                .update(
+                    mapOf(
+                        "expenseCategories" to updated,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(updated)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun ensureWorkspaceSyncCode(business: Business): Result<String> {
+        return try {
+            requireUserId()
+            val charset = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+            val randomSuffix = (1..6).map { charset.random() }.joinToString("")
+            val nextCode = "UPOS$randomSuffix"
+            db.collection("businesses").document(business.id)
+                .update(
+                    mapOf(
+                        "syncShareCode" to nextCode,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(nextCode)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun joinWorkspaceBySyncCode(code: String): Result<String> {
+        val clean = code.trim().uppercase().filter { it.isLetterOrDigit() }
+        if (clean.length < 6) {
+            return Result.failure(IllegalArgumentException("Enter a valid Sync ID (at least 6 characters)."))
+        }
+        return try {
+            val uid = requireUserId()
+            val memberSnap = db.collection("businesses")
+                .whereArrayContains("memberUids", uid)
+                .get()
+                .await()
+            val matching = memberSnap.toObjects(Business::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                .firstOrNull { it.syncShareCode.equals(clean, ignoreCase = true) }
+            if (matching != null) {
+                updateUserWorkspaceSelection(matching.id, "", "en")
+                Result.success(matching.id)
+            } else {
+                Result.failure(
+                    IllegalStateException(
+                        "Sync ID '$clean' is not linked to your account yet. Ask the workspace owner to invite your email under Staff & RBAC Permissions."
+                    )
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, "businesses")
             Result.failure(e)
         }
     }
@@ -1975,7 +2064,13 @@ class PosRepository(
         sourceQuotationId: String? = null,
         loyaltyPointsRedeemed: Long = 0L,
         sourceSaleDocId: String? = null,
-        sourceStoreOrderId: String? = null
+        sourceStoreOrderId: String? = null,
+        taxEnabled: Boolean = true,
+        invoicePrefixOverride: String = "",
+        dueDateIso: String = "",
+        additionalChargeLabel: String = "",
+        additionalChargeMinor: Long = 0L,
+        roundOffStepMinor: Long = 0L
     ): Result<SaleSubmissionResult> {
         val uid = try {
             requireUserId()
@@ -1991,18 +2086,23 @@ class PosRepository(
             return Result.failure(IllegalArgumentException("Cart is empty."))
         }
 
+        val effectiveItems = if (taxEnabled) cartItems else cartItems.map { it.copy(taxEnabled = false) }
         val totals = PosCalculator.calculateSaleTotals(
-            items = cartItems,
+            items = effectiveItems,
             cartDiscountMinor = cartDiscountMinor,
             cartDiscountPercent = cartDiscountPercent,
-            taxInclusivePricing = business.taxInclusivePricing
+            taxInclusivePricing = business.taxInclusivePricing,
+            additionalChargeMinor = additionalChargeMinor,
+            additionalChargeLabel = additionalChargeLabel,
+            roundOffStep = roundOffStepMinor
         )
         val paymentResult = PosCalculator.calculatePayments(totals.totalMinor, payments)
         if (!paymentResult.isFullyCovered) {
             return Result.failure(IllegalArgumentException("Payment amount does not cover total due."))
         }
 
-        val receiptNumber = receiptNumberOverride ?: "RCP-${System.currentTimeMillis().toString().takeLast(8)}"
+        val activePrefix = invoicePrefixOverride.trim().ifBlank { business.prefixFor("SALE") }.take(12)
+        val receiptNumber = receiptNumberOverride ?: "$activePrefix-${System.currentTimeMillis().toString().takeLast(6)}"
 
         if (isOfflineMode) {
             return queueSaleOffline(
@@ -2303,6 +2403,7 @@ class PosRepository(
                         "ownerId" to business.ownerId,
                         "memberUids" to business.memberUids,
                         "receiptNumber" to receiptNumber,
+                        "invoicePrefix" to activePrefix,
                         "idempotencyKey" to idempotencyKey,
                         "requestFingerprint" to requestFingerprint,
                         "branchId" to branchId,
@@ -2311,9 +2412,14 @@ class PosRepository(
                         "customerId" to (customer?.id ?: ""),
                         "customerName" to (customer?.name ?: "Walk-in Customer"),
                         "status" to "COMPLETED",
+                        "dueDateIso" to dueDateIso.trim().take(32),
+                        "taxEnabled" to taxEnabled,
                         "subtotalMinor" to totals.subtotalMinor,
                         "discountMinor" to totals.totalDiscountMinor,
                         "taxMinor" to totals.taxMinor,
+                        "additionalChargeLabel" to totals.additionalChargeLabel.take(100),
+                        "additionalChargeMinor" to totals.additionalChargeMinor,
+                        "roundOffMinor" to totals.roundOffMinor,
                         "totalMinor" to totals.totalMinor,
                         "paidMinor" to paymentResult.paidMinor,
                         "balanceMinor" to paymentResult.changeDueMinor,
@@ -3371,6 +3477,33 @@ class PosRepository(
         }
     }
 
+    suspend fun deleteCustomer(
+        business: Business,
+        customerId: String,
+        actorName: String,
+        actorRole: String
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val cleanId = sanitizeId(customerId)
+            val bizRef = db.collection("businesses").document(business.id)
+            bizRef.collection("customers").document(cleanId).delete().await()
+            bizRef.collection("audit_logs").document(newDocId("aud")).set(
+                auditMap(
+                    business, uid, actorName, actorRole,
+                    "DELETE_CUSTOMER", "CUSTOMER", cleanId,
+                    "Deleted customer $cleanId", ""
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "businesses/${business.id}/customers/$customerId")
+            Result.failure(e)
+        }
+    }
+
     suspend fun recordCustomerCreditPayment(
         business: Business,
         customer: Customer,
@@ -3490,6 +3623,33 @@ class PosRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/suppliers")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteSupplier(
+        business: Business,
+        supplierId: String,
+        actorName: String,
+        actorRole: String
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val cleanId = sanitizeId(supplierId)
+            val bizRef = db.collection("businesses").document(business.id)
+            bizRef.collection("suppliers").document(cleanId).delete().await()
+            bizRef.collection("audit_logs").document(newDocId("aud")).set(
+                auditMap(
+                    business, uid, actorName, actorRole,
+                    "DELETE_SUPPLIER", "SUPPLIER", cleanId,
+                    "Deleted supplier $cleanId", ""
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "businesses/${business.id}/suppliers/$supplierId")
             Result.failure(e)
         }
     }
@@ -3796,11 +3956,57 @@ class PosRepository(
         notes: String,
         actorName: String = "",
         actorRole: String = "",
-        idempotencyKey: String? = null
+        idempotencyKey: String? = null,
+        expenseNumber: String = "",
+        expenseDateIso: String = "",
+        expenseTimeLabel: String = "",
+        firmName: String = "",
+        taxEnabled: Boolean = false,
+        taxMinor: Long = 0L,
+        billedItems: List<Map<String, Any>> = emptyList(),
+        isOfflineMode: Boolean = false
     ): Result<String> {
+        val uid = try {
+            requireUserId()
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+        val input = try {
+            ExpenseValidationEngine.validate(title, category, amountMinor, paymentMethod, notes)
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+        if (isOfflineMode) {
+            val localId = newDocId("oexp")
+            val dao = localDb?.offlineExpenseQueueDao()
+                ?: return Result.failure(IllegalStateException("Offline expense queue unavailable"))
+            val itemsJson = JSONArray().apply {
+                billedItems.forEach { m -> put(JSONObject(m)) }
+            }.toString()
+            dao.upsert(
+                OfflineExpenseQueueEntity(
+                    localId = localId,
+                    businessId = business.id,
+                    branchId = branchId,
+                    expenseNumber = expenseNumber.ifBlank { "${business.prefixFor("EXPENSE")}-${System.currentTimeMillis().toString().takeLast(5)}" },
+                    expenseDateIso = expenseDateIso,
+                    expenseTimeLabel = expenseTimeLabel,
+                    firmName = firmName.take(120),
+                    title = input.title,
+                    category = input.category,
+                    taxEnabled = taxEnabled,
+                    taxMinor = taxMinor.coerceAtLeast(0L),
+                    amountMinor = input.amountMinor,
+                    paymentMethod = input.paymentMethod,
+                    billedItemsJson = itemsJson,
+                    notes = input.notes,
+                    recordedByUid = uid,
+                    syncStatus = OfflineSyncStates.QUEUED
+                )
+            )
+            return Result.success(localId)
+        }
         return try {
-            val uid = requireUserId()
-            val input = ExpenseValidationEngine.validate(title, category, amountMinor, paymentMethod, notes)
             val expId = idempotencyKey?.takeIf { it.isNotBlank() }?.let {
                 ExpenseValidationEngine.stableExpenseId(business.id, branchId, it)
             } ?: newDocId("exp")
@@ -3818,12 +4024,20 @@ class PosRepository(
                         "businessId" to business.id,
                         "ownerId" to business.ownerId,
                         "memberUids" to business.memberUids,
+                        "expenseNumber" to expenseNumber.trim().take(48),
+                        "expenseDateIso" to expenseDateIso.trim().take(32),
+                        "expenseTimeLabel" to expenseTimeLabel.trim().take(32),
+                        "firmName" to firmName.trim().take(120),
                         "title" to input.title,
                         "category" to input.category,
+                        "taxEnabled" to taxEnabled,
+                        "taxMinor" to taxMinor.coerceAtLeast(0L),
                         "amountMinor" to input.amountMinor,
+                        "balanceMinor" to 0L,
                         "paymentMethod" to input.paymentMethod,
                         "branchId" to branchId,
                         "recordedByUid" to uid,
+                        "billedItems" to billedItems.take(100),
                         "notes" to input.notes,
                         "idempotencyKey" to idempotencyKey?.trim().orEmpty(),
                         "createdAt" to FieldValue.serverTimestamp(),
@@ -3870,6 +4084,62 @@ class PosRepository(
             handleFirestoreError(e, OperationType.CREATE, "businesses/${business.id}/expenses")
             Result.failure(e)
         }
+    }
+
+    suspend fun syncPendingOfflineExpenses(
+        business: Business,
+        actorName: String,
+        actorRole: String
+    ): Int {
+        val dao = localDb?.offlineExpenseQueueDao() ?: return 0
+        val pending = dao.getPendingExpenses(business.id)
+        var synced = 0
+        for (entry in pending) {
+            val itemsList = runCatching {
+                val arr = JSONArray(entry.billedItemsJson)
+                (0 until arr.length()).map { i ->
+                    val obj = arr.getJSONObject(i)
+                    mapOf<String, Any>(
+                        "name" to obj.optString("name", ""),
+                        "qty" to obj.optLong("qty", 1L),
+                        "rateMinor" to obj.optLong("rateMinor", 0L),
+                        "amountMinor" to obj.optLong("amountMinor", 0L)
+                    )
+                }
+            }.getOrDefault(emptyList())
+            val res = recordExpense(
+                business = business,
+                branchId = entry.branchId,
+                title = entry.title,
+                category = entry.category,
+                amountMinor = entry.amountMinor,
+                paymentMethod = entry.paymentMethod,
+                notes = entry.notes,
+                actorName = actorName,
+                actorRole = actorRole,
+                idempotencyKey = entry.localId,
+                expenseNumber = entry.expenseNumber,
+                expenseDateIso = entry.expenseDateIso,
+                expenseTimeLabel = entry.expenseTimeLabel,
+                firmName = entry.firmName,
+                taxEnabled = entry.taxEnabled,
+                taxMinor = entry.taxMinor,
+                billedItems = itemsList,
+                isOfflineMode = false
+            )
+            if (res.isSuccess) {
+                dao.updateSyncState(entry.localId, OfflineSyncStates.SYNCHRONIZED, entry.retryCount + 1, "")
+                synced++
+            } else {
+                dao.updateSyncState(
+                    entry.localId,
+                    OfflineSyncStates.FAILED_RETRYABLE,
+                    entry.retryCount + 1,
+                    res.exceptionOrNull()?.message ?: "Sync failed"
+                )
+            }
+        }
+        return synced
     }
 
     suspend fun openCashSession(

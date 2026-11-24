@@ -736,15 +736,15 @@ object FinancialStatementExportModule {
             snapshot.business.fiscalPeriodLabel.takeIf { it.isNotBlank() }?.let { append(" | $it") }
         }
 
-        val templateStyle = UniversalInvoiceTemplateStyle.fromCode(snapshot.business.invoiceTemplateStyle)
-        val logoBitmap = if (snapshot.business.showLogoOnReceipt) {
-            UniversalInvoiceTemplateEngine.decodeLogoBitmap(snapshot.business)
-        } else null
-        val brandColor = UniversalInvoiceTemplateEngine.resolveAccentColorInt(snapshot.business, templateStyle)
-        val secBannerTint = UniversalInvoiceTemplateEngine.tintColorInt(brandColor, 0.14f)
-        val kpiTint = UniversalInvoiceTemplateEngine.tintColorInt(brandColor, 0.09f)
-
         val androidPdfResult = runCatching {
+            val templateStyle = UniversalInvoiceTemplateStyle.fromCode(snapshot.business.invoiceTemplateStyle)
+            val logoBitmap = if (snapshot.business.showLogoOnReceipt) {
+                UniversalInvoiceTemplateEngine.decodeLogoBitmap(snapshot.business)
+            } else null
+            val brandColor = UniversalInvoiceTemplateEngine.resolveAccentColorInt(snapshot.business, templateStyle)
+            val secBannerTint = UniversalInvoiceTemplateEngine.tintColorInt(brandColor, 0.14f)
+            val kpiTint = UniversalInvoiceTemplateEngine.tintColorInt(brandColor, 0.09f)
+
             val doc = PdfDocument()
             try {
                 val pageW = 842 // A4 Landscape width in points
@@ -968,11 +968,11 @@ object FinancialStatementExportModule {
                 doc.writeTo(baos)
                 baos.toByteArray()
             } finally {
+                runCatching { logoBitmap?.recycle() }
                 runCatching { doc.close() }
             }
         }
 
-        logoBitmap?.recycle()
         return androidPdfResult.getOrElse { err ->
             val msg = err.message.orEmpty()
             val isJvmStub = err is IllegalStateException ||

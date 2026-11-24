@@ -30,10 +30,12 @@ import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Store
 import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
@@ -44,6 +46,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -73,6 +76,7 @@ import com.example.domain.model.Sale
 import com.example.ui.DailyChartPoint
 import com.example.ui.PosUiState
 import com.example.ui.BusinessSuiteUiState
+import com.example.ui.components.BusinessLogoBadge
 import com.example.ui.theme.LocalPosColors
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -87,7 +91,8 @@ fun DashboardScreen(
     onNavigateToInventory: () -> Unit,
     onViewReceipt: (Sale) -> Unit,
     onOpenQrScanner: () -> Unit = {},
-    onNavigateRoute: (String) -> Unit = {}
+    onNavigateRoute: (String) -> Unit = {},
+    onRefreshDashboard: () -> Unit = {}
 ) {
     val currency = state.activeBusiness?.currency ?: "TZS"
     val metrics = state.dashboard
@@ -106,24 +111,38 @@ fun DashboardScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = state.activeBusiness?.name ?: "Universal POS",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant
-                    ) {
-                        Text(
-                            text = "${state.activeBranch?.name ?: "Main Branch"} · $currency",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = posColors.mutedText,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val bizLogo = state.activeBusiness?.logoBase64.orEmpty()
+                    if (bizLogo.isNotBlank()) {
+                        BusinessLogoBadge(
+                            logoBase64 = bizLogo,
+                            businessName = state.activeBusiness?.name ?: "Universal POS",
+                            sizeDp = 42.dp
                         )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = state.activeBusiness?.name ?: "Universal POS",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Text(
+                                text = "${state.activeBranch?.name ?: "Main Branch"} · $currency",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = posColors.mutedText,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
                     }
                 }
                 Row(
@@ -131,14 +150,38 @@ fun DashboardScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     FilledTonalIconButton(
+                        onClick = onRefreshDashboard,
+                        enabled = !state.isDashboardRefreshing,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("dashboard_refresh_firestore_button")
+                    ) {
+                        if (state.isDashboardRefreshing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(
+                                Icons.Filled.Sync,
+                                contentDescription = "Refresh dashboard from Firestore",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    FilledTonalIconButton(
                         onClick = onOpenQrScanner,
-                        modifier = Modifier.testTag("dashboard_scan_qr_button")
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("dashboard_scan_qr_button")
                     ) {
                         Icon(Icons.Filled.QrCodeScanner, contentDescription = "Scan QR or barcode", modifier = Modifier.size(20.dp))
                     }
                     Button(
                         onClick = onNavigateToPos,
-                        modifier = Modifier.testTag("dashboard_open_pos_button")
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("dashboard_open_pos_button")
                     ) {
                         Icon(Icons.Filled.PointOfSale, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
@@ -149,13 +192,18 @@ fun DashboardScreen(
         }
 
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dashboard_core_overview_grid"),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    SectionHeading("Performance snapshot", "Key business totals")
+                    SectionHeading("Performance snapshot", "Daily sales, total transactions & stock health")
                     TextButton(
                         onClick = { showAllKpis = !showAllKpis },
                         modifier = Modifier.testTag("toggle_more_kpis_button")
@@ -169,20 +217,45 @@ fun DashboardScreen(
                         maxWidth >= 620.dp -> 3
                         else -> 2
                     }
+                    val totalLowStockCount = metrics.lowStockProducts.size + metrics.outOfStockProducts.size
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         maxItemsInEachRow = columns
                     ) {
-                        KpiCard(strings.todaySales, MoneyFormatter.format(metrics.todaySalesMinor, currency), Icons.AutoMirrored.Filled.TrendingUp, posColors.success, Modifier.weight(1f))
-                        KpiCard(strings.netProfit, MoneyFormatter.format(metrics.netProfitMinor, currency), Icons.Filled.Storefront, if (metrics.netProfitMinor >= 0) posColors.success else posColors.danger, Modifier.weight(1f))
-                        KpiCard(strings.monthSales, MoneyFormatter.format(metrics.monthSalesMinor, currency), Icons.Filled.AttachMoney, posColors.accentBlue, Modifier.weight(1f))
-                        KpiCard(strings.lowStockAlerts, "${metrics.lowStockProducts.size} low · ${metrics.outOfStockProducts.size} out", Icons.Filled.WarningAmber, if (metrics.outOfStockProducts.isNotEmpty()) posColors.danger else posColors.warning, Modifier.weight(1f))
+                        KpiCard(
+                            title = strings.todaySales,
+                            value = MoneyFormatter.format(metrics.todaySalesMinor, currency),
+                            icon = Icons.AutoMirrored.Filled.TrendingUp,
+                            accent = posColors.success,
+                            modifier = Modifier.weight(1f).testTag("dashboard_kpi_daily_sales")
+                        )
+                        KpiCard(
+                            title = strings.transactions,
+                            value = "${metrics.transactionCount} (${metrics.todayTransactionCount} today)",
+                            icon = Icons.AutoMirrored.Filled.ReceiptLong,
+                            accent = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.weight(1f).testTag("dashboard_kpi_total_transactions")
+                        )
+                        KpiCard(
+                            title = strings.lowStockAlerts,
+                            value = "$totalLowStockCount (${metrics.lowStockProducts.size} low · ${metrics.outOfStockProducts.size} out)",
+                            icon = Icons.Filled.WarningAmber,
+                            accent = if (metrics.outOfStockProducts.isNotEmpty()) posColors.danger else posColors.warning,
+                            modifier = Modifier.weight(1f).testTag("dashboard_kpi_low_stock_alerts")
+                        )
+                        KpiCard(
+                            title = strings.netProfit,
+                            value = MoneyFormatter.format(metrics.netProfitMinor, currency),
+                            icon = Icons.Filled.Storefront,
+                            accent = if (metrics.netProfitMinor >= 0) posColors.success else posColors.danger,
+                            modifier = Modifier.weight(1f)
+                        )
                         if (showAllKpis) {
+                            KpiCard(strings.monthSales, MoneyFormatter.format(metrics.monthSalesMinor, currency), Icons.Filled.AttachMoney, posColors.accentBlue, Modifier.weight(1f))
                             KpiCard(strings.grossProfit, MoneyFormatter.format(metrics.grossProfitMinor, currency), Icons.AutoMirrored.Filled.TrendingUp, posColors.success, Modifier.weight(1f))
                             KpiCard(strings.expenses, MoneyFormatter.format(metrics.totalExpensesMinor, currency), Icons.AutoMirrored.Filled.TrendingDown, posColors.warning, Modifier.weight(1f))
-                            KpiCard(strings.transactions, metrics.transactionCount.toString(), Icons.AutoMirrored.Filled.ReceiptLong, MaterialTheme.colorScheme.tertiary, Modifier.weight(1f))
                             KpiCard(strings.inventoryValuation, MoneyFormatter.format(metrics.inventoryValuationMinor, currency), Icons.Filled.Inventory2, MaterialTheme.colorScheme.secondary, Modifier.weight(1f))
                         }
                     }

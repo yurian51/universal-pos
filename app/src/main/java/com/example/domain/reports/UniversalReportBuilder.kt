@@ -1,8 +1,11 @@
 package com.example.domain.reports
 
+import com.example.domain.finance.ExpenseCategoryCatalog
 import com.example.domain.finance.MoneyFormatter
 import com.example.domain.finance.PosCalculator
+import com.example.domain.finance.PurchaseCostCalculator
 import com.example.domain.model.Customer
+import com.example.domain.model.Expense
 import com.example.domain.model.JournalEntry
 import com.example.domain.model.Product
 import com.example.domain.model.PurchaseOrder
@@ -767,18 +770,27 @@ object UniversalReportBuilder {
                 val totalUnits = scopedProducts.sumOf { it.stockQty }
                 val totalCostVal = scopedProducts.sumOf { it.stockQty * it.purchasePriceMinor }
                 val totalRetailVal = scopedProducts.sumOf { it.stockQty * it.sellingPriceMinor }
+                val flaggedCostCount = scopedProducts.count {
+                    PurchaseCostCalculator.isSuspiciousBatchTotalCost(it.purchasePriceMinor, it.sellingPriceMinor, it.stockQty)
+                }
                 val rows = scopedProducts.map { p ->
                     val cv = p.stockQty * p.purchasePriceMinor
                     val rv = p.stockQty * p.sellingPriceMinor
                     listOf(p.name, p.sku, "${p.stockQty} ${p.unit}", fmt(p.purchasePriceMinor), fmt(cv), fmt(rv))
                 }
                 val totals = listOf("TOTAL", "${scopedProducts.size} SKUs", "$totalUnits Units", "", fmt(totalCostVal), fmt(totalRetailVal))
+                val subtitleText = buildString {
+                    append("${scopedProducts.size} active SKUs")
+                    if (flaggedCostCount > 0) {
+                        append(" • Check Unit Buy Cost on $flaggedCostCount item(s) where unit cost > sell price")
+                    }
+                }
                 BusinessReportResult(
                     type = type,
                     title = if (isSwahili) type.titleSw else type.titleEn,
-                    subtitle = "${scopedProducts.size} active SKUs",
+                    subtitle = subtitleText,
                     kpis = listOf("Units" to "$totalUnits", "Cost Value" to fmt(totalCostVal), "Retail Value" to fmt(totalRetailVal)),
-                    headers = listOf("Product", "SKU", "Stock", "Buy Price", "Cost Value", "Retail Value"),
+                    headers = listOf("Product", "SKU", "Stock", "Unit Buy Cost", "Cost Value", "Retail Value"),
                     rows = rows,
                     totalsRow = totals,
                     rightAlignedColumns = setOf(2, 3, 4, 5),
@@ -1260,6 +1272,58 @@ object UniversalReportBuilder {
             rows = rows,
             totalsRow = listOf("NET P&L", "Net Profit / (Loss)", if (netProfit >= 0) "PROFIT" else "LOSS", fmt(expenseTotal + totalCogs + totalRefunded), fmt(netProfit)),
             rightAlignedColumns = setOf(3, 4)
+        )
+    }
+
+    fun buildExpensesLedgerTable(
+        expenses: List<Expense>,
+        currency: String,
+        timezone: String,
+        dateFormat: String,
+        isSwahili: Boolean = false
+    ): LedgerTableData {
+        val fmt = { minor: Long -> MoneyFormatter.format(minor, currency) }
+        val sorted = expenses.sortedWith(
+            compareByDescending<Expense> { it.createdAt?.seconds ?: 0L }
+                .thenByDescending { it.expenseDateIso }
+        )
+        val totalMinor = sorted.sumOf { it.amountMinor }
+        val totalTaxMinor = sorted.sumOf { if (it.taxEnabled) it.taxMinor.coerceAtLeast(0L) else 0L }
+        val distinctCategories = sorted.map { it.category.ifBlank { ExpenseCategoryCatalog.OPERATIONS } }.distinct().size
+        val rows = sorted.map { exp ->
+            val dateLabel = exp.expenseDateIso.takeIf { it.isNotBlank() }
+                ?: MoneyFormatter.formatTimestamp(exp.createdAt, timezone, dateFormat)
+            val taxLabel = if (exp.taxEnabled && exp.taxMinor > 0L) fmt(exp.taxMinor) else "-"
+            listOf(
+                dateLabel,
+                exp.expenseNumber.ifBlank { "-" },
+                exp.firmName.ifBlank { "-" },
+                exp.title,
+                ExpenseCategoryCatalog.displayLabel(exp.category, isSwahili),
+                exp.paymentMethod,
+                taxLabel,
+                fmt(exp.amountMinor)
+            )
+        }
+        return LedgerTableData(
+            title = if (isSwahili) "Taarifa ya Matumizi ya Biashara" else "Business Expenses Register",
+            subtitle = if (isSwahili)
+                "Vocha ${sorted.size} • Makundi $distinctCategories • Sarafu: $currency"
+            else
+                "${sorted.size} expense vouchers • $distinctCategories categories • Currency: $currency",
+            kpis = listOf(
+                (if (isSwahili) "Vocha" else "Vouchers") to "${sorted.size}",
+                (if (isSwahili) "Makundi" else "Categories") to "$distinctCategories",
+                (if (isSwahili) "Kodi / VAT" else "Tax / VAT") to fmt(totalTaxMinor),
+                (if (isSwahili) "Jumla ya Matumizi" else "Total Expenses") to fmt(totalMinor)
+            ),
+            headers = if (isSwahili)
+                listOf("Tarehe", "Namba #", "Mpokeaji / Duka", "Maelezo", "Kundi", "Malipo", "Kodi", "Kiasi")
+            else
+                listOf("Date", "Voucher #", "Vendor / Firm", "Description", "Category", "Method", "Tax", "Amount"),
+            rows = rows,
+            totalsRow = listOf("TOTAL", "${sorted.size}", "", "", "", "", fmt(totalTaxMinor), fmt(totalMinor)),
+            rightAlignedColumns = setOf(6, 7)
         )
     }
 }

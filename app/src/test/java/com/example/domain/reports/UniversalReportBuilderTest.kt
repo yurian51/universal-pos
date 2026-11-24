@@ -454,7 +454,7 @@ class UniversalReportBuilderTest {
             )
         )
 
-        assertEquals(22, BusinessReportType.entries.size)
+        assertEquals(29, BusinessReportType.entries.size)
 
         val notes = UniversalReportBuilder.buildReport(BusinessReportType.RETURNS_CREDIT_DEBIT_NOTES, state, suite, sales)
         assertEquals(2, notes.rows.size)

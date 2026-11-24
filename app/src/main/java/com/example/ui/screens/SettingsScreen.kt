@@ -2697,7 +2697,7 @@ private fun SecurityPrinterBackupTab(
                                 put("customers", state.customers.size)
                                 put("suppliers", state.suppliers.size)
                                 put("sales", state.sales.size)
-                                put("purchaseOrders", state.purchaseOrders.size)
+                                put("purchaseOrders", state.purchases.size)
                                 put("expenses", state.expenses.size)
                             })
                             put("products", JSONArray().apply {
@@ -2958,7 +2958,7 @@ private fun SecurityPrinterBackupTab(
                             }
                             val archive = PortableBackupArchive.seal(
                                 businessId = PortableBackupArchive.ownerScopeId(Firebase.auth.currentUser?.uid ?: error("Sign in before creating a portable backup.")),
-                                schemaVersion = 8,
+                                schemaVersion = 9,
                                 payload = snapshot.readBytes(),
                                 password = password
                             )

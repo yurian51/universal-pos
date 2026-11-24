@@ -45,7 +45,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.domain.finance.CostEntryMode
 import com.example.domain.finance.MoneyFormatter
+import com.example.domain.finance.PurchaseCostCalculator
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.material.icons.filled.Email
@@ -469,7 +471,7 @@ fun CustomerStatementDialog(
     val ledgerRows = remember(customer.id, custSales, custPayments) {
         val raw = mutableListOf<Triple<Long, String, Long>>()
         custSales.forEach { s ->
-            raw.add(Triple(s.createdAt?.toDate()?.time ?: 0L, "Inv ${s.receiptNumber} (${s.paymentSummary})", s.totalMinor - s.paidAmountMinor))
+            raw.add(Triple(s.createdAt?.toDate()?.time ?: 0L, "Inv ${s.receiptNumber} (${s.paymentSummary})", s.totalMinor - s.paidMinor))
         }
         custPayments.forEach { pp ->
             raw.add(Triple(pp.createdAt?.toDate()?.time ?: 0L, "Pay-In ${pp.receiptNumber} (${pp.method})", -pp.amountMinor))
@@ -727,7 +729,14 @@ fun MultiItemPurchaseOrderDialog(
     var selectedSupplier by remember { mutableStateOf(suppliers.firstOrNull()) }
     var pickingProduct by remember { mutableStateOf(products.firstOrNull()) }
     var addQtyStr by remember { mutableStateOf("10") }
-    var addCostStr by remember { mutableStateOf(products.firstOrNull()?.purchasePriceMinor?.toString() ?: "0") }
+    var addCostMode by remember { mutableStateOf(CostEntryMode.UNIT_COST) }
+    var addCostStr by remember {
+        mutableStateOf(
+            products.firstOrNull()?.purchasePriceMinor?.takeIf { it > 0L }?.let {
+                MoneyFormatter.minorToPlainInput(it, currency)
+            } ?: "0"
+        )
+    }
     val lines = remember { mutableStateListOf<PurchaseLineInput>() }
     var paidStr by remember { mutableStateOf("0") }
     var invoice by remember { mutableStateOf("") }
@@ -765,13 +774,30 @@ fun MultiItemPurchaseOrderDialog(
                                 selected = pickingProduct?.id == prod.id,
                                 onClick = {
                                     pickingProduct = prod
-                                    addCostStr = if (MoneyFormatter.isTwoDecimalCurrency(currency)) "%.2f".format(prod.purchasePriceMinor / 100.0)
-                                    else prod.purchasePriceMinor.toString()
+                                    addCostMode = CostEntryMode.UNIT_COST
+                                    addCostStr = MoneyFormatter.minorToPlainInput(prod.purchasePriceMinor, currency)
                                 },
                                 label = { Text("${prod.name} (${prod.stockQty})", style = MaterialTheme.typography.labelSmall) }
                             )
                         }
                     }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(
+                            selected = addCostMode == CostEntryMode.UNIT_COST,
+                            onClick = { addCostMode = CostEntryMode.UNIT_COST },
+                            label = { Text(if (isSwahili) "Bei / Kimoja" else "Unit Cost") },
+                            modifier = Modifier.testTag("po_cost_mode_unit")
+                        )
+                        FilterChip(
+                            selected = addCostMode == CostEntryMode.TOTAL_BATCH_COST,
+                            onClick = { addCostMode = CostEntryMode.TOTAL_BATCH_COST },
+                            label = { Text(if (isSwahili) "Jumla ya Mstari" else "Total Line Cost") },
+                            modifier = Modifier.testTag("po_cost_mode_total")
+                        )
+                    }
+                    val draftQty = addQtyStr.toLongOrNull() ?: 0L
+                    val draftRawCost = MoneyFormatter.parseInputToMinor(addCostStr, currency)
+                    val draftUnitCost = PurchaseCostCalculator.resolveUnitCostMinor(draftRawCost, draftQty, addCostMode)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(
                             value = addQtyStr,
@@ -783,9 +809,16 @@ fun MultiItemPurchaseOrderDialog(
                         )
                         OutlinedTextField(
                             value = addCostStr,
-                            onValueChange = { addCostStr = it },
-                            label = { Text("Unit Cost") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            onValueChange = { addCostStr = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } },
+                            label = {
+                                Text(
+                                    if (addCostMode == CostEntryMode.TOTAL_BATCH_COST)
+                                        (if (isSwahili) "Jumla ($currency)" else "Total ($currency)")
+                                    else
+                                        (if (isSwahili) "Bei/Kimoja" else "Unit Cost")
+                                )
+                            },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
@@ -793,7 +826,11 @@ fun MultiItemPurchaseOrderDialog(
                             onClick = {
                                 val prod = pickingProduct ?: return@OutlinedButton
                                 val q = addQtyStr.toLongOrNull() ?: 0L
-                                val c = MoneyFormatter.parseInputToMinor(addCostStr, currency)
+                                val c = PurchaseCostCalculator.resolveUnitCostMinor(
+                                    enteredAmountMinor = MoneyFormatter.parseInputToMinor(addCostStr, currency),
+                                    quantity = q,
+                                    mode = addCostMode
+                                )
                                 if (q > 0L) {
                                     val idx = lines.indexOfFirst { it.product.id == prod.id }
                                     if (idx >= 0) {
@@ -806,6 +843,33 @@ fun MultiItemPurchaseOrderDialog(
                             modifier = Modifier.testTag("add_po_line_button")
                         ) {
                             Icon(Icons.Filled.Add, contentDescription = "Add item to PO")
+                        }
+                    }
+                    if (draftQty > 0L && draftRawCost > 0L) {
+                        Text(
+                            text = if (isSwahili)
+                                "Bei/kimoja: ${MoneyFormatter.format(draftUnitCost, currency)} • Jumla: ${MoneyFormatter.format(draftUnitCost * draftQty, currency)}"
+                            else
+                                "Unit Cost: ${MoneyFormatter.format(draftUnitCost, currency)} • Line Total: ${MoneyFormatter.format(draftUnitCost * draftQty, currency)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    val picked = pickingProduct
+                    if (picked != null && addCostMode == CostEntryMode.UNIT_COST &&
+                        PurchaseCostCalculator.isSuspiciousBatchTotalCost(draftUnitCost, picked.sellingPriceMinor, draftQty)
+                    ) {
+                        OutlinedButton(
+                            onClick = { addCostMode = CostEntryMode.TOTAL_BATCH_COST },
+                            modifier = Modifier.testTag("po_convert_total_cost_button")
+                        ) {
+                            val unitEst = PurchaseCostCalculator.suggestUnitCostFromBatchTotal(draftUnitCost, draftQty)
+                            Text(
+                                if (isSwahili)
+                                    "Bei kubwa kuliko ya kuuza — tumia kama jumla (${MoneyFormatter.format(unitEst, currency)}/kimoja)"
+                                else
+                                    "Cost > sell price — switch to Total (${MoneyFormatter.format(unitEst, currency)}/unit)"
+                            )
                         }
                     }
                     if (lines.isNotEmpty()) {

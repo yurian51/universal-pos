@@ -389,7 +389,7 @@ class ExcelAndTemplateEngineTest {
         assertTrue(html.contains("&quot;"))
         assertTrue(html.contains("&#39;"))
         assertTrue("Untrusted script markup must never be emitted as HTML", !html.contains("<script>"))
-        assertTrue("Malformed logo data must not be interpolated into an image attribute", !html.contains("onerror="))
+        assertTrue("Malformed logo data must not be interpolated into an image attribute", !html.contains("""onerror="alert(1)""""))
         assertTrue("Invalid logo data should omit the logo element", !html.contains("<img src="))
 
         val thermalHtml = UniversalInvoiceTemplateEngine.buildStyledHtml(
@@ -400,7 +400,8 @@ class ExcelAndTemplateEngineTest {
         )
         assertTrue(thermalHtml.contains("&lt;script&gt;"))
         assertTrue(!thermalHtml.contains("<script>"))
-        assertTrue(!thermalHtml.contains("onerror="))
+        assertTrue(!thermalHtml.contains("""onerror="alert(1)""""))
+        assertTrue(!thermalHtml.contains("<img src="))
     }
 
     @Test

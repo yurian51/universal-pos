@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.export.FirestoreDataExportService
 import com.example.data.export.FirestoreExportSummary
 import com.example.data.local.CachedProductEntity
+import com.example.data.local.OfflineExpenseQueueEntity
 import com.example.data.local.OfflineSaleQueueEntity
 import com.example.data.local.ParkedCartEntity
 import com.example.data.local.Product as LocalProduct
@@ -24,6 +25,8 @@ import com.example.domain.engines.ScannedCodeKind
 import com.example.domain.engines.ScannedCodeParser
 import com.example.domain.finance.AccountingEngine
 import com.example.domain.finance.BulkPriceAdjustmentEngine
+import com.example.domain.finance.ExpenseImportCandidate
+import com.example.domain.finance.ExpenseImportValidationEngine
 import com.example.domain.inventory.ProductImportValidationEngine
 import com.example.domain.finance.BalanceSheetSummary
 import com.example.domain.finance.CartItem
@@ -154,9 +157,15 @@ object DashboardTrendCalculator {
 data class DashboardMetrics(
     val todaySalesMinor: Long = 0L,
     val monthSalesMinor: Long = 0L,
+    val prevMonthSalesMinor: Long = 0L,
+    val momGrowthPercent: Double = 0.0,
     val grossProfitMinor: Long = 0L,
     val netProfitMinor: Long = 0L,
     val totalExpensesMinor: Long = 0L,
+    val monthExpensesTotalMinor: Long = 0L,
+    val monthExpensesByCategory: List<Pair<String, Long>> = emptyList(),
+    val receivablesMinor: Long = 0L,
+    val payablesMinor: Long = 0L,
     val transactionCount: Int = 0,
     val todayTransactionCount: Int = 0,
     val inventoryValuationMinor: Long = 0L,
@@ -176,12 +185,21 @@ data class PosLocalState(
     val language: String = "en",
     val isOfflineMode: Boolean = false,
     val isDashboardRefreshing: Boolean = false,
+    val isSyncingQueue: Boolean = false,
     val lastDashboardSyncEpochMs: Long? = null,
+    val lastSyncSuccessEpochMs: Long? = null,
+    val syncErrorMessage: String? = null,
     val cartItems: List<CartItem> = emptyList(),
     val selectedCustomer: Customer? = null,
     val cartDiscountMinor: Long = 0L,
     val cartDiscountPercent: Int = 0,
     val loyaltyPointsRedeemed: Long = 0L,
+    val taxEnabled: Boolean = true,
+    val invoicePrefixOverride: String = "",
+    val selectedDueDateIso: String = "",
+    val selectedAdditionalChargeLabel: String = "",
+    val selectedAdditionalChargeMinor: Long = 0L,
+    val selectedRoundOffStepMinor: Long? = null,
     val loadedQuotationId: String? = null,
     val sourceSaleDocId: String? = null,
     val sourceStoreOrderId: String? = null,
@@ -223,10 +241,14 @@ data class PosUiState(
     val diningTables: List<DiningTable> = emptyList(),
     val notifications: List<PosNotification> = emptyList(),
     val offlineQueue: List<OfflineSaleQueueEntity> = emptyList(),
+    val offlineExpenses: List<OfflineExpenseQueueEntity> = emptyList(),
     val parkedCarts: List<ParkedCartEntity> = emptyList(),
     val isOfflineMode: Boolean = false,
     val isDashboardRefreshing: Boolean = false,
+    val isSyncingQueue: Boolean = false,
     val lastDashboardSyncEpochMs: Long? = null,
+    val lastSyncSuccessEpochMs: Long? = null,
+    val syncErrorMessage: String? = null,
     val language: String = "en",
     val strings: PosStrings = PosLocalization.english,
     val cartItems: List<CartItem> = emptyList(),
@@ -234,6 +256,12 @@ data class PosUiState(
     val cartDiscountMinor: Long = 0L,
     val cartDiscountPercent: Int = 0,
     val loyaltyPointsRedeemed: Long = 0L,
+    val taxEnabled: Boolean = true,
+    val invoicePrefixOverride: String = "",
+    val selectedDueDateIso: String = "",
+    val selectedAdditionalChargeLabel: String = "",
+    val selectedAdditionalChargeMinor: Long = 0L,
+    val selectedRoundOffStepMinor: Long? = null,
     val sourceSaleDocId: String? = null,
     val sourceStoreOrderId: String? = null,
     val cartTotals: SaleTotals = PosCalculator.calculateSaleTotals(emptyList()),
@@ -281,6 +309,7 @@ private data class LedgerBusinessData(
     val journalEntries: List<JournalEntry> = emptyList(),
     val diningTables: List<DiningTable> = emptyList(),
     val offlineQueue: List<OfflineSaleQueueEntity> = emptyList(),
+    val offlineExpenses: List<OfflineExpenseQueueEntity> = emptyList(),
     val parkedCarts: List<ParkedCartEntity> = emptyList()
 )
 
@@ -408,8 +437,11 @@ class PosViewModel @AssistedInject constructor(
             val partC = combine(
                 safeRepoFlow(emptyList()) { repository.observeLedgerAccounts(bizId) },
                 safeRepoFlow(emptyList()) { repository.observeJournalEntries(bizId) },
-                safeRepoFlow(emptyList()) { repository.observeDiningTables(bizId) }
-            ) { accounts, journals, tables -> Triple(accounts, journals, tables) }
+                safeRepoFlow(emptyList()) { repository.observeDiningTables(bizId) },
+                repository.observeOfflineExpenses(bizId)
+            ) { accounts, journals, tables, offlineExps ->
+                listOf<Any>(accounts, journals, tables, offlineExps)
+            }
 
             combine(partA, partB, partC) { a, b, c ->
                 @Suppress("UNCHECKED_CAST")
@@ -424,10 +456,11 @@ class PosViewModel @AssistedInject constructor(
                     expenses = (b[1] as List<Expense>).sortedByDescending { it.createdAt?.seconds ?: 0L },
                     cashSessions = (b[2] as List<CashSession>).sortedByDescending { it.createdAt?.seconds ?: 0L },
                     auditLogs = (b[3] as List<AuditLog>).sortedByDescending { it.createdAt?.seconds ?: 0L },
-                    ledgerAccounts = c.first.sortedBy { it.code },
-                    journalEntries = c.second.sortedByDescending { it.createdAt?.seconds ?: 0L },
-                    diningTables = c.third.sortedBy { it.name },
+                    ledgerAccounts = (c[0] as List<LedgerAccount>).sortedBy { it.code },
+                    journalEntries = (c[1] as List<JournalEntry>).sortedByDescending { it.createdAt?.seconds ?: 0L },
+                    diningTables = (c[2] as List<DiningTable>).sortedBy { it.name },
                     offlineQueue = b[4] as List<OfflineSaleQueueEntity>,
+                    offlineExpenses = c[3] as List<OfflineExpenseQueueEntity>,
                     parkedCarts = b[5] as List<ParkedCartEntity>
                 )
             }
@@ -476,6 +509,10 @@ class PosViewModel @AssistedInject constructor(
                     manufacturer = cp.manufacturer,
                     registrationRef = cp.registrationRef,
                     isQuarantined = cp.isQuarantined,
+                    itemType = cp.itemType,
+                    secondaryUnit = cp.secondaryUnit,
+                    unitConversionFactor = cp.unitConversionFactor,
+                    secondaryStockRemainder = cp.secondaryStockRemainder,
                     size = cp.size,
                     color = cp.color,
                     weightOrMeasure = cp.weightOrMeasure,
@@ -484,18 +521,30 @@ class PosViewModel @AssistedInject constructor(
                 )
             }
         }
+        val effectiveCartItems = if (local.taxEnabled) {
+            local.cartItems
+        } else {
+            local.cartItems.map { it.copy(taxEnabled = false) }
+        }
+        val activeRoundStep = local.selectedRoundOffStepMinor ?: activeBiz?.roundOffStepMinor ?: 0L
         val totals = PosCalculator.calculateSaleTotals(
-            items = local.cartItems,
+            items = effectiveCartItems,
             cartDiscountMinor = local.cartDiscountMinor,
             cartDiscountPercent = local.cartDiscountPercent,
-            taxInclusivePricing = activeBiz?.taxInclusivePricing ?: false
+            taxInclusivePricing = activeBiz?.taxInclusivePricing ?: false,
+            additionalChargeMinor = local.selectedAdditionalChargeMinor,
+            additionalChargeLabel = local.selectedAdditionalChargeLabel,
+            roundOffStep = activeRoundStep
         )
         val metrics = computeDashboardMetrics(
             business = activeBiz,
             branches = core.branches,
             products = effectiveProducts,
             sales = ledger.sales,
-            expenses = ledger.expenses
+            expenses = ledger.expenses,
+            customers = ledger.customers,
+            suppliers = ledger.suppliers,
+            purchases = ledger.purchases
         )
         val trialBalance = AccountingEngine.computeTrialBalance(ledger.ledgerAccounts, ledger.journalEntries)
         val balanceSheet = AccountingEngine.computeBalanceSheet(trialBalance)
@@ -538,10 +587,14 @@ class PosViewModel @AssistedInject constructor(
             diningTables = ledger.diningTables,
             notifications = notifications,
             offlineQueue = ledger.offlineQueue,
+            offlineExpenses = ledger.offlineExpenses,
             parkedCarts = ledger.parkedCarts,
             isOfflineMode = local.isOfflineMode,
             isDashboardRefreshing = local.isDashboardRefreshing,
+            isSyncingQueue = local.isSyncingQueue,
             lastDashboardSyncEpochMs = local.lastDashboardSyncEpochMs,
+            lastSyncSuccessEpochMs = local.lastSyncSuccessEpochMs,
+            syncErrorMessage = local.syncErrorMessage,
             language = local.language,
             strings = PosLocalization.forLanguage(local.language),
             cartItems = local.cartItems,
@@ -549,6 +602,12 @@ class PosViewModel @AssistedInject constructor(
             cartDiscountMinor = local.cartDiscountMinor,
             cartDiscountPercent = local.cartDiscountPercent,
             loyaltyPointsRedeemed = local.loyaltyPointsRedeemed,
+            taxEnabled = local.taxEnabled,
+            invoicePrefixOverride = local.invoicePrefixOverride,
+            selectedDueDateIso = local.selectedDueDateIso,
+            selectedAdditionalChargeLabel = local.selectedAdditionalChargeLabel,
+            selectedAdditionalChargeMinor = local.selectedAdditionalChargeMinor,
+            selectedRoundOffStepMinor = local.selectedRoundOffStepMinor,
             sourceSaleDocId = local.sourceSaleDocId,
             sourceStoreOrderId = local.sourceStoreOrderId,
             cartTotals = totals,
@@ -721,17 +780,18 @@ class PosViewModel @AssistedInject constructor(
         val state = uiState.value
         val useWholesale = state.selectedCustomer?.priceTier == "WHOLESALE" && product.wholesalePriceMinor > 0L
         val unitPrice = if (useWholesale) product.wholesalePriceMinor else product.sellingPriceMinor
+        val maxStock = if (product.isService) 999_999L else product.stockQty
         localState.update { cur ->
             val existing = cur.cartItems.firstOrNull { it.productId == product.id }
             val nextCart = if (existing != null) {
-                if (existing.qty + 1L > product.stockQty) {
-                    return@update cur.copy(snackbarMessage = "Only ${product.stockQty} ${product.unit} in stock for ${product.name}")
+                if (!product.isService && existing.qty + 1L > existing.availableStock) {
+                    return@update cur.copy(snackbarMessage = "Only ${existing.availableStock} in stock for ${product.name}")
                 }
                 cur.cartItems.map {
                     if (it.productId == product.id) it.copy(qty = it.qty + 1L) else it
                 }
             } else {
-                if (product.stockQty <= 0L) {
+                if (!product.isService && product.stockQty <= 0L) {
                     return@update cur.copy(snackbarMessage = "${product.name} is out of stock")
                 }
                 cur.cartItems + CartItem(
@@ -740,12 +800,16 @@ class PosViewModel @AssistedInject constructor(
                     sku = product.sku,
                     unit = product.unit,
                     qty = 1L,
-                    availableStock = product.stockQty,
+                    availableStock = maxStock.coerceAtLeast(1L),
                     unitCostMinor = product.purchasePriceMinor,
                     unitPriceMinor = unitPrice,
                     taxRateBps = product.taxRateBps,
                     taxCalculationType = runCatching { TaxCalculationType.valueOf(product.taxCalculationType.uppercase()) }.getOrDefault(TaxCalculationType.PERCENTAGE),
                     fixedTaxMinorPerUnit = product.fixedTaxMinorPerUnit,
+                    taxEnabled = cur.taxEnabled,
+                    unitConversionFactor = product.unitConversionFactor.coerceAtLeast(1L),
+                    secondaryUnitName = product.secondaryUnit,
+                    isService = product.isService,
                     requiresPrescription = product.requiresPrescription,
                     expiryDateIso = product.expiryDateIso
                 )
@@ -763,13 +827,14 @@ class PosViewModel @AssistedInject constructor(
         val state = uiState.value
         val useWholesale = state.selectedCustomer?.priceTier == "WHOLESALE" && product.wholesalePriceMinor > 0L
         val unitPrice = if (useWholesale) product.wholesalePriceMinor else product.sellingPriceMinor
+        val maxStock = if (product.isService) 999_999L else product.stockQty
         localState.update { cur ->
             val existing = cur.cartItems.firstOrNull { it.productId == product.id }
-            val nextQty = ((existing?.qty ?: 0L) + qtyToAdd).coerceAtMost(product.stockQty.coerceAtLeast(1L))
+            val nextQty = ((existing?.qty ?: 0L) + qtyToAdd).coerceAtMost(maxStock.coerceAtLeast(1L))
             val nextCart = if (existing != null) {
                 cur.cartItems.map { if (it.productId == product.id) it.copy(qty = nextQty) else it }
             } else {
-                if (product.stockQty <= 0L) {
+                if (!product.isService && product.stockQty <= 0L) {
                     return@update cur.copy(snackbarMessage = "${product.name} is out of stock")
                 }
                 cur.cartItems + CartItem(
@@ -778,12 +843,16 @@ class PosViewModel @AssistedInject constructor(
                     sku = product.sku,
                     unit = product.unit,
                     qty = nextQty,
-                    availableStock = product.stockQty,
+                    availableStock = maxStock.coerceAtLeast(1L),
                     unitCostMinor = product.purchasePriceMinor,
                     unitPriceMinor = unitPrice,
                     taxRateBps = product.taxRateBps,
                     taxCalculationType = runCatching { TaxCalculationType.valueOf(product.taxCalculationType.uppercase()) }.getOrDefault(TaxCalculationType.PERCENTAGE),
                     fixedTaxMinorPerUnit = product.fixedTaxMinorPerUnit,
+                    taxEnabled = cur.taxEnabled,
+                    unitConversionFactor = product.unitConversionFactor.coerceAtLeast(1L),
+                    secondaryUnitName = product.secondaryUnit,
+                    isService = product.isService,
                     requiresPrescription = product.requiresPrescription,
                     expiryDateIso = product.expiryDateIso
                 )
@@ -1008,6 +1077,69 @@ class PosViewModel @AssistedInject constructor(
         localState.update { it.copy(loyaltyPointsRedeemed = capped) }
     }
 
+    fun setTaxEnabled(enabled: Boolean) {
+        localState.update { cur ->
+            cur.copy(
+                taxEnabled = enabled,
+                cartItems = cur.cartItems.map { it.copy(taxEnabled = enabled) }
+            )
+        }
+    }
+
+    fun setInvoicePrefixOverride(prefix: String) {
+        localState.update { it.copy(invoicePrefixOverride = prefix.trim().uppercase().take(12)) }
+    }
+
+    fun setDueDateIso(dueDateIso: String) {
+        localState.update { it.copy(selectedDueDateIso = dueDateIso.trim().take(20)) }
+    }
+
+    fun setAdditionalCharges(label: String, amountMinor: Long) {
+        localState.update {
+            it.copy(
+                selectedAdditionalChargeLabel = label.trim().take(40),
+                selectedAdditionalChargeMinor = amountMinor.coerceAtLeast(0L)
+            )
+        }
+    }
+
+    fun setRoundOffStep(stepMinor: Long?) {
+        localState.update { it.copy(selectedRoundOffStepMinor = stepMinor?.coerceIn(0L, 1000L)) }
+    }
+
+    fun toggleCartItemUnit(productId: String) {
+        val prod = uiState.value.products.firstOrNull { it.id == productId }
+        localState.update { cur ->
+            val updated = cur.cartItems.map { item ->
+                if (item.productId != productId || item.secondaryUnitName.isBlank() || item.unitConversionFactor <= 1L) {
+                    item
+                } else {
+                    val factor = item.unitConversionFactor.coerceAtLeast(1L)
+                    val nextSecondary = !item.isSecondaryUnit
+                    val nextPrice = if (nextSecondary) {
+                        (item.unitPriceMinor / factor).coerceAtLeast(0L)
+                    } else {
+                        item.unitPriceMinor * factor
+                    }
+                    val nextAvail = if (item.isService) {
+                        999_999L
+                    } else if (nextSecondary) {
+                        prod?.totalAvailableSecondaryUnits() ?: (item.availableStock * factor)
+                    } else {
+                        prod?.stockQty ?: (item.availableStock / factor).coerceAtLeast(1L)
+                    }
+                    item.copy(
+                        isSecondaryUnit = nextSecondary,
+                        unitPriceMinor = nextPrice,
+                        availableStock = nextAvail.coerceAtLeast(1L),
+                        qty = item.qty.coerceIn(1L, nextAvail.coerceAtLeast(1L))
+                    )
+                }
+            }
+            cur.copy(cartItems = updated)
+        }
+    }
+
     fun clearCart() {
         localState.update {
             it.copy(
@@ -1016,6 +1148,11 @@ class PosViewModel @AssistedInject constructor(
                 cartDiscountMinor = 0L,
                 cartDiscountPercent = 0,
                 loyaltyPointsRedeemed = 0L,
+                invoicePrefixOverride = "",
+                selectedDueDateIso = "",
+                selectedAdditionalChargeLabel = "",
+                selectedAdditionalChargeMinor = 0L,
+                selectedRoundOffStepMinor = null,
                 loadedQuotationId = null,
                 sourceSaleDocId = null,
                 sourceStoreOrderId = null
@@ -1141,7 +1278,8 @@ class PosViewModel @AssistedInject constructor(
         payments: List<SplitPaymentEntry>,
         notes: String = "",
         prescriptionRef: String = "",
-        tableName: String = ""
+        tableName: String = "",
+        openReceipt: Boolean = true
     ) {
         val state = uiState.value
         val biz = state.activeBusiness ?: return
@@ -1193,6 +1331,7 @@ class PosViewModel @AssistedInject constructor(
 
         viewModelScope.launch {
             try {
+                val roundStep = state.selectedRoundOffStepMinor ?: biz.roundOffStepMinor
                 val res = repository.completeSaleAtomic(
                     business = biz,
                     branchId = branch.id,
@@ -1212,7 +1351,13 @@ class PosViewModel @AssistedInject constructor(
                     sourceQuotationId = sourceQuoteId,
                     loyaltyPointsRedeemed = redeemPts,
                     sourceSaleDocId = sourceDocId,
-                    sourceStoreOrderId = sourceStoreId
+                    sourceStoreOrderId = sourceStoreId,
+                    taxEnabled = state.taxEnabled,
+                    invoicePrefixOverride = state.invoicePrefixOverride,
+                    dueDateIso = state.selectedDueDateIso,
+                    additionalChargeLabel = state.selectedAdditionalChargeLabel,
+                    additionalChargeMinor = state.selectedAdditionalChargeMinor,
+                    roundOffStepMinor = roundStep
                 )
                 res.onSuccess { sub ->
                     checkoutRequestKeys.remove(requestFingerprint)
@@ -1241,17 +1386,24 @@ class PosViewModel @AssistedInject constructor(
                             is SaleSubmissionResult.Synchronized -> sub.receiptNumber
                             is SaleSubmissionResult.QueuedOffline -> sub.receiptNumber
                         },
+                        invoicePrefix = state.invoicePrefixOverride.ifBlank { biz.prefixFor("SALE") },
                         idempotencyKey = idempotencyKey,
                         cashierUid = currentUserId,
                         cashierName = actorName,
+                        customerId = state.selectedCustomer?.id.orEmpty(),
                         customerName = state.selectedCustomer?.name ?: "Walk-in Customer",
                         status = when (sub) {
                             is SaleSubmissionResult.Synchronized -> "COMPLETED"
                             is SaleSubmissionResult.QueuedOffline -> "QUEUED_OFFLINE"
                         },
+                        dueDateIso = state.selectedDueDateIso,
+                        taxEnabled = state.taxEnabled,
                         subtotalMinor = totals.subtotalMinor,
                         discountMinor = totals.totalDiscountMinor,
                         taxMinor = totals.taxMinor,
+                        additionalChargeLabel = totals.additionalChargeLabel,
+                        additionalChargeMinor = totals.additionalChargeMinor,
+                        roundOffMinor = totals.roundOffMinor,
                         totalMinor = totals.totalMinor,
                         paidMinor = payments.sumOf { it.amountMinor },
                         balanceMinor = (payments.sumOf { it.amountMinor } - totals.totalMinor).coerceAtLeast(0L),
@@ -1290,10 +1442,16 @@ class PosViewModel @AssistedInject constructor(
                             cartDiscountMinor = if (cartUnchanged) 0L else current.cartDiscountMinor,
                             cartDiscountPercent = if (cartUnchanged) 0 else current.cartDiscountPercent,
                             loyaltyPointsRedeemed = if (cartUnchanged) 0L else current.loyaltyPointsRedeemed,
+                            invoicePrefixOverride = if (cartUnchanged) "" else current.invoicePrefixOverride,
+                            selectedDueDateIso = if (cartUnchanged) "" else current.selectedDueDateIso,
+                            selectedAdditionalChargeLabel = if (cartUnchanged) "" else current.selectedAdditionalChargeLabel,
+                            selectedAdditionalChargeMinor = if (cartUnchanged) 0L else current.selectedAdditionalChargeMinor,
+                            selectedRoundOffStepMinor = if (cartUnchanged) null else current.selectedRoundOffStepMinor,
                             loadedQuotationId = if (cartUnchanged) null else current.loadedQuotationId,
                             sourceSaleDocId = if (cartUnchanged) null else current.sourceSaleDocId,
                             sourceStoreOrderId = if (cartUnchanged) null else current.sourceStoreOrderId,
-                            lastCompletedSale = receiptSale,
+                            lastCompletedSale = if (openReceipt) receiptSale else current.lastCompletedSale,
+                            lastSyncSuccessEpochMs = if (sub is SaleSubmissionResult.Synchronized) System.currentTimeMillis() else current.lastSyncSuccessEpochMs,
                             snackbarMessage = when (sub) {
                                 is SaleSubmissionResult.Synchronized -> "Sale ${sub.receiptNumber} completed & posted to ledger"
                                 is SaleSubmissionResult.QueuedOffline -> "Offline sale ${sub.receiptNumber} queued for sync"
@@ -1600,12 +1758,41 @@ class PosViewModel @AssistedInject constructor(
             return
         }
         viewModelScope.launch {
-            val summary = repository.syncPendingOfflineSales(
-                business = biz,
-                cashierName = state.activeMember?.displayName ?: userDisplayName,
-                cashierRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
-            )
-            notify("Sync complete: ${summary.syncedCount} synced, ${summary.reconciliationCount} need reconciliation, ${summary.failedCount} failed")
+            localState.update { it.copy(isSyncingQueue = true, syncErrorMessage = null) }
+            try {
+                val actorName = state.activeMember?.displayName ?: userDisplayName
+                val actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+                val summary = repository.syncPendingOfflineSales(
+                    business = biz,
+                    cashierName = actorName,
+                    cashierRole = actorRole
+                )
+                val syncedExpenses = repository.syncPendingOfflineExpenses(
+                    business = biz,
+                    actorName = actorName,
+                    actorRole = actorRole
+                )
+                val hasPartialIssues = summary.failedCount > 0 || summary.reconciliationCount > 0
+                localState.update {
+                    it.copy(
+                        isSyncingQueue = false,
+                        lastSyncSuccessEpochMs = System.currentTimeMillis(),
+                        syncErrorMessage = if (hasPartialIssues) {
+                            "${summary.failedCount} failed, ${summary.reconciliationCount} need review"
+                        } else null,
+                        snackbarMessage = "Sync complete: ${summary.syncedCount} sales, $syncedExpenses expenses synced" +
+                            if (hasPartialIssues) " (${summary.reconciliationCount} review, ${summary.failedCount} failed)" else ""
+                    )
+                }
+            } catch (err: Exception) {
+                localState.update {
+                    it.copy(
+                        isSyncingQueue = false,
+                        syncErrorMessage = err.message ?: "Synchronization failed",
+                        snackbarMessage = err.message ?: "Synchronization failed"
+                    )
+                }
+            }
         }
     }
 
@@ -1929,6 +2116,24 @@ class PosViewModel @AssistedInject constructor(
         }
     }
 
+    fun deleteCustomer(customerId: String) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.CREATE_SALES) && !state.hasPermission(PosPermission.MANAGE_SETTINGS)) {
+            notify("Permission denied: CREATE_SALES or MANAGE_SETTINGS required")
+            return
+        }
+        viewModelScope.launch {
+            repository.deleteCustomer(
+                business = biz,
+                customerId = customerId,
+                actorName = state.activeMember?.displayName ?: userDisplayName,
+                actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+            ).onSuccess { notify("Customer deleted") }
+                .onFailure { notify(it.message ?: "Failed to delete customer") }
+        }
+    }
+
     fun importCustomers(customers: List<Customer>) {
         val state = uiState.value
         val biz = state.activeBusiness ?: return
@@ -1976,6 +2181,24 @@ class PosViewModel @AssistedInject constructor(
             repository.saveSupplier(biz, supplier)
                 .onSuccess { notify("Supplier saved") }
                 .onFailure { notify(it.message ?: "Failed to save supplier") }
+        }
+    }
+
+    fun deleteSupplier(supplierId: String) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY) && !state.hasPermission(PosPermission.MANAGE_SETTINGS)) {
+            notify("Permission denied: MANAGE_INVENTORY required")
+            return
+        }
+        viewModelScope.launch {
+            repository.deleteSupplier(
+                business = biz,
+                supplierId = supplierId,
+                actorName = state.activeMember?.displayName ?: userDisplayName,
+                actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+            ).onSuccess { notify("Supplier deleted") }
+                .onFailure { notify(it.message ?: "Failed to delete supplier") }
         }
     }
 
@@ -2048,13 +2271,34 @@ class PosViewModel @AssistedInject constructor(
         }
     }
 
+    fun addExpenseCategory(categoryName: String) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.ACCESS_FINANCIALS) && !state.hasPermission(PosPermission.MANAGE_ACCOUNTING)) {
+            notify("Permission denied: ACCESS_FINANCIALS required")
+            return
+        }
+        viewModelScope.launch {
+            repository.addExpenseCategory(biz, categoryName)
+                .onSuccess { notify("Added expense category '${categoryName.trim()}'") }
+                .onFailure { notify(it.message ?: "Failed to add expense category") }
+        }
+    }
+
     fun recordExpense(
         title: String,
         category: String,
         amountMinor: Long,
         method: String,
         notes: String,
-        idempotencyKey: String? = null
+        idempotencyKey: String? = null,
+        expenseNumber: String = "",
+        expenseDateIso: String = "",
+        expenseTimeLabel: String = "",
+        firmName: String = "",
+        taxEnabled: Boolean = false,
+        taxMinor: Long = 0L,
+        billedItems: List<Map<String, Any>> = emptyList()
     ) {
         val state = uiState.value
         val biz = state.activeBusiness ?: return
@@ -2065,18 +2309,78 @@ class PosViewModel @AssistedInject constructor(
         }
         viewModelScope.launch {
             repository.recordExpense(
-                biz,
-                branch.id,
-                title,
-                category,
-                amountMinor,
-                method,
-                notes,
-                state.activeMember?.displayName ?: userDisplayName,
-                state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name,
-                idempotencyKey
-            ).onSuccess { notify("Expense recorded") }
-                .onFailure { notify(it.message ?: "Failed to record expense") }
+                business = biz,
+                branchId = branch.id,
+                title = title,
+                category = category,
+                amountMinor = amountMinor,
+                paymentMethod = method,
+                notes = notes,
+                actorName = state.activeMember?.displayName ?: userDisplayName,
+                actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name,
+                idempotencyKey = idempotencyKey,
+                expenseNumber = expenseNumber,
+                expenseDateIso = expenseDateIso,
+                expenseTimeLabel = expenseTimeLabel,
+                firmName = firmName,
+                taxEnabled = taxEnabled,
+                taxMinor = taxMinor,
+                billedItems = billedItems,
+                isOfflineMode = state.isOfflineMode
+            ).onSuccess {
+                notify(if (state.isOfflineMode) "Offline expense queued for sync" else "Expense recorded")
+            }.onFailure { notify(it.message ?: "Failed to record expense") }
+        }
+    }
+
+    fun importExpenses(candidates: List<ExpenseImportCandidate>) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        val branch = state.activeBranch ?: return
+        if (!state.hasPermission(PosPermission.ACCESS_FINANCIALS) && !state.hasPermission(PosPermission.MANAGE_ACCOUNTING)) {
+            notify("Permission denied: ACCESS_FINANCIALS required")
+            return
+        }
+        if (candidates.isEmpty()) {
+            notify("No expense rows to import")
+            return
+        }
+        viewModelScope.launch {
+            val preflight = ExpenseImportValidationEngine.validate(
+                incoming = candidates,
+                existing = state.expenses
+            )
+            var imported = 0
+            var failed = preflight.rejected.size
+            val actorName = state.activeMember?.displayName ?: userDisplayName
+            val actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+            val prefix = biz.prefixFor("EXPENSE")
+            preflight.accepted.forEachIndexed { idx, row ->
+                val expNum = row.expenseNumber.ifBlank { "$prefix-${1001 + state.expenses.size + idx}" }
+                val res = repository.recordExpense(
+                    business = biz,
+                    branchId = branch.id,
+                    title = row.title,
+                    category = row.category,
+                    amountMinor = row.amountMinor,
+                    paymentMethod = row.paymentMethod,
+                    notes = row.notes,
+                    actorName = actorName,
+                    actorRole = actorRole,
+                    idempotencyKey = UUID.randomUUID().toString(),
+                    expenseNumber = expNum,
+                    expenseDateIso = row.expenseDateIso,
+                    expenseTimeLabel = row.expenseTimeLabel,
+                    firmName = row.firmName,
+                    taxEnabled = row.taxEnabled,
+                    taxMinor = row.taxMinor,
+                    billedItems = emptyList(),
+                    isOfflineMode = state.isOfflineMode
+                )
+                if (res.isSuccess) imported++ else failed++
+            }
+            val queuedLabel = if (state.isOfflineMode) "queued offline" else "imported"
+            notify("Expenses $queuedLabel: $imported added, $failed skipped.")
         }
     }
 
@@ -2169,6 +2473,47 @@ class PosViewModel @AssistedInject constructor(
             repository.updateBusinessSettings(business)
                 .onSuccess { notify("Business settings updated") }
                 .onFailure { notify(it.message ?: "Update failed") }
+        }
+    }
+
+    fun ensureWorkspaceSyncCode(onResult: (Result<String>) -> Unit = {}) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: run {
+            onResult(Result.failure(IllegalStateException("No active business workspace selected.")))
+            return
+        }
+        if (!state.hasPermission(PosPermission.MANAGE_SETTINGS)) {
+            val err = IllegalStateException("Permission denied: MANAGE_SETTINGS required")
+            notify(err.message ?: "Permission denied")
+            onResult(Result.failure(err))
+            return
+        }
+        viewModelScope.launch {
+            val res = repository.ensureWorkspaceSyncCode(biz)
+            res.onSuccess { code -> notify("Workspace Sync ID updated: $code") }
+                .onFailure { err -> notify(err.message ?: "Failed to generate Sync ID") }
+            onResult(res)
+        }
+    }
+
+    fun joinWorkspaceBySyncCode(code: String, onResult: (Result<String>) -> Unit = {}) {
+        viewModelScope.launch {
+            val res = repository.joinWorkspaceBySyncCode(code)
+            res.onSuccess { matchedBizId ->
+                activeBizIdFlow.value = matchedBizId
+                localState.update {
+                    it.copy(
+                        activeBusinessId = matchedBizId,
+                        activeBranchId = "",
+                        cartItems = emptyList(),
+                        selectedCustomer = null,
+                        snackbarMessage = "Connected to workspace!"
+                    )
+                }
+            }.onFailure { err ->
+                notify(err.message ?: "Sync ID not found")
+            }
+            onResult(res)
         }
     }
 
@@ -2439,7 +2784,10 @@ class PosViewModel @AssistedInject constructor(
         branches: List<Branch>,
         products: List<Product>,
         sales: List<Sale>,
-        expenses: List<Expense>
+        expenses: List<Expense>,
+        customers: List<Customer> = emptyList(),
+        suppliers: List<Supplier> = emptyList(),
+        purchases: List<PurchaseOrder> = emptyList()
     ): DashboardMetrics {
         val tz = business?.timezone
             ?.takeIf { it.isNotBlank() }
@@ -2450,11 +2798,17 @@ class PosViewModel @AssistedInject constructor(
         val todayDay = nowCal.get(Calendar.DAY_OF_YEAR)
         val todayMonth = nowCal.get(Calendar.MONTH)
 
+        val prevCal = (nowCal.clone() as Calendar).apply { add(Calendar.MONTH, -1) }
+        val prevYear = prevCal.get(Calendar.YEAR)
+        val prevMonth = prevCal.get(Calendar.MONTH)
+        val currentMonthIsoPrefix = SimpleDateFormat("yyyy-MM", Locale.US).apply { timeZone = tz }.format(nowCal.time)
+
         val validSales = sales.filter { it.status == "COMPLETED" || it.status == "PARTIALLY_REFUNDED" || it.status == "REFUNDED" }
 
         var todaySales = 0L
         var todayTxCount = 0
         var monthSales = 0L
+        var prevMonthSales = 0L
         var totalRevenue = 0L
         var totalRefunded = 0L
         var totalCogs = 0L
@@ -2479,6 +2833,9 @@ class PosViewModel @AssistedInject constructor(
                 if (saleCal.get(Calendar.YEAR) == todayYear && saleCal.get(Calendar.MONTH) == todayMonth) {
                     monthSales += netSale
                 }
+                if (saleCal.get(Calendar.YEAR) == prevYear && saleCal.get(Calendar.MONTH) == prevMonth) {
+                    prevMonthSales += netSale
+                }
             }
 
             val curBr = branchAgg[sale.branchId] ?: (0L to 0)
@@ -2493,11 +2850,38 @@ class PosViewModel @AssistedInject constructor(
             }
         }
 
+        val momGrowth = when {
+            prevMonthSales > 0L -> ((monthSales - prevMonthSales).toDouble() / prevMonthSales.toDouble()) * 100.0
+            monthSales > 0L -> 100.0
+            else -> 0.0
+        }
+
         val totalExpenses = expenses.sumOf { it.amountMinor }
+        val monthExpenses = expenses.filter { exp ->
+            val createdDate = exp.createdAt?.toDate()
+            if (createdDate != null) {
+                val expCal = Calendar.getInstance(tz).apply { time = createdDate }
+                expCal.get(Calendar.YEAR) == todayYear && expCal.get(Calendar.MONTH) == todayMonth
+            } else {
+                exp.expenseDateIso.startsWith(currentMonthIsoPrefix)
+            }
+        }
+        val monthExpensesTotal = monthExpenses.sumOf { it.amountMinor }
+        val monthExpByCategory = monthExpenses
+            .groupBy { it.category.ifBlank { "Operations" } }
+            .mapValues { (_, list) -> list.sumOf { it.amountMinor } }
+            .entries
+            .sortedByDescending { it.value }
+            .map { it.key to it.value }
+
         val grossProfit = PosCalculator.grossProfit(totalRevenue, totalCogs, totalRefunded)
         val netProfit = PosCalculator.netProfit(grossProfit, totalExpenses)
 
-        val activeProducts = products.filter { it.isActive }
+        val receivablesMinor = customers.sumOf { it.outstandingBalanceMinor.coerceAtLeast(0L) }
+        val payablesMinor = suppliers.sumOf { it.outstandingBalanceMinor.coerceAtLeast(0L) } +
+            purchases.filter { it.supplierId.isBlank() }.sumOf { it.balanceMinor.coerceAtLeast(0L) }
+
+        val activeProducts = products.filter { it.isActive && !it.isService }
         val inventoryValuation = activeProducts.sumOf { it.stockQty * it.purchasePriceMinor }
         val lowStock = activeProducts.filter { it.stockQty in 1..it.minStockLevel }
         val outOfStock = activeProducts.filter { it.stockQty <= 0L }
@@ -2523,9 +2907,15 @@ class PosViewModel @AssistedInject constructor(
         return DashboardMetrics(
             todaySalesMinor = todaySales,
             monthSalesMinor = monthSales,
+            prevMonthSalesMinor = prevMonthSales,
+            momGrowthPercent = momGrowth,
             grossProfitMinor = grossProfit,
             netProfitMinor = netProfit,
             totalExpensesMinor = totalExpenses,
+            monthExpensesTotalMinor = monthExpensesTotal,
+            monthExpensesByCategory = monthExpByCategory,
+            receivablesMinor = receivablesMinor,
+            payablesMinor = payablesMinor,
             transactionCount = validSales.size,
             todayTransactionCount = todayTxCount,
             inventoryValuationMinor = inventoryValuation,

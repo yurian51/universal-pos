@@ -27,11 +27,13 @@ class ProductImportValidationEngineTest {
         val existing = listOf(Product(name = "Existing", sku = "ABC", barcode = "123"))
         val incoming = listOf(
             Product(name = "Duplicate SKU", sku = "abc", barcode = "456"),
-            Product(name = "Duplicate barcode", sku = "NEW-1", barcode = "123"),
+            Product(name = "Duplicate barcode", sku = "NEW-B", barcode = "123"),
+            Product(name = "Accepted in file", sku = "NEW-1", barcode = "999"),
             Product(name = "Duplicate in file", sku = "new-1", barcode = "789")
         )
         val result = ProductImportValidationEngine.validate(incoming, existing)
-        assertTrue(result.accepted.isEmpty())
+        assertEquals(1, result.accepted.size)
+        assertEquals("NEW-1", result.accepted.single().sku)
         assertEquals(3, result.rejected.size)
         assertTrue(ProductImportRejection.DUPLICATE_SKU in result.rejected[0].reasons)
         assertTrue(ProductImportRejection.DUPLICATE_BARCODE in result.rejected[1].reasons)
