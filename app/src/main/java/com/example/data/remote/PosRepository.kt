@@ -35,6 +35,7 @@ import com.example.domain.model.Expense
 import com.example.domain.model.JournalEntry
 import com.example.domain.model.LedgerAccount
 import com.example.domain.model.PaymentRecord
+import com.example.domain.model.PosPermission
 import com.example.domain.model.PosRole
 import com.example.domain.model.Product
 import com.example.domain.model.PurchaseOrder
@@ -146,6 +147,8 @@ class PosRepository(
             put("subtotalMinor", totals.subtotalMinor)
             put("discountMinor", totals.totalDiscountMinor)
             put("taxMinor", totals.taxMinor)
+            put("additionalChargeMinor", totals.additionalChargeMinor)
+            put("roundOffMinor", totals.roundOffMinor)
             put("totalMinor", totals.totalMinor)
             put("costOfGoodsMinor", totals.costOfGoodsMinor)
             put("items", JSONArray().apply {
@@ -154,10 +157,11 @@ class PosRepository(
                         JSONObject().apply {
                             put("productId", item.productId)
                             put("sku", item.sku)
-                            put("qty", item.qty)
+                            put("qty", item.effectiveStockUnitsForDeduction)
+                            put("qtyDecimal", item.effectiveQty.stripTrailingZeros().toPlainString())
                             put("unitPriceMinor", item.unitPriceMinor)
                             put("unitCostMinor", item.unitCostMinor)
-                            put("lineDiscountMinor", item.lineDiscountMinor)
+                            put("lineDiscountMinor", item.effectiveLineDiscountMinor)
                             put("taxRateBps", item.taxRateBps)
                             put("taxCalculationType", item.taxCalculationType.name)
                             put("fixedTaxMinorPerUnit", item.fixedTaxMinorPerUnit)
@@ -971,6 +975,13 @@ class PosRepository(
                     "expenseCategories" to business.expenseCategories.distinct().take(40),
                     "syncShareCode" to business.syncShareCode.take(32),
                     "roundOffStepMinor" to business.roundOffStepMinor.coerceIn(0L, 1000L),
+                    "requireMobileMoneyRef" to business.requireMobileMoneyRef,
+                    "parkedBillStaleHours" to business.parkedBillStaleHours.coerceIn(1L, 168L),
+                    "reserveStockForParkedBills" to business.reserveStockForParkedBills,
+                    "managerOverridePin" to business.managerOverridePin.ifBlank { "1234" }.take(12),
+                    "cashierMaxDiscountPct" to business.cashierMaxDiscountPct.coerceIn(0L, 100L),
+                    "managerMaxDiscountPct" to business.managerMaxDiscountPct.coerceIn(0L, 100L),
+                    "offlineConflictPolicy" to (business.offlineConflictPolicy.takeIf { it in setOf("RECONCILE", "ACCEPT_NEGATIVE") } ?: "RECONCILE"),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -2070,7 +2081,11 @@ class PosRepository(
         dueDateIso: String = "",
         additionalChargeLabel: String = "",
         additionalChargeMinor: Long = 0L,
-        roundOffStepMinor: Long = 0L
+        roundOffStepMinor: Long = 0L,
+        discountAppliedBy: String = "",
+        managerPinOverrideAuthorized: Boolean = false,
+        actorMember: BusinessMember? = null,
+        acceptNegativeConflict: Boolean = false
     ): Result<SaleSubmissionResult> {
         val uid = try {
             requireUserId()
@@ -2086,6 +2101,10 @@ class PosRepository(
             return Result.failure(IllegalArgumentException("Cart is empty."))
         }
 
+        if (cartItems.any { it.unitPriceMinor <= 0L }) {
+            return Result.failure(IllegalArgumentException("Set selling price first for all items before completing a sale."))
+        }
+
         val effectiveItems = if (taxEnabled) cartItems else cartItems.map { it.copy(taxEnabled = false) }
         val totals = PosCalculator.calculateSaleTotals(
             items = effectiveItems,
@@ -2097,12 +2116,68 @@ class PosRepository(
             roundOffStep = roundOffStepMinor
         )
         val paymentResult = PosCalculator.calculatePayments(totals.totalMinor, payments)
+        if (paymentResult.isOverpaymentBlocked) {
+            return Result.failure(
+                IllegalArgumentException(
+                    "Non-cash overpayment is blocked. Only cash may exceed the balance due."
+                )
+            )
+        }
         if (!paymentResult.isFullyCovered) {
             return Result.failure(IllegalArgumentException("Payment amount does not cover total due."))
         }
 
+        // Security & policy checks on tenders
+        val panPattern = Regex("(?:\\d[ -]*?){13,19}")
+        for (entry in payments) {
+            if (entry.method == PaymentMethod.CARD && panPattern.containsMatchIn(entry.reference)) {
+                return Result.failure(
+                    IllegalArgumentException("Card numbers must never be stored. Enter only the terminal auth reference.")
+                )
+            }
+            if (business.requireMobileMoneyRef && entry.method.isMobileMoney && entry.reference.isBlank()) {
+                return Result.failure(
+                    IllegalArgumentException("Transaction reference is required for ${entry.method.label} per business policy.")
+                )
+            }
+        }
+        if (payments.any { it.method == PaymentMethod.CUSTOMER_CREDIT } && customer == null) {
+            return Result.failure(IllegalArgumentException("Select a customer party before charging to Credit."))
+        }
+
+        // RBAC enforcement at API boundary
+        if (actorMember != null && !managerPinOverrideAuthorized) {
+            if (payments.any { it.method == PaymentMethod.CUSTOMER_CREDIT } &&
+                !RolePermissionMatrix.hasPermission(actorMember, PosPermission.APPLY_CREDIT)
+            ) {
+                return Result.failure(SecurityException("Permission denied: APPLY_CREDIT required for customer credit."))
+            }
+            if (cartItems.any { it.isPriceOverridden && it.unitPriceMinor != it.originalUnitPriceMinor } &&
+                !RolePermissionMatrix.hasPermission(actorMember, PosPermission.EDIT_POS_PRICE)
+            ) {
+                return Result.failure(SecurityException("Permission denied: EDIT_POS_PRICE or Manager PIN override required."))
+            }
+            if (totals.totalDiscountMinor > 0L) {
+                if (!RolePermissionMatrix.hasPermission(actorMember, PosPermission.APPLY_DISCOUNTS)) {
+                    return Result.failure(SecurityException("Permission denied: APPLY_DISCOUNTS or Manager PIN override required."))
+                }
+                val maxCapPct = RolePermissionMatrix.maxDiscountPctFor(actorMember, business, uid)
+                val effectiveDiscPct = if (totals.subtotalMinor > 0L) {
+                    (totals.totalDiscountMinor * 100L) / totals.subtotalMinor
+                } else 0L
+                if (effectiveDiscPct > maxCapPct || cartDiscountPercent > maxCapPct ||
+                    cartItems.any { it.lineDiscountPercent > maxCapPct }
+                ) {
+                    return Result.failure(
+                        SecurityException("Discount exceeds your role limit ($maxCapPct%). Manager PIN override is required.")
+                    )
+                }
+            }
+        }
+
         val activePrefix = invoicePrefixOverride.trim().ifBlank { business.prefixFor("SALE") }.take(12)
-        val receiptNumber = receiptNumberOverride ?: "$activePrefix-${System.currentTimeMillis().toString().takeLast(6)}"
+        val localSeqSuffix = (System.currentTimeMillis() % 1_000_000L).toString().padStart(6, '0')
+        val receiptNumber = receiptNumberOverride ?: if (isOfflineMode) "OFF-$localSeqSuffix" else "$activePrefix-$localSeqSuffix"
 
         if (isOfflineMode) {
             return queueSaleOffline(
@@ -2123,7 +2198,8 @@ class PosRepository(
                 notes = notes,
                 prescriptionRef = prescriptionRef,
                 tableName = tableName,
-                reason = "Recorded in offline mode"
+                reason = "Recorded in offline mode",
+                discountAppliedBy = discountAppliedBy
             )
         }
 
@@ -2179,22 +2255,23 @@ class PosRepository(
             }
 
             val paymentInitiations = payments.map { entry ->
-                PaymentGatewayRegistry.adapterFor(entry.method).initiatePayment(
+                entry to PaymentGatewayRegistry.adapterFor(entry.method).initiatePayment(
                     saleId = saleId,
                     amountMinor = entry.amountMinor,
                     reference = entry.reference,
                     isOffline = false
                 )
             }
-            val unverifiedPayments = paymentInitiations.filter {
-                it.txStatus != PaymentTransactionStatus.SUCCESS
+            // Reject unconfigured external payments ONLY when the cashier left the manual receipt/terminal ref blank.
+            val unverifiedWithoutRef = paymentInitiations.filter { (entry, init) ->
+                init.txStatus != PaymentTransactionStatus.SUCCESS && entry.reference.isBlank()
             }
-            if (unverifiedPayments.isNotEmpty()) {
-                val methods = unverifiedPayments.joinToString { it.method.label }
+            if (unverifiedWithoutRef.isNotEmpty()) {
+                val methods = unverifiedWithoutRef.joinToString { it.second.method.label }
                 return Result.failure(
                     IllegalStateException(
-                        "Payment verification is required before checkout can complete: $methods. " +
-                            "No sale or stock movement was committed. Configure the provider or reconcile the payment first."
+                        "Payment verification or transaction reference is required before checkout can complete: $methods. " +
+                            "No sale or stock movement was committed. Enter the confirmation reference or configure the provider."
                     )
                 )
             }
@@ -2219,6 +2296,7 @@ class PosRepository(
                         val ref = bizRef.collection("products").document(item.productId)
                         item to (ref to tx.get(ref))
                     }
+                val allowNeg = business.allowNegativeStock || acceptNegativeConflict
                 for ((item, pair) in productSnaps) {
                     val snap = pair.second
                     if (!snap.exists()) {
@@ -2228,8 +2306,9 @@ class PosRepository(
                         throw IllegalStateException("Product ${item.name} is quarantined (expired/recalled) and cannot be sold.")
                     }
                     val currentStock = snap.getLong("stockQty") ?: 0L
-                    if (currentStock < item.qty) {
-                        throw IllegalStateException("Insufficient stock for ${item.name} (available: $currentStock, requested: ${item.qty}).")
+                    val neededUnits = item.effectiveStockUnitsForDeduction
+                    if (!allowNeg && currentStock < neededUnits) {
+                        throw IllegalStateException("Insufficient stock for ${item.name} (available: $currentStock, requested: $neededUnits).")
                     }
                 }
 
@@ -2271,7 +2350,8 @@ class PosRepository(
                 for ((item, pair) in productSnaps) {
                     val (ref, snap) = pair
                     val prevQty = snap.getLong("stockQty") ?: 0L
-                    val newQty = prevQty - item.qty
+                    val deductedUnits = item.effectiveStockUnitsForDeduction
+                    val newQty = prevQty - deductedUnits
                     tx.update(
                         ref,
                         mapOf(
@@ -2291,10 +2371,10 @@ class PosRepository(
                             "warehouseId" to (snap.getString("warehouseId") ?: ""),
                             "targetBranchId" to "",
                             "type" to "SALE",
-                            "quantityDelta" to -item.qty,
+                            "quantityDelta" to -deductedUnits,
                             "previousQty" to prevQty,
                             "newQty" to newQty,
-                            "reason" to "POS Sale $receiptNumber",
+                            "reason" to (if (newQty < 0L) "POS Sale $receiptNumber (Negative stock allowed)" else "POS Sale $receiptNumber"),
                             "referenceId" to saleId,
                             "batchNumber" to (snap.getString("batchNumber") ?: ""),
                             "performedByUid" to uid,
@@ -2310,7 +2390,7 @@ class PosRepository(
                     val curBalance = customerSnap.getLong("outstandingBalanceMinor") ?: 0L
                     val creditLimit = customerSnap.getLong("creditLimitMinor") ?: 0L
                     val newBalance = curBalance + creditCharge
-                    if (creditCharge > 0L && newBalance > creditLimit) {
+                    if (!managerPinOverrideAuthorized && creditCharge > 0L && newBalance > creditLimit) {
                         throw IllegalStateException("Customer credit limit exceeded ($newBalance > $creditLimit).")
                     }
                     val curLoyalty = customerSnap.getLong("loyaltyPoints") ?: 0L
@@ -2381,15 +2461,24 @@ class PosRepository(
                 }
 
                 // 7. Write Sale document
+                val resolvedDiscountAuthor = discountAppliedBy.ifBlank {
+                    if (totals.totalDiscountMinor > 0L) cashierName else ""
+                }
                 val itemMaps = cartItems.map { ci ->
                     mapOf(
                         "productId" to ci.productId,
                         "name" to ci.name,
                         "sku" to ci.sku,
-                        "qty" to ci.qty,
+                        "barcode" to ci.barcode,
+                        "qty" to ci.effectiveStockUnitsForDeduction,
+                        "qtyDecimal" to ci.effectiveQty.stripTrailingZeros().toPlainString(),
                         "unitPriceMinor" to ci.unitPriceMinor,
+                        "originalUnitPriceMinor" to ci.originalUnitPriceMinor,
+                        "isPriceOverridden" to ci.isPriceOverridden,
                         "unitCostMinor" to ci.unitCostMinor,
-                        "lineDiscountMinor" to ci.lineDiscountMinor,
+                        "lineDiscountMinor" to ci.effectiveLineDiscountMinor,
+                        "lineDiscountPercent" to ci.lineDiscountPercent,
+                        "discountAppliedBy" to ci.discountAppliedBy.ifBlank { resolvedDiscountAuthor },
                         "taxRateBps" to ci.taxRateBps,
                         "taxCalculationType" to ci.taxCalculationType.name,
                         "fixedTaxMinorPerUnit" to ci.fixedTaxMinorPerUnit,
@@ -2416,6 +2505,7 @@ class PosRepository(
                         "taxEnabled" to taxEnabled,
                         "subtotalMinor" to totals.subtotalMinor,
                         "discountMinor" to totals.totalDiscountMinor,
+                        "discountAppliedBy" to resolvedDiscountAuthor.take(120),
                         "taxMinor" to totals.taxMinor,
                         "additionalChargeLabel" to totals.additionalChargeLabel.take(100),
                         "additionalChargeMinor" to totals.additionalChargeMinor,
@@ -2437,7 +2527,7 @@ class PosRepository(
                 )
 
                 // 8. Write PaymentRecords
-                paymentInitiations.forEach { init ->
+                paymentInitiations.forEach { (_, init) ->
                     tx.set(
                         bizRef.collection("payments").document(newDocId("pay")),
                         mapOf(
@@ -2487,13 +2577,15 @@ class PosRepository(
                     )
                 )
 
-                // 10. Write AuditLog
+                // 10. Write AuditLog (including discount / PIN override / price override provenance)
+                val overrideFlag = if (managerPinOverrideAuthorized) " | PIN_OVERRIDE_APPROVED" else ""
+                val discFlag = if (totals.totalDiscountMinor > 0L) " | discount=${totals.totalDiscountMinor} by=$resolvedDiscountAuthor" else ""
                 tx.set(
                     bizRef.collection("audit_logs").document(newDocId("aud")),
                     auditMap(
                         business, uid, cashierName, cashierRole,
                         "COMPLETE_SALE", "SALE", saleId,
-                        "Completed $receiptNumber total=${totals.totalMinor} ($paymentSummary)",
+                        "Completed $receiptNumber total=${totals.totalMinor} ($paymentSummary)$discFlag$overrideFlag",
                         branchId
                     )
                 )
@@ -2579,7 +2671,8 @@ class PosRepository(
         notes: String,
         prescriptionRef: String,
         tableName: String,
-        reason: String
+        reason: String,
+        discountAppliedBy: String = ""
     ): Result<SaleSubmissionResult> {
         val database = localDb
             ?: return Result.failure(IllegalStateException("Offline database unavailable"))
@@ -2597,24 +2690,32 @@ class PosRepository(
             )
         }
 
-        if (cartItems.any { it.qty <= 0L }) {
+        if (cartItems.any { it.effectiveStockUnitsForDeduction <= 0L }) {
             return Result.failure(IllegalArgumentException("Offline sale quantities must be greater than zero."))
         }
 
         val itemsArr = JSONArray().apply {
             cartItems.forEach { ci ->
                 put(JSONObject().apply {
+                    put("lineId", ci.lineId)
                     put("productId", ci.productId)
                     put("name", ci.name)
                     put("sku", ci.sku)
+                    put("barcode", ci.barcode)
                     put("unit", ci.unit)
-                    put("qty", ci.qty)
+                    put("qty", ci.effectiveStockUnitsForDeduction)
+                    put("fractionalQty", ci.fractionalQty?.stripTrailingZeros()?.toPlainString() ?: "")
                     put("unitCostMinor", ci.unitCostMinor)
                     put("unitPriceMinor", ci.unitPriceMinor)
+                    put("originalUnitPriceMinor", ci.originalUnitPriceMinor)
+                    put("isPriceOverridden", ci.isPriceOverridden)
                     put("lineDiscountMinor", ci.lineDiscountMinor)
+                    put("lineDiscountPercent", ci.lineDiscountPercent)
+                    put("discountAppliedBy", ci.discountAppliedBy.ifBlank { discountAppliedBy })
                     put("taxRateBps", ci.taxRateBps)
                     put("taxCalculationType", ci.taxCalculationType.name)
                     put("fixedTaxMinorPerUnit", ci.fixedTaxMinorPerUnit)
+                    put("taxEnabled", ci.taxEnabled)
                 })
             }
         }
@@ -2704,12 +2805,22 @@ class PosRepository(
                     existing to false
                 } else {
                     cartItems.forEach { item ->
-                        val updatedRows = productDao.decrementLocalStock(
-                            businessId = business.id,
-                            branchId = branchId,
-                            productId = item.productId,
-                            qty = item.qty
-                        )
+                        val deductUnits = item.effectiveStockUnitsForDeduction
+                        val updatedRows = if (business.allowNegativeStock) {
+                            productDao.decrementLocalStockAllowNegative(
+                                businessId = business.id,
+                                branchId = branchId,
+                                productId = item.productId,
+                                qty = deductUnits
+                            )
+                        } else {
+                            productDao.decrementLocalStock(
+                                businessId = business.id,
+                                branchId = branchId,
+                                productId = item.productId,
+                                qty = deductUnits
+                            )
+                        }
                         if (updatedRows != 1) {
                             throw IllegalStateException(
                                 "Offline stock unavailable for ${item.name} in the active branch. " +
@@ -2768,9 +2879,30 @@ class PosRepository(
     ): SyncRunSummary {
         val queueDao = localDb?.offlineSaleQueueDao() ?: return SyncRunSummary(0, 0, 0)
         val pending = queueDao.getPendingItems(business.id)
+        if (pending.isEmpty()) return SyncRunSummary(0, 0, 0)
         var synced = 0
         var failed = 0
         var reconciliation = 0
+
+        val uid = runCatching { requireUserId() }.getOrDefault("")
+        val salePrefix = business.prefixFor("SALE")
+        var nextInvoiceSeq = runCatching {
+            val existingDocs = db.collection("businesses").document(business.id)
+                .collection("sales")
+                .whereArrayContains("memberUids", uid)
+                .get()
+                .await()
+                .documents
+            val maxExisting = existingDocs.mapNotNull { doc ->
+                val rec = doc.getString("receiptNumber").orEmpty()
+                if (rec.startsWith("$salePrefix-")) {
+                    rec.removePrefix("$salePrefix-").toLongOrNull()
+                } else null
+            }.maxOrNull() ?: 0L
+            maxExisting + 1L
+        }.getOrElse { (System.currentTimeMillis() % 900_000L) + 1L }
+
+        val acceptNegativeOnSync = business.offlineConflictPolicy == "ACCEPT_NEGATIVE"
 
         for (entry in pending) {
             try {
@@ -2781,13 +2913,20 @@ class PosRepository(
                 } else null
 
                 val hasUnverifiedExternalPayment = payments.any {
-                    it.method.isMobileMoney ||
+                    (it.method.isMobileMoney ||
                         it.method == PaymentMethod.BANK_TRANSFER ||
-                        it.method == PaymentMethod.CARD
+                        it.method == PaymentMethod.CARD) && it.reference.isBlank()
+                }
+                val serverReceiptNumber = if (entry.receiptNumber.startsWith("OFF-")) {
+                    val assigned = "$salePrefix-${nextInvoiceSeq.toString().padStart(6, '0')}"
+                    nextInvoiceSeq += 1L
+                    assigned
+                } else {
+                    entry.receiptNumber
                 }
                 val syncNote = listOfNotNull(
                     entry.notes.takeIf { it.isNotBlank() },
-                    "Synced from offline queue (${entry.localId})"
+                    "Synced from offline queue (${entry.receiptNumber} / ${entry.localId})"
                 ).joinToString(" | ")
                 val result = completeSaleAtomic(
                     business = business,
@@ -2803,14 +2942,17 @@ class PosRepository(
                     idempotencyKey = entry.idempotencyKey,
                     notes = syncNote,
                     isOfflineMode = false,
-                    receiptNumberOverride = entry.receiptNumber,
+                    receiptNumberOverride = serverReceiptNumber,
                     prescriptionRef = entry.prescriptionRef,
-                    tableName = entry.tableName
+                    tableName = entry.tableName,
+                    managerPinOverrideAuthorized = true,
+                    acceptNegativeConflict = acceptNegativeOnSync
                 )
 
                 if (result.isSuccess) {
-                    // completeSaleAtomic only succeeds after every online payment adapter reports SUCCESS.
-                    queueDao.updateSyncState(entry.localId, "SYNCHRONIZED", entry.retryCount + 1, "")
+                    val committedReceipt = (result.getOrNull() as? SaleSubmissionResult.Synchronized)?.receiptNumber
+                        ?: serverReceiptNumber
+                    queueDao.markSynchronized(entry.localId, committedReceipt, entry.retryCount + 1)
                     synced++
                 } else {
                     val msg = result.exceptionOrNull()?.message ?: "Conflict during sync"
@@ -2861,24 +3003,46 @@ class PosRepository(
         cartItems: List<CartItem>,
         discountMinor: Long,
         discountPercent: Int,
-        note: String
+        note: String,
+        cashierUid: String = "",
+        cashierName: String = "",
+        taxEnabled: Boolean = true,
+        additionalChargeLabel: String = "",
+        additionalChargeMinor: Long = 0L,
+        roundOffStepMinor: Long = 0L,
+        totalMinor: Long = 0L,
+        stockReserved: Boolean = false
     ) {
         val dao = localDb?.parkedCartDao() ?: return
         val itemsArr = JSONArray().apply {
             cartItems.forEach { ci ->
                 put(JSONObject().apply {
+                    put("lineId", ci.lineId)
                     put("productId", ci.productId)
                     put("name", ci.name)
                     put("sku", ci.sku)
+                    put("barcode", ci.barcode)
                     put("unit", ci.unit)
                     put("qty", ci.qty)
+                    put("fractionalQty", ci.fractionalQty?.stripTrailingZeros()?.toPlainString() ?: "")
                     put("availableStock", ci.availableStock)
                     put("unitCostMinor", ci.unitCostMinor)
                     put("unitPriceMinor", ci.unitPriceMinor)
+                    put("originalUnitPriceMinor", ci.originalUnitPriceMinor)
+                    put("isPriceOverridden", ci.isPriceOverridden)
                     put("lineDiscountMinor", ci.lineDiscountMinor)
+                    put("lineDiscountPercent", ci.lineDiscountPercent)
+                    put("discountAppliedBy", ci.discountAppliedBy)
                     put("taxRateBps", ci.taxRateBps)
                     put("taxCalculationType", ci.taxCalculationType.name)
                     put("fixedTaxMinorPerUnit", ci.fixedTaxMinorPerUnit)
+                    put("taxEnabled", ci.taxEnabled)
+                    put("isSecondaryUnit", ci.isSecondaryUnit)
+                    put("unitConversionFactor", ci.unitConversionFactor)
+                    put("secondaryUnitName", ci.secondaryUnitName)
+                    put("isService", ci.isService)
+                    put("requiresPrescription", ci.requiresPrescription)
+                    put("expiryDateIso", ci.expiryDateIso)
                 })
             }
         }
@@ -2892,7 +3056,16 @@ class PosRepository(
                 discountMinor = discountMinor,
                 discountPercent = discountPercent,
                 itemsJson = itemsArr.toString(),
-                note = note
+                note = note,
+                cashierUid = cashierUid,
+                cashierName = cashierName,
+                taxEnabled = taxEnabled,
+                additionalChargeLabel = additionalChargeLabel,
+                additionalChargeMinor = additionalChargeMinor,
+                roundOffStepMinor = roundOffStepMinor,
+                totalMinor = totalMinor,
+                itemCount = cartItems.size,
+                stockReserved = stockReserved
             )
         )
     }
@@ -2905,19 +3078,37 @@ class PosRepository(
         val arr = JSONArray(json)
         return (0 until arr.length()).map { idx ->
             val obj = arr.getJSONObject(idx)
+            val prodId = obj.getString("productId")
+            val fracStr = obj.optString("fractionalQty", "")
+            val fracBd = fracStr.takeIf { it.isNotBlank() }?.toBigDecimalOrNull()
+            val price = obj.getLong("unitPriceMinor")
             CartItem(
-                productId = obj.getString("productId"),
+                productId = prodId,
                 name = obj.getString("name"),
                 sku = obj.optString("sku", ""),
                 unit = obj.optString("unit", "Pcs"),
                 qty = obj.getLong("qty"),
                 availableStock = obj.optLong("availableStock", obj.getLong("qty")),
                 unitCostMinor = obj.optLong("unitCostMinor", 0L),
-                unitPriceMinor = obj.getLong("unitPriceMinor"),
+                unitPriceMinor = price,
                 lineDiscountMinor = obj.optLong("lineDiscountMinor", 0L),
                 taxRateBps = obj.optLong("taxRateBps", 1800L),
                 taxCalculationType = runCatching { TaxCalculationType.valueOf(obj.optString("taxCalculationType", "PERCENTAGE")) }.getOrDefault(TaxCalculationType.PERCENTAGE),
-                fixedTaxMinorPerUnit = obj.optLong("fixedTaxMinorPerUnit", 0L)
+                fixedTaxMinorPerUnit = obj.optLong("fixedTaxMinorPerUnit", 0L),
+                taxEnabled = obj.optBoolean("taxEnabled", true),
+                isSecondaryUnit = obj.optBoolean("isSecondaryUnit", false),
+                unitConversionFactor = obj.optLong("unitConversionFactor", 1L),
+                secondaryUnitName = obj.optString("secondaryUnitName", ""),
+                isService = obj.optBoolean("isService", false),
+                requiresPrescription = obj.optBoolean("requiresPrescription", false),
+                expiryDateIso = obj.optString("expiryDateIso", ""),
+                barcode = obj.optString("barcode", ""),
+                fractionalQty = fracBd,
+                lineDiscountPercent = obj.optInt("lineDiscountPercent", 0),
+                discountAppliedBy = obj.optString("discountAppliedBy", ""),
+                isPriceOverridden = obj.optBoolean("isPriceOverridden", false),
+                originalUnitPriceMinor = obj.optLong("originalUnitPriceMinor", price),
+                lineId = obj.optString("lineId", prodId).ifBlank { prodId }
             )
         }
     }
@@ -2931,6 +3122,178 @@ class PosRepository(
                 amountMinor = obj.getLong("amountMinor"),
                 reference = obj.optString("reference", "")
             )
+        }
+    }
+
+    suspend fun voidSaleAtomic(
+        business: Business,
+        sale: Sale,
+        reason: String,
+        actorName: String,
+        actorRole: String,
+        actorMember: BusinessMember? = null
+    ): Result<Unit> {
+        val cleanReason = reason.trim().take(240)
+        if (cleanReason.length < 3) {
+            return Result.failure(IllegalArgumentException("Void reason (at least 3 characters) is required."))
+        }
+        if (actorMember != null && !RolePermissionMatrix.hasPermission(actorMember, PosPermission.VOID_SALE)) {
+            return Result.failure(SecurityException("Permission denied: VOID_SALE required."))
+        }
+        return try {
+            val uid = requireUserId()
+            val bizRef = db.collection("businesses").document(business.id)
+            val saleRef = bizRef.collection("sales").document(sale.id)
+            val paymentDocs = bizRef.collection("payments")
+                .whereArrayContains("memberUids", uid)
+                .get()
+                .await()
+                .documents
+                .filter { it.getString("saleId") == sale.id }
+            val creditAmountToReverse = paymentDocs
+                .filter { it.getString("method") == PaymentMethod.CUSTOMER_CREDIT.name }
+                .sumOf { it.getLong("amountMinor") ?: 0L }
+
+            db.runTransaction { tx ->
+                val snap = tx.get(saleRef)
+                if (!snap.exists()) {
+                    throw IllegalStateException("Sale ${sale.receiptNumber} not found.")
+                }
+                val currentStatus = snap.getString("status").orEmpty()
+                if (currentStatus != "COMPLETED") {
+                    throw IllegalStateException("Only COMPLETED sales without refunds can be voided (current status: $currentStatus).")
+                }
+                val authBranchId = snap.getString("branchId") ?: sale.branchId
+                val authReceiptNumber = snap.getString("receiptNumber") ?: sale.receiptNumber
+                val totalMinor = snap.getLong("totalMinor") ?: sale.totalMinor
+                val taxMinor = snap.getLong("taxMinor") ?: sale.taxMinor
+                val cogsMinor = snap.getLong("costOfGoodsMinor") ?: sale.costOfGoodsMinor
+                val customerId = snap.getString("customerId").orEmpty()
+
+                @Suppress("UNCHECKED_CAST")
+                val authItems = (snap.get("items") as? List<Map<String, Any>>) ?: sale.items
+                val productReads = authItems.mapNotNull { m ->
+                    val pid = m["productId"] as? String ?: return@mapNotNull null
+                    if (pid.startsWith("local_room_")) return@mapNotNull null
+                    val qty = (m["qty"] as? Number)?.toLong() ?: 0L
+                    val name = m["name"] as? String ?: "Item"
+                    val pRef = bizRef.collection("products").document(pid)
+                    Triple(pRef, qty, name) to tx.get(pRef)
+                }
+                val custRef = customerId.takeIf { it.isNotBlank() && creditAmountToReverse > 0L }?.let {
+                    bizRef.collection("customers").document(it)
+                }
+                val custSnap = custRef?.let { tx.get(it) }
+
+                tx.update(
+                    saleRef,
+                    mapOf(
+                        "status" to "CANCELLED",
+                        "voidReason" to cleanReason,
+                        "voidedByUid" to uid,
+                        "voidedByName" to actorName.take(100),
+                        "notes" to "VOIDED: $cleanReason".take(300),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                for ((triple, prodSnap) in productReads) {
+                    val (pRef, qty, name) = triple
+                    if (prodSnap.exists() && qty > 0L) {
+                        val prevQty = prodSnap.getLong("stockQty") ?: 0L
+                        val nextQty = prevQty + qty
+                        tx.update(pRef, mapOf("stockQty" to nextQty, "updatedAt" to FieldValue.serverTimestamp()))
+                        tx.set(
+                            bizRef.collection("stock_movements").document(newDocId("mov")),
+                            mapOf(
+                                "businessId" to business.id,
+                                "ownerId" to business.ownerId,
+                                "memberUids" to business.memberUids,
+                                "productId" to pRef.id,
+                                "productName" to name,
+                                "branchId" to authBranchId,
+                                "warehouseId" to (prodSnap.getString("warehouseId") ?: ""),
+                                "targetBranchId" to "",
+                                "type" to "REFUND",
+                                "quantityDelta" to qty,
+                                "previousQty" to prevQty,
+                                "newQty" to nextQty,
+                                "reason" to "Voided $authReceiptNumber: $cleanReason".take(240),
+                                "referenceId" to sale.id,
+                                "batchNumber" to (prodSnap.getString("batchNumber") ?: ""),
+                                "performedByUid" to uid,
+                                "performedByName" to actorName.take(100),
+                                "createdAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                }
+
+                if (custRef != null && custSnap != null && custSnap.exists() && creditAmountToReverse > 0L) {
+                    val curBal = custSnap.getLong("outstandingBalanceMinor") ?: 0L
+                    tx.update(
+                        custRef,
+                        mapOf(
+                            "outstandingBalanceMinor" to (curBal - creditAmountToReverse).coerceAtLeast(0L),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+
+                if (totalMinor > 0L) {
+                    val (creditCode, creditName) = if (creditAmountToReverse >= totalMinor) {
+                        "1200" to "Accounts Receivable"
+                    } else if ((snap.getString("paymentSummary") ?: sale.paymentSummary).contains("Cash", ignoreCase = true)) {
+                        "1010" to "Cash on Hand & Drawer"
+                    } else {
+                        "1020" to "Bank & Mobile Money Clearing"
+                    }
+                    val voidJournal = AccountingEngine.buildRefundJournal(
+                        refundId = "void_${sale.id}",
+                        receiptNumber = authReceiptNumber,
+                        refundAmountMinor = totalMinor,
+                        saleTotalMinor = totalMinor,
+                        saleTaxMinor = taxMinor,
+                        cogsRestoreMinor = cogsMinor,
+                        creditAccountCode = creditCode,
+                        creditAccountName = creditName
+                    )
+                    tx.set(
+                        bizRef.collection("journal_entries").document(newDocId("jrn")),
+                        mapOf(
+                            "businessId" to business.id,
+                            "ownerId" to business.ownerId,
+                            "memberUids" to business.memberUids,
+                            "branchId" to authBranchId,
+                            "entryNumber" to voidJournal.entryNumber,
+                            "sourceType" to "REFUND",
+                            "sourceId" to voidJournal.sourceId,
+                            "description" to "VOID $authReceiptNumber: $cleanReason".take(240),
+                            "totalDebitMinor" to voidJournal.totalDebitMinor,
+                            "totalCreditMinor" to voidJournal.totalCreditMinor,
+                            "lines" to voidJournal.lines,
+                            "createdByUid" to uid,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+
+                tx.set(
+                    bizRef.collection("audit_logs").document(newDocId("aud")),
+                    auditMap(
+                        business, uid, actorName, actorRole,
+                        "VOID_SALE", "SALE", sale.id,
+                        "oldStatus=COMPLETED oldTotal=$totalMinor -> newStatus=CANCELLED newTotal=0 reason=$cleanReason",
+                        authBranchId
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/sales/${sale.id}")
+            Result.failure(e)
         }
     }
 

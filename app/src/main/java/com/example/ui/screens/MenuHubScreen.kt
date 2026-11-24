@@ -88,12 +88,12 @@ fun MenuHubScreen(
     val completionPct = biz?.profileCompletionPercent() ?: 20
     var query by remember { mutableStateOf("") }
 
-    val modules = remember(unreadNotifications) {
+    val modules = remember(unreadNotifications, completionPct, state.language) {
         listOf(
             MenuModuleEntry("POS Billing Terminal", "Fast cart, discounts, split pay", "POS", Icons.Filled.PointOfSale, "Sales & Billing"),
             MenuModuleEntry("Scan & Sell Checkout", "Camera & USB barcode checkout", "SCAN_CHECKOUT", Icons.Filled.QrCodeScanner, "Sales & Billing"),
             MenuModuleEntry("Bills, Quotes & Orders", "Sale orders, pro-forma, challans", "DOCUMENTS", Icons.AutoMirrored.Filled.ReceiptLong, "Sales & Billing"),
-            MenuModuleEntry("Online Storefront", "Catalog catalog & digital orders", "ONLINE_STORE", Icons.Filled.Storefront, "Sales & Billing"),
+            MenuModuleEntry("Online Storefront", "Digital catalog & online orders", "ONLINE_STORE", Icons.Filled.Storefront, "Sales & Billing"),
             MenuModuleEntry("Invoice Themes & Style", "Modern, Classic & Minimal layouts", "INVOICE_TEMPLATES", Icons.Filled.Palette, "Sales & Billing"),
 
             MenuModuleEntry("Inventory & Items", "Products, services, units & barcodes", "INVENTORY", Icons.Filled.Inventory2, "Inventory & Parties"),

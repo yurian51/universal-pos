@@ -40,10 +40,43 @@ data class CartItem(
     val secondaryUnitName: String = "",
     val isService: Boolean = false,
     val requiresPrescription: Boolean = false,
-    val expiryDateIso: String = ""
+    val expiryDateIso: String = "",
+    val barcode: String = "",
+    val fractionalQty: BigDecimal? = null,
+    val lineDiscountPercent: Int = 0,
+    val discountAppliedBy: String = "",
+    val isPriceOverridden: Boolean = false,
+    val originalUnitPriceMinor: Long = unitPriceMinor,
+    val lineId: String = productId
 ) {
-    val grossLineMinor: Long get() = safeMultiply(max(0L, unitPriceMinor), max(0L, qty))
-    val netLineMinor: Long get() = max(0L, grossLineMinor - min(max(0L, lineDiscountMinor), grossLineMinor))
+    val effectiveQty: BigDecimal
+        get() = (fractionalQty ?: BigDecimal.valueOf(max(0L, qty))).let {
+            if (it.compareTo(BigDecimal.ZERO) < 0) BigDecimal.ZERO else it
+        }
+
+    val effectiveStockUnitsForDeduction: Long
+        get() = effectiveQty.setScale(0, RoundingMode.CEILING).toSafeMinor()
+
+    val grossLineMinor: Long
+        get() = BigDecimal.valueOf(max(0L, unitPriceMinor))
+            .multiply(effectiveQty, CALC_MC)
+            .setScale(0, RoundingMode.HALF_UP)
+            .toSafeMinor()
+
+    val effectiveLineDiscountMinor: Long
+        get() {
+            val fixed = max(0L, lineDiscountMinor)
+            val pctAmt = if (lineDiscountPercent > 0 && grossLineMinor > 0L) {
+                BigDecimal.valueOf(grossLineMinor)
+                    .multiply(BigDecimal.valueOf(min(lineDiscountPercent, 100).toLong()), CALC_MC)
+                    .divide(BD_ONE_HUNDRED, 0, RoundingMode.HALF_UP)
+                    .toSafeMinor()
+            } else 0L
+            return min(grossLineMinor, safeAdd(fixed, pctAmt))
+        }
+
+    val netLineMinor: Long get() = max(0L, grossLineMinor - effectiveLineDiscountMinor)
+
     val lineTaxMinor: Long
         get() {
             if (!taxEnabled || netLineMinor <= 0L) return 0L
@@ -51,10 +84,18 @@ data class CartItem(
                 TaxCalculationType.PERCENTAGE -> if (taxRateBps <= 0L) 0L else BigDecimal.valueOf(netLineMinor)
                     .multiply(BigDecimal.valueOf(taxRateBps.coerceAtLeast(0L)), CALC_MC)
                     .divide(BD_TEN_THOUSAND, 0, RoundingMode.HALF_UP).toSafeMinor()
-                TaxCalculationType.FIXED_AMOUNT -> safeMultiply(fixedTaxMinorPerUnit.coerceAtLeast(0L), qty.coerceAtLeast(0L))
+                TaxCalculationType.FIXED_AMOUNT -> BigDecimal.valueOf(fixedTaxMinorPerUnit.coerceAtLeast(0L))
+                    .multiply(effectiveQty, CALC_MC)
+                    .setScale(0, RoundingMode.HALF_UP)
+                    .toSafeMinor()
             }
         }
-    val lineCostMinor: Long get() = safeMultiply(max(0L, unitCostMinor), max(0L, qty))
+
+    val lineCostMinor: Long
+        get() = BigDecimal.valueOf(max(0L, unitCostMinor))
+            .multiply(effectiveQty, CALC_MC)
+            .setScale(0, RoundingMode.HALF_UP)
+            .toSafeMinor()
 }
 
 data class SaleTotals(
@@ -81,11 +122,24 @@ data class PaymentAllocationResult(
     val paidMinor: Long,
     val balanceDueMinor: Long,
     val changeDueMinor: Long,
-    val isFullyCovered: Boolean
+    val isFullyCovered: Boolean,
+    val nonCashOverpaymentMinor: Long = 0L,
+    val isOverpaymentBlocked: Boolean = false,
+    val cashTenderedMinor: Long = 0L,
+    val nonCashPaidMinor: Long = 0L
 )
 
 /**
  * Decimal-safe POS financial calculator backed by java.math.BigDecimal (RoundingMode.HALF_UP).
+ *
+ * Canonical Order of Calculation:
+ * 1. Gross line amount = unitPriceMinor * effectiveQty
+ * 2. Line discount (fixed and/or %) -> Net line amount
+ * 3. Bill/cart discount (% and/or fixed) applied proportionally across lines after line discounts
+ * 4. Taxes (Percentage VAT or Fixed per-unit levy; inclusive extraction or exclusive addition)
+ * 5. Additional charges (shipping / packaging / service fees)
+ * 6. Explicit round-off to configured step (nearest 1, 10, 50, 100 TZS — never silent)
+ * 7. Grand total = preRoundTotal + roundOffMinor
  */
 object PosCalculator {
 
@@ -99,7 +153,7 @@ object PosCalculator {
         roundOffStep: Long = 0L
     ): SaleTotals {
         val grossSubtotal = safeSum(items.map { it.grossLineMinor })
-        val lineDiscounts = safeSum(items.map { min(max(0L, it.lineDiscountMinor), it.grossLineMinor) })
+        val lineDiscounts = safeSum(items.map { it.effectiveLineDiscountMinor })
         val afterLineDiscounts = max(0L, grossSubtotal - lineDiscounts)
 
         val percentDiscount = if (cartDiscountPercent > 0 && afterLineDiscounts > 0L) {
@@ -135,7 +189,8 @@ object PosCalculator {
                             BigDecimal.valueOf(item.netLineMinor).multiply(ratioBd, CALC_MC)
                                 .multiply(rateBd, CALC_MC).divide(denom, CALC_MC)
                         }
-                        TaxCalculationType.FIXED_AMOUNT -> BigDecimal.valueOf(safeMultiply(item.fixedTaxMinorPerUnit.coerceAtLeast(0L), item.qty.coerceAtLeast(0L)))
+                        TaxCalculationType.FIXED_AMOUNT -> BigDecimal.valueOf(item.fixedTaxMinorPerUnit.coerceAtLeast(0L))
+                            .multiply(item.effectiveQty, CALC_MC)
                             .multiply(ratioBd, CALC_MC)
                     }
                     rawInclusiveTaxSum = rawInclusiveTaxSum.add(lineTax, CALC_MC)
@@ -155,7 +210,8 @@ object PosCalculator {
                     val lineTax = when (item.taxCalculationType) {
                         TaxCalculationType.PERCENTAGE -> if (item.taxRateBps <= 0L) BigDecimal.ZERO else BigDecimal.valueOf(item.netLineMinor)
                             .multiply(BigDecimal.valueOf(item.taxRateBps), CALC_MC).divide(BD_TEN_THOUSAND, CALC_MC)
-                        TaxCalculationType.FIXED_AMOUNT -> BigDecimal.valueOf(safeMultiply(item.fixedTaxMinorPerUnit.coerceAtLeast(0L), item.qty.coerceAtLeast(0L)))
+                        TaxCalculationType.FIXED_AMOUNT -> BigDecimal.valueOf(item.fixedTaxMinorPerUnit.coerceAtLeast(0L))
+                            .multiply(item.effectiveQty, CALC_MC)
                     }
                     rawExclusiveTaxSum = rawExclusiveTaxSum.add(lineTax, CALC_MC)
                 }
@@ -205,14 +261,28 @@ object PosCalculator {
         totalDueMinor: Long,
         payments: List<SplitPaymentEntry>
     ): PaymentAllocationResult {
-        val validPaid = safeSum(payments.filter { it.amountMinor > 0L }.map { it.amountMinor })
-        val balanceDue = if (totalDueMinor <= 0L) 0L else (BigDecimal.valueOf(totalDueMinor).subtract(BigDecimal.valueOf(validPaid)).coerceAtLeast(BigDecimal.ZERO)).toSafeMinor()
-        val changeDue = if (validPaid <= totalDueMinor) 0L else BigDecimal.valueOf(validPaid).subtract(BigDecimal.valueOf(totalDueMinor)).toSafeMinor()
+        val validEntries = payments.filter { it.amountMinor > 0L }
+        val nonCashPaid = safeSum(validEntries.filter { it.method != PaymentMethod.CASH }.map { it.amountMinor })
+        val cashPaid = safeSum(validEntries.filter { it.method == PaymentMethod.CASH }.map { it.amountMinor })
+        val validPaid = safeAdd(nonCashPaid, cashPaid)
+
+        val nonCashExcess = if (totalDueMinor <= 0L) nonCashPaid else max(0L, nonCashPaid - totalDueMinor)
+        val remainingAfterNonCash = max(0L, totalDueMinor - nonCashPaid)
+        val balanceDue = if (totalDueMinor <= 0L) 0L else max(0L, totalDueMinor - validPaid)
+        val cashChange = if (cashPaid <= remainingAfterNonCash) 0L else {
+            BigDecimal.valueOf(cashPaid).subtract(BigDecimal.valueOf(remainingAfterNonCash)).toSafeMinor()
+        }
+        val overpaymentBlocked = nonCashExcess > 0L
+
         return PaymentAllocationResult(
             paidMinor = validPaid,
             balanceDueMinor = balanceDue,
-            changeDueMinor = changeDue,
-            isFullyCovered = validPaid >= totalDueMinor && totalDueMinor > 0L
+            changeDueMinor = cashChange,
+            isFullyCovered = validPaid >= totalDueMinor && totalDueMinor > 0L && !overpaymentBlocked,
+            nonCashOverpaymentMinor = nonCashExcess,
+            isOverpaymentBlocked = overpaymentBlocked,
+            cashTenderedMinor = cashPaid,
+            nonCashPaidMinor = nonCashPaid
         )
     }
 

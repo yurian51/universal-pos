@@ -204,6 +204,9 @@ data class PosLocalState(
     val sourceSaleDocId: String? = null,
     val sourceStoreOrderId: String? = null,
     val lastCompletedSale: Sale? = null,
+    val zeroPriceEditProduct: Product? = null,
+    val discountAppliedBy: String = "",
+    val managerPinOverrideAuthorized: Boolean = false,
     val snackbarMessage: String? = null,
     val errorMessage: String? = null
 )
@@ -266,6 +269,9 @@ data class PosUiState(
     val sourceStoreOrderId: String? = null,
     val cartTotals: SaleTotals = PosCalculator.calculateSaleTotals(emptyList()),
     val lastCompletedSale: Sale? = null,
+    val zeroPriceEditProduct: Product? = null,
+    val discountAppliedBy: String = "",
+    val managerPinOverrideAuthorized: Boolean = false,
     val dashboard: DashboardMetrics = DashboardMetrics()
 ) {
     fun hasPermission(permission: PosPermission): Boolean {
@@ -612,6 +618,9 @@ class PosViewModel @AssistedInject constructor(
             sourceStoreOrderId = local.sourceStoreOrderId,
             cartTotals = totals,
             lastCompletedSale = local.lastCompletedSale,
+            zeroPriceEditProduct = local.zeroPriceEditProduct,
+            discountAppliedBy = local.discountAppliedBy,
+            managerPinOverrideAuthorized = local.managerPinOverrideAuthorized,
             dashboard = metrics
         )
     }.stateIn(
@@ -772,27 +781,86 @@ class PosViewModel @AssistedInject constructor(
     // -------------------------------------------------------------------------
     // Cart & POS Actions
     // -------------------------------------------------------------------------
+    fun verifyManagerPin(pin: String): Boolean {
+        val expected = uiState.value.activeBusiness?.managerOverridePin?.ifBlank { "1234" } ?: "1234"
+        return pin.trim() == expected
+    }
+
+    fun clearZeroPriceEditPrompt() {
+        localState.update { it.copy(zeroPriceEditProduct = null) }
+    }
+
+    fun quickUpdateProductSellingPriceAndAdd(
+        product: Product,
+        newSellingPriceMinor: Long,
+        pinOverrideAuthorized: Boolean = false
+    ) {
+        if (newSellingPriceMinor <= 0L) {
+            notify("Selling price must be greater than zero")
+            return
+        }
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY) &&
+            !state.hasPermission(PosPermission.EDIT_POS_PRICE) &&
+            !pinOverrideAuthorized
+        ) {
+            notify("Permission denied: MANAGE_INVENTORY or EDIT_POS_PRICE required")
+            return
+        }
+        val updated = product.copy(sellingPriceMinor = newSellingPriceMinor)
+        viewModelScope.launch {
+            if (state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
+                repository.saveProduct(
+                    business = biz,
+                    product = updated,
+                    actorName = state.activeMember?.displayName ?: userDisplayName,
+                    actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+                ).onFailure { notify(it.message ?: "Failed to save selling price") }
+            }
+            localState.update { it.copy(zeroPriceEditProduct = null) }
+            addProductToCart(updated)
+        }
+    }
+
     fun addProductToCart(product: Product) {
         if (product.isQuarantined) {
             notify("${product.name} is quarantined and blocked from sale")
             return
         }
         val state = uiState.value
+        val allowNeg = state.activeBusiness?.allowNegativeStock == true
         val useWholesale = state.selectedCustomer?.priceTier == "WHOLESALE" && product.wholesalePriceMinor > 0L
         val unitPrice = if (useWholesale) product.wholesalePriceMinor else product.sellingPriceMinor
+        if (unitPrice <= 0L) {
+            localState.update {
+                it.copy(
+                    zeroPriceEditProduct = product,
+                    snackbarMessage = "Set selling price first for ${product.name}"
+                )
+            }
+            return
+        }
         val maxStock = if (product.isService) 999_999L else product.stockQty
         localState.update { cur ->
             val existing = cur.cartItems.firstOrNull { it.productId == product.id }
             val nextCart = if (existing != null) {
-                if (!product.isService && existing.qty + 1L > existing.availableStock) {
-                    return@update cur.copy(snackbarMessage = "Only ${existing.availableStock} in stock for ${product.name}")
+                if (!product.isService && !allowNeg && existing.effectiveStockUnitsForDeduction + 1L > existing.availableStock) {
+                    return@update cur.copy(
+                        snackbarMessage = "Only ${existing.availableStock} ${product.unit} in stock for ${product.name}. Enable 'Allow selling without stock' in Settings to sell more."
+                    )
                 }
+                val newFrac = existing.fractionalQty?.add(java.math.BigDecimal.ONE)
                 cur.cartItems.map {
-                    if (it.productId == product.id) it.copy(qty = it.qty + 1L) else it
+                    if (it.lineId == existing.lineId) {
+                        it.copy(qty = it.qty + 1L, fractionalQty = newFrac)
+                    } else it
                 }
             } else {
-                if (!product.isService && product.stockQty <= 0L) {
-                    return@update cur.copy(snackbarMessage = "${product.name} is out of stock")
+                if (!product.isService && !allowNeg && product.stockQty <= 0L) {
+                    return@update cur.copy(
+                        snackbarMessage = "${product.name} is out of stock (0 ${product.unit} available)."
+                    )
                 }
                 cur.cartItems + CartItem(
                     productId = product.id,
@@ -800,7 +868,7 @@ class PosViewModel @AssistedInject constructor(
                     sku = product.sku,
                     unit = product.unit,
                     qty = 1L,
-                    availableStock = maxStock.coerceAtLeast(1L),
+                    availableStock = if (allowNeg) maxStock else maxStock.coerceAtLeast(1L),
                     unitCostMinor = product.purchasePriceMinor,
                     unitPriceMinor = unitPrice,
                     taxRateBps = product.taxRateBps,
@@ -811,10 +879,13 @@ class PosViewModel @AssistedInject constructor(
                     secondaryUnitName = product.secondaryUnit,
                     isService = product.isService,
                     requiresPrescription = product.requiresPrescription,
-                    expiryDateIso = product.expiryDateIso
+                    expiryDateIso = product.expiryDateIso,
+                    barcode = product.barcode,
+                    originalUnitPriceMinor = unitPrice,
+                    lineId = "${product.id}_${UUID.randomUUID().toString().take(6)}"
                 )
             }
-            cur.copy(cartItems = nextCart)
+            cur.copy(cartItems = nextCart, zeroPriceEditProduct = null)
         }
     }
 
@@ -825,16 +896,27 @@ class PosViewModel @AssistedInject constructor(
             return
         }
         val state = uiState.value
+        val allowNeg = state.activeBusiness?.allowNegativeStock == true
         val useWholesale = state.selectedCustomer?.priceTier == "WHOLESALE" && product.wholesalePriceMinor > 0L
         val unitPrice = if (useWholesale) product.wholesalePriceMinor else product.sellingPriceMinor
+        if (unitPrice <= 0L) {
+            localState.update {
+                it.copy(
+                    zeroPriceEditProduct = product,
+                    snackbarMessage = "Set selling price first for ${product.name}"
+                )
+            }
+            return
+        }
         val maxStock = if (product.isService) 999_999L else product.stockQty
         localState.update { cur ->
             val existing = cur.cartItems.firstOrNull { it.productId == product.id }
-            val nextQty = ((existing?.qty ?: 0L) + qtyToAdd).coerceAtMost(maxStock.coerceAtLeast(1L))
+            val desiredQty = (existing?.qty ?: 0L) + qtyToAdd
+            val nextQty = if (allowNeg || product.isService) desiredQty else desiredQty.coerceAtMost(maxStock.coerceAtLeast(1L))
             val nextCart = if (existing != null) {
-                cur.cartItems.map { if (it.productId == product.id) it.copy(qty = nextQty) else it }
+                cur.cartItems.map { if (it.lineId == existing.lineId) it.copy(qty = nextQty, fractionalQty = null) else it }
             } else {
-                if (!product.isService && product.stockQty <= 0L) {
+                if (!product.isService && !allowNeg && product.stockQty <= 0L) {
                     return@update cur.copy(snackbarMessage = "${product.name} is out of stock")
                 }
                 cur.cartItems + CartItem(
@@ -843,7 +925,7 @@ class PosViewModel @AssistedInject constructor(
                     sku = product.sku,
                     unit = product.unit,
                     qty = nextQty,
-                    availableStock = maxStock.coerceAtLeast(1L),
+                    availableStock = if (allowNeg) maxStock else maxStock.coerceAtLeast(1L),
                     unitCostMinor = product.purchasePriceMinor,
                     unitPriceMinor = unitPrice,
                     taxRateBps = product.taxRateBps,
@@ -854,16 +936,40 @@ class PosViewModel @AssistedInject constructor(
                     secondaryUnitName = product.secondaryUnit,
                     isService = product.isService,
                     requiresPrescription = product.requiresPrescription,
-                    expiryDateIso = product.expiryDateIso
+                    expiryDateIso = product.expiryDateIso,
+                    barcode = product.barcode,
+                    originalUnitPriceMinor = unitPrice,
+                    lineId = "${product.id}_${UUID.randomUUID().toString().take(6)}"
                 )
             }
-            cur.copy(cartItems = nextCart)
+            cur.copy(cartItems = nextCart, zeroPriceEditProduct = null)
         }
     }
 
-    fun removeProductFromCart(productId: String) {
+    fun removeProductFromCart(lineIdOrProductId: String) {
         localState.update { cur ->
-            cur.copy(cartItems = cur.cartItems.filterNot { it.productId == productId })
+            cur.copy(cartItems = cur.cartItems.filterNot { it.lineId == lineIdOrProductId || it.productId == lineIdOrProductId })
+        }
+    }
+
+    fun duplicateCartLine(lineId: String) {
+        val allowNeg = uiState.value.activeBusiness?.allowNegativeStock == true
+        localState.update { cur ->
+            val src = cur.cartItems.firstOrNull { it.lineId == lineId || it.productId == lineId }
+                ?: return@update cur
+            val currentTotalUnitsForProd = cur.cartItems
+                .filter { it.productId == src.productId }
+                .sumOf { it.effectiveStockUnitsForDeduction }
+            if (!src.isService && !allowNeg && currentTotalUnitsForProd + src.effectiveStockUnitsForDeduction > src.availableStock) {
+                return@update cur.copy(
+                    snackbarMessage = "Cannot duplicate ${src.name}: only ${src.availableStock} ${src.unit} in stock."
+                )
+            }
+            val cloned = src.copy(lineId = "${src.productId}_${UUID.randomUUID().toString().take(6)}")
+            val idx = cur.cartItems.indexOfFirst { it.lineId == src.lineId }
+            val mutable = cur.cartItems.toMutableList()
+            mutable.add(idx + 1, cloned)
+            cur.copy(cartItems = mutable, snackbarMessage = "Duplicated ${src.name} line")
         }
     }
 
@@ -1022,46 +1128,163 @@ class PosViewModel @AssistedInject constructor(
         return false
     }
 
-    fun updateCartQuantity(productId: String, delta: Long) {
+    fun updateCartQuantity(lineIdOrProductId: String, delta: Long) {
+        val allowNeg = uiState.value.activeBusiness?.allowNegativeStock == true
         localState.update { cur ->
+            var blockMessage: String? = null
             val updated = cur.cartItems.mapNotNull { item ->
-                if (item.productId != productId) item
+                if (item.lineId != lineIdOrProductId && item.productId != lineIdOrProductId) item
                 else {
-                    val next = item.qty + delta
-                    when {
-                        next <= 0L -> null
-                        next > item.availableStock -> item
-                        else -> item.copy(qty = next)
+                    val curQtyBd = item.effectiveQty
+                    val nextBd = curQtyBd.add(java.math.BigDecimal.valueOf(delta))
+                    if (nextBd.compareTo(java.math.BigDecimal.ZERO) <= 0) {
+                        null
+                    } else {
+                        val nextWholeCeiling = nextBd.setScale(0, java.math.RoundingMode.CEILING).toLong()
+                        if (!item.isService && !allowNeg && nextWholeCeiling > item.availableStock) {
+                            blockMessage = "Only ${item.availableStock} ${item.unit} in stock for ${item.name}."
+                            item
+                        } else {
+                            item.copy(
+                                qty = nextWholeCeiling.coerceAtLeast(1L),
+                                fractionalQty = if (item.fractionalQty != null) nextBd else null
+                            )
+                        }
                     }
                 }
             }
-            cur.copy(cartItems = updated)
+            cur.copy(cartItems = updated, snackbarMessage = blockMessage ?: cur.snackbarMessage)
         }
     }
 
-    fun applyLineDiscount(productId: String, discountMinor: Long) {
-        if (!uiState.value.hasPermission(PosPermission.APPLY_DISCOUNTS)) {
-            notify("Permission denied: APPLY_DISCOUNTS required")
+    fun setCartQuantity(lineIdOrProductId: String, newQty: java.math.BigDecimal) {
+        val state = uiState.value
+        val allowNeg = state.activeBusiness?.allowNegativeStock == true
+        val decimals = (state.activeBusiness?.quantityDecimalPlaces ?: 0L).toInt().coerceIn(0, 4)
+        val scaled = newQty.setScale(decimals, java.math.RoundingMode.HALF_UP)
+        localState.update { cur ->
+            if (scaled.compareTo(java.math.BigDecimal.ZERO) <= 0) {
+                return@update cur.copy(
+                    cartItems = cur.cartItems.filterNot { it.lineId == lineIdOrProductId || it.productId == lineIdOrProductId }
+                )
+            }
+            var blockMessage: String? = null
+            val updated = cur.cartItems.map { item ->
+                if (item.lineId != lineIdOrProductId && item.productId != lineIdOrProductId) item
+                else {
+                    if (!item.isService && !allowNeg && scaled > java.math.BigDecimal.valueOf(item.availableStock)) {
+                        blockMessage = "Cannot exceed stock (${item.availableStock} ${item.unit}) for ${item.name}. Enable 'Allow selling without stock' in Settings."
+                        item
+                    } else {
+                        val intUnits = scaled.setScale(0, java.math.RoundingMode.CEILING).toLong().coerceAtLeast(1L)
+                        item.copy(
+                            qty = intUnits,
+                            fractionalQty = if (decimals > 0 || scaled.stripTrailingZeros().scale() > 0) scaled else null
+                        )
+                    }
+                }
+            }
+            cur.copy(cartItems = updated, snackbarMessage = blockMessage ?: cur.snackbarMessage)
+        }
+    }
+
+    fun overrideCartItemPrice(
+        lineIdOrProductId: String,
+        newPriceMinor: Long,
+        pinOverrideAuthorized: Boolean = false,
+        authorizedBy: String = ""
+    ) {
+        if (newPriceMinor <= 0L) {
+            notify("Selling price must be greater than zero")
             return
         }
+        val state = uiState.value
+        if (!state.hasPermission(PosPermission.EDIT_POS_PRICE) && !pinOverrideAuthorized) {
+            notify("Permission denied: EDIT_POS_PRICE or Manager PIN override required")
+            return
+        }
+        val actor = authorizedBy.ifBlank { state.activeMember?.displayName ?: userDisplayName }
         localState.update { cur ->
             cur.copy(
+                managerPinOverrideAuthorized = cur.managerPinOverrideAuthorized || pinOverrideAuthorized,
+                cartItems = cur.cartItems.map { item ->
+                    if (item.lineId == lineIdOrProductId || item.productId == lineIdOrProductId) {
+                        item.copy(
+                            unitPriceMinor = newPriceMinor,
+                            isPriceOverridden = newPriceMinor != item.originalUnitPriceMinor
+                        )
+                    } else item
+                },
+                snackbarMessage = "Updated item price ($actor)"
+            )
+        }
+    }
+
+    fun applyLineDiscount(
+        lineIdOrProductId: String,
+        discountMinor: Long,
+        discountPercent: Int = 0,
+        pinOverrideAuthorized: Boolean = false,
+        authorizedBy: String = ""
+    ) {
+        val state = uiState.value
+        if (!state.hasPermission(PosPermission.APPLY_DISCOUNTS) && !pinOverrideAuthorized) {
+            notify("Permission denied: APPLY_DISCOUNTS or Manager PIN override required")
+            return
+        }
+        val actorName = authorizedBy.ifBlank { state.activeMember?.displayName ?: userDisplayName }
+        val maxCap = RolePermissionMatrix.maxDiscountPctFor(state.activeMember, state.activeBusiness, currentUserId)
+        localState.update { cur ->
+            val target = cur.cartItems.firstOrNull { it.lineId == lineIdOrProductId || it.productId == lineIdOrProductId }
+            val gross = target?.grossLineMinor ?: 0L
+            val effectivePct = if (discountPercent > 0) discountPercent.toLong()
+            else if (gross > 0L) (discountMinor.coerceAtLeast(0L) * 100L) / gross else 0L
+            if (!pinOverrideAuthorized && (effectivePct > maxCap || discountPercent > maxCap)) {
+                return@update cur.copy(
+                    snackbarMessage = "Line discount exceeds your role limit ($maxCap%). Enter Manager PIN to override."
+                )
+            }
+            cur.copy(
+                discountAppliedBy = actorName,
+                managerPinOverrideAuthorized = cur.managerPinOverrideAuthorized || pinOverrideAuthorized,
                 cartItems = cur.cartItems.map {
-                    if (it.productId == productId) it.copy(lineDiscountMinor = discountMinor.coerceAtLeast(0L)) else it
+                    if (it.lineId == lineIdOrProductId || it.productId == lineIdOrProductId) {
+                        it.copy(
+                            lineDiscountMinor = discountMinor.coerceAtLeast(0L),
+                            lineDiscountPercent = discountPercent.coerceIn(0, 100),
+                            discountAppliedBy = actorName
+                        )
+                    } else it
                 }
             )
         }
     }
 
-    fun applyCartDiscount(discountMinor: Long, discountPercent: Int) {
-        if (!uiState.value.hasPermission(PosPermission.APPLY_DISCOUNTS)) {
-            notify("Permission denied: APPLY_DISCOUNTS required")
+    fun applyCartDiscount(
+        discountMinor: Long,
+        discountPercent: Int,
+        pinOverrideAuthorized: Boolean = false,
+        authorizedBy: String = ""
+    ) {
+        val state = uiState.value
+        if (!state.hasPermission(PosPermission.APPLY_DISCOUNTS) && !pinOverrideAuthorized) {
+            notify("Permission denied: APPLY_DISCOUNTS or Manager PIN override required")
+            return
+        }
+        val actorName = authorizedBy.ifBlank { state.activeMember?.displayName ?: userDisplayName }
+        val maxCap = RolePermissionMatrix.maxDiscountPctFor(state.activeMember, state.activeBusiness, currentUserId)
+        val afterLines = state.cartItems.sumOf { it.netLineMinor }
+        val fixedPct = if (afterLines > 0L) (discountMinor.coerceAtLeast(0L) * 100L) / afterLines else 0L
+        if (!pinOverrideAuthorized && (discountPercent > maxCap || fixedPct > maxCap)) {
+            notify("Bill discount exceeds your role limit ($maxCap%). Enter Manager PIN to override.")
             return
         }
         localState.update {
             it.copy(
                 cartDiscountMinor = discountMinor.coerceAtLeast(0L),
-                cartDiscountPercent = discountPercent.coerceIn(0, 100)
+                cartDiscountPercent = discountPercent.coerceIn(0, 100),
+                discountAppliedBy = actorName,
+                managerPinOverrideAuthorized = it.managerPinOverrideAuthorized || pinOverrideAuthorized
             )
         }
     }
@@ -1107,11 +1330,16 @@ class PosViewModel @AssistedInject constructor(
         localState.update { it.copy(selectedRoundOffStepMinor = stepMinor?.coerceIn(0L, 1000L)) }
     }
 
-    fun toggleCartItemUnit(productId: String) {
-        val prod = uiState.value.products.firstOrNull { it.id == productId }
+    fun toggleCartItemUnit(lineIdOrProductId: String) {
+        val state = uiState.value
+        val targetItem = state.cartItems.firstOrNull { it.lineId == lineIdOrProductId || it.productId == lineIdOrProductId }
+        val prod = targetItem?.let { item -> state.products.firstOrNull { it.id == item.productId } }
         localState.update { cur ->
             val updated = cur.cartItems.map { item ->
-                if (item.productId != productId || item.secondaryUnitName.isBlank() || item.unitConversionFactor <= 1L) {
+                if ((item.lineId != lineIdOrProductId && item.productId != lineIdOrProductId) ||
+                    item.secondaryUnitName.isBlank() ||
+                    item.unitConversionFactor <= 1L
+                ) {
                     item
                 } else {
                     val factor = item.unitConversionFactor.coerceAtLeast(1L)
@@ -1132,7 +1360,8 @@ class PosViewModel @AssistedInject constructor(
                         isSecondaryUnit = nextSecondary,
                         unitPriceMinor = nextPrice,
                         availableStock = nextAvail.coerceAtLeast(1L),
-                        qty = item.qty.coerceIn(1L, nextAvail.coerceAtLeast(1L))
+                        qty = item.qty.coerceIn(1L, nextAvail.coerceAtLeast(1L)),
+                        fractionalQty = null
                     )
                 }
             }
@@ -1155,7 +1384,10 @@ class PosViewModel @AssistedInject constructor(
                 selectedRoundOffStepMinor = null,
                 loadedQuotationId = null,
                 sourceSaleDocId = null,
-                sourceStoreOrderId = null
+                sourceStoreOrderId = null,
+                zeroPriceEditProduct = null,
+                discountAppliedBy = "",
+                managerPinOverrideAuthorized = false
             )
         }
     }
@@ -1169,6 +1401,8 @@ class PosViewModel @AssistedInject constructor(
             return
         }
         if (state.cartItems.isEmpty()) return
+        val actorName = state.activeMember?.displayName ?: userDisplayName
+        val label = note.trim().ifBlank { state.selectedCustomer?.name ?: "Held sale" }
         viewModelScope.launch {
             repository.parkCartLocally(
                 businessId = biz.id,
@@ -1177,38 +1411,93 @@ class PosViewModel @AssistedInject constructor(
                 cartItems = state.cartItems,
                 discountMinor = state.cartDiscountMinor,
                 discountPercent = state.cartDiscountPercent,
-                note = note
+                note = label,
+                cashierUid = currentUserId,
+                cashierName = actorName,
+                taxEnabled = state.taxEnabled,
+                additionalChargeLabel = state.selectedAdditionalChargeLabel,
+                additionalChargeMinor = state.selectedAdditionalChargeMinor,
+                roundOffStepMinor = state.selectedRoundOffStepMinor ?: biz.roundOffStepMinor,
+                totalMinor = state.cartTotals.totalMinor,
+                stockReserved = biz.reserveStockForParkedBills
             )
             clearCart()
-            notify("Sale parked offline")
+            notify(
+                if (biz.reserveStockForParkedBills) "Sale '$label' parked (stock reserved)"
+                else "Sale '$label' parked (stock not reserved)"
+            )
         }
     }
 
     fun resumeParkedCart(parked: ParkedCartEntity) {
         val state = uiState.value
-        if (!state.hasPermission(PosPermission.CREATE_SALES) && !state.hasPermission(PosPermission.EDIT_TRANSACTIONS)) {
-            notify("Permission denied: CREATE_SALES or EDIT_TRANSACTIONS required")
+        if (!state.hasPermission(PosPermission.REOPEN_HELD_BILL) &&
+            !state.hasPermission(PosPermission.EDIT_TRANSACTIONS) &&
+            !state.hasPermission(PosPermission.CREATE_SALES)
+        ) {
+            notify("Permission denied: REOPEN_HELD_BILL required")
             return
         }
-        val items = repository.parseCartItemsJson(parked.itemsJson)
+        val parsedItems = repository.parseCartItemsJson(parked.itemsJson)
         val customer = state.customers.firstOrNull { it.id == parked.customerId }
+        val useWholesale = customer?.priceTier == "WHOLESALE"
+        var repricedCount = 0
+        val recalculatedItems = parsedItems.map { item ->
+            val liveProd = state.products.firstOrNull { it.id == item.productId }
+            if (liveProd == null) {
+                item
+            } else {
+                val basePrice = if (useWholesale && liveProd.wholesalePriceMinor > 0L) {
+                    liveProd.wholesalePriceMinor
+                } else {
+                    liveProd.sellingPriceMinor
+                }
+                val livePrice = if (item.isSecondaryUnit && item.unitConversionFactor > 1L) {
+                    (basePrice / item.unitConversionFactor.coerceAtLeast(1L)).coerceAtLeast(0L)
+                } else {
+                    basePrice
+                }
+                val updatedAvail = if (item.isService) 999_999L else liveProd.stockQty
+                if (!item.isPriceOverridden && livePrice > 0L && livePrice != item.unitPriceMinor) {
+                    repricedCount++
+                    item.copy(
+                        unitPriceMinor = livePrice,
+                        originalUnitPriceMinor = livePrice,
+                        availableStock = updatedAvail,
+                        taxRateBps = liveProd.taxRateBps,
+                        unitCostMinor = liveProd.purchasePriceMinor
+                    )
+                } else {
+                    item.copy(availableStock = updatedAvail)
+                }
+            }
+        }
         localState.update {
             it.copy(
-                cartItems = items,
+                cartItems = recalculatedItems,
                 selectedCustomer = customer,
                 cartDiscountMinor = parked.discountMinor,
-                cartDiscountPercent = parked.discountPercent
+                cartDiscountPercent = parked.discountPercent,
+                taxEnabled = parked.taxEnabled,
+                selectedAdditionalChargeLabel = parked.additionalChargeLabel,
+                selectedAdditionalChargeMinor = parked.additionalChargeMinor,
+                selectedRoundOffStepMinor = if (parked.roundOffStepMinor > 0L) parked.roundOffStepMinor else null
             )
         }
         viewModelScope.launch {
             repository.removeParkedCart(parked.localId)
-            notify("Resumed parked cart")
+            notify(
+                if (repricedCount > 0) "Resumed parked bill · $repricedCount item price(s) updated to current catalog"
+                else "Resumed parked bill"
+            )
         }
     }
 
     fun deleteParkedCart(localId: String) {
-        if (!uiState.value.hasPermission(PosPermission.EDIT_TRANSACTIONS)) {
-            notify("Permission denied: EDIT_TRANSACTIONS required")
+        if (!uiState.value.hasPermission(PosPermission.REOPEN_HELD_BILL) &&
+            !uiState.value.hasPermission(PosPermission.EDIT_TRANSACTIONS)
+        ) {
+            notify("Permission denied: REOPEN_HELD_BILL or EDIT_TRANSACTIONS required")
             return
         }
         viewModelScope.launch {
@@ -1279,7 +1568,8 @@ class PosViewModel @AssistedInject constructor(
         notes: String = "",
         prescriptionRef: String = "",
         tableName: String = "",
-        openReceipt: Boolean = true
+        openReceipt: Boolean = true,
+        managerPinOverrideAuthorized: Boolean = false
     ) {
         val state = uiState.value
         val biz = state.activeBusiness ?: return
@@ -1288,6 +1578,7 @@ class PosViewModel @AssistedInject constructor(
             notify("Permission denied: CREATE_SALES required")
             return
         }
+        val effectivePinOverride = managerPinOverrideAuthorized || state.managerPinOverrideAuthorized
         val needsRx = state.cartItems.any { it.requiresPrescription }
         if (needsRx && biz.enablePharmacyModule) {
             if (!state.hasPermission(PosPermission.DISPENSE_PRESCRIPTION)) {
@@ -1357,7 +1648,10 @@ class PosViewModel @AssistedInject constructor(
                     dueDateIso = state.selectedDueDateIso,
                     additionalChargeLabel = state.selectedAdditionalChargeLabel,
                     additionalChargeMinor = state.selectedAdditionalChargeMinor,
-                    roundOffStepMinor = roundStep
+                    roundOffStepMinor = roundStep,
+                    discountAppliedBy = state.discountAppliedBy.ifBlank { if (state.cartTotals.totalDiscountMinor > 0L) actorName else "" },
+                    managerPinOverrideAuthorized = effectivePinOverride,
+                    actorMember = state.activeMember
                 )
                 res.onSuccess { sub ->
                     checkoutRequestKeys.remove(requestFingerprint)
@@ -1369,12 +1663,13 @@ class PosViewModel @AssistedInject constructor(
                         state.cartItems.filter { it.productId.startsWith("local_room_") }.forEach { item ->
                             val roomId = item.productId.removePrefix("local_room_").toIntOrNull()
                             if (roomId != null) {
-                                productDao.decrementStock(roomId, item.qty.toInt())
+                                productDao.decrementStock(roomId, item.effectiveStockUnitsForDeduction.toInt())
                             }
                         }
                     }
 
                     val totals = state.cartTotals
+                    val paymentResult = PosCalculator.calculatePayments(totals.totalMinor, payments)
                     val receiptSale = Sale(
                         id = when (sub) {
                             is SaleSubmissionResult.Synchronized -> sub.saleId
@@ -1400,13 +1695,14 @@ class PosViewModel @AssistedInject constructor(
                         taxEnabled = state.taxEnabled,
                         subtotalMinor = totals.subtotalMinor,
                         discountMinor = totals.totalDiscountMinor,
+                        discountAppliedBy = state.discountAppliedBy.ifBlank { if (totals.totalDiscountMinor > 0L) actorName else "" },
                         taxMinor = totals.taxMinor,
                         additionalChargeLabel = totals.additionalChargeLabel,
                         additionalChargeMinor = totals.additionalChargeMinor,
                         roundOffMinor = totals.roundOffMinor,
                         totalMinor = totals.totalMinor,
-                        paidMinor = payments.sumOf { it.amountMinor },
-                        balanceMinor = (payments.sumOf { it.amountMinor } - totals.totalMinor).coerceAtLeast(0L),
+                        paidMinor = paymentResult.paidMinor,
+                        balanceMinor = paymentResult.changeDueMinor,
                         paymentSummary = payments.joinToString(" + ") { it.method.label },
                         syncStatus = when (sub) {
                             is SaleSubmissionResult.Synchronized -> "SYNCHRONIZED"
@@ -1418,10 +1714,14 @@ class PosViewModel @AssistedInject constructor(
                             mapOf(
                                 "productId" to item.productId,
                                 "name" to item.name,
-                                "qty" to item.qty,
+                                "sku" to item.sku,
+                                "barcode" to item.barcode,
+                                "qty" to item.effectiveStockUnitsForDeduction,
+                                "qtyDecimal" to item.effectiveQty.stripTrailingZeros().toPlainString(),
                                 "unitPriceMinor" to item.unitPriceMinor,
                                 "unitCostMinor" to item.unitCostMinor,
-                                "lineDiscountMinor" to item.lineDiscountMinor,
+                                "lineDiscountMinor" to item.effectiveLineDiscountMinor,
+                                "lineDiscountPercent" to item.lineDiscountPercent,
                                 "taxRateBps" to item.taxRateBps,
                                 "taxCalculationType" to item.taxCalculationType.name,
                                 "fixedTaxMinorPerUnit" to item.fixedTaxMinorPerUnit,
@@ -1450,11 +1750,13 @@ class PosViewModel @AssistedInject constructor(
                             loadedQuotationId = if (cartUnchanged) null else current.loadedQuotationId,
                             sourceSaleDocId = if (cartUnchanged) null else current.sourceSaleDocId,
                             sourceStoreOrderId = if (cartUnchanged) null else current.sourceStoreOrderId,
+                            discountAppliedBy = if (cartUnchanged) "" else current.discountAppliedBy,
+                            managerPinOverrideAuthorized = if (cartUnchanged) false else current.managerPinOverrideAuthorized,
                             lastCompletedSale = if (openReceipt) receiptSale else current.lastCompletedSale,
                             lastSyncSuccessEpochMs = if (sub is SaleSubmissionResult.Synchronized) System.currentTimeMillis() else current.lastSyncSuccessEpochMs,
                             snackbarMessage = when (sub) {
-                                is SaleSubmissionResult.Synchronized -> "Sale ${sub.receiptNumber} completed & posted to ledger"
-                                is SaleSubmissionResult.QueuedOffline -> "Offline sale ${sub.receiptNumber} queued for sync"
+                                is SaleSubmissionResult.Synchronized -> "Sale ${sub.receiptNumber} completed"
+                                is SaleSubmissionResult.QueuedOffline -> "Saved offline (${sub.receiptNumber}), will sync when online"
                             }
                         )
                     }
@@ -1731,6 +2033,29 @@ class PosViewModel @AssistedInject constructor(
                 }
             } finally {
                 activeRefundSaleIds.remove(sale.id)
+            }
+        }
+    }
+
+    fun voidSale(sale: Sale, reason: String) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.VOID_SALE)) {
+            notify("Permission denied: VOID_SALE required")
+            return
+        }
+        viewModelScope.launch {
+            repository.voidSaleAtomic(
+                business = biz,
+                sale = sale,
+                reason = reason,
+                actorName = state.activeMember?.displayName ?: userDisplayName,
+                actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name,
+                actorMember = state.activeMember
+            ).onSuccess {
+                notify("Sale ${sale.receiptNumber} voided & audited")
+            }.onFailure {
+                notify(it.message ?: "Failed to void sale")
             }
         }
     }
@@ -2882,7 +3207,7 @@ class PosViewModel @AssistedInject constructor(
             purchases.filter { it.supplierId.isBlank() }.sumOf { it.balanceMinor.coerceAtLeast(0L) }
 
         val activeProducts = products.filter { it.isActive && !it.isService }
-        val inventoryValuation = activeProducts.sumOf { it.stockQty * it.purchasePriceMinor }
+        val inventoryValuation = activeProducts.sumOf { it.stockQty.coerceAtLeast(0L) * it.purchasePriceMinor }
         val lowStock = activeProducts.filter { it.stockQty in 1..it.minStockLevel }
         val outOfStock = activeProducts.filter { it.stockQty <= 0L }
 

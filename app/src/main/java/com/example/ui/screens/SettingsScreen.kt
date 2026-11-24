@@ -471,6 +471,35 @@ fun SettingsScreen(
                         SettingsMetricCard(if (state.language == "sw") "Wafanyakazi" else "Team members", state.members.size.toString(), if (state.language == "sw") "Ufikiaji wa biashara" else "Workspace access", Modifier.weight(1f))
                         SettingsMetricCard(if (state.language == "sw") "Matukio" else "Audit events", state.auditLogs.size.toString(), if (state.language == "sw") "Rekodi zilizopakiwa" else "Loaded activity records", Modifier.weight(1f))
                     }
+                    val overviewScope = rememberCoroutineScope()
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                    ) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(if (state.language == "sw") "Muonekano na Lugha" else "Appearance & Language", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf("SYSTEM" to "System", "LIGHT" to "Light", "DARK" to "Dark").forEach { (mode, lbl) ->
+                                    FilterChip(
+                                        selected = prefs.darkThemeMode == mode,
+                                        onClick = { overviewScope.launch { prefsStore?.setDarkTheme(mode) } },
+                                        label = { Text(lbl) },
+                                        modifier = Modifier.testTag("overview_theme_${mode.lowercase()}")
+                                    )
+                                }
+                                listOf("en" to "English", "sw" to "Kiswahili").forEach { (langCode, lbl) ->
+                                    FilterChip(
+                                        selected = state.language == langCode,
+                                        onClick = { viewModel.switchLanguage(langCode) },
+                                        label = { Text(lbl) },
+                                        modifier = Modifier.testTag("overview_lang_$langCode")
+                                    )
+                                }
+                            }
+                        }
+                    }
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(18.dp),
@@ -507,6 +536,50 @@ fun SettingsScreen(
                             Text(if (state.language == "sw") "Foleni ya nje ya mtandao: ${state.offlineQueue.size} kazi zinazosubiri" else "Offline queue: ${state.offlineQueue.size} pending item(s)", style = MaterialTheme.typography.bodySmall)
                             Text(if (state.language == "sw") "Bidhaa: ${state.products.size} • Mauzo: ${state.sales.size} • Wateja: ${state.customers.size}" else "Products: ${state.products.size} • Sales: ${state.sales.size} • Customers: ${state.customers.size}", style = MaterialTheme.typography.bodySmall)
                             Text(if (state.language == "sw") "Muhtasari unaonyesha taarifa zilizopo kwenye kifaa hiki kwa sasa." else "Snapshot reflects data currently loaded on this device.", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                        }
+                    }
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                    ) {
+                        val overviewScope = rememberCoroutineScope()
+                        val isSw = state.language == "sw"
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(if (isSw) "Muonekano na Lugha" else "Appearance & Language", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(
+                                    selected = prefs.darkTheme == null,
+                                    onClick = { overviewScope.launch { prefsStore?.useSystemTheme() } },
+                                    label = { Text(if (isSw) "Mfumo" else "System") },
+                                    modifier = Modifier.testTag("overview_theme_system")
+                                )
+                                FilterChip(
+                                    selected = prefs.darkTheme == false,
+                                    onClick = { overviewScope.launch { prefsStore?.setDarkTheme(false) } },
+                                    label = { Text(if (isSw) "Mwanga" else "Light") },
+                                    modifier = Modifier.testTag("overview_theme_light")
+                                )
+                                FilterChip(
+                                    selected = prefs.darkTheme == true,
+                                    onClick = { overviewScope.launch { prefsStore?.setDarkTheme(true) } },
+                                    label = { Text(if (isSw) "Giza" else "Dark") },
+                                    modifier = Modifier.testTag("overview_theme_dark")
+                                )
+                                FilterChip(
+                                    selected = state.language == "en",
+                                    onClick = { if (state.language != "en") viewModel.switchLanguage("en") },
+                                    label = { Text("English") },
+                                    modifier = Modifier.testTag("overview_lang_en")
+                                )
+                                FilterChip(
+                                    selected = state.language == "sw",
+                                    onClick = { if (state.language != "sw") viewModel.switchLanguage("sw") },
+                                    label = { Text("Kiswahili") },
+                                    modifier = Modifier.testTag("overview_lang_sw")
+                                )
+                            }
                         }
                     }
                 }
@@ -1575,6 +1648,15 @@ private fun BusinessSettingsEditor(
     var enableRestaurant by remember(biz.id) { mutableStateOf(biz.enableRestaurantModule) }
     var enablePharmacy by remember(biz.id) { mutableStateOf(biz.enablePharmacyModule) }
     var taxInclusive by remember(biz.id) { mutableStateOf(biz.taxInclusivePricing) }
+    var allowNegativeStock by remember(biz.id) { mutableStateOf(biz.allowNegativeStock) }
+    var requireMobileMoneyRef by remember(biz.id) { mutableStateOf(biz.requireMobileMoneyRef) }
+    var reserveStockForParkedBills by remember(biz.id) { mutableStateOf(biz.reserveStockForParkedBills) }
+    var roundOffStepMinor by remember(biz.id) { mutableStateOf(biz.roundOffStepMinor) }
+    var parkedBillStaleHoursInput by remember(biz.id) { mutableStateOf(biz.parkedBillStaleHours.coerceAtLeast(1L).toString()) }
+    var managerOverridePinInput by remember(biz.id) { mutableStateOf(biz.managerOverridePin.ifBlank { "1234" }) }
+    var cashierMaxDiscInput by remember(biz.id) { mutableStateOf(biz.cashierMaxDiscountPct.coerceIn(0L, 100L).toString()) }
+    var managerMaxDiscInput by remember(biz.id) { mutableStateOf(biz.managerMaxDiscountPct.coerceIn(0L, 100L).toString()) }
+    var offlineConflictPolicy by remember(biz.id) { mutableStateOf(biz.offlineConflictPolicy.ifBlank { "RECONCILE" }) }
     var maxDiscPct by remember(biz.id) { mutableStateOf(biz.profitAlertMaxDiscountPct.toString()) }
     var minMarginPct by remember(biz.id) { mutableStateOf(biz.profitAlertMinMarginPct.toString()) }
     var cashVarLimit by remember(biz.id) { mutableStateOf(biz.profitAlertCashVarianceMinor.toString()) }
@@ -2158,6 +2240,94 @@ private fun BusinessSettingsEditor(
                 }
             }
         }
+
+        // POS Billing Terminal Policy Card
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = cardBorder
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("POS Terminal Policy", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text("Controls stock rules, Mobile Money refs, parked bills, role discount caps, and round-off.", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Allow selling without stock", style = MaterialTheme.typography.bodySmall)
+                    Switch(enabled = canManageSettings, checked = allowNegativeStock, onCheckedChange = { allowNegativeStock = it }, modifier = Modifier.testTag("toggle_allow_negative_stock"))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Require Mobile Money transaction reference", style = MaterialTheme.typography.bodySmall)
+                    Switch(enabled = canManageSettings, checked = requireMobileMoneyRef, onCheckedChange = { requireMobileMoneyRef = it }, modifier = Modifier.testTag("toggle_require_momo_ref"))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Reserve stock for parked/held bills", style = MaterialTheme.typography.bodySmall)
+                    Switch(enabled = canManageSettings, checked = reserveStockForParkedBills, onCheckedChange = { reserveStockForParkedBills = it }, modifier = Modifier.testTag("toggle_reserve_parked_stock"))
+                }
+                Text("Default Round-Off Step ($currency)", style = MaterialTheme.typography.labelMedium)
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(0L to "Off", 1L to "1", 10L to "10", 50L to "50", 100L to "100").forEach { (step, lbl) ->
+                        FilterChip(
+                            enabled = canManageSettings,
+                            selected = roundOffStepMinor == step,
+                            onClick = { roundOffStepMinor = step },
+                            label = { Text(lbl) },
+                            modifier = Modifier.testTag("pos_round_step_$step")
+                        )
+                    }
+                }
+                Text("Offline Stock Conflict Rule", style = MaterialTheme.typography.labelMedium)
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("RECONCILE" to "Flag & Reconcile", "ACCEPT_NEGATIVE" to "Accept & Negative Stock").forEach { (policy, lbl) ->
+                        FilterChip(
+                            enabled = canManageSettings,
+                            selected = offlineConflictPolicy == policy,
+                            onClick = { offlineConflictPolicy = policy },
+                            label = { Text(lbl) },
+                            modifier = Modifier.testTag("pos_conflict_${policy.lowercase()}")
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        enabled = canManageSettings,
+                        value = parkedBillStaleHoursInput,
+                        onValueChange = { parkedBillStaleHoursInput = it.filter(Char::isDigit).take(3) },
+                        label = { Text("Stale Hold Hours") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("pos_stale_hours_input")
+                    )
+                    OutlinedTextField(
+                        enabled = canManageSettings,
+                        value = managerOverridePinInput,
+                        onValueChange = { managerOverridePinInput = it.filter(Char::isDigit).take(8) },
+                        label = { Text("Manager PIN") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("pos_manager_pin_input")
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        enabled = canManageSettings,
+                        value = cashierMaxDiscInput,
+                        onValueChange = { cashierMaxDiscInput = it.filter(Char::isDigit).take(3) },
+                        label = { Text("Cashier Max Disc %") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("pos_cashier_max_disc_input")
+                    )
+                    OutlinedTextField(
+                        enabled = canManageSettings,
+                        value = managerMaxDiscInput,
+                        onValueChange = { managerMaxDiscInput = it.filter(Char::isDigit).take(3) },
+                        label = { Text("Manager Max Disc %") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("pos_manager_max_disc_input")
+                    )
+                }
+            }
+        }
         // Transaction Numbering Prefixes Card
         Card(
             shape = RoundedCornerShape(18.dp),
@@ -2394,6 +2564,15 @@ private fun BusinessSettingsEditor(
                         enableRestaurantModule = enableRestaurant,
                         enablePharmacyModule = enablePharmacy,
                         taxInclusivePricing = taxInclusive,
+                        allowNegativeStock = allowNegativeStock,
+                        requireMobileMoneyRef = requireMobileMoneyRef,
+                        reserveStockForParkedBills = reserveStockForParkedBills,
+                        roundOffStepMinor = roundOffStepMinor,
+                        parkedBillStaleHours = (parkedBillStaleHoursInput.toLongOrNull() ?: 4L).coerceIn(1L, 72L),
+                        managerOverridePin = managerOverridePinInput.trim().ifBlank { "1234" },
+                        cashierMaxDiscountPct = (cashierMaxDiscInput.toLongOrNull() ?: 5L).coerceIn(0L, 100L),
+                        managerMaxDiscountPct = (managerMaxDiscInput.toLongOrNull() ?: 20L).coerceIn(0L, 100L),
+                        offlineConflictPolicy = offlineConflictPolicy,
                         profitAlertMaxDiscountPct = maxDiscount,
                         profitAlertMinMarginPct = minMargin,
                         profitAlertCashVarianceMinor = cashVariance,

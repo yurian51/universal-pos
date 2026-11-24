@@ -268,7 +268,11 @@ fun DashboardScreen(
             val payablesDue = metrics.payablesMinor
             val isSw = state.language == "sw"
             val momSign = if (metrics.momGrowthPercent >= 0.0) "+" else ""
-            val momText = "$momSign${metrics.momGrowthPercent.roundToInt()}% MoM"
+            val momText = if (metrics.prevMonthSalesMinor == 0L && metrics.monthSalesMinor == 0L) {
+                ""
+            } else {
+                "$momSign${metrics.momGrowthPercent.roundToInt()}% MoM"
+            }
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -937,8 +941,8 @@ private fun DailySalesTrend30DayCard(
                     if (activePoints.size <= 7) {
                         activePoints.indices.toList()
                     } else {
-                        val step = (activePoints.size - 1) / 4f
-                        (0..4).map { (it * step).roundToInt().coerceIn(0, activePoints.lastIndex) }.distinct()
+                        val step = (activePoints.size - 1) / 3f
+                        (0..3).map { (it * step).roundToInt().coerceIn(0, activePoints.lastIndex) }.distinct()
                     }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -946,7 +950,8 @@ private fun DailySalesTrend30DayCard(
                         Text(
                             text = activePoints[idx].label,
                             style = MaterialTheme.typography.labelSmall,
-                            color = posColors.mutedText
+                            color = posColors.mutedText,
+                            maxLines = 1
                         )
                     }
                 }

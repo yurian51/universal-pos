@@ -247,10 +247,22 @@ fun HomeTransactionsScreen(
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(HomeTxFilter.entries) { f ->
+                            val chipCount = remember(unifiedRows, f) {
+                                when (f) {
+                                    HomeTxFilter.ALL -> unifiedRows.size
+                                    HomeTxFilter.SALE -> unifiedRows.count { it is UnifiedTxRow.SaleRow }
+                                    HomeTxFilter.PURCHASE -> unifiedRows.count { it is UnifiedTxRow.PurchaseRow }
+                                    HomeTxFilter.EXPENSE -> unifiedRows.count { it is UnifiedTxRow.ExpenseRow }
+                                    HomeTxFilter.OVERDUE -> unifiedRows.count {
+                                        (it is UnifiedTxRow.SaleRow && it.isOverdue) ||
+                                            (it is UnifiedTxRow.PurchaseRow && it.isOverdue)
+                                    }
+                                }
+                            }
                             FilterChip(
                                 selected = typeFilter == f,
                                 onClick = { typeFilter = f },
-                                label = { Text(f.label) },
+                                label = { Text("${f.label} ($chipCount)") },
                                 modifier = Modifier.testTag("home_filter_${f.name.lowercase()}")
                             )
                         }

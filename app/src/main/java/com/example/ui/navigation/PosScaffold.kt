@@ -105,6 +105,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.security.PosLocalPreferences
@@ -461,17 +462,19 @@ fun PosAppScaffold(
                                     }
                                     Column {
                                         Text(
-                                            text = (state.activeBusiness?.name ?: "Universal POS").take(20),
+                                            text = state.activeBusiness?.name ?: "Universal POS",
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = (state.activeBranch?.name ?: "Main Branch").take(18),
+                                            text = state.activeBranch?.name ?: "Main Branch",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = posColors.mutedText,
-                                            maxLines = 1
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
@@ -760,7 +763,8 @@ fun PosAppScaffold(
                             PosNavDestination.POS -> PosTerminalScreen(
                                 state = state,
                                 viewModel = viewModel,
-                                onOpenScanCheckout = { activeDest = PosNavDestination.SCAN_CHECKOUT }
+                                onOpenScanCheckout = { activeDest = PosNavDestination.SCAN_CHECKOUT },
+                                onOpenInventoryItem = { activeDest = PosNavDestination.INVENTORY }
                             )
                             PosNavDestination.SCAN_CHECKOUT -> BarcodeTransactionScreen(
                                 state = state,
@@ -890,7 +894,12 @@ fun PosAppScaffold(
             branch = state.activeBranch,
             sale = receiptSale,
             preferredPrinterAddress = prefs.preferredPrinterAddress,
-            onDismiss = { viewModel.dismissLastReceipt() }
+            onDismiss = { viewModel.dismissLastReceipt() },
+            pendingSyncCount = totalPendingSync,
+            onNewSale = {
+                viewModel.dismissLastReceipt()
+                activeDest = PosNavDestination.POS
+            }
         )
     }
 

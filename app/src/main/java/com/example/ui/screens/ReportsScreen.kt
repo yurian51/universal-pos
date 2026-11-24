@@ -134,6 +134,7 @@ fun ReportsScreen(
     var exportScope by remember { mutableStateOf(ExportReportSelection.ALL) }
     var isExportingFirestore by remember { mutableStateOf(false) }
     var statusBanner by remember { mutableStateOf<String?>(null) }
+    var showReportFilters by remember { mutableStateOf(false) }
 
     val now = System.currentTimeMillis()
     val filteredSales = remember(state.sales, dateRange, branchFilter, methodFilter) {
@@ -285,10 +286,10 @@ fun ReportsScreen(
                     isExportingFirestore = false
                     statusBanner = result.fold(
                         onSuccess = { s ->
-                            val src = if (s.fetchedFromCloud) "Firestore" else "Workspace"
+                            val src = if (s.fetchedFromCloud) "Workspace Cloud" else "Local Workspace"
                             "Exported ${s.sheetCount} sheets from $src (${s.salesCount} sales, ${s.productsCount} SKUs, ${s.journalEntriesCount} ledgers)"
                         },
-                        onFailure = { err -> "Firestore Excel export failed: ${err.message}" }
+                        onFailure = { err -> "Workbook export failed: ${err.message}" }
                     )
                 }
             } else {
@@ -325,7 +326,7 @@ fun ReportsScreen(
                     isExportingFirestore = false
                     statusBanner = result.fold(
                         onSuccess = { s ->
-                            val src = if (s.fetchedFromCloud) "Firestore" else "Workspace"
+                            val src = if (s.fetchedFromCloud) "Workspace Cloud" else "Local Workspace"
                             "Exported ${s.sheetCount}-section Financial Statements PDF from $src"
                         },
                         onFailure = { err -> "Financial Statements PDF failed: ${err.message}" }
@@ -415,7 +416,7 @@ fun ReportsScreen(
             ) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        if (isSwahili) "Pakua Ripoti za Firestore & Taarifa za Fedha" else "Cloud Firestore Data Export & Financial Statements",
+                        if (isSwahili) "Pakua Ripoti za Wingu & Taarifa za Fedha" else "Cloud Workspace Export & Financial Statements",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
@@ -444,7 +445,7 @@ fun ReportsScreen(
                     ) {
                         Button(
                             onClick = {
-                                firestoreXlsxLauncher.launch("firestore_${exportScope.name.lowercase()}_workbook.xlsx")
+                                firestoreXlsxLauncher.launch("workspace_${exportScope.name.lowercase()}_workbook.xlsx")
                             },
                             enabled = !isExportingFirestore,
                             modifier = Modifier.testTag("export_firestore_xlsx_button")
@@ -455,7 +456,7 @@ fun ReportsScreen(
                                 Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
                             }
                             Spacer(Modifier.width(6.dp))
-                            Text("Firestore Excel (.xlsx)")
+                            Text("Full Workbook (.xlsx)")
                         }
                         OutlinedButton(
                             onClick = {
@@ -528,28 +529,42 @@ fun ReportsScreen(
 
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                    label = { Text(if (isSwahili) "Tafuta ndani ya ripoti..." else "Search inside report rows...") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("reports_search_input")
-                )
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("TODAY" to "Today", "7D" to "7 Days", "MONTH" to "This Month", "ALL" to "All Time").forEach { (k, label) ->
-                        FilterChip(selected = dateRange == k, onClick = { dateRange = k }, label = { Text(label) })
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                        label = { Text(if (isSwahili) "Tafuta ndani ya ripoti..." else "Search inside report rows...") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("reports_search_input")
+                    )
+                    OutlinedButton(
+                        onClick = { showReportFilters = !showReportFilters },
+                        modifier = Modifier.testTag("reports_toggle_filters_btn")
+                    ) {
+                        Text(if (showReportFilters) "Hide Filters" else "Filters ($dateRange)")
                     }
                 }
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(selected = branchFilter == "ALL", onClick = { branchFilter = "ALL" }, label = { Text("All Branches") })
-                    state.branches.forEach { br ->
-                        FilterChip(selected = branchFilter == br.id, onClick = { branchFilter = br.id }, label = { Text(br.name) })
+                if (showReportFilters) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("TODAY" to "Today", "7D" to "7 Days", "MONTH" to "This Month", "ALL" to "All Time").forEach { (k, label) ->
+                            FilterChip(selected = dateRange == k, onClick = { dateRange = k }, label = { Text(label) })
+                        }
                     }
-                }
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("ALL", "Cash", "M-Pesa", "Airtel", "Card", "Credit").forEach { m ->
-                        FilterChip(selected = methodFilter == m, onClick = { methodFilter = m }, label = { Text(m) })
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(selected = branchFilter == "ALL", onClick = { branchFilter = "ALL" }, label = { Text("All Branches") })
+                        state.branches.forEach { br ->
+                            FilterChip(selected = branchFilter == br.id, onClick = { branchFilter = br.id }, label = { Text(br.name) })
+                        }
+                    }
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("ALL", "Cash", "M-Pesa", "Airtel", "Card", "Credit").forEach { m ->
+                            FilterChip(selected = methodFilter == m, onClick = { methodFilter = m }, label = { Text(m) })
+                        }
                     }
                 }
                 if (state.customers.isNotEmpty() || state.suppliers.isNotEmpty()) {

@@ -28,6 +28,18 @@ interface ProductCacheDao {
         qty: Long
     ): Int
 
+    @Query(
+        "UPDATE cached_products SET stockQty = stockQty - :qty " +
+            "WHERE id = :productId AND businessId = :businessId AND branchId = :branchId " +
+            "AND isActive = 1 AND isQuarantined = 0 AND :qty > 0"
+    )
+    suspend fun decrementLocalStockAllowNegative(
+        businessId: String,
+        branchId: String,
+        productId: String,
+        qty: Long
+    ): Int
+
     @Query("DELETE FROM cached_products WHERE businessId = :businessId")
     suspend fun clearForBusiness(businessId: String)
 }
@@ -67,6 +79,9 @@ interface OfflineSaleQueueDao {
 
     @Query("UPDATE offline_sale_queue SET syncStatus = :status, retryCount = :retryCount, lastError = :error WHERE localId = :localId")
     suspend fun updateSyncState(localId: String, status: String, retryCount: Int, error: String)
+
+    @Query("UPDATE offline_sale_queue SET syncStatus = 'SYNCHRONIZED', receiptNumber = :serverReceiptNumber, retryCount = :retryCount, lastError = '' WHERE localId = :localId")
+    suspend fun markSynchronized(localId: String, serverReceiptNumber: String, retryCount: Int)
 
     @Query("DELETE FROM offline_sale_queue WHERE localId = :localId")
     suspend fun deleteById(localId: String)

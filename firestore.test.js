@@ -1431,3 +1431,227 @@ test("Business accepts ~900KB logoBase64 and Stationery & Services profile while
   );
 });
 
+// 17. POS Billing Terminal Policy, VOID_SALE, APPLY_CREDIT, and ACCEPT_NEGATIVE offline conflict rule
+test("POS Terminal policy fields, VOID_SALE, APPLY_CREDIT, and ACCEPT_NEGATIVE rules enforce RBAC and validation", async () => {
+  await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const cashierDb = testEnv.authenticatedContext(CASHIER_UID).firestore();
+  const MGR_UID = "mgr_pos_policy";
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("businesses").doc("biz_1").update({
+      memberUids: [ALICE_UID, CASHIER_UID, MGR_UID],
+    });
+    await db.collection("businesses").doc("biz_1").collection("members").doc(MGR_UID).set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID, MGR_UID],
+      userId: MGR_UID,
+      displayName: "Mary Manager",
+      email: "mary@karibu.co.tz",
+      role: "MANAGER",
+      branchId: "br_1",
+      permissions: ["VIEW_SALES", "CREATE_SALES", "VOID_SALE", "APPLY_CREDIT", "MANAGE_INVENTORY"],
+      isActive: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    await db.collection("businesses").doc("biz_1").collection("products").doc("prod_last").set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID, MGR_UID],
+      branchId: "br_1",
+      name: "Thermal Paper Roll",
+      sku: "TPR-80",
+      category: "Stationery",
+      unit: "Roll",
+      purchasePriceMinor: 1500,
+      sellingPriceMinor: 3000,
+      wholesalePriceMinor: 2500,
+      taxRateBps: 1800,
+      stockQty: 1,
+      minStockLevel: 2,
+      isActive: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+  });
+
+  const mgrDb = testEnv.authenticatedContext(MGR_UID).firestore();
+
+  // Owner updates POS Terminal Policy fields successfully
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc("biz_1").update({
+      roundOffStepMinor: 50,
+      requireMobileMoneyRef: true,
+      parkedBillStaleHours: 6,
+      reserveStockForParkedBills: false,
+      managerOverridePin: "4321",
+      cashierMaxDiscountPct: 5,
+      managerMaxDiscountPct: 20,
+      offlineConflictPolicy: "ACCEPT_NEGATIVE",
+      updatedAt: nowTs(),
+    })
+  );
+
+  // Invalid offlineConflictPolicy rejected
+  await assertFails(
+    aliceDb.collection("businesses").doc("biz_1").update({
+      offlineConflictPolicy: "SILENT_IGNORE",
+      updatedAt: nowTs(),
+    })
+  );
+
+  // ACCEPT_NEGATIVE allows stock update below 0 during offline sync reconciliation
+  await assertSucceeds(
+    mgrDb.collection("businesses").doc("biz_1").collection("products").doc("prod_last").update({
+      stockQty: -1,
+      updatedAt: nowTs(),
+    })
+  );
+
+  // Switch back to RECONCILE -> negative stock update blocked (unless allowNegativeStock == true)
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc("biz_1").update({
+      offlineConflictPolicy: "RECONCILE",
+      allowNegativeStock: false,
+      updatedAt: nowTs(),
+    })
+  );
+  await assertFails(
+    mgrDb.collection("businesses").doc("biz_1").collection("products").doc("prod_last").update({
+      stockQty: -2,
+      updatedAt: nowTs(),
+    })
+  );
+
+  // Create a completed sale by Cashier
+  const cashierSaleRef = cashierDb.collection("businesses").doc("biz_1").collection("sales").doc("sale_void_test");
+  await assertSucceeds(
+    cashierSaleRef.set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID, MGR_UID],
+      receiptNumber: "INV-000101",
+      idempotencyKey: "idem_void_101",
+      branchId: "br_1",
+      cashierUid: CASHIER_UID,
+      cashierName: "Carol Cashier",
+      status: "COMPLETED",
+      subtotalMinor: 10000,
+      discountMinor: 0,
+      taxMinor: 1800,
+      roundOffMinor: 0,
+      totalMinor: 11800,
+      paidMinor: 11800,
+      balanceMinor: 0,
+      refundedMinor: 0,
+      costOfGoodsMinor: 6000,
+      paymentSummary: "CASH",
+      syncStatus: "SYNCHRONIZED",
+      items: [{ productId: "prod_last", name: "Thermal Paper Roll", qty: 1, unitPriceMinor: 10000 }],
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    })
+  );
+
+  // APPLY_CREDIT enforcement: Cashier without APPLY_CREDIT cannot create CUSTOMER_CREDIT payment
+  await assertFails(
+    cashierDb.collection("businesses").doc("biz_1").collection("payments").doc("pay_credit_denied").set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID, MGR_UID],
+      saleId: "sale_void_test",
+      receiptNumber: "INV-000101",
+      method: "CUSTOMER_CREDIT",
+      amountMinor: 11800,
+      status: "CONFIRMED",
+      providerRef: "CREDIT-101",
+      providerTxId: "",
+      gatewayConfigured: true,
+      isOfflineRecorded: false,
+      branchId: "br_1",
+      cashierUid: CASHIER_UID,
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    })
+  );
+
+  // Manager WITH APPLY_CREDIT succeeds
+  await assertSucceeds(
+    mgrDb.collection("businesses").doc("biz_1").collection("payments").doc("pay_credit_ok").set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID, MGR_UID],
+      saleId: "sale_void_test",
+      receiptNumber: "INV-000101",
+      method: "CUSTOMER_CREDIT",
+      amountMinor: 11800,
+      status: "CONFIRMED",
+      providerRef: "CREDIT-101",
+      providerTxId: "",
+      gatewayConfigured: true,
+      isOfflineRecorded: false,
+      branchId: "br_1",
+      cashierUid: MGR_UID,
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    })
+  );
+
+  // VOID_SALE enforcement: Cashier without VOID_SALE cannot void sale
+  await assertFails(
+    cashierSaleRef.update({
+      status: "CANCELLED",
+      voidReason: "Customer changed mind",
+      voidedByUid: CASHIER_UID,
+      voidedByName: "Carol Cashier",
+      updatedAt: nowTs(),
+    })
+  );
+
+  // Manager WITH VOID_SALE cannot void with blank/short reason
+  const mgrSaleRef = mgrDb.collection("businesses").doc("biz_1").collection("sales").doc("sale_void_test");
+  await assertFails(
+    mgrSaleRef.update({
+      status: "CANCELLED",
+      voidReason: "No",
+      voidedByUid: MGR_UID,
+      voidedByName: "Mary Manager",
+      updatedAt: nowTs(),
+    })
+  );
+
+  // Manager WITH VOID_SALE succeeds with valid audit reason & writes immutable VOID_SALE audit log
+  await assertSucceeds(
+    mgrSaleRef.update({
+      status: "CANCELLED",
+      voidReason: "Wrong item billed at counter",
+      voidedByUid: MGR_UID,
+      voidedByName: "Mary Manager",
+      notes: "VOIDED: Wrong item billed at counter",
+      updatedAt: nowTs(),
+    })
+  );
+
+  const voidAuditRef = mgrDb.collection("businesses").doc("biz_1").collection("audit_logs").doc("audit_void_101");
+  await assertSucceeds(
+    voidAuditRef.set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID, MGR_UID],
+      actorUid: MGR_UID,
+      actorName: "Mary Manager",
+      actorRole: "MANAGER",
+      action: "VOID_SALE",
+      entityType: "SALE",
+      entityId: "sale_void_test",
+      details: "Voided INV-000101 (old=COMPLETED total=11800 -> CANCELLED): Wrong item billed at counter",
+      branchId: "br_1",
+      createdAt: nowTs(),
+    })
+  );
+  await assertFails(voidAuditRef.update({ details: "Tampered" }));
+  await assertFails(voidAuditRef.delete());
+});

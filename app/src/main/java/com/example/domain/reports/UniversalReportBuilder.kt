@@ -767,15 +767,16 @@ object UniversalReportBuilder {
             }
 
             BusinessReportType.STOCK_VALUATION -> {
-                val totalUnits = scopedProducts.sumOf { it.stockQty }
-                val totalCostVal = scopedProducts.sumOf { it.stockQty * it.purchasePriceMinor }
-                val totalRetailVal = scopedProducts.sumOf { it.stockQty * it.sellingPriceMinor }
+                val totalUnits = scopedProducts.sumOf { it.stockQty.coerceAtLeast(0L) }
+                val totalCostVal = scopedProducts.sumOf { it.stockQty.coerceAtLeast(0L) * it.purchasePriceMinor }
+                val totalRetailVal = scopedProducts.sumOf { it.stockQty.coerceAtLeast(0L) * it.sellingPriceMinor }
                 val flaggedCostCount = scopedProducts.count {
-                    PurchaseCostCalculator.isSuspiciousBatchTotalCost(it.purchasePriceMinor, it.sellingPriceMinor, it.stockQty)
+                    PurchaseCostCalculator.isSuspiciousBatchTotalCost(it.purchasePriceMinor, it.sellingPriceMinor, it.stockQty.coerceAtLeast(0L))
                 }
                 val rows = scopedProducts.map { p ->
-                    val cv = p.stockQty * p.purchasePriceMinor
-                    val rv = p.stockQty * p.sellingPriceMinor
+                    val safeQty = p.stockQty.coerceAtLeast(0L)
+                    val cv = safeQty * p.purchasePriceMinor
+                    val rv = safeQty * p.sellingPriceMinor
                     listOf(p.name, p.sku, "${p.stockQty} ${p.unit}", fmt(p.purchasePriceMinor), fmt(cv), fmt(rv))
                 }
                 val totals = listOf("TOTAL", "${scopedProducts.size} SKUs", "$totalUnits Units", "", fmt(totalCostVal), fmt(totalRetailVal))
@@ -990,7 +991,9 @@ object UniversalReportBuilder {
                 val cashInDrawer = state.openCashSession?.expectedClosingMinor ?: 0L
                 val bankBal = suite.bankAccounts.sumOf { it.balanceMinor }
                 val arTotal = state.customers.sumOf { it.outstandingBalanceMinor }
-                val inventoryVal = state.products.sumOf { it.stockQty * it.purchasePriceMinor }
+                val inventoryVal = state.products
+                    .filter { it.isActive && !it.isService }
+                    .sumOf { it.stockQty.coerceAtLeast(0L) * it.purchasePriceMinor }
                 val totalAssets = cashInDrawer + bankBal + arTotal + inventoryVal
 
                 val apTotal = state.suppliers.sumOf { it.outstandingBalanceMinor }

@@ -279,7 +279,7 @@ fun InventoryScreen(
             TabRow(selectedTabIndex = selectedTab) {
                 Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Products (${state.products.size})") })
                 Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Movements (${state.stockMovements.size})") })
-                Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Local Room") })
+                Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Offline Quick Catalog") })
             }
 
             if (selectedTab == 0) {
@@ -633,9 +633,20 @@ fun InventoryScreen(
                                         container = if (prod.stockQty <= 0) posColors.dangerContainer else if (prod.stockQty <= prod.minStockLevel) posColors.warningContainer else posColors.successContainer
                                     )
                                 }
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("Buy: ${MoneyFormatter.format(prod.purchasePriceMinor, currency)} | Sell: ${MoneyFormatter.format(prod.sellingPriceMinor, currency)}", style = MaterialTheme.typography.bodySmall)
-                                    if (prod.expiryDateIso.isNotBlank() || prod.batchNumber.isNotBlank()) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = if (prod.sellingPriceMinor <= 0L) "Buy: ${MoneyFormatter.format(prod.purchasePriceMinor, currency)} | Sell: NOT SET" else "Buy: ${MoneyFormatter.format(prod.purchasePriceMinor, currency)} | Sell: ${MoneyFormatter.format(prod.sellingPriceMinor, currency)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (prod.sellingPriceMinor <= 0L) posColors.danger else MaterialTheme.colorScheme.onSurface
+                                    )
+                                    if (prod.sellingPriceMinor <= 0L && canManage) {
+                                        TextButton(
+                                            onClick = { editingProduct = prod },
+                                            modifier = Modifier.testTag("inventory_set_price_${prod.sku}")
+                                        ) {
+                                            Text("Set Price", color = posColors.danger, fontWeight = FontWeight.Bold)
+                                        }
+                                    } else if (prod.expiryDateIso.isNotBlank() || prod.batchNumber.isNotBlank()) {
                                         Text("Batch ${prod.batchNumber} Exp ${prod.expiryDateIso}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                                     }
                                 }
