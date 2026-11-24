@@ -64,9 +64,9 @@ import kotlinx.coroutines.withContext
 
 private fun buildCsvAiContext(content: String): Pair<String, Int> {
     val dataset = CsvDatasetParser.parse(content)
-    val preview = dataset.rows.take(40).joinToString("\\n") { row ->
+    val preview = dataset.rows.take(40).joinToString("\n") { row ->
         dataset.headers.joinToString(" | ") { header ->
-            row[header].orEmpty().replace("\\n", " ").take(180)
+            row[header].orEmpty().replace("\n", " ").take(180)
         }
     }
     val safeContext = buildString {
