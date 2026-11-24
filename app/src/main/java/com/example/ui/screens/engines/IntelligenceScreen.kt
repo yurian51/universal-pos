@@ -193,7 +193,7 @@ fun IntelligenceScreen(
                             Text(
                                 text = "${csvFileName ?: "CSV"} • $csvRowCount rows",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = posColors.success
+                                color = posColors.accentBlue
                             )
                             TextButton(onClick = {
                                 csvContext = null
