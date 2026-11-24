@@ -1,0 +1,25 @@
+--- a/app/src/main/java/com/example/ui/screens/PosTerminalScreen.kt
++++ b/app/src/main/java/com/example/ui/screens/PosTerminalScreen.kt
+@@ -957,9 +957,10 @@
+ 
+     Card(
+         modifier = modifier,
+-        shape = RoundedCornerShape(16.dp),
++        shape = RoundedCornerShape(14.dp),
+         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+-        border = BorderStroke(1.dp, posColors.border)
++        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
++        border = BorderStroke(1.dp, posColors.border.copy(alpha = 0.9f))
+     ) {
+         Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
+             Row(
+@@ -1282,7 +1283,8 @@
+         Surface(
+             shape = RoundedCornerShape(12.dp),
+             color = MaterialTheme.colorScheme.surface,
+-            border = BorderStroke(1.dp, posColors.border),
++            border = BorderStroke(1.dp, posColors.border.copy(alpha = 0.9f)),
++            shadowElevation = 0.5.dp,
+             modifier = Modifier
+                 .fillMaxWidth()
+                 .combinedClickable(
