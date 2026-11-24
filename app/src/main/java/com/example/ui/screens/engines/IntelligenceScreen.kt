@@ -110,7 +110,7 @@ fun IntelligenceScreen(
                 withContext(Dispatchers.IO) { database.csvDatasetDao().getForBusiness(businessId) }
             }.onSuccess { saved ->
                 if (saved != null) {
-                    runCatching { buildCsvAiContext(saved.csvContent) }
+                    runCatching { withContext(Dispatchers.Default) { buildCsvAiContext(saved.csvContent) } }
                         .onSuccess { restored ->
                             csvContext = restored.first
                             csvFileName = saved.fileName
