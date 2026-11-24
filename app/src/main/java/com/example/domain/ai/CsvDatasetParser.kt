@@ -1,5 +1,8 @@
 package com.example.domain.ai
 
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+
 /**
  * Parses user-supplied CSV datasets for read-only AI exploration.
  *
@@ -14,6 +17,24 @@ data class CsvDataset(
 }
 
 object CsvDatasetParser {
+    const val MAX_IMPORT_BYTES = 10 * 1024 * 1024
+
+    /** Reads at most [maxBytes] and fails before an oversized file can exhaust app memory. */
+    fun readUtf8Limited(input: InputStream, maxBytes: Int = MAX_IMPORT_BYTES): String {
+        require(maxBytes > 0) { "Maximum import size must be positive." }
+        val output = ByteArrayOutputStream(minOf(maxBytes, 8 * 1024))
+        val buffer = ByteArray(8 * 1024)
+        var total = 0
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            total += read
+            require(total <= maxBytes) { "CSV exceeds the maximum supported file size." }
+            output.write(buffer, 0, read)
+        }
+        return output.toString(Charsets.UTF_8.name())
+    }
+
     private const val DEFAULT_MAX_CHARS = 10 * 1024 * 1024
     private const val DEFAULT_MAX_ROWS = 100_000
     private const val DEFAULT_MAX_COLUMNS = 200
@@ -87,6 +108,7 @@ object CsvDatasetParser {
         }
         val headers = makeUniqueHeaders(rawHeaders)
         val dataRows = records.drop(1).map { values ->
+            require(values.size <= headers.size) { "A CSV data row contains more fields than the header." }
             headers.mapIndexed { column, header ->
                 header to values.getOrElse(column) { "" }
             }.toMap()
