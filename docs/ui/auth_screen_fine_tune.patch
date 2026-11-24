@@ -1,1 +1,103 @@
---- a from tool
+--- a/app/src/main/java/com/example/ui/auth/AuthScreen.kt
++++ b/app/src/main/java/com/example/ui/auth/AuthScreen.kt
+@@ -93,6 +93,7 @@
+ import com.example.ui.theme.JetBrainsMonoFamily
+ import com.example.ui.theme.LocalPosColors
+ import com.example.ui.theme.SlateNavy900
++import com.example.ui.theme.SlateNavy950
+ 
+ @Composable
+ fun AuthScreen(
+@@ -175,15 +176,16 @@
+     val uriHandler = LocalUriHandler.current
+     val posColors = LocalPosColors.current
+ 
+-    val obsidianDeep = Color(0xFF070F1C)
+-    val obsidianMid = Color(0xFF0E1B2E)
++    val canvasDeep = Color(0xFF0B1220)
++    val canvasMid = Color(0xFF0E1B2E)
++    val canvasEdge = Color(0xFF102A40)
+ 
+     Box(
+         modifier = Modifier
+             .fillMaxSize()
+             .background(
+                 Brush.linearGradient(
+-                    colors = listOf(obsidianDeep, obsidianMid, Color(0xFF0B2239))
++                    colors = listOf(canvasDeep, canvasMid, canvasEdge)
+                 )
+             )
+     ) {
+@@ -191,7 +193,7 @@
+         Canvas(modifier = Modifier.fillMaxSize()) {
+             drawCircle(
+                 brush = Brush.radialGradient(
+-                    colors = listOf(AzurePrimary500.copy(alpha = 0.24f), Color.Transparent),
++                    colors = listOf(AzurePrimary500.copy(alpha = 0.20f), Color.Transparent),
+                     center = Offset(size.width * 0.16f, size.height * 0.18f),
+                     radius = size.maxDimension * 0.55f
+                 ),
+@@ -200,7 +202,7 @@
+             )
+             drawCircle(
+                 brush = Brush.radialGradient(
+-                    colors = listOf(Emerald500.copy(alpha = 0.18f), Color.Transparent),
++                    colors = listOf(Emerald500.copy(alpha = 0.14f), Color.Transparent),
+                     center = Offset(size.width * 0.88f, size.height * 0.82f),
+                     radius = size.maxDimension * 0.50f
+                 ),
+@@ -208,7 +210,7 @@
+                 center = Offset(size.width * 0.88f, size.height * 0.82f)
+             )
+             val step = 64.dp.toPx()
+-            val gridColor = Color.White.copy(alpha = 0.035f)
++            val gridColor = Color.White.copy(alpha = 0.028f)
+             var x = 0f
+             while (x < size.width) {
+                 drawLine(gridColor, start = Offset(x, 0f), end = Offset(x, size.height), strokeWidth = 1f)
+@@ -720,14 +722,14 @@
+ 
+     Card(
+         modifier = modifier,
+-        shape = RoundedCornerShape(22.dp),
++        shape = RoundedCornerShape(18.dp),
+         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+-        elevation = CardDefaults.cardElevation(defaultElevation = 10.dp)
++        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.40f)),
++        elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
+     ) {
+         Column(
+-            modifier = Modifier.padding(22.dp),
+-            verticalArrangement = Arrangement.spacedBy(14.dp)
++            modifier = Modifier.padding(horizontal = 22.dp, vertical = 20.dp),
++            verticalArrangement = Arrangement.spacedBy(16.dp)
+         ) {
+             Row(
+                 modifier = Modifier.fillMaxWidth(),
+@@ -845,13 +847,13 @@
+                 enabled = !authState.isLoading,
+                 modifier = Modifier
+                     .fillMaxWidth()
+-                    .height(56.dp)
++                    .height(54.dp)
+                     .testTag("google_sign_in_button"),
+                 shape = RoundedCornerShape(14.dp),
+                 colors = ButtonDefaults.buttonColors(
+-                    containerColor = SlateNavy900,
++                    containerColor = AzurePrimary600,
+                     contentColor = Color.White,
+-                    disabledContainerColor = SlateNavy900.copy(alpha = 0.65f),
++                    disabledContainerColor = AzurePrimary600.copy(alpha = 0.55f),
+                     disabledContentColor = Color.White.copy(alpha = 0.85f)
+                 ),
+                 elevation = ButtonDefaults.buttonElevation(defaultElevation = 3.dp)
+@@ -901,7 +903,7 @@
+                             imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                             contentDescription = null,
+                             modifier = Modifier.size(18.dp),
+-                            tint = AzurePrimary500
++                            tint = Color.White.copy(alpha = 0.92f)
+                         )
+                     }
+                 }
