@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -39,6 +40,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
@@ -56,8 +59,11 @@ import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.AuthViewModel
 import com.example.ui.auth.configureAppCheck
 import com.example.ui.navigation.PosAppScaffold
+import com.example.ui.theme.AzurePrimary500
+import com.example.ui.theme.AzurePrimary600
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalPosColors
+import com.example.ui.theme.SlateNavy950
 import com.example.ui.theme.UniversalPosTheme
 import com.google.firebase.FirebaseApp
 import dagger.hilt.android.AndroidEntryPoint
@@ -95,7 +101,7 @@ class MainActivity : ComponentActivity() {
                 withContext(Dispatchers.IO) {
                     prefsStore.ensureDeviceSessionId()
                 }
-                delay(240L)
+                delay(900L)
                 showSplash = false
             }
 
@@ -106,7 +112,7 @@ class MainActivity : ComponentActivity() {
                 ) {
                     Crossfade(
                         targetState = showSplash,
-                        animationSpec = tween(durationMillis = 200),
+                        animationSpec = tween(durationMillis = 320),
                         label = "root_splash_crossfade"
                     ) { splashing ->
                         if (splashing) {
@@ -139,57 +145,100 @@ class MainActivity : ComponentActivity() {
 private fun SplashScreenView(onDismiss: () -> Unit) {
     val posColors = LocalPosColors.current
     val uriHandler = LocalUriHandler.current
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(posColors.headerNavy)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        SlateNavy950,
+                        Color(0xFF0E1B2E),
+                        Color(0xFF102A40)
+                    )
+                )
+            )
             .safeDrawingPadding()
-            .padding(24.dp),
+            .padding(28.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // Brand badge
             Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = posColors.accentBlue.copy(alpha = 0.25f)
+                shape = RoundedCornerShape(999.dp),
+                color = AzurePrimary600.copy(alpha = 0.22f),
+                border = androidx.compose.foundation.BorderStroke(
+                    1.dp,
+                    AzurePrimary500.copy(alpha = 0.55f)
+                )
             ) {
                 Text(
                     text = AppBrand.DEVELOPER_NAME.uppercase(),
                     style = MaterialTheme.typography.labelLarge,
                     fontFamily = JetBrainsMonoFamily,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
                 )
             }
+
+            Spacer(Modifier.height(8.dp))
+
+            // App name
             Text(
-                text = AppBrand.APP_NAME.uppercase(),
-                style = MaterialTheme.typography.headlineLarge,
+                text = AppBrand.APP_NAME,
+                style = MaterialTheme.typography.displaySmall,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onPrimary,
+                color = Color.White,
                 modifier = Modifier.testTag("splash_app_title")
             )
+
+            // Tagline
+            Text(
+                text = "Enterprise Commerce Platform",
+                style = MaterialTheme.typography.titleMedium,
+                color = Color(0xFFB7C6D9),
+                fontWeight = FontWeight.Medium
+            )
+
+            Spacer(Modifier.height(4.dp))
+
             Text(
                 text = AppBrand.DEVELOPER_ATTRIBUTION,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f),
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color.White.copy(alpha = 0.85f),
                 modifier = Modifier.testTag("splash_developer_attribution")
             )
+
             Text(
                 text = AppBrand.OFFICIAL_WEBSITE,
                 style = MaterialTheme.typography.bodyMedium,
-                color = posColors.accentBlue,
+                color = AzurePrimary500,
                 textDecoration = TextDecoration.Underline,
                 modifier = Modifier
                     .clickable { uriHandler.openUri(AppBrand.OFFICIAL_WEBSITE) }
                     .testTag("splash_website_link")
             )
-            Spacer(Modifier.height(16.dp))
-            CircularProgressIndicator(color = posColors.accentBlue)
+
+            Spacer(Modifier.height(28.dp))
+
+            CircularProgressIndicator(
+                color = AzurePrimary500,
+                strokeWidth = 3.dp,
+                modifier = Modifier.size(36.dp)
+            )
+
+            Spacer(Modifier.height(8.dp))
+
             TextButton(onClick = onDismiss) {
-                Text("Continue", color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f))
+                Text(
+                    text = "Continue",
+                    color = Color.White.copy(alpha = 0.75f),
+                    style = MaterialTheme.typography.labelLarge
+                )
             }
         }
     }
