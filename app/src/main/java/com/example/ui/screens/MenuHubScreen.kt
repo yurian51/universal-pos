@@ -110,7 +110,7 @@ fun MenuHubScreen(
             MenuModuleEntry("Users, Roles & Taxes", "4 Core Presets, 14 Roles, Tax Groups", "SETTINGS", Icons.Filled.Settings, "Workspace & Settings"),
             MenuModuleEntry("QR & Warranty Hub", "Verified receipts & serial lookup", "IDENTITY_HUB", Icons.Filled.QrCode2, "Workspace & Settings"),
             MenuModuleEntry("Profit & Risk Guard", "Discount caps & margin anomalies", "PROFIT_PROTECTION", Icons.Filled.Shield, "Intelligence & Team"),
-            MenuModuleEntry("Business Intelligence", "Forecasting & sales velocity", "INTELLIGENCE", Icons.Filled.AutoAwesome, "Intelligence & Team"),
+            MenuModuleEntry("BI & CSV AI Analyst", "Forecasting, CSV chat, charts & reports", "INTELLIGENCE", Icons.Filled.AutoAwesome, "Intelligence & Team"),
             MenuModuleEntry("Digital Twin Lab", "What-if pricing & stock simulation", "DIGITAL_TWIN", Icons.Filled.Science, "Intelligence & Team"),
             MenuModuleEntry("Team Command Chat", "Branch staff collaboration", "COMMAND_CENTER", Icons.Filled.Forum, "Intelligence & Team"),
             MenuModuleEntry("Health & Extensions", "Store health & utility plugins", "HEALTH_MARKET", Icons.Filled.Favorite, "Intelligence & Team"),

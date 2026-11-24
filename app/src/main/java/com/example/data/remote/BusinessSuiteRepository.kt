@@ -1904,22 +1904,35 @@ class BusinessSuiteRepository(
             val docId = rate.id.ifBlank { "${sanitizeId(rate.partyId)}__${sanitizeId(rate.productId)}" }
             val ref = db.collection("businesses").document(business.id)
                 .collection("party_item_rates").document(docId)
-            ref.set(
-                mapOf(
-                    "businessId" to business.id,
-                    "ownerId" to business.ownerId,
-                    "memberUids" to business.memberUids,
-                    "partyId" to rate.partyId,
-                    "partyType" to rate.partyType,
-                    "partyName" to rate.partyName.take(120),
-                    "productId" to rate.productId,
-                    "productName" to rate.productName.take(140),
-                    "customRateMinor" to rate.customRateMinor,
-                    "discountBps" to rate.discountBps.coerceIn(0L, 10000L),
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val snap = ref.get().await()
+            if (!snap.exists()) {
+                ref.set(
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "partyId" to rate.partyId,
+                        "partyType" to rate.partyType,
+                        "partyName" to rate.partyName.take(120),
+                        "productId" to rate.productId,
+                        "productName" to rate.productName.take(140),
+                        "customRateMinor" to rate.customRateMinor,
+                        "discountBps" to rate.discountBps.coerceIn(0L, 10000L),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                ref.update(
+                    mapOf(
+                        "partyName" to rate.partyName.take(120),
+                        "productName" to rate.productName.take(140),
+                        "customRateMinor" to rate.customRateMinor,
+                        "discountBps" to rate.discountBps.coerceIn(0L, 10000L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
             Result.success(docId)
         } catch (e: CancellationException) {
             throw e

@@ -1,6 +1,9 @@
 package com.example.domain.ai
 
 import android.util.Log
+import com.example.domain.analyst.AnalysisInsight
+import com.example.domain.analyst.AnalyticalReport
+import com.example.domain.analyst.DeterministicAnalysisBundle
 import com.google.firebase.Firebase
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Schema
@@ -12,7 +15,7 @@ import org.json.JSONObject
 
 private const val TAG = "AiOrchestrator"
 private const val DEFAULT_MODEL = "gemini-3.8-flash"
-private const val AI_TIMEOUT_MS = 45_000L
+private const val AI_TIMEOUT_MS = 60_000L
 
 data class AiBiResponse(
     val answer: String,
@@ -216,5 +219,118 @@ class AiOrchestrator(
             groundedDataContext = groundedDataContext,
             language = language
         )
+    }
+
+    private val csvAnalystSchema = Schema.obj(
+        properties = mapOf(
+            "title" to Schema.string("Clear analytical report title tailored to the user question."),
+            "executive_summary" to Schema.string("2-4 sentence executive answer grounded strictly in provided statistics."),
+            "insights" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "title" to Schema.string("Short insight headline"),
+                        "detail" to Schema.string("Quantified insight referencing ONLY computed figures"),
+                        "severity" to Schema.enumeration(listOf("positive", "warning", "critical", "info")),
+                        "metric" to Schema.string("Short metric pill e.g. +14.2% or R2=0.81")
+                    )
+                ),
+                description = "Key quantified findings ordered by business impact."
+            ),
+            "methodology" to Schema.string("Brief explanation of aggregations, regression, or anomaly methods applied."),
+            "limitations" to Schema.array(Schema.string(), "Explicit data gaps, small samples, or caveats."),
+            "recommendations" to Schema.array(Schema.string(), "Actionable next steps backed by observed evidence.")
+        )
+    )
+
+    suspend fun generateCsvAnalystReport(
+        question: String,
+        analysisBundle: DeterministicAnalysisBundle,
+        language: String
+    ): Result<AnalyticalReport> {
+        val langLabel = if (language == "sw") "Swahili (Kiswahili)" else "English"
+        val base = analysisBundle.fallbackReport
+        val prompt = """
+            You are an enterprise Senior Data Analyst inside Universal POS.
+            Interpret the statistical results and dataset profile to answer the user's question in $langLabel.
+
+            STRICT GROUNDING RULES:
+            1. NEVER invent numbers, counts, p-values, or percentages that do not appear in COMPUTED_ANALYTICS_FACTS below.
+            2. Do not overstate causality where only correlation or limited periods exist.
+            3. Surface any genuine missing data, skew, or small-sample caveats inside limitations.
+            4. Keep every recommendation concrete and directly tied to an observed pattern.
+
+            USER_QUESTION:
+            ${question.ifBlank { "Generate a comprehensive executive business & dataset diagnostic report." }}
+
+            COMPUTED_ANALYTICS_FACTS:
+            ${analysisBundle.groundedContextForAi}
+
+            DETERMINISTIC_LIMITATIONS:
+            ${base.limitations.joinToString("\n") { "- $it" }}
+        """.trimIndent()
+
+        return try {
+            val rawJson = adapter.generateStructuredJson(prompt, csvAnalystSchema)
+            val json = JSONObject(rawJson)
+            val aiInsights = buildList {
+                val arr = json.optJSONArray("insights")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val t = obj.optString("title").trim()
+                        val d = obj.optString("detail").trim()
+                        if (t.isNotBlank() && d.isNotBlank()) {
+                            add(
+                                AnalysisInsight(
+                                    title = t,
+                                    detail = d,
+                                    severity = obj.optString("severity", "info"),
+                                    metricBadge = obj.optString("metric", "")
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+            val aiLimitations = buildList {
+                val arr = json.optJSONArray("limitations")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optString(i).trim()
+                        if (item.isNotBlank()) add(item)
+                    }
+                }
+            }
+            val aiRecommendations = buildList {
+                val arr = json.optJSONArray("recommendations")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optString(i).trim()
+                        if (item.isNotBlank()) add(item)
+                    }
+                }
+            }
+
+            Result.success(
+                base.copy(
+                    title = json.optString("title", base.title).ifBlank { base.title },
+                    executiveSummary = json.optString("executive_summary", base.executiveSummary).ifBlank { base.executiveSummary },
+                    insights = aiInsights.ifEmpty { base.insights },
+                    methodology = json.optString("methodology", base.methodology).ifBlank { base.methodology },
+                    limitations = (base.limitations + aiLimitations).distinct(),
+                    recommendations = aiRecommendations.ifEmpty { base.recommendations },
+                    isAiGenerated = true,
+                    fallbackNotice = ""
+                )
+            )
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "CSV Analyst AI request timed out", e)
+            Result.failure(IllegalStateException("Gemini synthesis timed out after 60s; showing deterministic report."))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "CSV Analyst AI request failed", e)
+            Result.failure(e)
+        }
     }
 }

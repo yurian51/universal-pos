@@ -822,7 +822,8 @@ fun PosAppScaffold(
                             PosNavDestination.INTELLIGENCE -> IntelligenceScreen(
                                 posState = state,
                                 engineState = engineState,
-                                engineDelegate = viewModel.engines
+                                engineDelegate = viewModel.engines,
+                                bankAccounts = suiteState.bankAccounts
                             )
                             PosNavDestination.DIGITAL_TWIN -> DigitalTwinScreen(
                                 posState = state,
