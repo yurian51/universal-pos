@@ -39,7 +39,7 @@ object ReceiptAndExportHelper {
         if (business.vatNumber.isNotBlank()) sb.appendLine("VRN/VAT: ${business.vatNumber}")
         sb.appendLine(divider)
         sb.appendLine("Receipt: ${sale.receiptNumber}")
-        sb.appendLine("Date: ${MoneyFormatter.formatTimestamp(sale.createdAt, business.timezone)}")
+        sb.appendLine("Date: ${MoneyFormatter.formatTimestamp(sale.createdAt, business.timezone, business.dateFormat, business.timeFormat)}")
         sb.appendLine("Cashier: ${sale.cashierName}")
         sb.appendLine("Customer: ${sale.customerName.ifBlank { "Walk-in" }}")
         sb.appendLine(divider)
@@ -161,7 +161,7 @@ object ReceiptAndExportHelper {
             <p>Tel: ${escapeHtml(business.phone)} | TIN: ${escapeHtml(business.tinNumber)} | VAT: ${escapeHtml(business.vatNumber)}</p>
             <hr style="border:none;border-top:1px dashed ${accent}88;"/>
             <p class="bold">$title #${escapeHtml(sale.receiptNumber)}</p>
-            <p>${MoneyFormatter.formatTimestamp(sale.createdAt, business.timezone)}</p>
+            <p>${MoneyFormatter.formatTimestamp(sale.createdAt, business.timezone, business.dateFormat, business.timeFormat)}</p>
             <p>Cashier: ${escapeHtml(sale.cashierName)} | Customer: ${escapeHtml(sale.customerName.ifBlank { "Walk-in" })}</p>
             <table>
               <tr><th>Item</th><th style='text-align:right;'>Qty</th><th style='text-align:right;'>Price</th><th style='text-align:right;'>Total</th></tr>
@@ -372,7 +372,7 @@ object ReceiptAndExportHelper {
             sb.appendLine(
                 listOf(
                     csvCell(s.receiptNumber),
-                    csvCell(MoneyFormatter.formatTimestamp(s.createdAt, business.timezone)),
+                    csvCell(MoneyFormatter.formatTimestamp(s.createdAt, business.timezone, business.dateFormat, business.timeFormat)),
                     csvCell(s.branchId),
                     csvCell(s.cashierName),
                     csvCell(s.customerName),
