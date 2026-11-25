@@ -187,7 +187,7 @@ fun InventoryScreen(
         ActivityResultContracts.CreateDocument("text/csv")
     ) { uri ->
         if (uri != null) {
-            val csv = ReceiptAndExportHelper.exportProductsCsv(state.products)
+            val csv = ReceiptAndExportHelper.exportProductsCsv(state.products.filterNot { it.isService })
             context.contentResolver.openOutputStream(uri)?.use { it.write(csv.toByteArray()) }
             viewModel.notify("Products exported to CSV")
         }
@@ -197,7 +197,7 @@ fun InventoryScreen(
         ActivityResultContracts.CreateDocument(ExcelWorkbookEngine.MIME_XLSX)
     ) { uri ->
         if (uri != null) {
-            val sheets = ExcelWorkbookEngine.buildProductsWorkbook(state.activeBusiness, state.products)
+            val sheets = ExcelWorkbookEngine.buildProductsWorkbook(state.activeBusiness, state.products.filterNot { it.isService })
             ExcelWorkbookEngine.writeWorkbookToUri(context, uri, sheets, business = state.activeBusiness)
                 .onSuccess { viewModel.notify("Products exported to Excel (.xlsx)") }
                 .onFailure { viewModel.notify("Excel export failed: ${it.message}") }
@@ -209,7 +209,7 @@ fun InventoryScreen(
     ) { uri ->
         if (uri != null) {
             val biz = state.activeBusiness ?: Business(name = "Universal POS")
-            UniversalReportExportHelper.writeDigitalCatalogPdfToUri(context, uri, biz, state.products)
+            UniversalReportExportHelper.writeDigitalCatalogPdfToUri(context, uri, biz, state.products.filterNot { it.isService })
                 .onSuccess { viewModel.notify("Price List Catalog PDF saved") }
                 .onFailure { viewModel.notify("Catalog PDF failed: ${it.message}") }
         }
@@ -221,9 +221,9 @@ fun InventoryScreen(
         if (uri != null) {
             val biz = state.activeBusiness ?: Business(name = "Universal POS")
             val chosen = when (stickerScope) {
-                "LOW" -> state.products.filter { it.isActive && it.stockQty <= it.minStockLevel }
-                "SINGLE" -> listOfNotNull(singleStickerProduct ?: state.products.firstOrNull())
-                else -> state.products.filter { it.isActive }
+                "LOW" -> state.products.filter { !it.isService && it.isActive && it.stockQty <= it.minStockLevel }
+                "SINGLE" -> listOfNotNull(singleStickerProduct ?: state.products.firstOrNull { !it.isService })
+                else -> state.products.filter { !it.isService && it.isActive }
             }.flatMap { p -> List(stickerCopies.coerceIn(1, 10)) { p } }
             UniversalReportExportHelper.writeBarcodeLabelsPdfToUri(context, uri, biz, chosen)
                 .onSuccess { viewModel.notify("Barcode Sticker Sheet PDF saved (${chosen.size} labels)") }
@@ -1034,11 +1034,11 @@ fun InventoryScreen(
 
     if (showBarcodeBatchDialog) {
         val biz = state.activeBusiness ?: Business(name = "Universal POS")
-        val lowProducts = remember(state.products) { state.products.filter { it.isActive && it.stockQty <= it.minStockLevel } }
+        val lowProducts = remember(state.products) { state.products.filter { !it.isService && it.isActive && it.stockQty <= it.minStockLevel } }
         val chosenProducts = when (stickerScope) {
             "LOW" -> lowProducts
-            "SINGLE" -> listOfNotNull(singleStickerProduct ?: state.products.firstOrNull())
-            else -> state.products.filter { it.isActive }.take(30)
+            "SINGLE" -> listOfNotNull(singleStickerProduct ?: state.products.firstOrNull { !it.isService })
+            else -> state.products.filter { !it.isService && it.isActive }.take(30)
         }
         AlertDialog(
             onDismissRequest = { showBarcodeBatchDialog = false },
@@ -1047,13 +1047,13 @@ fun InventoryScreen(
                 Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Select items & copies to print or export as A4 sticker sheet PDF:", style = MaterialTheme.typography.bodySmall)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(selected = stickerScope == "ALL", onClick = { stickerScope = "ALL" }, label = { Text("All Active (${state.products.count { it.isActive }})") })
+                        FilterChip(selected = stickerScope == "ALL", onClick = { stickerScope = "ALL" }, label = { Text("All Active (${state.products.count { !it.isService && it.isActive }})") })
                         FilterChip(selected = stickerScope == "LOW", onClick = { stickerScope = "LOW" }, label = { Text("Low Stock (${lowProducts.size})") })
                         FilterChip(selected = stickerScope == "SINGLE", onClick = { stickerScope = "SINGLE" }, label = { Text("Single SKU") })
                     }
-                    if (stickerScope == "SINGLE" && state.products.isNotEmpty()) {
+                    if (stickerScope == "SINGLE" && state.products.any { !it.isService }) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            state.products.take(8).forEach { prod ->
+                            state.products.filterNot { it.isService }.take(8).forEach { prod ->
                                 val activeSingle = (singleStickerProduct ?: state.products.firstOrNull())?.id == prod.id
                                 FilterChip(selected = activeSingle, onClick = { singleStickerProduct = prod }, label = { Text(prod.name.take(18)) })
                             }
@@ -1187,7 +1187,7 @@ fun InventoryScreen(
     if (showSearchScanner) {
         BarcodeScannerDialog(
             title = "Find Product by Barcode / QR",
-            products = state.products,
+            products = state.products.filterNot { it.isService },
             currency = currency,
             onBarcodeDetected = { code ->
                 search = ScannedCodeParser.parse(code).primaryLookupCode
@@ -1348,7 +1348,7 @@ fun InventoryScreen(
 
     if (showStockCountDialog) {
         StockCountDialog(
-            products = state.products,
+            products = state.products.filterNot { it.isService },
             isSwahili = state.language == "sw",
             onDismiss = { showStockCountDialog = false },
             onSubmit = { lines, reason ->
