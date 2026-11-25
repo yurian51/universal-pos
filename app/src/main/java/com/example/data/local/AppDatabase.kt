@@ -16,7 +16,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         OfflineExpenseQueueEntity::class,
         ParkedCartEntity::class,
         OutboxEventEntity::class,
-        SimulationScenarioEntity::class
+        SimulationScenarioEntity::class,
+        CsvDatasetEntity::class
     ],
     version = 10,
     exportSchema = false
@@ -31,10 +32,25 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun outboxEventDao(): OutboxEventDao
     abstract fun eventDao(): EventDao
     abstract fun simulationScenarioDao(): SimulationScenarioDao
+    abstract fun csvDatasetDao(): CsvDatasetDao
 
     companion object {
         @Volatile
         private var INSTANCE: AppDatabase? = null
+
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS bi_csv_datasets (
+                        businessId TEXT NOT NULL PRIMARY KEY,
+                        fileName TEXT NOT NULL,
+                        csvContent TEXT NOT NULL,
+                        rowCount INTEGER NOT NULL,
+                        importedEpochMs INTEGER NOT NULL
+                    )""".trimIndent()
+                )
+            }
+        }
 
         val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
