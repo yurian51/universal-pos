@@ -6,7 +6,8 @@ import org.junit.Test
 
 class ServiceOrderEngineTest {
     private fun order() = ServiceOrder(
-        id = "job-1", businessId = "biz-1", orderNumber = "JOB-001",
+        id = "job-1", businessId = "biz-1", branchId = "br-1", orderNumber = "JOB-001",
+        customerName = "Test Customer",
         serviceProductId = "service-1", serviceName = "Wedding Invitation Cards",
         serviceCategory = "Wedding & Event Printing", quotedAmountMinor = 100_000L
     )
