@@ -57,11 +57,11 @@ private val LightColorScheme = lightColorScheme(
     onSecondaryContainer = Emerald900,
     tertiary = Cobalt600,
     onTertiary = Color.White,
-    background = IvoryBackground,
+    background = Color(0xFFF1F6FA),
     onBackground = SlateNavy900,
-    surface = PureWhiteSurface,
+    surface = Color(0xFFF9FCFE),
     onSurface = SlateNavy900,
-    surfaceVariant = SoftSlateSurface,
+    surfaceVariant = Color(0xFFEAF1F6),
     onSurfaceVariant = SlateNavy700,
     outline = SlateBorder200,
     error = CrimsonError,
@@ -81,12 +81,12 @@ private val DarkColorScheme = darkColorScheme(
     onSecondaryContainer = Emerald100,
     tertiary = Color(0xFF8DA5FF),
     onTertiary = SlateNavy900,
-    background = DarkBackground,
-    onBackground = Color(0xFFF2F4F7),
-    surface = DarkSurface,
-    onSurface = Color(0xFFF2F4F7),
-    surfaceVariant = DarkSurfaceVariant,
-    onSurfaceVariant = Color(0xFFD0D5DD),
+    background = Color(0xFF101A24),
+    onBackground = Color(0xFFF1F6FA),
+    surface = Color(0xFF17232F),
+    onSurface = Color(0xFFF1F6FA),
+    surfaceVariant = Color(0xFF22313E),
+    onSurfaceVariant = Color(0xFFD0DCE5),
     outline = SlateBorderDark,
     error = Color(0xFFFF7B83),
     onError = SlateNavy900,
@@ -95,11 +95,11 @@ private val DarkColorScheme = darkColorScheme(
 )
 
 private val AppShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(9.dp),
-    medium = RoundedCornerShape(13.dp),
-    large = RoundedCornerShape(17.dp),
-    extraLarge = RoundedCornerShape(22.dp)
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(22.dp),
+    extraLarge = RoundedCornerShape(28.dp)
 )
 
 @Composable

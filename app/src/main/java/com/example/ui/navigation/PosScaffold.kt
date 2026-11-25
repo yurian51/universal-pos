@@ -79,6 +79,7 @@ import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -434,7 +435,8 @@ fun PosAppScaffold(
                 TopAppBar(
                     scrollBehavior = topAppBarScrollBehavior,
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
+                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                        scrolledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
                         titleContentColor = MaterialTheme.colorScheme.onSurface,
                         actionIconContentColor = MaterialTheme.colorScheme.onSurface
                     ),
@@ -705,13 +707,21 @@ fun PosAppScaffold(
             bottomBar = {
                 BoxWithConstraints {
                     if (maxWidth < 840.dp) {
-                        NavigationBar {
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                            tonalElevation = 10.dp
+                        ) {
                             primaryBottomTabs.forEach { dest ->
                                 NavigationBarItem(
                                     selected = activeDest == dest,
                                     onClick = { activeDest = dest },
                                     icon = { Icon(dest.icon, contentDescription = labelFor(dest)) },
                                     label = { Text(if (dest == PosNavDestination.DESKTOP_APP) "Desktop" else dest.shortTitle, maxLines = 1) },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                                    ),
                                     modifier = Modifier.testTag("bottom_tab_${dest.name.lowercase()}")
                                 )
                             }
