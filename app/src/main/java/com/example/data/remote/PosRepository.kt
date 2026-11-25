@@ -10,6 +10,7 @@ import com.example.data.local.OfflineSaleQueueEntity
 import com.example.data.local.OfflineSyncStates
 import com.example.data.local.OutboxEventEntity
 import com.example.data.local.ParkedCartEntity
+import com.example.data.local.ServiceOrderEntity
 import com.example.data.local.PosDatabase
 import com.example.domain.automation.AutomationEventTypes
 import com.example.domain.automation.PosDomainEvent
@@ -623,6 +624,64 @@ class PosRepository(
                 .whereArrayContains("memberUids", uid)
                 .snapshots()
                 .map { it.toObjects(BusinessMember::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+        }
+    }
+
+    /**
+     * Business-scoped cloud stream for service jobs. Room remains the UI source;
+     * callers merge snapshots into Room so the production queue works offline.
+     */
+    fun observeServiceOrders(businessId: String): Flow<List<ServiceOrderEntity>> {
+        val uid = requireUserId()
+        val path = "businesses/$businessId/service_orders"
+        return safeCollectionFlow(path) {
+            db.collection("businesses").document(businessId)
+                .collection("service_orders")
+                .whereArrayContains("memberUids", uid)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.documents.mapNotNull { doc ->
+                        val storedBusinessId = doc.getString("businessId") ?: return@mapNotNull null
+                        if (storedBusinessId != businessId) return@mapNotNull null
+                        val finishing = (doc.get("finishing") as? List<*>)
+                            ?.filterIsInstance<String>()
+                            .orEmpty()
+                        val createdAt = doc.getTimestamp("createdAt")?.toDate()?.time ?: 0L
+                        val updatedAt = doc.getTimestamp("updatedAt")?.toDate()?.time ?: createdAt
+                        ServiceOrderEntity(
+                            id = doc.id,
+                            businessId = storedBusinessId,
+                            branchId = doc.getString("branchId").orEmpty(),
+                            orderNumber = doc.getString("orderNumber").orEmpty(),
+                            customerId = doc.getString("customerId").orEmpty(),
+                            customerName = doc.getString("customerName").orEmpty(),
+                            customerPhone = doc.getString("customerPhone").orEmpty(),
+                            serviceProductId = doc.getString("serviceProductId").orEmpty(),
+                            serviceName = doc.getString("serviceName").orEmpty(),
+                            serviceCategory = doc.getString("serviceCategory").orEmpty(),
+                            quantity = doc.getLong("quantity") ?: 1L,
+                            unit = doc.getString("unit").orEmpty(),
+                            paperSize = doc.getString("paperSize").orEmpty(),
+                            paperType = doc.getString("paperType").orEmpty(),
+                            printSides = doc.getString("printSides").orEmpty(),
+                            colourMode = doc.getString("colourMode").orEmpty(),
+                            pageCount = doc.getLong("pageCount") ?: 0L,
+                            copyCount = doc.getLong("copyCount") ?: 1L,
+                            finishingJson = JSONArray(finishing).toString(),
+                            eventDateIso = doc.getString("eventDateIso").orEmpty(),
+                            dueDateIso = doc.getString("dueDateIso").orEmpty(),
+                            designNotes = doc.getString("designNotes").orEmpty(),
+                            customerInstructions = doc.getString("customerInstructions").orEmpty(),
+                            quotedAmountMinor = doc.getLong("quotedAmountMinor") ?: 0L,
+                            depositAmountMinor = doc.getLong("depositAmountMinor") ?: 0L,
+                            balanceAmountMinor = doc.getLong("balanceAmountMinor") ?: 0L,
+                            status = doc.getString("status") ?: "RECEIVED",
+                            statusNote = doc.getString("statusNote").orEmpty(),
+                            createdEpochMs = doc.getLong("createdEpochMs") ?: createdAt,
+                            updatedEpochMs = doc.getLong("updatedEpochMs") ?: updatedAt
+                        )
+                    }
+                }
         }
     }
 
@@ -1578,6 +1637,7 @@ class PosRepository(
                 .collection("service_orders").document(order.id)
             orderRef.set(
                 mapOf(
+                    "id" to order.id,
                     "businessId" to business.id,
                     "ownerId" to business.ownerId,
                     "memberUids" to business.memberUids,
@@ -1598,6 +1658,9 @@ class PosRepository(
                     "pageCount" to order.pageCount,
                     "copyCount" to order.copyCount,
                     "finishing" to order.finishing,
+                    "finishingJson" to JSONArray(order.finishing).toString(),
+                    "createdEpochMs" to order.createdEpochMs,
+                    "updatedEpochMs" to order.updatedEpochMs,
                     "eventDateIso" to order.eventDateIso,
                     "dueDateIso" to order.dueDateIso,
                     "designNotes" to order.designNotes,
