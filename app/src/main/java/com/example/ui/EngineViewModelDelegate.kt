@@ -74,7 +74,8 @@ data class EngineLocalState(
     val analystHistory: List<AnalyticalReport> = emptyList(),
     val isAnalystBusy: Boolean = false,
     val analystError: String? = null,
-    val analystStatusMessage: String? = null
+    val analystStatusMessage: String? = null,
+    val analystCloudReport: String? = null
 )
 
 data class EngineRemoteBundle(
@@ -125,7 +126,8 @@ data class EngineUiState(
     val analystHistory: List<AnalyticalReport> = emptyList(),
     val isAnalystBusy: Boolean = false,
     val analystError: String? = null,
-    val analystStatusMessage: String? = null
+    val analystStatusMessage: String? = null,
+    val analystCloudReport: String? = null
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -259,7 +261,8 @@ class EngineViewModelDelegate(
             analystHistory = loc.analystHistory,
             isAnalystBusy = loc.isAnalystBusy,
             analystError = loc.analystError,
-            analystStatusMessage = loc.analystStatusMessage
+            analystStatusMessage = loc.analystStatusMessage,
+            analystCloudReport = loc.analystCloudReport
         )
     }.stateIn(scope, SharingStarted.WhileSubscribed(5000L), EngineUiState())
 
@@ -762,6 +765,44 @@ class EngineViewModelDelegate(
         }
     }
 
+    fun runRemoteCsvAnalyst(question: String, serviceUrl: String) {
+        val cleanQuestion = question.trim()
+        val tables = localEngineState.value.analystTables
+        if (cleanQuestion.isBlank()) {
+            localEngineState.update { it.copy(analystError = "Enter a business question for the cloud analyst.") }
+            return
+        }
+        if (tables.isEmpty()) {
+            localEngineState.update { it.copy(analystError = "Load POS data or import a CSV before requesting cloud analysis.") }
+            return
+        }
+
+        val datasetName = localEngineState.value.analystDatasetName.ifBlank { "Universal POS" }
+        localEngineState.update {
+            it.copy(isAnalystBusy = true, analystError = null, analystCloudReport = null, analystStatusMessage = "Sending selected data securely to the configured analyst service…")
+        }
+        scope.launch {
+            runCatching {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    RemoteCsvAnalystClient.analyze(serviceUrl, datasetName, cleanQuestion, tables)
+                }
+            }.onSuccess { report ->
+                localEngineState.update {
+                    it.copy(
+                        isAnalystBusy = false,
+                        analystCloudReport = report,
+                        analystError = null,
+                        analystStatusMessage = "Cloud analysis complete."
+                    )
+                }
+            }.onFailure { err ->
+                localEngineState.update {
+                    it.copy(isAnalystBusy = false, analystError = err.message ?: "Cloud analysis failed.")
+                }
+            }
+        }
+    }
+
     fun removeAnalystTable(tableName: String) {
         val remaining = localEngineState.value.analystTables.filterNot { it.name == tableName }
         if (remaining.isEmpty()) {
@@ -786,6 +827,7 @@ class EngineViewModelDelegate(
                 analystTables = emptyList(),
                 analystProfile = null,
                 analystReport = null,
+                analystCloudReport = null,
                 analystError = null,
                 analystStatusMessage = null
             )

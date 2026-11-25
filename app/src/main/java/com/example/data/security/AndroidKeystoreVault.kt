@@ -177,6 +177,15 @@ class PosPreferencesStore(private val context: Context) {
     private val keyDeviceSessionId = stringPreferencesKey("device_session_id")
     private val keyLowStockNotifsEnabled = booleanPreferencesKey("low_stock_notifs_enabled")
     private val keyLowStockThresholdOverride = androidx.datastore.preferences.core.longPreferencesKey("low_stock_threshold_override")
+    private val keyAiAnalystServiceUrl = stringPreferencesKey("ai_analyst_service_url")
+
+    val aiAnalystServiceUrlFlow: Flow<String> = context.posSettingsDataStore.data.map { prefs ->
+        prefs[keyAiAnalystServiceUrl] ?: ""
+    }
+
+    suspend fun setAiAnalystServiceUrl(url: String) {
+        context.posSettingsDataStore.edit { prefs -> prefs[keyAiAnalystServiceUrl] = url.trim().trimEnd('/') }
+    }
 
     val preferencesFlow: Flow<PosLocalPreferences> = context.posSettingsDataStore.data.map { prefs ->
         val hasOverride = prefs[keyHasThemeOverride] ?: false
