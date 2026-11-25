@@ -62,13 +62,14 @@ fun ServiceOrdersScreen(
     var instructions by remember { mutableStateOf("") }
     var quote by remember { mutableStateOf("") }
     var deposit by remember { mutableStateOf("0") }
+    val showPrintSpecifications = selectedService?.let { requiresPrintSpecifications(it.category) } == true
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text("Print & Service Orders", style = MaterialTheme.typography.headlineSmall)
-        Text("Receive print jobs, quote customers and track production through delivery.", style = MaterialTheme.typography.bodyMedium)
+        Text("Service Orders", style = MaterialTheme.typography.headlineSmall)
+        Text("Receive service requests, quote customers and track work through delivery.", style = MaterialTheme.typography.bodyMedium)
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("New service order", style = MaterialTheme.typography.titleMedium)
@@ -99,24 +100,26 @@ fun ServiceOrdersScreen(
                     OutlinedTextField(quantity, { quantity = it.filter(Char::isDigit) }, label = { Text("Quantity") }, modifier = Modifier.weight(1f))
                     OutlinedTextField(unit, { unit = it }, label = { Text("Unit") }, modifier = Modifier.weight(1f))
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(paperSize, { paperSize = it }, label = { Text("Size (A4/A3/custom)") }, modifier = Modifier.weight(1f))
-                    OutlinedTextField(paperType, { paperType = it }, label = { Text("Paper / material") }, modifier = Modifier.weight(1f))
+                if (showPrintSpecifications) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(paperSize, { paperSize = it }, label = { Text("Size (A4/A3/custom)") }, modifier = Modifier.weight(1f))
+                        OutlinedTextField(paperType, { paperType = it }, label = { Text("Paper / material") }, modifier = Modifier.weight(1f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(sides, { sides = it }, label = { Text("Print sides") }, modifier = Modifier.weight(1f))
+                        OutlinedTextField(colour, { colour = it }, label = { Text("Colour mode") }, modifier = Modifier.weight(1f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(pages, { pages = it.filter(Char::isDigit) }, label = { Text("Pages") }, modifier = Modifier.weight(1f))
+                        OutlinedTextField(copies, { copies = it.filter(Char::isDigit) }, label = { Text("Copies") }, modifier = Modifier.weight(1f))
+                    }
+                    OutlinedTextField(finishing, { finishing = it }, label = { Text("Finishing (binding, lamination, cutting...)") }, modifier = Modifier.fillMaxWidth())
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(sides, { sides = it }, label = { Text("Print sides") }, modifier = Modifier.weight(1f))
-                    OutlinedTextField(colour, { colour = it }, label = { Text("Colour mode") }, modifier = Modifier.weight(1f))
+                    OutlinedTextField(dueDate, { dueDate = it }, label = { Text("Due date YYYY-MM-DD") }, modifier = Modifier.weight(1f))
+                    OutlinedTextField(eventDate, { eventDate = it }, label = { Text("Appointment / event date (optional)") }, modifier = Modifier.weight(1f))
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(pages, { pages = it.filter(Char::isDigit) }, label = { Text("Pages") }, modifier = Modifier.weight(1f))
-                    OutlinedTextField(copies, { copies = it.filter(Char::isDigit) }, label = { Text("Copies") }, modifier = Modifier.weight(1f))
-                }
-                OutlinedTextField(finishing, { finishing = it }, label = { Text("Finishing (binding, lamination, cutting...)") }, modifier = Modifier.fillMaxWidth())
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(dueDate, { dueDate = it }, label = { Text("Production due date YYYY-MM-DD") }, modifier = Modifier.weight(1f))
-                    OutlinedTextField(eventDate, { eventDate = it }, label = { Text("Event date (optional)") }, modifier = Modifier.weight(1f))
-                }
-                OutlinedTextField(designNotes, { designNotes = it }, label = { Text("Design / artwork notes") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(designNotes, { designNotes = it }, label = { Text("Work details / specifications") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(instructions, { instructions = it }, label = { Text("Customer instructions") }, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(quote, { quote = it }, label = { Text("Quoted amount ($currency)") }, modifier = Modifier.weight(1f))
@@ -140,15 +143,22 @@ fun ServiceOrdersScreen(
                 ) { Text("Save service order offline") }
             }
         }
-        Text("Production queue (${orders.size})", style = MaterialTheme.typography.titleLarge)
+        Text("Service queue (${orders.size})", style = MaterialTheme.typography.titleLarge)
         if (orders.isEmpty()) Text("No service orders yet.")
         orders.forEach { order ->
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text("${order.orderNumber} • ${order.serviceName}", style = MaterialTheme.typography.titleMedium)
                     Text("${order.customerName} • ${order.customerPhone}")
-                    Text("${order.quantity} ${order.unit} • ${order.paperSize} • ${order.colourMode}")
-                    Text("Due: ${order.dueDateIso.ifBlank { "Not set" }} • Status: ${order.status}")
+                    val printOrder = requiresPrintSpecifications(order.serviceCategory)
+                    Text(
+                        if (printOrder) {
+                            "${order.quantity} ${order.unit} • ${order.paperSize} • ${order.colourMode}"
+                        } else {
+                            "${order.quantity} ${order.unit} • ${order.serviceCategory}"
+                        }
+                    )
+                    Text("Due: ${order.dueDateIso.ifBlank { "Not set" }} • Status: ${serviceStatusLabel(order.status, printOrder)}")
                     Text("Quote: ${MoneyFormatter.format(order.quotedAmountMinor, currency)} • Balance: ${MoneyFormatter.format(order.balanceAmountMinor, currency)}")
                     val next = when (order.status) {
                         "RECEIVED" -> "DESIGN"
@@ -160,7 +170,7 @@ fun ServiceOrdersScreen(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (next != null) Button(onClick = { onUpdateStatus(order, next, "") }) {
-                            Text("Move to ${next.replace('_', ' ')}")
+                            Text("Move to ${serviceStatusLabel(next, printOrder)}")
                         }
                         if (order.status !in listOf("DELIVERED", "CANCELLED")) {
                             TextButton(onClick = { onUpdateStatus(order, "CANCELLED", "Cancelled by operator") }) { Text("Cancel") }
@@ -171,4 +181,21 @@ fun ServiceOrdersScreen(
         }
         Spacer(Modifier.height(20.dp))
     }
+}
+
+private fun requiresPrintSpecifications(category: String): Boolean {
+    val normalizedCategory = category.lowercase()
+    return listOf("print", "photocopy", "binding", "finishing", "photography", "ncr", "registers")
+        .any { normalizedCategory.contains(it) }
+}
+
+private fun serviceStatusLabel(status: String, printRelated: Boolean): String = when (status) {
+    "RECEIVED" -> "Received"
+    "DESIGN" -> if (printRelated) "Design" else "Assessment"
+    "APPROVED" -> "Approved"
+    "IN_PRODUCTION" -> if (printRelated) "In production" else "In progress"
+    "READY" -> if (printRelated) "Ready for collection" else "Ready"
+    "DELIVERED" -> if (printRelated) "Delivered" else "Completed"
+    "CANCELLED" -> "Cancelled"
+    else -> status.replace('_', ' ')
 }

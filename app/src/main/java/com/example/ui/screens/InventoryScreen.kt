@@ -85,6 +85,7 @@ import com.example.data.security.PosPreferencesStore
 import com.example.nativebridge.services.InventoryAlertEvaluator
 import com.example.nativebridge.services.InventoryMonitorScheduler
 import kotlinx.coroutines.launch
+import com.example.domain.engines.BusinessDnaEngine
 import com.example.domain.engines.CommerceIdentityEngine
 import com.example.domain.engines.ScannedCodeParser
 import com.example.domain.finance.CostEntryMode
@@ -93,6 +94,8 @@ import com.example.domain.finance.PurchaseCostCalculator
 import com.example.domain.inventory.ProductImportValidationEngine
 import com.example.domain.inventory.ProductImportValidationResult
 import com.example.domain.model.Business
+import com.example.domain.model.BusinessServiceCatalog
+import com.example.domain.model.IndustryProfile
 import com.example.domain.model.PosPermission
 import com.example.domain.model.Product
 import com.example.domain.model.StockCountLineInput
@@ -863,6 +866,7 @@ fun InventoryScreen(
             isSwahili = state.language == "sw",
             defaultTaxBps = state.activeBusiness?.taxRateBps ?: 1800L,
             pharmacyEnabled = state.activeBusiness?.enablePharmacyModule == true,
+            industryProfiles = BusinessDnaEngine.activeProfiles(state.activeBusiness),
             categoryOptions = state.products.map { it.category.trim() }.filter { it.isNotBlank() }.distinct().sorted(),
             unitOptions = state.products.map { it.unit.trim() }.filter { it.isNotBlank() }.distinct().sorted(),
             existingProducts = state.products,
@@ -1525,6 +1529,7 @@ private fun ProductEditorDialog(
     isSwahili: Boolean = false,
     defaultTaxBps: Long,
     pharmacyEnabled: Boolean,
+    industryProfiles: Set<IndustryProfile>,
     categoryOptions: List<String>,
     unitOptions: List<String>,
     existingProducts: List<Product>,
@@ -1612,8 +1617,8 @@ private fun ProductEditorDialog(
                     FilterChip(selected = itemType == "SERVICE", enabled = existing == null, onClick = { itemType = "SERVICE" }, label = { Text("Service") }, modifier = Modifier.testTag("item_type_service"))
                 }
                 if (itemType == "SERVICE") {
-                    Text(if (isSwahili) "Aina za huduma zinazopatikana" else "Common service catalogue", style = MaterialTheme.typography.labelSmall)
-                    val servicePresets = listOf(
+                    Text(if (isSwahili) "Huduma zinazolingana na biashara yako" else "Services for your business profiles", style = MaterialTheme.typography.labelSmall)
+                    val printServicePresets = listOf(
                         Triple("Typing", "Typing & Documentation", "Page") to "Typing letters, reports and documents",
                         Triple("Printing (B/W)", "Printing", "Page") to "Black and white document printing",
                         Triple("Colour Printing", "Printing", "Page") to "Full-colour document printing",
@@ -1727,6 +1732,13 @@ private fun ProductEditorDialog(
                         Triple("Job Card & Work Order Books", "Business Books & Registers", "Book") to "Print job cards and work order books",
                         Triple("Share Certificate Books", "Business Books & Registers", "Book") to "Print share certificate books",
                     )
+                    val printProfiles = setOf(IndustryProfile.STATIONERY, IndustryProfile.STATIONERY_AND_SERVICES)
+                    val servicePresets = buildList {
+                        if (industryProfiles.any { it in printProfiles }) addAll(printServicePresets)
+                        addAll(BusinessServiceCatalog.forProfiles(industryProfiles).map { preset ->
+                            Triple(preset.name, preset.category, preset.unit) to preset.description
+                        })
+                    }.distinctBy { it.first.first }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         servicePresets.forEach { (preset, presetDescription) ->
                             val (presetName, presetCategory, presetUnit) = preset
