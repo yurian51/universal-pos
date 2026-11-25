@@ -1539,6 +1539,7 @@ private fun ProductEditorDialog(
     var itemType by remember { mutableStateOf(seed?.itemType?.takeIf { it == "SERVICE" || it == "PRODUCT" } ?: initialItemType) }
     var description by remember { mutableStateOf(seed?.description ?: "") }
     var serviceUnit by remember { mutableStateOf(seed?.unit?.takeIf { it.isNotBlank() } ?: "Job") }
+    var selectedServicePreset by remember { mutableStateOf("") }
     var sku by remember { mutableStateOf(seed?.sku?.takeIf { it.isNotBlank() } ?: "SKU-${(1000..9999).random()}") }
     var barcode by remember { mutableStateOf(seed?.barcode ?: "") }
     var hsnCode by remember { mutableStateOf(seed?.hsnCode ?: "") }
@@ -1611,11 +1612,64 @@ private fun ProductEditorDialog(
                     FilterChip(selected = itemType == "SERVICE", enabled = existing == null, onClick = { itemType = "SERVICE" }, label = { Text("Service") }, modifier = Modifier.testTag("item_type_service"))
                 }
                 if (itemType == "SERVICE") {
+                    Text(if (isSwahili) "Aina za huduma zinazopatikana" else "Common service catalogue", style = MaterialTheme.typography.labelSmall)
+                    val servicePresets = listOf(
+                        Triple("Typing", "Typing & Documentation", "Page") to "Typing letters, reports and documents",
+                        Triple("Printing (B/W)", "Printing", "Page") to "Black and white document printing",
+                        Triple("Colour Printing", "Printing", "Page") to "Full-colour document printing",
+                        Triple("Photocopy", "Photocopy", "Copy") to "Document photocopying",
+                        Triple("Scanning", "Scanning", "Page") to "Scan documents to digital files",
+                        Triple("Lamination", "Finishing", "Page") to "Document and card lamination",
+                        Triple("Passport-size Photos", "Photography", "Set") to "Passport and ID-size photo service",
+                        Triple("Photo Printing", "Photography", "Print") to "Print photographs in selected sizes",
+                        Triple("Binding", "Binding & Finishing", "Book") to "Document binding",
+                        Triple("Spiral Binding", "Binding & Finishing", "Book") to "Spiral/comb binding",
+                        Triple("Hard Cover Binding", "Binding & Finishing", "Book") to "Hard-cover book binding",
+                        Triple("Typesetting", "Typing & Documentation", "Page") to "Document layout and typesetting",
+                        Triple("CV Writing", "Typing & Documentation", "Job") to "CV and resume preparation",
+                        Triple("Letter Writing", "Typing & Documentation", "Job") to "Business and personal letter preparation",
+                        Triple("Data Entry", "Digital Services", "Hour") to "Data entry and spreadsheet preparation",
+                        Triple("Online Applications", "Online Services", "Application") to "Online forms and application assistance",
+                        Triple("Email Services", "Online Services", "Job") to "Email setup and document sending",
+                        Triple("Internet Services", "Online Services", "Hour") to "Internet access and browsing assistance",
+                        Triple("Graphic Design", "Design & Creative", "Design") to "Flyers, posters and artwork design",
+                        Triple("Business Cards", "Design & Printing", "Set") to "Business card design and printing",
+                        Triple("Invitation Cards", "Design & Printing", "Set") to "Invitation card design and printing",
+                        Triple("Certificates", "Design & Printing", "Copy") to "Certificate design and printing",
+                        Triple("Document Editing", "Typing & Documentation", "Page") to "Editing and formatting documents",
+                        Triple("PDF Conversion", "Digital Services", "File") to "Convert documents to and from PDF",
+                        Triple("Photo Editing", "Photography", "Photo") to "Photo retouching and editing",
+                        Triple("Document Binding", "Binding & Finishing", "Book") to "Bind reports, projects and documents"
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        servicePresets.forEach { (preset, presetDescription) ->
+                            val (presetName, presetCategory, presetUnit) = preset
+                            FilterChip(
+                                selected = selectedServicePreset == presetName,
+                                onClick = {
+                                    selectedServicePreset = presetName
+                                    name = presetName
+                                    category = presetCategory
+                                    serviceUnit = presetUnit
+                                    description = presetDescription
+                                },
+                                label = { Text(presetName) },
+                                modifier = Modifier.testTag("service_preset_${presetName.lowercase().replace(" ", "_").replace("(", "").replace(")", "").replace("-", "_")}")
+                            )
+                        }
+                        FilterChip(
+                            selected = selectedServicePreset == "CUSTOM",
+                            onClick = { selectedServicePreset = "CUSTOM"; name = ""; description = ""; category = "Other Services"; serviceUnit = "Job" },
+                            label = { Text(if (isSwahili) "Huduma nyingine" else "Other / Custom") },
+                            modifier = Modifier.testTag("service_preset_custom")
+                        )
+                    }
+                    OutlinedTextField(value = name, onValueChange = { name = it; selectedServicePreset = "" }, label = { Text("Service Name*") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("product_name_input"))
                     OutlinedTextField(value = description, onValueChange = { description = it.take(500) }, label = { Text("Service description (optional)") }, minLines = 2, modifier = Modifier.fillMaxWidth().testTag("service_description_input"))
                     OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Service category") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Text("Service unit", style = MaterialTheme.typography.labelSmall)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        listOf("Job", "Page", "Copy", "Print", "Hour", "Day", "Visit", "Service").forEach { option ->
+                        listOf("Job", "Page", "Copy", "Print", "Set", "Book", "Photo", "File", "Application", "Design", "Hour", "Day", "Visit", "Service").forEach { option ->
                             FilterChip(selected = serviceUnit == option, onClick = { serviceUnit = option }, label = { Text(option) })
                         }
                     }
