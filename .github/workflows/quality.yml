@@ -65,3 +65,21 @@ jobs:
       - run: npm ci
       - run: npm audit --omit=dev --audit-level=high
       - run: npx --yes firebase-tools@13 emulators:exec --only firestore --project demo-no-project "node --test firestore.test.js"
+
+  ai-data-analyst:
+    name: AI Data Analyst service
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/ai-data-analyst
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: services/ai-data-analyst/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
