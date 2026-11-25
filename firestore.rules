@@ -932,7 +932,13 @@ service cloud.firestore {
                          isValidId(businessId) && isValidId(orderId) &&
                          isMemberOfDoc(existing()) &&
                          immutableTenantFields() &&
-                         incoming().status in ['RECEIVED', 'DESIGN', 'APPROVED', 'IN_PRODUCTION', 'READY', 'DELIVERED', 'CANCELLED'] &&
+                         (
+                           (existing().status == 'RECEIVED' && incoming().status in ['DESIGN', 'APPROVED', 'CANCELLED']) ||
+                           (existing().status == 'DESIGN' && incoming().status in ['APPROVED', 'CANCELLED']) ||
+                           (existing().status == 'APPROVED' && incoming().status in ['IN_PRODUCTION', 'CANCELLED']) ||
+                           (existing().status == 'IN_PRODUCTION' && incoming().status in ['READY', 'CANCELLED']) ||
+                           (existing().status == 'READY' && incoming().status in ['DELIVERED', 'IN_PRODUCTION'])
+                         ) &&
                          incoming().statusNote is string && incoming().statusNote.size() <= 500 &&
                          isValidTimestamp(incoming().updatedAt) &&
                          hasAnyPermission(businessId, ['CREATE_SALES', 'MANAGE_PRODUCTION', 'MANAGE_INVENTORY']) &&
