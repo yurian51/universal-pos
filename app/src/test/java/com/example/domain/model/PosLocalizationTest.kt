@@ -45,6 +45,25 @@ class PosLocalizationTest {
     }
 
     @Test
+    fun expenseEntryLabelsAreAvailableInSwahiliAndLocalePacks() {
+        assertEquals("Rekodi Gharama za Biashara", PosLocalization.forLanguage("sw").expenseEntryTitle)
+        assertEquals("Hifadhi Gharama", PosLocalization.forLanguage("sw").saveExpense)
+
+        PosLocalization.registerApprovedPack(
+            "fr-CA",
+            mapOf("expense.entry_title" to "Enregistrer une dépense", "expense.save" to "Enregistrer la dépense")
+        )
+        try {
+            val strings = PosLocalization.forLanguage("fr-CA")
+            assertEquals("Enregistrer une dépense", strings.expenseEntryTitle)
+            assertEquals("Enregistrer la dépense", strings.saveExpense)
+            assertEquals(PosLocalization.english.expenseDate, strings.expenseDate)
+        } finally {
+            PosLocalization.unregisterPack("fr-CA")
+        }
+    }
+
+    @Test
     fun localeTagsAreNormalizedToBcp47() {
         assertEquals("pt-br", PosLocalization.normalizeLocale("pt_BR"))
     }

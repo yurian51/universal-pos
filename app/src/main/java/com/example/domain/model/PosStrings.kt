@@ -77,7 +77,28 @@ data class PosStrings(
     val businessSettings: String = "Business-specific settings",
     val businessSettingsHelp: String = "Currency, timezone, date format, decimal precision, tax and stock behaviour are configured per business in Business OS.",
     val dataProtection: String = "Data protection",
-    val dataProtectionHelp: String = "Local data and the synchronization outbox continue working without internet. Use Security & Devices to manage backups and restore."
+    val dataProtectionHelp: String = "Local data and the synchronization outbox continue working without internet. Use Security & Devices to manage backups and restore.",
+    val expenseEntryTitle: String = "Record Business Expense",
+    val expenseNumber: String = "Expense #",
+    val expenseDate: String = "Date",
+    val expenseTime: String = "Time",
+    val expenseVendor: String = "Vendor / Firm Name",
+    val expenseDescription: String = "Expense Description *",
+    val expenseCategory: String = "Category",
+    val addExpenseCategory: String = "Add Category",
+    val newExpenseCategory: String = "New Category",
+    val optionalBilledItems: String = "Optional Billed Items",
+    val expenseItem: String = "Item",
+    val expenseQuantity: String = "Qty",
+    val expenseRate: String = "Rate",
+    val expenseAmount: String = "Amount",
+    val includeExpenseTax: String = "Include Tax / VAT",
+    val expenseTaxAmount: String = "Tax Amount",
+    val optionalNotes: String = "Notes (optional)",
+    val totalExpense: String = "Total Expense",
+    val saveExpense: String = "Save Expense",
+    val cancelAction: String = "Cancel",
+    val saveAction: String = "Save"
 )
 
 object PosLocalization {
@@ -138,7 +159,28 @@ object PosLocalization {
         businessSettings = "Mipangilio ya biashara",
         businessSettingsHelp = "Sarafu, saa za eneo, muundo wa tarehe, usahihi wa desimali, kodi na tabia ya stock husanidiwa kwa kila biashara kwenye Business OS.",
         dataProtection = "Hali ya data",
-        dataProtectionHelp = "Hifadhi ya ndani na foleni ya usawazishaji hufanya kazi bila intaneti. Tumia Usalama na Vifaa kusimamia nakala rudufu na urejeshaji."
+        dataProtectionHelp = "Hifadhi ya ndani na foleni ya usawazishaji hufanya kazi bila intaneti. Tumia Usalama na Vifaa kusimamia nakala rudufu na urejeshaji.",
+        expenseEntryTitle = "Rekodi Gharama za Biashara",
+        expenseNumber = "Namba ya Gharama",
+        expenseDate = "Tarehe",
+        expenseTime = "Muda",
+        expenseVendor = "Jina la Muuzaji / Kampuni",
+        expenseDescription = "Maelezo ya Gharama *",
+        expenseCategory = "Kundi",
+        addExpenseCategory = "Ongeza Kundi",
+        newExpenseCategory = "Kundi Jipya",
+        optionalBilledItems = "Bidhaa Zilizotozwa (Si Lazima)",
+        expenseItem = "Bidhaa",
+        expenseQuantity = "Idadi",
+        expenseRate = "Bei",
+        expenseAmount = "Kiasi",
+        includeExpenseTax = "Jumuisha Kodi / VAT",
+        expenseTaxAmount = "Kiasi cha Kodi",
+        optionalNotes = "Maelezo (si lazima)",
+        totalExpense = "Jumla ya Gharama",
+        saveExpense = "Hifadhi Gharama",
+        cancelAction = "Ghairi",
+        saveAction = "Hifadhi"
     )
 
     private val fieldKeys = linkedMapOf(
@@ -183,7 +225,16 @@ object PosLocalization {
         "themeDark" to "settings.theme_dark", "businessSettings" to "settings.business_settings",
         "businessSettingsHelp" to "settings.business_settings_help",
         "dataProtection" to "settings.data_protection",
-        "dataProtectionHelp" to "settings.data_protection_help"
+        "dataProtectionHelp" to "settings.data_protection_help",
+        "expenseEntryTitle" to "expense.entry_title", "expenseNumber" to "expense.number",
+        "expenseDate" to "expense.date", "expenseTime" to "expense.time", "expenseVendor" to "expense.vendor",
+        "expenseDescription" to "expense.description", "expenseCategory" to "expense.category",
+        "addExpenseCategory" to "expense.add_category", "newExpenseCategory" to "expense.new_category",
+        "optionalBilledItems" to "expense.billed_items", "expenseItem" to "expense.item",
+        "expenseQuantity" to "expense.quantity", "expenseRate" to "expense.rate", "expenseAmount" to "expense.amount",
+        "includeExpenseTax" to "expense.include_tax", "expenseTaxAmount" to "expense.tax_amount",
+        "optionalNotes" to "expense.optional_notes", "totalExpense" to "expense.total",
+        "saveExpense" to "expense.save", "cancelAction" to "common.cancel", "saveAction" to "common.save"
     )
 
     private val approvedPacks = java.util.concurrent.ConcurrentHashMap<String, Map<String, String>>()
@@ -236,7 +287,28 @@ object PosLocalization {
         "settings.theme_dark" to strings.themeDark, "settings.business_settings" to strings.businessSettings,
         "settings.business_settings_help" to strings.businessSettingsHelp,
         "settings.data_protection" to strings.dataProtection,
-        "settings.data_protection_help" to strings.dataProtectionHelp
+        "settings.data_protection_help" to strings.dataProtectionHelp,
+        "expense.entry_title" to strings.expenseEntryTitle,
+        "expense.number" to strings.expenseNumber,
+        "expense.date" to strings.expenseDate,
+        "expense.time" to strings.expenseTime,
+        "expense.vendor" to strings.expenseVendor,
+        "expense.description" to strings.expenseDescription,
+        "expense.category" to strings.expenseCategory,
+        "expense.add_category" to strings.addExpenseCategory,
+        "expense.new_category" to strings.newExpenseCategory,
+        "expense.billed_items" to strings.optionalBilledItems,
+        "expense.item" to strings.expenseItem,
+        "expense.quantity" to strings.expenseQuantity,
+        "expense.rate" to strings.expenseRate,
+        "expense.amount" to strings.expenseAmount,
+        "expense.include_tax" to strings.includeExpenseTax,
+        "expense.tax_amount" to strings.expenseTaxAmount,
+        "expense.optional_notes" to strings.optionalNotes,
+        "expense.total" to strings.totalExpense,
+        "expense.save" to strings.saveExpense,
+        "common.cancel" to strings.cancelAction,
+        "common.save" to strings.saveAction
     )
 
     fun registerApprovedPack(localeCode: String, entries: Map<String, String>) {
@@ -312,7 +384,28 @@ object PosLocalization {
             businessSettings = valuesByField.getValue("businessSettings"),
             businessSettingsHelp = valuesByField.getValue("businessSettingsHelp"),
             dataProtection = valuesByField.getValue("dataProtection"),
-            dataProtectionHelp = valuesByField.getValue("dataProtectionHelp")
+            dataProtectionHelp = valuesByField.getValue("dataProtectionHelp"),
+            expenseEntryTitle = valuesByField.getValue("expenseEntryTitle"),
+            expenseNumber = valuesByField.getValue("expenseNumber"),
+            expenseDate = valuesByField.getValue("expenseDate"),
+            expenseTime = valuesByField.getValue("expenseTime"),
+            expenseVendor = valuesByField.getValue("expenseVendor"),
+            expenseDescription = valuesByField.getValue("expenseDescription"),
+            expenseCategory = valuesByField.getValue("expenseCategory"),
+            addExpenseCategory = valuesByField.getValue("addExpenseCategory"),
+            newExpenseCategory = valuesByField.getValue("newExpenseCategory"),
+            optionalBilledItems = valuesByField.getValue("optionalBilledItems"),
+            expenseItem = valuesByField.getValue("expenseItem"),
+            expenseQuantity = valuesByField.getValue("expenseQuantity"),
+            expenseRate = valuesByField.getValue("expenseRate"),
+            expenseAmount = valuesByField.getValue("expenseAmount"),
+            includeExpenseTax = valuesByField.getValue("includeExpenseTax"),
+            expenseTaxAmount = valuesByField.getValue("expenseTaxAmount"),
+            optionalNotes = valuesByField.getValue("optionalNotes"),
+            totalExpense = valuesByField.getValue("totalExpense"),
+            saveExpense = valuesByField.getValue("saveExpense"),
+            cancelAction = valuesByField.getValue("cancelAction"),
+            saveAction = valuesByField.getValue("saveAction")
         )
     }
 

@@ -439,6 +439,7 @@ fun HomeTransactionsScreen(
 
     if (showExpenseDialog) {
         ExpenseEntryDialog(
+            strings = state.strings,
             currency = currency,
             expensePrefix = biz?.prefixFor("EXPENSE") ?: "EXP",
             categories = biz?.expenseCategories.orEmpty(),

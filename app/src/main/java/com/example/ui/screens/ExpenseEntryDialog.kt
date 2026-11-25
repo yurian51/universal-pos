@@ -47,6 +47,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.domain.finance.MoneyFormatter
 import com.example.domain.model.BusinessDefaults
+import com.example.domain.model.PosStrings
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -62,6 +63,7 @@ private data class ExpenseBilledRowDraft(
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun ExpenseEntryDialog(
+    strings: PosStrings,
     currency: String,
     expensePrefix: String,
     categories: List<String>,
@@ -117,7 +119,7 @@ fun ExpenseEntryDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Record Business Expense") },
+        title = { Text(strings.expenseEntryTitle) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -127,14 +129,14 @@ fun ExpenseEntryDialog(
                     OutlinedTextField(
                         value = expenseNumber,
                         onValueChange = { expenseNumber = it },
-                        label = { Text("Expense #") },
+                        label = { Text(strings.expenseNumber) },
                         singleLine = true,
                         modifier = Modifier.weight(1f).testTag("expense_number_input")
                     )
                     OutlinedTextField(
                         value = dateIso,
                         onValueChange = { dateIso = it },
-                        label = { Text("Date") },
+                        label = { Text(strings.expenseDate) },
                         singleLine = true,
                         modifier = Modifier.weight(1f).testTag("expense_date_input")
                     )
@@ -143,14 +145,14 @@ fun ExpenseEntryDialog(
                     OutlinedTextField(
                         value = timeLabel,
                         onValueChange = { timeLabel = it },
-                        label = { Text("Time") },
+                        label = { Text(strings.expenseTime) },
                         singleLine = true,
                         modifier = Modifier.weight(0.7f)
                     )
                     OutlinedTextField(
                         value = firmName,
                         onValueChange = { firmName = it },
-                        label = { Text("Vendor / Firm Name") },
+                        label = { Text(strings.expenseVendor) },
                         singleLine = true,
                         modifier = Modifier.weight(1.3f).testTag("expense_firm_input")
                     )
@@ -158,7 +160,7 @@ fun ExpenseEntryDialog(
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("Expense Description *") },
+                    label = { Text(strings.expenseDescription) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("expense_title_input")
                 )
@@ -168,14 +170,14 @@ fun ExpenseEntryDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Category", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    Text(strings.expenseCategory, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                     TextButton(
                         onClick = { showAddCategoryRow = !showAddCategoryRow },
                         modifier = Modifier.testTag("expense_add_category_toggle")
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = null)
                         Spacer(Modifier.width(4.dp))
-                        Text("Add Category")
+                        Text(strings.addExpenseCategory)
                     }
                 }
                 if (showAddCategoryRow) {
@@ -186,7 +188,7 @@ fun ExpenseEntryDialog(
                         OutlinedTextField(
                             value = newCategoryInput,
                             onValueChange = { newCategoryInput = it },
-                            label = { Text("New Category") },
+                            label = { Text(strings.newExpenseCategory) },
                             singleLine = true,
                             modifier = Modifier.weight(1f).testTag("expense_new_category_input")
                         )
@@ -199,7 +201,7 @@ fun ExpenseEntryDialog(
                                 newCategoryInput = ""
                                 showAddCategoryRow = false
                             }
-                        ) { Text("Save") }
+                        ) { Text(strings.saveAction) }
                     }
                 }
                 ExposedDropdownMenuBox(
@@ -211,7 +213,7 @@ fun ExpenseEntryDialog(
                         value = selectedCategory,
                         onValueChange = {},
                         readOnly = true,
-                        label = { Text("Category") },
+                        label = { Text(strings.expenseCategory) },
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = categoryExpanded) },
                         singleLine = true,
                         modifier = Modifier
@@ -236,7 +238,7 @@ fun ExpenseEntryDialog(
                 }
 
                 HorizontalDivider()
-                Text("Optional Billed Items", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                Text(strings.optionalBilledItems, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -244,14 +246,14 @@ fun ExpenseEntryDialog(
                     OutlinedTextField(
                         value = itemNameInput,
                         onValueChange = { itemNameInput = it },
-                        label = { Text("Item") },
+                        label = { Text(strings.expenseItem) },
                         singleLine = true,
                         modifier = Modifier.weight(1.3f)
                     )
                     OutlinedTextField(
                         value = itemQtyInput,
                         onValueChange = { itemQtyInput = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("Qty") },
+                        label = { Text(strings.expenseQuantity) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.weight(0.55f)
@@ -259,7 +261,7 @@ fun ExpenseEntryDialog(
                     OutlinedTextField(
                         value = itemRateInput,
                         onValueChange = { itemRateInput = it },
-                        label = { Text("Rate") },
+                        label = { Text(strings.expenseRate) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.weight(0.95f)
@@ -307,7 +309,7 @@ fun ExpenseEntryDialog(
                     OutlinedTextField(
                         value = amountInput,
                         onValueChange = { amountInput = it },
-                        label = { Text("Amount ($currency) *") },
+                        label = { Text("${strings.expenseAmount} ($currency) *") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("expense_amount_input")
@@ -319,7 +321,7 @@ fun ExpenseEntryDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Include Tax / VAT", style = MaterialTheme.typography.bodyMedium)
+                    Text(strings.includeExpenseTax, style = MaterialTheme.typography.bodyMedium)
                     Switch(
                         checked = taxEnabled,
                         onCheckedChange = { taxEnabled = it },
@@ -330,7 +332,7 @@ fun ExpenseEntryDialog(
                     OutlinedTextField(
                         value = taxInput,
                         onValueChange = { taxInput = it },
-                        label = { Text("Tax Amount ($currency)") },
+                        label = { Text("${strings.expenseTaxAmount} ($currency)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("expense_tax_amount_input")
@@ -350,7 +352,7 @@ fun ExpenseEntryDialog(
                 OutlinedTextField(
                     value = notes,
                     onValueChange = { notes = it },
-                    label = { Text("Notes (optional)") },
+                    label = { Text(strings.optionalNotes) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -364,7 +366,7 @@ fun ExpenseEntryDialog(
                         modifier = Modifier.padding(10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("Total Expense", fontWeight = FontWeight.SemiBold)
+                        Text(strings.totalExpense, fontWeight = FontWeight.SemiBold)
                         Text(MoneyFormatter.format(grandTotalMinor, currency), fontWeight = FontWeight.Bold)
                     }
                 }
@@ -398,10 +400,10 @@ fun ExpenseEntryDialog(
                         mappedItems
                     )
                 }
-            ) { Text("Save Expense") }
+            ) { Text(strings.saveExpense) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(strings.cancelAction) }
         }
     )
 }
