@@ -893,7 +893,14 @@ private fun CatalogPane(
                     ) {
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(prod.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text("SKU: ${prod.sku}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                            Text(
+                                if (prod.isService) "SERVICE • ${prod.unit}" else "SKU: ${prod.sku}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (prod.isService) posColors.success else posColors.mutedText
+                            )
+                            if (prod.isService && prod.description.isNotBlank()) {
+                                Text(prod.description, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
                             if (pharmacyEnabled && (prod.requiresPrescription || prod.isQuarantined)) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     if (prod.requiresPrescription) {
@@ -912,11 +919,15 @@ private fun CatalogPane(
                                     fontWeight = FontWeight.Bold,
                                     color = if (isZeroPrice) posColors.danger else MaterialTheme.colorScheme.primary
                                 )
-                                Text(
-                                    text = "${prod.stockQty} ${prod.unit}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (prod.stockQty <= prod.minStockLevel) posColors.warning else posColors.mutedText
-                                )
+                                if (prod.isService) {
+                                    Text("Service charge", style = MaterialTheme.typography.labelSmall, color = posColors.success)
+                                } else {
+                                    Text(
+                                        text = "${prod.stockQty} ${prod.unit}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (prod.stockQty <= prod.minStockLevel) posColors.warning else posColors.mutedText
+                                    )
+                                }
                             }
                         }
                     }
