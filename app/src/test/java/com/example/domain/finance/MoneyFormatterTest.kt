@@ -13,6 +13,13 @@ class MoneyFormatterTest {
     }
 
     @Test
+    fun epochFormattingHonorsTwelveAndTwentyFourHourClockPreferences() {
+        val epoch = java.time.Instant.parse("2026-11-21T15:04:00Z").toEpochMilli()
+        assertEquals("21/11/2026, 03:04 PM", MoneyFormatter.formatEpochMillis(epoch, "UTC", "DD/MM/YYYY", "12H"))
+        assertEquals("21/11/2026, 15:04", MoneyFormatter.formatEpochMillis(epoch, "UTC", "DD/MM/YYYY", "24H"))
+    }
+
+    @Test
     fun quantityFormattingUsesBusinessPrecisionAndSeparatorsWithoutBinaryFloatingPoint() {
         assertEquals("1.234,50", MoneyFormatter.formatQuantity(java.math.BigDecimal("1234.5"), 2, ',', '.'))
         assertEquals("1 234.5670", MoneyFormatter.formatQuantity(java.math.BigDecimal("1234.567"), 4, '.', ' '))
