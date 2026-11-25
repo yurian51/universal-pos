@@ -187,7 +187,7 @@ fun PosTerminalScreen(
     val maxDiscountCap = RolePermissionMatrix.maxDiscountPctFor(
         member = state.activeMember,
         business = state.activeBusiness,
-        userId = state.userProfile?.userId ?: ""
+        actorUid = state.userProfile?.userId ?: ""
     )
 
     if (!canViewSales && !canCreateSales) {

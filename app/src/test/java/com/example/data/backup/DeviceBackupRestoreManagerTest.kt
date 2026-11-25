@@ -14,10 +14,12 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.File
 import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
 class DeviceBackupRestoreManagerTest {
     private val databaseName = "universal_pos_offline.db"
 
@@ -64,7 +66,7 @@ class DeviceBackupRestoreManagerTest {
         try {
             db.rawQuery("PRAGMA user_version", null).use { cursor ->
                 assertTrue(cursor.moveToFirst())
-                assertEquals(9, cursor.getInt(0))
+                assertEquals(11, cursor.getInt(0))
             }
             db.rawQuery("SELECT value FROM restore_probe", null).use { cursor ->
                 assertTrue(cursor.moveToFirst())
@@ -145,7 +147,7 @@ class DeviceBackupRestoreManagerTest {
         val password = "Portable-Backup-2026!".toCharArray()
         val archive = PortableBackupArchive.seal(
             businessId = PortableBackupArchive.ownerScopeId("test-user-1"),
-            schemaVersion = 9,
+            schemaVersion = 11,
             payload = source.readBytes(),
             password = password
         )

@@ -9,10 +9,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.File
 import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
 class DatabaseSnapshotExporterTest {
     @Test
     fun exportsConsistentRoomSnapshotWithExpectedSchema() {
@@ -39,7 +41,7 @@ class DatabaseSnapshotExporterTest {
                 }
                 copy.rawQuery("PRAGMA user_version", null).use { cursor ->
                     assertTrue(cursor.moveToFirst())
-                    assertEquals(9, cursor.getInt(0))
+                    assertEquals(11, cursor.getInt(0))
                 }
             } finally {
                 copy.close()

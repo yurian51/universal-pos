@@ -481,35 +481,6 @@ fun SettingsScreen(
                         SettingsMetricCard(if (state.language == "sw") "Wafanyakazi" else "Team members", state.members.size.toString(), if (state.language == "sw") "Ufikiaji wa biashara" else "Workspace access", Modifier.weight(1f))
                         SettingsMetricCard(if (state.language == "sw") "Matukio" else "Audit events", state.auditLogs.size.toString(), if (state.language == "sw") "Rekodi zilizopakiwa" else "Loaded activity records", Modifier.weight(1f))
                     }
-                    val overviewScope = rememberCoroutineScope()
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-                    ) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(if (state.language == "sw") "Muonekano na Lugha" else "Appearance & Language", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                listOf("SYSTEM" to "System", "LIGHT" to "Light", "DARK" to "Dark").forEach { (mode, lbl) ->
-                                    FilterChip(
-                                        selected = prefs.darkThemeMode == mode,
-                                        onClick = { overviewScope.launch { prefsStore?.setDarkTheme(mode) } },
-                                        label = { Text(lbl) },
-                                        modifier = Modifier.testTag("overview_theme_${mode.lowercase()}")
-                                    )
-                                }
-                                listOf("en" to "English", "sw" to "Kiswahili").forEach { (langCode, lbl) ->
-                                    FilterChip(
-                                        selected = state.language == langCode,
-                                        onClick = { viewModel.switchLanguage(langCode) },
-                                        label = { Text(lbl) },
-                                        modifier = Modifier.testTag("overview_lang_$langCode")
-                                    )
-                                }
-                            }
-                        }
-                    }
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(18.dp),
@@ -3195,7 +3166,7 @@ private fun SecurityPrinterBackupTab(
                             }
                             val archive = PortableBackupArchive.seal(
                                 businessId = PortableBackupArchive.ownerScopeId(Firebase.auth.currentUser?.uid ?: error("Sign in before creating a portable backup.")),
-                                schemaVersion = 9,
+                                schemaVersion = DeviceBackupRestoreManager.EXPECTED_SCHEMA_VERSION,
                                 payload = snapshot.readBytes(),
                                 password = password
                             )

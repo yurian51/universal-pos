@@ -23,7 +23,7 @@ import java.util.UUID
  */
 object DeviceBackupRestoreManager {
     private const val DATABASE_NAME = "universal_pos_offline.db"
-    private const val EXPECTED_SCHEMA_VERSION = 9
+    const val EXPECTED_SCHEMA_VERSION = 11
     private const val RESTORE_PACKAGE_VERSION = 1
     private const val PENDING_NAME = "pending-device-restore.pkg"
     private const val ROLLBACK_NAME = "universal_pos_offline.pre-restore.db"
@@ -293,7 +293,8 @@ object DeviceBackupRestoreManager {
             val requiredTables = setOf(
                 "cached_products", "cached_customers", "offline_sale_queue",
                 "offline_expense_queue", "parked_carts", "outbox_events",
-                "simulation_scenarios", "products", "room_master_table"
+                "simulation_scenarios", "bi_csv_datasets", "service_orders",
+                "products", "room_master_table"
             )
             val expectedIdentity = resolveExpectedRoomIdentityHash(context)
             database.rawQuery(

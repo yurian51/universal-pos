@@ -340,8 +340,8 @@ internal fun ParkedBillsDialog(
                     Text("No held bills at this register.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
                 } else {
                     parkedCarts.forEach { parked ->
-                        val isStale = (nowMs - parked.parkedAtEpochMs) > staleThresholdMs
-                        val timeText = MoneyFormatter.formatEpochMillis(parked.parkedAtEpochMs, timezone, dateFormat)
+                        val isStale = (nowMs - parked.createdEpochMs) > staleThresholdMs
+                        val timeText = MoneyFormatter.formatEpochMillis(parked.createdEpochMs, timezone, dateFormat)
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant,

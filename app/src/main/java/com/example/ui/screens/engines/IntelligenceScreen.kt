@@ -91,6 +91,10 @@ fun IntelligenceScreen(
     engineDelegate: EngineViewModelDelegate,
     bankAccounts: List<BankAccount> = emptyList()
 ) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val database = remember(context) { AppDatabase.getInstance(context) }
+    val businessId = posState.activeBusiness?.id.orEmpty()
     val currency = posState.activeBusiness?.currency ?: "TZS"
     val snap = engineState.biSnapshot
     val posColors = LocalPosColors.current
