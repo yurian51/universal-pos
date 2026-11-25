@@ -65,8 +65,8 @@ object CurrencyExchangeEngine {
         }
         require(fxRateBaseToQuote > BigDecimal.ZERO) { "FX rate must be positive." }
 
-        val srcDivisor = if (MoneyFormatter.isTwoDecimalCurrency(src)) BigDecimal(100L) else BigDecimal.ONE
-        val dstMultiplier = if (MoneyFormatter.isTwoDecimalCurrency(dst)) BigDecimal(100L) else BigDecimal.ONE
+        val srcDivisor = BigDecimal.valueOf(MoneyFormatter.minorUnitScale(src))
+        val dstMultiplier = BigDecimal.valueOf(MoneyFormatter.minorUnitScale(dst))
 
         val wholeSource = BigDecimal.valueOf(amountMinor).divide(srcDivisor, mc)
         val exactTargetMinor = wholeSource.multiply(fxRateBaseToQuote, mc).multiply(dstMultiplier, mc)

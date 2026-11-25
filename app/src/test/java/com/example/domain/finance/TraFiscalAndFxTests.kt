@@ -66,7 +66,7 @@ class TraFiscalAndFxTests {
     }
 
     @Test
-    fun currencyExchangeEngine_parsesFxSummaryAndConvertsTwoAndZeroDecimalCurrencies() {
+    fun currencyExchangeEngine_parsesFxSummaryAndUsesCurrencyMinorUnitScales() {
         val rates = CurrencyExchangeEngine.parseFxRatesSummary("1 USD = 2650 TZS, 1 KES = 20.5 TZS")
         assertTrue(rates.containsKey("USD" to "TZS"))
         assertTrue(rates.containsKey("KES" to "TZS"))
@@ -88,6 +88,14 @@ class TraFiscalAndFxTests {
             fxRateBaseToQuote = rates.getValue("TZS" to "USD")
         )
         assertEquals(10_000L, tzsToUsd.targetAmountMinor) // $100.00
+
+        val kwdToUsd = CurrencyExchangeEngine.convertMinorUnits(
+            amountMinor = 1_000L,
+            fromCurrency = "KWD",
+            toCurrency = "USD",
+            fxRateBaseToQuote = java.math.BigDecimal("1.25")
+        )
+        assertEquals(125L, kwdToUsd.targetAmountMinor)
     }
 
     @Test

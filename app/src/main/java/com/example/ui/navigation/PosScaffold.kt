@@ -97,6 +97,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -215,6 +218,15 @@ fun PosAppScaffold(
     prefsStore: PosPreferencesStore? = null,
     onSignOut: () -> Unit
 ) {
+    val useRtlLayout = remember(state.language) {
+        val currentLocale = java.util.Locale.forLanguageTag(state.language)
+        val rtlLanguages = setOf("ar", "fa", "he", "ur", "ps", "yi")
+        currentLocale.script.equals("Arab", ignoreCase = true) ||
+            currentLocale.script.equals("Hebr", ignoreCase = true) || currentLocale.language in rtlLanguages
+    }
+    CompositionLocalProvider(
+        LocalLayoutDirection provides if (useRtlLayout) LayoutDirection.Rtl else LayoutDirection.Ltr
+    ) {
     var activeDest by remember { mutableStateOf(PosNavDestination.HOME) }
     var requestedReportKey by remember { mutableStateOf<String?>(null) }
     var showWorkspaceMenu by remember { mutableStateOf(false) }
@@ -1111,6 +1123,7 @@ fun PosAppScaffold(
                 TextButton(onClick = { showWhatsNewDialog = false }) { Text("Got It") }
             }
         )
+    }
     }
 }
 

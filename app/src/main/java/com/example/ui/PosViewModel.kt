@@ -17,11 +17,13 @@ import com.example.data.local.Product as LocalProduct
 import com.example.data.local.ProductDao
 import com.example.data.remote.PosRepository
 import com.example.data.remote.SaleSubmissionResult
+import com.example.data.security.PosPreferencesStore
 import com.example.ui.export.ExportReportSelection
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import com.example.domain.engines.CommerceIdentityEngine
 import com.example.domain.engines.ScannedCodeKind
 import com.example.domain.engines.ScannedCodeParser
@@ -32,6 +34,7 @@ import com.example.domain.finance.ExpenseImportValidationEngine
 import com.example.domain.inventory.ProductImportValidationEngine
 import com.example.domain.finance.BalanceSheetSummary
 import com.example.domain.finance.CartItem
+import com.example.domain.finance.MoneyFormatter
 import com.example.domain.finance.PosCalculator
 import com.example.domain.finance.SaleTotals
 import com.example.domain.finance.SplitPaymentEntry
@@ -82,6 +85,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -330,6 +334,7 @@ class PosViewModel @AssistedInject constructor(
     private val productDao: ProductDao,
     private val serviceOrderDao: ServiceOrderDao,
     private val firestoreExportService: FirestoreDataExportService,
+    @ApplicationContext private val appContext: Context,
     @Assisted("currentUserId") private val currentUserId: String,
     @Assisted("userDisplayName") private val userDisplayName: String,
     @Assisted("userEmail") private val userEmail: String
@@ -512,13 +517,23 @@ class PosViewModel @AssistedInject constructor(
             val res = repository.ensureWorkspaceBootstrapped(userDisplayName, userEmail)
             res.onSuccess { profile ->
                 activeBizIdFlow.value = profile.activeBusinessId
+                val deviceLanguage = runCatching {
+                    PosPreferencesStore(appContext).preferencesFlow.first().preferredLanguage
+                }.getOrDefault("")
+                val preferredLanguage = deviceLanguage.ifBlank { profile.language.ifBlank { "en" } }
+                MoneyFormatter.setLocaleTag(preferredLanguage)
+                if (preferredLanguage !in setOf("en", "sw")) {
+                    runCatching { PosPreferencesStore(appContext).loadDeviceLocalizationPack(preferredLanguage) }
+                        .onSuccess { pack -> if (pack.isNotEmpty()) PosLocalization.registerDeviceTranslationPack(preferredLanguage, pack) }
+                        .onFailure { error -> Log.w(TAG, "Could not load the device translation pack", error) }
+                }
                 localState.update {
                     it.copy(
                         isBootstrapping = false,
                         userProfile = profile,
                         activeBusinessId = profile.activeBusinessId,
                         activeBranchId = profile.activeBranchId,
-                        language = profile.language.ifBlank { "en" }
+                        language = preferredLanguage
                     )
                 }
             }.onFailure { err ->
@@ -2305,11 +2320,15 @@ class PosViewModel @AssistedInject constructor(
 
     fun switchLanguage(lang: String) {
         val state = uiState.value
-        val bizId = state.activeBusiness?.id ?: return
-        val brId = state.activeBranch?.id ?: ""
+        MoneyFormatter.setLocaleTag(lang)
         localState.update { it.copy(language = lang) }
+        val businessId = state.activeBusiness?.id ?: return
+        val branchId = state.activeBranch?.id.orEmpty()
         viewModelScope.launch {
-            repository.updateUserWorkspaceSelection(bizId, brId, lang)
+            PosPreferencesStore(appContext).setPreferredLanguage(lang)
+            if (businessId.isNotBlank()) {
+                repository.updateUserWorkspaceSelection(businessId, branchId, lang)
+            }
         }
     }
 

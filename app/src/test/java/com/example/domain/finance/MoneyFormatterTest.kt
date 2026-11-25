@@ -1,6 +1,8 @@
 package com.example.domain.finance
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MoneyFormatterTest {
@@ -33,6 +35,45 @@ class MoneyFormatterTest {
         }
         org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
             MoneyFormatter.formatQuantity(java.math.BigDecimal.ONE, 2, '.', '.')
+        }
+    }
+
+    @Test
+    fun localeControlsNumberSeparatorsAndLocalizedDates() {
+        assertEquals("USD 1.234,50", MoneyFormatter.format(123450L, "USD", "de-DE"))
+        assertEquals("1.234,50", MoneyFormatter.formatLocalizedNumber(java.math.BigDecimal("1234.5"), "de-DE", 2, 2))
+        val localizedDate = MoneyFormatter.formatEpochMillis(
+            java.time.Instant.parse("2026-11-21T15:04:00Z").toEpochMilli(),
+            "UTC",
+            "DD MMM YYYY",
+            "24H",
+            "fr-FR"
+        )
+        assertTrue(localizedDate.contains("2026"))
+        assertFalse(localizedDate.contains("Nov"))
+    }
+
+    @Test
+    fun isoCurrencyPrecisionSupportsZeroTwoAndThreeDecimalsWithoutChangingLegacyScales() {
+        assertEquals(3, MoneyFormatter.currencyFractionDigits("KWD"))
+        assertEquals(0, MoneyFormatter.currencyFractionDigits("JPY"))
+        assertEquals(0, MoneyFormatter.currencyFractionDigits("TZS"))
+        assertEquals(4, MoneyFormatter.currencyFractionDigits("CLF"))
+        assertEquals(12345L, MoneyFormatter.parseInputToMinor("1.2345", "CLF"))
+        assertEquals("123.456", MoneyFormatter.minorToPlainInput(123456L, "KWD"))
+        assertEquals(1234L, MoneyFormatter.parseInputToMinor("1.234", "KWD"))
+        assertEquals("KWD 123,456", MoneyFormatter.format(123456L, "KWD", "de-DE"))
+    }
+
+    @Test
+    fun selectedLocaleControlsDefaultParsingAndFormatting() {
+        try {
+            MoneyFormatter.setLocaleTag("de-DE")
+            assertEquals("USD 1.234,50", MoneyFormatter.format(123450L, "USD"))
+            assertEquals(123450L, MoneyFormatter.parseInputToMinor("1.234,5", "USD"))
+            assertEquals("1234,50", MoneyFormatter.minorToPlainInput(123450L, "USD"))
+        } finally {
+            MoneyFormatter.setLocaleTag("en-US")
         }
     }
 

@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import org.json.JSONObject
 import java.security.KeyStore
@@ -161,6 +162,7 @@ object AndroidKeystoreVault {
 }
 
 data class PosLocalPreferences(
+    val preferredLanguage: String = "",
     val darkTheme: Boolean? = null,
     val preferredPrinterAddress: String = "",
     val preferredPrinterName: String = "",
@@ -170,6 +172,7 @@ data class PosLocalPreferences(
 )
 
 class PosPreferencesStore(private val context: Context) {
+    private val keyPreferredLanguage = stringPreferencesKey("preferred_language")
     private val keyDarkTheme = booleanPreferencesKey("dark_theme")
     private val keyHasThemeOverride = booleanPreferencesKey("has_theme_override")
     private val keyPrinterAddr = stringPreferencesKey("printer_address")
@@ -178,6 +181,7 @@ class PosPreferencesStore(private val context: Context) {
     private val keyLowStockNotifsEnabled = booleanPreferencesKey("low_stock_notifs_enabled")
     private val keyLowStockThresholdOverride = androidx.datastore.preferences.core.longPreferencesKey("low_stock_threshold_override")
     private val keyAiAnalystServiceUrl = stringPreferencesKey("ai_analyst_service_url")
+    private val keyDeviceLocalizationPacks = stringPreferencesKey("device_localization_packs_v1")
 
     val aiAnalystServiceUrlFlow: Flow<String> = context.posSettingsDataStore.data.map { prefs ->
         prefs[keyAiAnalystServiceUrl] ?: ""
@@ -187,9 +191,47 @@ class PosPreferencesStore(private val context: Context) {
         context.posSettingsDataStore.edit { prefs -> prefs[keyAiAnalystServiceUrl] = url.trim().trimEnd('/') }
     }
 
+    suspend fun setPreferredLanguage(localeTag: String) {
+        context.posSettingsDataStore.edit { prefs ->
+            prefs[keyPreferredLanguage] = normalizeLocaleKey(localeTag)
+        }
+    }
+
+    suspend fun loadDeviceLocalizationPack(localeTag: String): Map<String, String> {
+        val localeKey = normalizeLocaleKey(localeTag)
+        val stored = context.posSettingsDataStore.data.first()[keyDeviceLocalizationPacks] ?: return emptyMap()
+        return runCatching {
+            val pack = JSONObject(stored).optJSONObject(localeKey) ?: return@runCatching emptyMap()
+            buildMap {
+                val keys = pack.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    put(key, pack.optString(key))
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    suspend fun saveDeviceLocalizationPack(localeTag: String, entries: Map<String, String>) {
+        val localeKey = normalizeLocaleKey(localeTag)
+        context.posSettingsDataStore.edit { prefs ->
+            val packs = runCatching { JSONObject(prefs[keyDeviceLocalizationPacks] ?: "{}") }
+                .getOrElse { JSONObject() }
+            val pack = JSONObject()
+            entries.forEach { (key, value) -> pack.put(key, value) }
+            packs.put(localeKey, pack)
+            prefs[keyDeviceLocalizationPacks] = packs.toString()
+        }
+    }
+
+    private fun normalizeLocaleKey(localeTag: String): String =
+        java.util.Locale.forLanguageTag(localeTag.trim().replace('_', '-'))
+            .toLanguageTag().lowercase(java.util.Locale.ROOT)
+
     val preferencesFlow: Flow<PosLocalPreferences> = context.posSettingsDataStore.data.map { prefs ->
         val hasOverride = prefs[keyHasThemeOverride] ?: false
         PosLocalPreferences(
+            preferredLanguage = prefs[keyPreferredLanguage] ?: "",
             darkTheme = if (hasOverride) (prefs[keyDarkTheme] ?: false) else null,
             preferredPrinterAddress = prefs[keyPrinterAddr] ?: "",
             preferredPrinterName = prefs[keyPrinterName] ?: "",
