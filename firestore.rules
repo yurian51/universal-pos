@@ -942,7 +942,7 @@ service cloud.firestore {
                          incoming().statusNote is string && incoming().statusNote.size() <= 500 &&
                          isValidTimestamp(incoming().updatedAt) &&
                          hasAnyPermission(businessId, ['CREATE_SALES', 'MANAGE_PRODUCTION', 'MANAGE_INVENTORY']) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'statusNote', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'statusNote', 'updatedEpochMs', 'updatedAt']);
         allow delete: if false;
       }
 
