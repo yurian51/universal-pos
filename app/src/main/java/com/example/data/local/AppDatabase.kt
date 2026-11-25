@@ -91,6 +91,15 @@ abstract class AppDatabase : RoomDatabase() {
                         importedEpochMs INTEGER NOT NULL
                     )""".trimIndent()
                 )
+                db.execSQL("ALTER TABLE parked_carts ADD COLUMN cashierUid TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE parked_carts ADD COLUMN cashierName TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE parked_carts ADD COLUMN taxEnabled INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE parked_carts ADD COLUMN additionalChargeLabel TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE parked_carts ADD COLUMN additionalChargeMinor INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE parked_carts ADD COLUMN roundOffStepMinor INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE parked_carts ADD COLUMN totalMinor INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE parked_carts ADD COLUMN itemCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE parked_carts ADD COLUMN stockReserved INTEGER NOT NULL DEFAULT 0")
             }
         }
 
@@ -212,32 +221,7 @@ abstract class AppDatabase : RoomDatabase() {
                         localId TEXT NOT NULL PRIMARY KEY,
                         businessId TEXT NOT NULL,
                         branchId TEXT NOT NULL,
-                        expenseNumber TEXT NOT NULL,
-                        expenseDateIso TEXT NOT NULL,
-                        expenseTimeLabel TEXT NOT NULL,
-                        firmName TEXT NOT NULL,
-                        title TEXT NOT NULL,
-                        category TEXT NOT NULL,
-                        taxEnabled INTEGER NOT NULL,
-                        taxMinor INTEGER NOT NULL,
-                        amountMinor INTEGER NOT NULL,
-                        paymentMethod TEXT NOT NULL,
-                        billedItemsJson TEXT NOT NULL,
-                        notes TEXT NOT NULL,
-                        recordedByUid TEXT NOT NULL,
-                        syncStatus TEXT NOT NULL,
-                        retryCount INTEGER NOT NULL,
-                        lastError TEXT NOT NULL,
-                        createdEpochMs INTEGER NOT NULL
-                    )
-                    """.trimIndent()
-                )
-            }
-        }
-
-        val MIGRATION_9_10 = object : Migration(9, 10) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE parked_carts ADD COLUMN cashierUid TEXT NOT NULL DEFAULT ''")
+                QL("ALTER TABLE parked_carts ADD COLUMN cashierUid TEXT NOT NULL DEFAULT ''")
                 db.execSQL("ALTER TABLE parked_carts ADD COLUMN cashierName TEXT NOT NULL DEFAULT ''")
                 db.execSQL("ALTER TABLE parked_carts ADD COLUMN taxEnabled INTEGER NOT NULL DEFAULT 1")
                 db.execSQL("ALTER TABLE parked_carts ADD COLUMN additionalChargeLabel TEXT NOT NULL DEFAULT ''")
