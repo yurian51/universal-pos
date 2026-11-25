@@ -360,6 +360,23 @@ class PosViewModel @AssistedInject constructor(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
+    init {
+        viewModelScope.launch {
+            activeBizIdFlow.flatMapLatest { businessId ->
+                if (businessId.isBlank()) flowOf(emptyList())
+                else repository.observeServiceOrders(businessId).catch { error ->
+                    Log.w("PosViewModel", "Service order listener failed: ${error.message}")
+                }
+            }.collect { remoteOrders ->
+                // Never clear local orders from an empty/stale remote snapshot.
+                // Remote records are merged by stable document ID into the tenant's Room cache.
+                if (remoteOrders.isNotEmpty()) {
+                    serviceOrderDao.upsertAll(remoteOrders)
+                }
+            }
+        }
+    }
+
     fun createServiceOrder(
         serviceProductId: String,
         serviceName: String,
