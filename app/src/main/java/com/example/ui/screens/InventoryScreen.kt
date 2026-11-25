@@ -1054,7 +1054,7 @@ fun InventoryScreen(
                     if (stickerScope == "SINGLE" && state.products.any { !it.isService }) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             state.products.filterNot { it.isService }.take(8).forEach { prod ->
-                                val activeSingle = (singleStickerProduct ?: state.products.firstOrNull())?.id == prod.id
+                                val activeSingle = (singleStickerProduct ?: state.products.firstOrNull { !it.isService })?.id == prod.id
                                 FilterChip(selected = activeSingle, onClick = { singleStickerProduct = prod }, label = { Text(prod.name.take(18)) })
                             }
                         }
@@ -1204,7 +1204,7 @@ fun InventoryScreen(
     if (showScanAndLoadScanner) {
         BarcodeScannerDialog(
             title = "Scan Barcode / QR to Load Product",
-            products = state.products,
+            products = state.products.filterNot { it.isService },
             currency = currency,
             onBarcodeDetected = { code ->
                 showScanAndLoadScanner = false
