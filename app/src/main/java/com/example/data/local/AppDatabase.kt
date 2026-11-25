@@ -17,9 +17,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ParkedCartEntity::class,
         OutboxEventEntity::class,
         SimulationScenarioEntity::class,
-        CsvDatasetEntity::class
+        CsvDatasetEntity::class,
+        ServiceOrderEntity::class
     ],
-    version = 10,
+    version = 11,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -33,10 +34,51 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun eventDao(): EventDao
     abstract fun simulationScenarioDao(): SimulationScenarioDao
     abstract fun csvDatasetDao(): CsvDatasetDao
+    abstract fun serviceOrderDao(): ServiceOrderDao
 
     companion object {
         @Volatile
         private var INSTANCE: AppDatabase? = null
+
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS service_orders (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        businessId TEXT NOT NULL,
+                        branchId TEXT NOT NULL,
+                        orderNumber TEXT NOT NULL,
+                        customerId TEXT NOT NULL,
+                        customerName TEXT NOT NULL,
+                        customerPhone TEXT NOT NULL,
+                        serviceProductId TEXT NOT NULL,
+                        serviceName TEXT NOT NULL,
+                        serviceCategory TEXT NOT NULL,
+                        quantity INTEGER NOT NULL,
+                        unit TEXT NOT NULL,
+                        paperSize TEXT NOT NULL,
+                        paperType TEXT NOT NULL,
+                        printSides TEXT NOT NULL,
+                        colourMode TEXT NOT NULL,
+                        pageCount INTEGER NOT NULL,
+                        copyCount INTEGER NOT NULL,
+                        finishingJson TEXT NOT NULL,
+                        eventDateIso TEXT NOT NULL,
+                        dueDateIso TEXT NOT NULL,
+                        designNotes TEXT NOT NULL,
+                        customerInstructions TEXT NOT NULL,
+                        quotedAmountMinor INTEGER NOT NULL,
+                        depositAmountMinor INTEGER NOT NULL,
+                        balanceAmountMinor INTEGER NOT NULL,
+                        status TEXT NOT NULL,
+                        statusNote TEXT NOT NULL,
+                        createdEpochMs INTEGER NOT NULL,
+                        updatedEpochMs INTEGER NOT NULL
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_service_orders_businessId_createdEpochMs ON service_orders (businessId, createdEpochMs)")
+            }
+        }
 
         val MIGRATION_9_10 = object : Migration(9, 10) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -221,7 +263,8 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_6_7,
                     MIGRATION_7_8,
                     MIGRATION_8_9,
-                    MIGRATION_9_10
+                    MIGRATION_9_10,
+                    MIGRATION_10_11
                 ).build().also { INSTANCE = it }
             }
         }
