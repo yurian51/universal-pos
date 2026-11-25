@@ -55,6 +55,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
@@ -280,7 +281,7 @@ fun InventoryScreen(
                     subtitle = if (state.language == "sw") "${${state.products.count { !it.isService }} bidhaa • ${state.products.count { it.isService }} huduma • ${state.stockMovements.size} miamala ya stoo" else "${${state.products.count { !it.isService }} products • ${state.products.count { it.isService }} services • ${state.stockMovements.size} stock movements"
                 )
             }
-            TabRow(selectedTabIndex = selectedTab) {
+            ScrollableTabRow(selectedTabIndex = selectedTab) {
                 Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Products (${state.products.count { !it.isService }})") })
                 Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Services (${state.products.count { it.isService }})") })
                 Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Movements (${state.stockMovements.size})") })
