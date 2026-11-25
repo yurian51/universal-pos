@@ -615,7 +615,10 @@ fun InventoryScreen(
                         }
                     }
                 }
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     items(filtered, key = { it.id }) { prod ->
                         Card(
                             shape = RoundedCornerShape(12.dp),
@@ -750,7 +753,10 @@ fun InventoryScreen(
                     }
                 }
             } else if (selectedTab == 1) {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     items(state.stockMovements, key = { it.id }) { mov ->
                         Card(
                             shape = RoundedCornerShape(10.dp),
