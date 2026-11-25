@@ -141,6 +141,7 @@ fun InventoryScreen(
     var editingProduct by remember { mutableStateOf<Product?>(null) }
     var prefillDraft by remember { mutableStateOf<Product?>(null) }
     var showAddProduct by remember { mutableStateOf(false) }
+    var addingItemType by remember { mutableStateOf("PRODUCT") }
     var adjustTarget by remember { mutableStateOf<Product?>(null) }
     var transferTarget by remember { mutableStateOf<Product?>(null) }
     var qrPreviewProduct by remember { mutableStateOf<Product?>(null) }
@@ -258,12 +259,15 @@ fun InventoryScreen(
 
     Scaffold(
         floatingActionButton = {
-            if (canManage && selectedTab == 0) {
+            if (canManage && selectedTab in 0..1) {
                 FloatingActionButton(
-                    onClick = { showAddProduct = true },
-                    modifier = Modifier.testTag("add_product_fab")
+                    onClick = {
+                        addingItemType = if (selectedTab == 1) "SERVICE" else "PRODUCT"
+                        showAddProduct = true
+                    },
+                    modifier = Modifier.testTag(if (selectedTab == 1) "add_service_fab" else "add_product_fab")
                 ) {
-                    Icon(Icons.Filled.Add, contentDescription = state.strings.addProduct)
+                    Icon(Icons.Filled.Add, contentDescription = if (selectedTab == 1) "Add service" else state.strings.addProduct)
                 }
             }
         }
@@ -277,9 +281,10 @@ fun InventoryScreen(
                 )
             }
             TabRow(selectedTabIndex = selectedTab) {
-                Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Products (${state.products.size})") })
-                Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Movements (${state.stockMovements.size})") })
-                Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Offline Quick Catalog") })
+                Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Products (${state.products.count { !it.isService }})") })
+                Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Services (${state.products.count { it.isService }})") })
+                Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Movements (${state.stockMovements.size})") })
+                Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("Offline Quick Catalog") })
             }
 
             if (selectedTab == 0) {
@@ -570,6 +575,7 @@ fun InventoryScreen(
                     }
                 }
                 val filtered = state.products.filter { product ->
+                    if (product.isService) return@filter false
                     val matchesSearch = search.isBlank() || product.name.contains(search, true) ||
                         product.sku.contains(search, true) || product.barcode.contains(search, true)
                     val matchesCategory = selectedCategory == "ALL" ||
@@ -753,6 +759,64 @@ fun InventoryScreen(
                     }
                 }
             } else if (selectedTab == 1) {
+                val services = state.products.filter { service ->
+                    service.isService && service.isActive &&
+                        (search.isBlank() || service.name.contains(search, true) ||
+                            service.sku.contains(search, true) || service.description.contains(search, true))
+                }
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    label = { Text(if (state.language == "sw") "Tafuta huduma kwa jina au msimbo" else "Search services by name or code") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("service_search_input")
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (state.language == "sw") "Huduma ${services.size} zimeonyeshwa" else "Showing ${services.size} services", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                    Text(if (state.language == "sw") "Hazipunguzi stock" else "No stock deduction", style = MaterialTheme.typography.labelSmall, color = posColors.success)
+                }
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(services, key = { it.id }) { service ->
+                        Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(service.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                        if (service.description.isNotBlank()) Text(service.description, style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                                        Text("${service.sku} • ${service.category} • ${service.unit}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                    }
+                                    PosStatusBadge(label = "SERVICE", foreground = posColors.success, container = posColors.successContainer)
+                                }
+                                Text(
+                                    "Charge: ${MoneyFormatter.format(service.sellingPriceMinor, currency)}" +
+                                        if (service.taxCalculationType == "FIXED_AMOUNT") " • Fixed tax: ${MoneyFormatter.format(service.fixedTaxMinorPerUnit, currency)}" else " • Tax: ${String.format(java.util.Locale.US, "%.1f%%", service.taxRateBps / 100.0)}",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                if (canManage) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        TextButton(onClick = { editingProduct = service }) { Text("Edit service") }
+                                        TextButton(onClick = { viewModel.archiveProduct(service) }) { Text("Archive") }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (services.isEmpty()) {
+                        item {
+                            Card {
+                                Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(if (state.language == "sw") "Bado hakuna huduma" else "No services yet", style = MaterialTheme.typography.titleMedium)
+                                    Text(if (state.language == "sw") "Ongeza Printing, Photocopy, Scanning au huduma nyingine hapa." else "Add Printing, Photocopy, Scanning or any other service here.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                                    if (canManage) OutlinedButton(onClick = { addingItemType = "SERVICE"; showAddProduct = true }) { Text(if (state.language == "sw") "Ongeza huduma" else "Add service") }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (selectedTab == 2) {
                 LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -790,6 +854,7 @@ fun InventoryScreen(
         ProductEditorDialog(
             existing = editingProduct,
             prefillDraft = prefillDraft,
+            initialItemType = editingProduct?.itemType ?: prefillDraft?.itemType ?: addingItemType,
             branchId = state.activeBranch?.id ?: "",
             currency = currency,
             isSwahili = state.language == "sw",
@@ -1451,6 +1516,7 @@ private fun ProductQrPreviewDialog(
 private fun ProductEditorDialog(
     existing: Product?,
     prefillDraft: Product? = null,
+    initialItemType: String = "PRODUCT",
     branchId: String,
     currency: String,
     isSwahili: Boolean = false,
@@ -1467,6 +1533,9 @@ private fun ProductEditorDialog(
         minor?.takeIf { it > 0L }?.let { MoneyFormatter.minorToPlainInput(it, currency) } ?: ""
 
     var name by remember { mutableStateOf(seed?.name ?: "") }
+    var itemType by remember { mutableStateOf(seed?.itemType?.takeIf { it == "SERVICE" || it == "PRODUCT" } ?: initialItemType) }
+    var description by remember { mutableStateOf(seed?.description ?: "") }
+    var serviceUnit by remember { mutableStateOf(seed?.unit?.takeIf { it.isNotBlank() } ?: "Job") }
     var sku by remember { mutableStateOf(seed?.sku?.takeIf { it.isNotBlank() } ?: "SKU-${(1000..9999).random()}") }
     var barcode by remember { mutableStateOf(seed?.barcode ?: "") }
     var hsnCode by remember { mutableStateOf(seed?.hsnCode ?: "") }
@@ -1530,10 +1599,36 @@ private fun ProductEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (existing == null) "Add Product" else "Edit Product") },
+        title = { Text(if (itemType == "SERVICE") { if (existing == null) "Add Service" else "Edit Service" } else { if (existing == null) "Add Product" else "Edit Product" }) },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Product Name*") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("product_name_input"))
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(if (itemType == "SERVICE") "Service Name*" else "Product Name*") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("product_name_input"))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = itemType == "PRODUCT", onClick = { itemType = "PRODUCT" }, label = { Text("Product") }, modifier = Modifier.testTag("item_type_product"))
+                    FilterChip(selected = itemType == "SERVICE", onClick = { itemType = "SERVICE" }, label = { Text("Service") }, modifier = Modifier.testTag("item_type_service"))
+                }
+                if (itemType == "SERVICE") {
+                    OutlinedTextField(value = description, onValueChange = { description = it.take(500) }, label = { Text("Service description (optional)") }, minLines = 2, modifier = Modifier.fillMaxWidth().testTag("service_description_input"))
+                    OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Service category") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Text("Service unit", style = MaterialTheme.typography.labelSmall)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf("Job", "Page", "Copy", "Print", "Hour", "Day", "Visit", "Service").forEach { option ->
+                            FilterChip(selected = serviceUnit == option, onClick = { serviceUnit = option }, label = { Text(option) })
+                        }
+                    }
+                    OutlinedTextField(value = sellPrice, onValueChange = { sellPrice = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } }, label = { Text("Service charge / unit ($currency)*") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth().testTag("service_charge_input"))
+                    Text("Service tax", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = taxKind == "PERCENTAGE", onClick = { taxKind = "PERCENTAGE" }, label = { Text("Percentage (%)") })
+                        FilterChip(selected = taxKind == "FIXED_AMOUNT", onClick = { taxKind = "FIXED_AMOUNT" }, label = { Text("Fixed amount") })
+                    }
+                    if (taxKind == "FIXED_AMOUNT") {
+                        OutlinedTextField(value = fixedTaxText, onValueChange = { fixedTaxText = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } }, label = { Text("Fixed tax per service ($currency)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+                    } else {
+                        OutlinedTextField(value = percentageTaxText, onValueChange = { percentageTaxText = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } }, label = { Text("Tax rate (%)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+                    }
+                    Text("Services do not create stock balances or stock movements. Enter quantity when adding a service to a sale.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = sku,
@@ -1807,11 +1902,12 @@ private fun ProductEditorDialog(
                         OutlinedTextField(value = regRef, onValueChange = { regRef = it }, label = { Text("TFDA / TMDA Ref") }, singleLine = true, modifier = Modifier.weight(1f))
                     }
                 }
+                }
             }
         },
         confirmButton = {
             Button(
-                enabled = name.isNotBlank() && sku.isNotBlank() && !duplicateSku && !duplicateBarcode,
+                enabled = name.isNotBlank() && (itemType == "SERVICE" || sku.isNotBlank()) && !duplicateSku && !duplicateBarcode && (itemType != "SERVICE" || MoneyFormatter.parseInputToMinor(sellPrice, currency) > 0L),
                 modifier = Modifier.testTag("save_product_button"),
                 onClick = {
                     val sell = MoneyFormatter.parseInputToMinor(sellPrice, currency)
@@ -1824,6 +1920,8 @@ private fun ProductEditorDialog(
                     val whole = if (wholesalePrice.isBlank()) sell else MoneyFormatter.parseInputToMinor(wholesalePrice, currency)
                     onSave(
                         (seed ?: Product()).copy(
+                            itemType = itemType,
+                            description = description.trim(),
                             branchId = existing?.branchId?.ifBlank { branchId } ?: branchId,
                             name = name.trim(),
                             sku = sku.trim(),
@@ -1832,17 +1930,17 @@ private fun ProductEditorDialog(
                             mrpMinor = MoneyFormatter.parseInputToMinor(mrpPrice, currency).coerceAtLeast(0L),
                             category = category.trim().ifBlank { "General" },
                             brand = brand.trim(),
-                            unit = unit.trim().ifBlank { "Pcs" },
-                            purchasePriceMinor = buy,
+                            unit = if (itemType == "SERVICE") serviceUnit else unit.trim().ifBlank { "Pcs" },
+                            purchasePriceMinor = if (itemType == "SERVICE") 0L else buy,
                             sellingPriceMinor = sell,
                             wholesalePriceMinor = whole,
                             taxRateBps = if (taxKind == "PERCENTAGE") ((percentageTaxText.replace(',', '.').toDoubleOrNull() ?: (defaultTaxBps / 100.0)) * 100.0).toLong().coerceIn(0L, 5000L) else (existing?.taxRateBps ?: defaultTaxBps),
                             taxCalculationType = taxKind,
                             fixedTaxMinorPerUnit = if (taxKind == "FIXED_AMOUNT") MoneyFormatter.parseInputToMinor(fixedTaxText, currency).coerceAtLeast(0L) else 0L,
-                            stockQty = existing?.stockQty ?: (stockQty.toLongOrNull() ?: 0L),
-                            minStockLevel = minStock.toLongOrNull() ?: 5L,
-                            batchNumber = batch.trim(),
-                            expiryDateIso = expiry.trim(),
+                            stockQty = if (itemType == "SERVICE") 0L else existing?.stockQty ?: (stockQty.toLongOrNull() ?: 0L),
+                            minStockLevel = if (itemType == "SERVICE") 0L else minStock.toLongOrNull() ?: 5L,
+                            batchNumber = if (itemType == "SERVICE") "" else batch.trim(),
+                            expiryDateIso = if (itemType == "SERVICE") "" else expiry.trim(),
                             requiresPrescription = requiresRx,
                             manufacturer = manufacturer.trim(),
                             registrationRef = regRef.trim(),
