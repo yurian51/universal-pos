@@ -1655,3 +1655,65 @@ test("POS Terminal policy fields, VOID_SALE, APPLY_CREDIT, and ACCEPT_NEGATIVE r
   await assertFails(voidAuditRef.update({ details: "Tampered" }));
   await assertFails(voidAuditRef.delete());
 });
+
+// 18. Service-order tenant isolation, production status controls and immutable history
+test("Service orders are business-scoped, validated and cannot be deleted", async () => {
+  await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const orderRef = aliceDb.collection("businesses").doc("biz_1")
+    .collection("service_orders").doc("job_001");
+
+  await assertSucceeds(orderRef.set({
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID, CASHIER_UID],
+    branchId: "br_1",
+    orderNumber: "JOB-2026-001",
+    customerId: "",
+    customerName: "Neema Customer",
+    customerPhone: "+255700000001",
+    serviceProductId: "svc_wedding_cards",
+    serviceName: "Wedding Invitation Cards",
+    serviceCategory: "Wedding & Event Printing",
+    quantity: 100,
+    unit: "Cards",
+    paperSize: "A5",
+    paperType: "Matt",
+    printSides: "Double-sided",
+    colourMode: "Full colour",
+    pageCount: 2,
+    copyCount: 100,
+    finishing: ["Cutting", "Folding"],
+    eventDateIso: "2026-12-20",
+    dueDateIso: "2026-12-15",
+    designNotes: "Gold accent",
+    customerInstructions: "Call before collection",
+    quotedAmountMinor: 250000,
+    depositAmountMinor: 100000,
+    balanceAmountMinor: 150000,
+    status: "RECEIVED",
+    statusNote: "",
+    createdByUid: ALICE_UID,
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+
+  await assertSucceeds(orderRef.update({
+    status: "DESIGN",
+    statusNote: "Artwork preparation started",
+    updatedAt: nowTs(),
+  }));
+
+  await assertFails(orderRef.update({
+    status: "DELIVERED",
+    statusNote: "Skip production stages",
+    updatedAt: nowTs(),
+  }));
+
+  await assertFails(
+    bobDb.collection("businesses").doc("biz_1")
+      .collection("service_orders").doc("job_001").get()
+  );
+  await assertFails(orderRef.delete());
+});

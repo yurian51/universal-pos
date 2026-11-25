@@ -13,6 +13,7 @@ import com.example.data.local.ProductCacheDao
 import com.example.data.local.ProductDao
 import com.example.data.local.ProductRepository
 import com.example.data.local.SimulationScenarioDao
+import com.example.data.local.ServiceOrderDao
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -52,6 +53,9 @@ object DatabaseModule {
 
     @Provides
     fun provideOutboxEventDao(database: AppDatabase): OutboxEventDao = database.outboxEventDao()
+
+    @Provides
+    fun provideServiceOrderDao(database: AppDatabase): ServiceOrderDao = database.serviceOrderDao()
 
     @Provides
     fun provideEventDao(database: AppDatabase): EventDao = database.eventDao()

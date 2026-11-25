@@ -55,6 +55,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
@@ -141,6 +142,7 @@ fun InventoryScreen(
     var editingProduct by remember { mutableStateOf<Product?>(null) }
     var prefillDraft by remember { mutableStateOf<Product?>(null) }
     var showAddProduct by remember { mutableStateOf(false) }
+    var addingItemType by remember { mutableStateOf("PRODUCT") }
     var adjustTarget by remember { mutableStateOf<Product?>(null) }
     var transferTarget by remember { mutableStateOf<Product?>(null) }
     var qrPreviewProduct by remember { mutableStateOf<Product?>(null) }
@@ -185,7 +187,7 @@ fun InventoryScreen(
         ActivityResultContracts.CreateDocument("text/csv")
     ) { uri ->
         if (uri != null) {
-            val csv = ReceiptAndExportHelper.exportProductsCsv(state.products)
+            val csv = ReceiptAndExportHelper.exportProductsCsv(state.products.filterNot { it.isService })
             context.contentResolver.openOutputStream(uri)?.use { it.write(csv.toByteArray()) }
             viewModel.notify("Products exported to CSV")
         }
@@ -195,7 +197,7 @@ fun InventoryScreen(
         ActivityResultContracts.CreateDocument(ExcelWorkbookEngine.MIME_XLSX)
     ) { uri ->
         if (uri != null) {
-            val sheets = ExcelWorkbookEngine.buildProductsWorkbook(state.activeBusiness, state.products)
+            val sheets = ExcelWorkbookEngine.buildProductsWorkbook(state.activeBusiness, state.products.filterNot { it.isService })
             ExcelWorkbookEngine.writeWorkbookToUri(context, uri, sheets, business = state.activeBusiness)
                 .onSuccess { viewModel.notify("Products exported to Excel (.xlsx)") }
                 .onFailure { viewModel.notify("Excel export failed: ${it.message}") }
@@ -207,7 +209,7 @@ fun InventoryScreen(
     ) { uri ->
         if (uri != null) {
             val biz = state.activeBusiness ?: Business(name = "Universal POS")
-            UniversalReportExportHelper.writeDigitalCatalogPdfToUri(context, uri, biz, state.products)
+            UniversalReportExportHelper.writeDigitalCatalogPdfToUri(context, uri, biz, state.products.filterNot { it.isService })
                 .onSuccess { viewModel.notify("Price List Catalog PDF saved") }
                 .onFailure { viewModel.notify("Catalog PDF failed: ${it.message}") }
         }
@@ -219,9 +221,9 @@ fun InventoryScreen(
         if (uri != null) {
             val biz = state.activeBusiness ?: Business(name = "Universal POS")
             val chosen = when (stickerScope) {
-                "LOW" -> state.products.filter { it.isActive && it.stockQty <= it.minStockLevel }
-                "SINGLE" -> listOfNotNull(singleStickerProduct ?: state.products.firstOrNull())
-                else -> state.products.filter { it.isActive }
+                "LOW" -> state.products.filter { !it.isService && it.isActive && it.stockQty <= it.minStockLevel }
+                "SINGLE" -> listOfNotNull(singleStickerProduct ?: state.products.firstOrNull { !it.isService })
+                else -> state.products.filter { !it.isService && it.isActive }
             }.flatMap { p -> List(stickerCopies.coerceIn(1, 10)) { p } }
             UniversalReportExportHelper.writeBarcodeLabelsPdfToUri(context, uri, biz, chosen)
                 .onSuccess { viewModel.notify("Barcode Sticker Sheet PDF saved (${chosen.size} labels)") }
@@ -258,12 +260,15 @@ fun InventoryScreen(
 
     Scaffold(
         floatingActionButton = {
-            if (canManage && selectedTab == 0) {
+            if (canManage && selectedTab in 0..1) {
                 FloatingActionButton(
-                    onClick = { showAddProduct = true },
-                    modifier = Modifier.testTag("add_product_fab")
+                    onClick = {
+                        addingItemType = if (selectedTab == 1) "SERVICE" else "PRODUCT"
+                        showAddProduct = true
+                    },
+                    modifier = Modifier.testTag(if (selectedTab == 1) "add_service_fab" else "add_product_fab")
                 ) {
-                    Icon(Icons.Filled.Add, contentDescription = state.strings.addProduct)
+                    Icon(Icons.Filled.Add, contentDescription = if (selectedTab == 1) "Add service" else state.strings.addProduct)
                 }
             }
         }
@@ -273,13 +278,14 @@ fun InventoryScreen(
                 Text("OPERATIONS", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold)
                 PosPageHeader(
                     title = state.strings.inventory,
-                    subtitle = if (state.language == "sw") "${state.products.size} bidhaa • ${state.stockMovements.size} miamala ya stoo" else "${state.products.size} products • ${state.stockMovements.size} stock movements"
+                    subtitle = if (state.language == "sw") "${state.products.count { !it.isService }} bidhaa • ${state.products.count { it.isService }} huduma • ${state.stockMovements.size} miamala ya stoo" else "${state.products.count { !it.isService }} products • ${state.products.count { it.isService }} services • ${state.stockMovements.size} stock movements"
                 )
             }
-            TabRow(selectedTabIndex = selectedTab) {
-                Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Products (${state.products.size})") })
-                Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Movements (${state.stockMovements.size})") })
-                Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Offline Quick Catalog") })
+            ScrollableTabRow(selectedTabIndex = selectedTab) {
+                Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Products (${state.products.count { !it.isService }})") })
+                Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Services (${state.products.count { it.isService }})") })
+                Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Movements (${state.stockMovements.size})") })
+                Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("Offline Quick Catalog") })
             }
 
             if (selectedTab == 0) {
@@ -366,8 +372,9 @@ fun InventoryScreen(
                         }
                     }
                     val overrideVal = customThresholdInput.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
-                    val currentBreaches = remember(state.products, overrideVal) {
-                        InventoryAlertEvaluator.findThresholdBreaches(state.products, overrideVal)
+                    val productStock = state.products.filterNot { it.isService }
+                    val currentBreaches = remember(productStock, overrideVal) {
+                        InventoryAlertEvaluator.findThresholdBreaches(productStock, overrideVal)
                     }
                     OutlinedButton(
                         onClick = { showMonitorConfig = !showMonitorConfig },
@@ -382,8 +389,9 @@ fun InventoryScreen(
                 }
                 if (showMonitorConfig) {
                     val overrideVal = customThresholdInput.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
-                    val currentBreaches = remember(state.products, overrideVal) {
-                        InventoryAlertEvaluator.findThresholdBreaches(state.products, overrideVal)
+                    val productStock = state.products.filterNot { it.isService }
+                    val currentBreaches = remember(productStock, overrideVal) {
+                        InventoryAlertEvaluator.findThresholdBreaches(productStock, overrideVal)
                     }
                     Card(
                         shape = RoundedCornerShape(12.dp),
@@ -477,7 +485,7 @@ fun InventoryScreen(
                                         }
                                         if (biz != null) {
                                             monitorScheduler.triggerImmediateCheck(biz.id, biz.name, parsedOverride)
-                                            val liveBreaches = InventoryAlertEvaluator.findThresholdBreaches(state.products, parsedOverride)
+                                            val liveBreaches = InventoryAlertEvaluator.findThresholdBreaches(state.products.filterNot { it.isService }, parsedOverride)
                                             val msg = if (liveBreaches.isEmpty()) {
                                                 "Firestore stock check queued — all active SKUs are healthy."
                                             } else {
@@ -499,10 +507,10 @@ fun InventoryScreen(
 
                 val pharmacyEnabled = state.activeBusiness?.enablePharmacyModule == true
                 val categories = remember(state.products) {
-                    state.products.map { it.category.trim() }.filter { it.isNotBlank() }.distinct().sorted()
+                    state.products.filterNot { it.isService }.map { it.category.trim() }.filter { it.isNotBlank() }.distinct().sorted()
                 }
                 val units = remember(state.products) {
-                    state.products.map { it.unit.trim() }.filter { it.isNotBlank() }.distinct().sorted()
+                    state.products.filterNot { it.isService }.map { it.unit.trim() }.filter { it.isNotBlank() }.distinct().sorted()
                 }
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -511,9 +519,9 @@ fun InventoryScreen(
                 ) {
                     listOf("ACTIVE", "ARCHIVED", "ALL").forEach { status ->
                         val count = when (status) {
-                            "ACTIVE" -> state.products.count { it.isActive }
-                            "ARCHIVED" -> state.products.count { !it.isActive }
-                            else -> state.products.size
+                            "ACTIVE" -> state.products.count { !it.isService && it.isActive }
+                            "ARCHIVED" -> state.products.count { !it.isService && !it.isActive }
+                            else -> state.products.count { !it.isService }
                         }
                         FilterChip(
                             selected = selectedProductStatus == status,
@@ -541,7 +549,7 @@ fun InventoryScreen(
                         label = { Text("All categories (${categories.size})") }
                     )
                     categories.forEach { categoryName ->
-                        val count = state.products.count { it.category.equals(categoryName, ignoreCase = true) }
+                        val count = state.products.count { !it.isService && it.category.equals(categoryName, ignoreCase = true) }
                         FilterChip(
                             selected = selectedCategory.equals(categoryName, ignoreCase = true),
                             onClick = { selectedCategory = if (selectedCategory.equals(categoryName, true)) "ALL" else categoryName },
@@ -570,6 +578,7 @@ fun InventoryScreen(
                     }
                 }
                 val filtered = state.products.filter { product ->
+                    if (product.isService) return@filter false
                     val matchesSearch = search.isBlank() || product.name.contains(search, true) ||
                         product.sku.contains(search, true) || product.barcode.contains(search, true)
                     val matchesCategory = selectedCategory == "ALL" ||
@@ -615,7 +624,10 @@ fun InventoryScreen(
                         }
                     }
                 }
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     items(filtered, key = { it.id }) { prod ->
                         Card(
                             shape = RoundedCornerShape(12.dp),
@@ -750,7 +762,68 @@ fun InventoryScreen(
                     }
                 }
             } else if (selectedTab == 1) {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val services = state.products.filter { service ->
+                    service.isService && service.isActive &&
+                        (search.isBlank() || service.name.contains(search, true) ||
+                            service.sku.contains(search, true) || service.description.contains(search, true))
+                }
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    label = { Text(if (state.language == "sw") "Tafuta huduma kwa jina au msimbo" else "Search services by name or code") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("service_search_input")
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (state.language == "sw") "Huduma ${services.size} zimeonyeshwa" else "Showing ${services.size} services", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                    Text(if (state.language == "sw") "Hazipunguzi stock" else "No stock deduction", style = MaterialTheme.typography.labelSmall, color = posColors.success)
+                }
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(services, key = { it.id }) { service ->
+                        Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(service.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                        if (service.description.isNotBlank()) Text(service.description, style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                                        Text("${service.sku} • ${service.category} • ${service.unit}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                    }
+                                    PosStatusBadge(label = "SERVICE", foreground = posColors.success, container = posColors.successContainer)
+                                }
+                                Text(
+                                    "Charge: ${MoneyFormatter.format(service.sellingPriceMinor, currency)}" +
+                                        if (service.taxCalculationType == "FIXED_AMOUNT") " • Fixed tax: ${MoneyFormatter.format(service.fixedTaxMinorPerUnit, currency)}" else " • Tax: ${String.format(java.util.Locale.US, "%.1f%%", service.taxRateBps / 100.0)}",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                if (canManage) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        TextButton(onClick = { editingProduct = service }) { Text("Edit service") }
+                                        TextButton(onClick = { viewModel.archiveProduct(service) }) { Text("Archive") }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (services.isEmpty()) {
+                        item {
+                            Card {
+                                Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(if (state.language == "sw") "Bado hakuna huduma" else "No services yet", style = MaterialTheme.typography.titleMedium)
+                                    Text(if (state.language == "sw") "Ongeza Printing, Photocopy, Scanning au huduma nyingine hapa." else "Add Printing, Photocopy, Scanning or any other service here.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                                    if (canManage) OutlinedButton(onClick = { addingItemType = "SERVICE"; showAddProduct = true }) { Text(if (state.language == "sw") "Ongeza huduma" else "Add service") }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (selectedTab == 2) {
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     items(state.stockMovements, key = { it.id }) { mov ->
                         Card(
                             shape = RoundedCornerShape(10.dp),
@@ -784,6 +857,7 @@ fun InventoryScreen(
         ProductEditorDialog(
             existing = editingProduct,
             prefillDraft = prefillDraft,
+            initialItemType = editingProduct?.itemType ?: prefillDraft?.itemType ?: addingItemType,
             branchId = state.activeBranch?.id ?: "",
             currency = currency,
             isSwahili = state.language == "sw",
@@ -808,7 +882,7 @@ fun InventoryScreen(
 
     if (showBulkPriceDialog) {
         val targets = state.products.filter { product ->
-            product.isActive &&
+            !product.isService && product.isActive &&
                 (selectedCategory == "ALL" || product.category.equals(selectedCategory, ignoreCase = true)) &&
                 (selectedUnit == "ALL" || product.unit.equals(selectedUnit, ignoreCase = true)) &&
                 (search.isBlank() || product.name.contains(search, true) || product.sku.contains(search, true) || product.barcode.contains(search, true))
@@ -862,7 +936,7 @@ fun InventoryScreen(
 
     if (showBulkCategoryDialog) {
         val targets = state.products.filter { product ->
-            product.isActive &&
+            !product.isService && product.isActive &&
                 (selectedCategory == "ALL" || product.category.equals(selectedCategory, ignoreCase = true)) &&
                 (selectedUnit == "ALL" || product.unit.equals(selectedUnit, ignoreCase = true)) &&
                 (search.isBlank() || product.name.contains(search, true) || product.sku.contains(search, true) || product.barcode.contains(search, true))
@@ -960,11 +1034,11 @@ fun InventoryScreen(
 
     if (showBarcodeBatchDialog) {
         val biz = state.activeBusiness ?: Business(name = "Universal POS")
-        val lowProducts = remember(state.products) { state.products.filter { it.isActive && it.stockQty <= it.minStockLevel } }
+        val lowProducts = remember(state.products) { state.products.filter { !it.isService && it.isActive && it.stockQty <= it.minStockLevel } }
         val chosenProducts = when (stickerScope) {
             "LOW" -> lowProducts
-            "SINGLE" -> listOfNotNull(singleStickerProduct ?: state.products.firstOrNull())
-            else -> state.products.filter { it.isActive }.take(30)
+            "SINGLE" -> listOfNotNull(singleStickerProduct ?: state.products.firstOrNull { !it.isService })
+            else -> state.products.filter { !it.isService && it.isActive }.take(30)
         }
         AlertDialog(
             onDismissRequest = { showBarcodeBatchDialog = false },
@@ -973,14 +1047,14 @@ fun InventoryScreen(
                 Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Select items & copies to print or export as A4 sticker sheet PDF:", style = MaterialTheme.typography.bodySmall)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(selected = stickerScope == "ALL", onClick = { stickerScope = "ALL" }, label = { Text("All Active (${state.products.count { it.isActive }})") })
+                        FilterChip(selected = stickerScope == "ALL", onClick = { stickerScope = "ALL" }, label = { Text("All Active (${state.products.count { !it.isService && it.isActive }})") })
                         FilterChip(selected = stickerScope == "LOW", onClick = { stickerScope = "LOW" }, label = { Text("Low Stock (${lowProducts.size})") })
                         FilterChip(selected = stickerScope == "SINGLE", onClick = { stickerScope = "SINGLE" }, label = { Text("Single SKU") })
                     }
-                    if (stickerScope == "SINGLE" && state.products.isNotEmpty()) {
+                    if (stickerScope == "SINGLE" && state.products.any { !it.isService }) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            state.products.take(8).forEach { prod ->
-                                val activeSingle = (singleStickerProduct ?: state.products.firstOrNull())?.id == prod.id
+                            state.products.filterNot { it.isService }.take(8).forEach { prod ->
+                                val activeSingle = (singleStickerProduct ?: state.products.firstOrNull { !it.isService })?.id == prod.id
                                 FilterChip(selected = activeSingle, onClick = { singleStickerProduct = prod }, label = { Text(prod.name.take(18)) })
                             }
                         }
@@ -1113,7 +1187,7 @@ fun InventoryScreen(
     if (showSearchScanner) {
         BarcodeScannerDialog(
             title = "Find Product by Barcode / QR",
-            products = state.products,
+            products = state.products.filterNot { it.isService },
             currency = currency,
             onBarcodeDetected = { code ->
                 search = ScannedCodeParser.parse(code).primaryLookupCode
@@ -1130,7 +1204,7 @@ fun InventoryScreen(
     if (showScanAndLoadScanner) {
         BarcodeScannerDialog(
             title = "Scan Barcode / QR to Load Product",
-            products = state.products,
+            products = state.products.filterNot { it.isService },
             currency = currency,
             onBarcodeDetected = { code ->
                 showScanAndLoadScanner = false
@@ -1274,7 +1348,7 @@ fun InventoryScreen(
 
     if (showStockCountDialog) {
         StockCountDialog(
-            products = state.products,
+            products = state.products.filterNot { it.isService },
             isSwahili = state.language == "sw",
             onDismiss = { showStockCountDialog = false },
             onSubmit = { lines, reason ->
@@ -1445,6 +1519,7 @@ private fun ProductQrPreviewDialog(
 private fun ProductEditorDialog(
     existing: Product?,
     prefillDraft: Product? = null,
+    initialItemType: String = "PRODUCT",
     branchId: String,
     currency: String,
     isSwahili: Boolean = false,
@@ -1461,6 +1536,10 @@ private fun ProductEditorDialog(
         minor?.takeIf { it > 0L }?.let { MoneyFormatter.minorToPlainInput(it, currency) } ?: ""
 
     var name by remember { mutableStateOf(seed?.name ?: "") }
+    var itemType by remember { mutableStateOf(seed?.itemType?.takeIf { it == "SERVICE" || it == "PRODUCT" } ?: initialItemType) }
+    var description by remember { mutableStateOf(seed?.description ?: "") }
+    var serviceUnit by remember { mutableStateOf(seed?.unit?.takeIf { it.isNotBlank() } ?: "Job") }
+    var selectedServicePreset by remember { mutableStateOf("") }
     var sku by remember { mutableStateOf(seed?.sku?.takeIf { it.isNotBlank() } ?: "SKU-${(1000..9999).random()}") }
     var barcode by remember { mutableStateOf(seed?.barcode ?: "") }
     var hsnCode by remember { mutableStateOf(seed?.hsnCode ?: "") }
@@ -1524,10 +1603,175 @@ private fun ProductEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (existing == null) "Add Product" else "Edit Product") },
+        title = { Text(if (itemType == "SERVICE") { if (existing == null) "Add Service" else "Edit Service" } else { if (existing == null) "Add Product" else "Edit Product" }) },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Product Name*") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("product_name_input"))
+                if (itemType == "PRODUCT") OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Product Name*") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("product_name_input"))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = itemType == "PRODUCT", enabled = existing == null, onClick = { itemType = "PRODUCT" }, label = { Text("Product") }, modifier = Modifier.testTag("item_type_product"))
+                    FilterChip(selected = itemType == "SERVICE", enabled = existing == null, onClick = { itemType = "SERVICE" }, label = { Text("Service") }, modifier = Modifier.testTag("item_type_service"))
+                }
+                if (itemType == "SERVICE") {
+                    Text(if (isSwahili) "Aina za huduma zinazopatikana" else "Common service catalogue", style = MaterialTheme.typography.labelSmall)
+                    val servicePresets = listOf(
+                        Triple("Typing", "Typing & Documentation", "Page") to "Typing letters, reports and documents",
+                        Triple("Printing (B/W)", "Printing", "Page") to "Black and white document printing",
+                        Triple("Colour Printing", "Printing", "Page") to "Full-colour document printing",
+                        Triple("Photocopy", "Photocopy", "Copy") to "Document photocopying",
+                        Triple("Scanning", "Scanning", "Page") to "Scan documents to digital files",
+                        Triple("Lamination", "Finishing", "Page") to "Document and card lamination",
+                        Triple("Passport-size Photos", "Photography", "Set") to "Passport and ID-size photo service",
+                        Triple("Photo Printing", "Photography", "Print") to "Print photographs in selected sizes",
+                        Triple("Binding", "Binding & Finishing", "Book") to "Document binding",
+                        Triple("Spiral Binding", "Binding & Finishing", "Book") to "Spiral/comb binding",
+                        Triple("Hard Cover Binding", "Binding & Finishing", "Book") to "Hard-cover book binding",
+                        Triple("Typesetting", "Typing & Documentation", "Page") to "Document layout and typesetting",
+                        Triple("CV Writing", "Typing & Documentation", "Job") to "CV and resume preparation",
+                        Triple("Letter Writing", "Typing & Documentation", "Job") to "Business and personal letter preparation",
+                        Triple("Data Entry", "Digital Services", "Hour") to "Data entry and spreadsheet preparation",
+                        Triple("Online Applications", "Online Services", "Application") to "Online forms and application assistance",
+                        Triple("Email Services", "Online Services", "Job") to "Email setup and document sending",
+                        Triple("Internet Services", "Online Services", "Hour") to "Internet access and browsing assistance",
+                        Triple("Graphic Design", "Design & Creative", "Design") to "Flyers, posters and artwork design",
+                        Triple("Business Cards", "Design & Printing", "Set") to "Business card design and printing",
+                        Triple("Invitation Cards", "Design & Printing", "Set") to "Invitation card design and printing",
+                        Triple("Certificates", "Design & Printing", "Copy") to "Certificate design and printing",
+                        Triple("Document Editing", "Typing & Documentation", "Page") to "Editing and formatting documents",
+                        Triple("PDF Conversion", "Digital Services", "File") to "Convert documents to and from PDF",
+                        Triple("Photo Editing", "Photography", "Photo") to "Photo retouching and editing",
+                        Triple("Document Binding", "Binding & Finishing", "Book") to "Bind reports, projects and documents",
+                        Triple("A4 Printing (B/W)", "Printing", "Page") to "A4 black and white printing",
+                        Triple("A4 Printing (Colour)", "Printing", "Page") to "A4 colour printing",
+                        Triple("A3 Printing (B/W)", "Printing", "Page") to "A3 black and white printing",
+                        Triple("A3 Printing (Colour)", "Printing", "Page") to "A3 colour printing",
+                        Triple("A4 Photocopy (B/W)", "Photocopy", "Copy") to "A4 black and white photocopying",
+                        Triple("Colour Photocopy", "Photocopy", "Copy") to "Colour document photocopying",
+                        Triple("Double-sided Photocopy", "Photocopy", "Copy") to "Two-sided document photocopying",
+                        Triple("Document Formatting", "Typing & Documentation", "Document") to "Format reports, projects and office documents",
+                        Triple("Project & Report Preparation", "Typing & Documentation", "Document") to "Prepare and format projects and reports",
+                        Triple("Proofreading", "Typing & Documentation", "Page") to "Proofread and correct document text",
+                        Triple("CV Design", "Typing & Documentation", "Document") to "Design and format a professional CV",
+                        Triple("Spreadsheet Preparation", "Digital Services", "File") to "Create and format spreadsheet files",
+                        Triple("Data Processing", "Digital Services", "Hour") to "Process and organise customer data",
+                        Triple("File Download & Upload", "Digital Services", "File") to "Download or upload customer files",
+                        Triple("Email Setup & Support", "Online Services", "Job") to "Set up and assist with email use",
+                        Triple("Online Form Filling", "Online Services", "Form") to "Assist with filling online forms",
+                        Triple("Online Registration Assistance", "Online Services", "Application") to "Assist with online registrations",
+                        Triple("ID Photo", "Photography", "Set") to "ID-size photo capture and printing",
+                        Triple("Photo Retake", "Photography", "Session") to "Retake customer identification photos",
+                        Triple("A4 Lamination", "Finishing", "Piece") to "A4 document lamination",
+                        Triple("A3 Lamination", "Finishing", "Piece") to "A3 document lamination",
+                        Triple("ID/Card Lamination", "Finishing", "Piece") to "Small card and ID lamination",
+                        Triple("Paper Cutting & Trimming", "Finishing", "Job") to "Cut and trim printed materials",
+                        Triple("Folding", "Finishing", "Piece") to "Fold documents and printed materials",
+                        Triple("Saddle-stitch Booklet", "Binding & Finishing", "Book") to "Stapled booklet finishing",
+                        Triple("Perfect Binding", "Binding & Finishing", "Book") to "Perfect-bound book finishing",
+                        Triple("Wire-O Binding", "Binding & Finishing", "Book") to "Wire-O notebook and document binding",
+                        Triple("Flyer Design & Printing", "Design & Printing", "Set") to "Design and print promotional flyers",
+                        Triple("Brochure Design & Printing", "Design & Printing", "Set") to "Design and print brochures",
+                        Triple("Poster Design & Printing", "Design & Printing", "Piece") to "Design and print posters",
+                        Triple("Banner Printing", "Large Format Printing", "Piece") to "Print promotional banners",
+                        Triple("Roll-up Banner", "Large Format Printing", "Piece") to "Design and produce roll-up banners",
+                        Triple("Signboard Design & Printing", "Large Format Printing", "Piece") to "Design and print business signboards",
+                        Triple("Sticker & Label Printing", "Design & Printing", "Set") to "Print stickers and product labels",
+                        Triple("PVC ID Card Printing", "Card & Stamp Services", "Card") to "Design and print PVC identification cards",
+                        Triple("Rubber Stamp Making", "Card & Stamp Services", "Piece") to "Prepare custom rubber stamps",
+                        Triple("Letterhead Printing", "Business Printing", "Set") to "Print branded company letterheads",
+                        Triple("Business Form Printing", "Business Printing", "Set") to "Print business forms and office documents",
+                        Triple("Receipt Book Printing", "Business Printing", "Book") to "Print receipt and invoice books",
+                        Triple("Invoice Book Printing", "Business Printing", "Book") to "Print duplicate or custom invoice books",
+                        Triple("Envelope Printing", "Business Printing", "Set") to "Print branded envelopes",
+                        Triple("Calendar Printing", "Promotional Printing", "Piece") to "Print wall or desk calendars",
+                        Triple("T-shirt & Promotional Design", "Promotional Printing", "Job") to "Prepare artwork for promotional materials",
+                        Triple("Offset Print Order", "Commercial Printing", "Job") to "Prepare customer orders for offset printing",
+                        Triple("Printing Consultation", "Commercial Printing", "Session") to "Advise on print size, paper and finishing options",
+                        Triple("Stock Register Book Printing", "Business Books & Registers", "Book") to "Print custom stock control and inventory register books",
+                        Triple("Sales Book Printing", "Business Books & Registers", "Book") to "Print sales record books",
+                        Triple("Purchase Book Printing", "Business Books & Registers", "Book") to "Print purchase record books",
+                        Triple("Delivery Book Printing", "Business Books & Registers", "Book") to "Print delivery note and delivery record books",
+                        Triple("Order Book Printing", "Business Books & Registers", "Book") to "Print customer order books",
+                        Triple("Goods Received Note Book", "Business Books & Registers", "Book") to "Print goods received note books",
+                        Triple("Stores Requisition Book", "Business Books & Registers", "Book") to "Print stores requisition and issue books",
+                        Triple("Stocktaking Sheets & Books", "Business Books & Registers", "Set") to "Print stocktaking forms and books",
+                        Triple("Bin Card Printing", "Business Books & Registers", "Set") to "Print inventory bin cards",
+                        Triple("Cash Book Printing", "Business Books & Registers", "Book") to "Print cash book registers",
+                        Triple("Petty Cash Voucher Book", "Business Books & Registers", "Book") to "Print petty cash voucher books",
+                        Triple("LPO Book Printing", "Business Books & Registers", "Book") to "Print local purchase order books",
+                        Triple("Waybill Book Printing", "Business Books & Registers", "Book") to "Print waybill and dispatch books",
+                        Triple("NCR Duplicate Books", "NCR & Business Forms", "Book") to "Print duplicate carbonless business forms",
+                        Triple("NCR Triplicate Books", "NCR & Business Forms", "Book") to "Print triplicate carbonless business forms",
+                        Triple("Custom Receipt & Invoice Books", "NCR & Business Forms", "Book") to "Print numbered or customised receipt and invoice books",
+                        Triple("Wedding Invitation Cards", "Wedding & Event Printing", "Set") to "Design and print wedding invitation cards",
+                        Triple("Ribbon Wedding Cards", "Wedding & Event Printing", "Set") to "Print and finish ribbon-style wedding cards",
+                        Triple("Laminated Wedding Cards", "Wedding & Event Printing", "Set") to "Print and laminate wedding invitation cards",
+                        Triple("Luxury Wedding Cards", "Wedding & Event Printing", "Set") to "Produce premium wedding invitation cards",
+                        Triple("Wedding RSVP Cards", "Wedding & Event Printing", "Set") to "Print wedding response cards",
+                        Triple("Wedding Programme Cards", "Wedding & Event Printing", "Set") to "Print wedding ceremony programme cards",
+                        Triple("Wedding Thank-you Cards", "Wedding & Event Printing", "Set") to "Print wedding appreciation cards",
+                        Triple("Engagement Invitation Cards", "Wedding & Event Printing", "Set") to "Print engagement ceremony invitations",
+                        Triple("Send-off Invitation Cards", "Wedding & Event Printing", "Set") to "Print send-off ceremony invitations",
+                        Triple("Birthday Invitation Cards", "Event Printing", "Set") to "Print birthday party invitations",
+                        Triple("Graduation Invitation Cards", "Event Printing", "Set") to "Print graduation ceremony invitations",
+                        Triple("Corporate Event Invitations", "Event Printing", "Set") to "Print corporate and business event invitations",
+                        Triple("Funeral Programme & Memorial Cards", "Event Printing", "Set") to "Design and print memorial programmes and cards",
+                        Triple("Greeting Cards", "Event Printing", "Set") to "Print personalised greeting cards",
+                        Triple("Thank-you Cards", "Event Printing", "Set") to "Print personalised appreciation cards",
+                        Triple("Event Tickets & Entry Cards", "Event Printing", "Set") to "Print event tickets and entry cards",
+                        Triple("Table Number & Place Cards", "Wedding & Event Printing", "Set") to "Print table numbers and guest place cards",
+                        Triple("Wedding Menu Cards", "Wedding & Event Printing", "Set") to "Print wedding reception menu cards",
+                        Triple("Wedding Save-the-date Cards", "Wedding & Event Printing", "Set") to "Print save-the-date announcement cards",
+                        Triple("School Register Printing", "School & Office Registers", "Book") to "Print class and school registers",
+                        Triple("Attendance Register Printing", "School & Office Registers", "Book") to "Print staff or student attendance registers",
+                        Triple("Visitors Book Printing", "School & Office Registers", "Book") to "Print visitor and guest register books",
+                        Triple("Lesson Plan & Scheme Books", "School & Office Registers", "Book") to "Print lesson plan and scheme of work books",
+                        Triple("Job Card & Work Order Books", "Business Books & Registers", "Book") to "Print job cards and work order books",
+                        Triple("Share Certificate Books", "Business Books & Registers", "Book") to "Print share certificate books",
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        servicePresets.forEach { (preset, presetDescription) ->
+                            val (presetName, presetCategory, presetUnit) = preset
+                            FilterChip(
+                                selected = selectedServicePreset == presetName,
+                                onClick = {
+                                    selectedServicePreset = presetName
+                                    name = presetName
+                                    category = presetCategory
+                                    serviceUnit = presetUnit
+                                    description = presetDescription
+                                },
+                                label = { Text(presetName) },
+                                modifier = Modifier.testTag("service_preset_${presetName.lowercase().replace(" ", "_").replace("(", "").replace(")", "").replace("-", "_")}")
+                            )
+                        }
+                        FilterChip(
+                            selected = selectedServicePreset == "CUSTOM",
+                            onClick = { selectedServicePreset = "CUSTOM"; name = ""; description = ""; category = "Other Services"; serviceUnit = "Job" },
+                            label = { Text(if (isSwahili) "Huduma nyingine" else "Other / Custom") },
+                            modifier = Modifier.testTag("service_preset_custom")
+                        )
+                    }
+                    OutlinedTextField(value = name, onValueChange = { name = it; selectedServicePreset = "" }, label = { Text("Service Name*") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("product_name_input"))
+                    OutlinedTextField(value = description, onValueChange = { description = it.take(500) }, label = { Text("Service description (optional)") }, minLines = 2, modifier = Modifier.fillMaxWidth().testTag("service_description_input"))
+                    OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Service category") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Text("Service unit", style = MaterialTheme.typography.labelSmall)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf("Job", "Page", "Copy", "Print", "Set", "Book", "Photo", "File", "Application", "Design", "Hour", "Day", "Visit", "Service").forEach { option ->
+                            FilterChip(selected = serviceUnit == option, onClick = { serviceUnit = option }, label = { Text(option) })
+                        }
+                    }
+                    OutlinedTextField(value = sellPrice, onValueChange = { sellPrice = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } }, label = { Text("Service charge / unit ($currency)*") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth().testTag("service_charge_input"))
+                    Text("Service tax", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = taxKind == "PERCENTAGE", onClick = { taxKind = "PERCENTAGE" }, label = { Text("Percentage (%)") })
+                        FilterChip(selected = taxKind == "FIXED_AMOUNT", onClick = { taxKind = "FIXED_AMOUNT" }, label = { Text("Fixed amount") })
+                    }
+                    if (taxKind == "FIXED_AMOUNT") {
+                        OutlinedTextField(value = fixedTaxText, onValueChange = { fixedTaxText = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } }, label = { Text("Fixed tax per service ($currency)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+                    } else {
+                        OutlinedTextField(value = percentageTaxText, onValueChange = { percentageTaxText = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } }, label = { Text("Tax rate (%)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+                    }
+                    Text("Services do not create stock balances or stock movements. Enter quantity when adding a service to a sale.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = sku,
@@ -1801,11 +2045,12 @@ private fun ProductEditorDialog(
                         OutlinedTextField(value = regRef, onValueChange = { regRef = it }, label = { Text("TFDA / TMDA Ref") }, singleLine = true, modifier = Modifier.weight(1f))
                     }
                 }
+                }
             }
         },
         confirmButton = {
             Button(
-                enabled = name.isNotBlank() && sku.isNotBlank() && !duplicateSku && !duplicateBarcode,
+                enabled = name.isNotBlank() && (itemType == "SERVICE" || sku.isNotBlank()) && !duplicateSku && !duplicateBarcode && (itemType != "SERVICE" || MoneyFormatter.parseInputToMinor(sellPrice, currency) > 0L),
                 modifier = Modifier.testTag("save_product_button"),
                 onClick = {
                     val sell = MoneyFormatter.parseInputToMinor(sellPrice, currency)
@@ -1818,6 +2063,8 @@ private fun ProductEditorDialog(
                     val whole = if (wholesalePrice.isBlank()) sell else MoneyFormatter.parseInputToMinor(wholesalePrice, currency)
                     onSave(
                         (seed ?: Product()).copy(
+                            itemType = itemType,
+                            description = description.trim(),
                             branchId = existing?.branchId?.ifBlank { branchId } ?: branchId,
                             name = name.trim(),
                             sku = sku.trim(),
@@ -1826,17 +2073,17 @@ private fun ProductEditorDialog(
                             mrpMinor = MoneyFormatter.parseInputToMinor(mrpPrice, currency).coerceAtLeast(0L),
                             category = category.trim().ifBlank { "General" },
                             brand = brand.trim(),
-                            unit = unit.trim().ifBlank { "Pcs" },
-                            purchasePriceMinor = buy,
+                            unit = if (itemType == "SERVICE") serviceUnit else unit.trim().ifBlank { "Pcs" },
+                            purchasePriceMinor = if (itemType == "SERVICE") 0L else buy,
                             sellingPriceMinor = sell,
                             wholesalePriceMinor = whole,
                             taxRateBps = if (taxKind == "PERCENTAGE") ((percentageTaxText.replace(',', '.').toDoubleOrNull() ?: (defaultTaxBps / 100.0)) * 100.0).toLong().coerceIn(0L, 5000L) else (existing?.taxRateBps ?: defaultTaxBps),
                             taxCalculationType = taxKind,
                             fixedTaxMinorPerUnit = if (taxKind == "FIXED_AMOUNT") MoneyFormatter.parseInputToMinor(fixedTaxText, currency).coerceAtLeast(0L) else 0L,
-                            stockQty = existing?.stockQty ?: (stockQty.toLongOrNull() ?: 0L),
-                            minStockLevel = minStock.toLongOrNull() ?: 5L,
-                            batchNumber = batch.trim(),
-                            expiryDateIso = expiry.trim(),
+                            stockQty = if (itemType == "SERVICE") 0L else existing?.stockQty ?: (stockQty.toLongOrNull() ?: 0L),
+                            minStockLevel = if (itemType == "SERVICE") 0L else minStock.toLongOrNull() ?: 5L,
+                            batchNumber = if (itemType == "SERVICE") "" else batch.trim(),
+                            expiryDateIso = if (itemType == "SERVICE") "" else expiry.trim(),
                             requiresPrescription = requiresRx,
                             manufacturer = manufacturer.trim(),
                             registrationRef = regRef.trim(),

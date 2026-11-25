@@ -3,6 +3,7 @@ package com.example.ui.navigation
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PointOfSale
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Science
@@ -102,6 +104,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -140,6 +143,7 @@ import com.example.ui.screens.ReceiptPreviewDialog
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.SaleDocumentsScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.ServiceOrdersScreen
 import com.example.ui.screens.automation.AutomationCenterScreen
 import com.example.ui.screens.engines.CommandCenterScreen
 import com.example.ui.screens.engines.DigitalTwinScreen
@@ -177,6 +181,7 @@ enum class PosNavDestination(
     DOCUMENTS(Icons.AutoMirrored.Filled.ReceiptLong, NavGroup.COMMERCE, "Bills & Orders"),
     ONLINE_STORE(Icons.Filled.Storefront, NavGroup.COMMERCE, "Online Store"),
     INVENTORY(Icons.Filled.Inventory2, NavGroup.OPERATIONS, "Items"),
+    SERVICE_ORDERS(Icons.Filled.Print, NavGroup.OPERATIONS, "Service Orders"),
     OPERATIONS_HUB(Icons.Filled.Factory, NavGroup.OPERATIONS, "BOM & Restock"),
     CRM_SUPPLY(Icons.Filled.Groups, NavGroup.OPERATIONS, "CRM & Supply"),
     FINANCE(Icons.Filled.AccountBalance, NavGroup.FINANCE, "Finance"),
@@ -223,12 +228,16 @@ fun PosAppScaffold(
     )
 
     val engineState by viewModel.engines.state.collectAsStateWithLifecycle()
+    val serviceOrders by viewModel.serviceOrders.collectAsStateWithLifecycle()
     val suiteState by viewModel.suite.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val posColors = LocalPosColors.current
+    // Let the global workspace bar collapse while a screen's scroll container moves.
+    // This returns vertical space to inventory/settings lists without removing navigation.
+    val topAppBarScrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
     val inventoryMonitorScheduler = remember(context) {
         com.example.nativebridge.services.InventoryMonitorScheduler(context.applicationContext)
     }
@@ -290,6 +299,7 @@ fun PosAppScaffold(
         PosNavDestination.DOCUMENTS -> state.strings.documents
         PosNavDestination.ONLINE_STORE -> state.strings.onlineStore
         PosNavDestination.INVENTORY -> state.strings.inventory
+        PosNavDestination.SERVICE_ORDERS -> if (state.language == "sw") "Oda za Huduma" else "Service Orders"
         PosNavDestination.CRM_SUPPLY -> state.strings.contacts
         PosNavDestination.FINANCE -> state.strings.finance
         PosNavDestination.EXPENSE_TEMPLATES -> if (state.language == "sw") "Template za Matumizi" else "Expense Templates"
@@ -315,6 +325,7 @@ fun PosAppScaffold(
             "DOCUMENTS", "SALE_ORDERS", "BILLS" -> PosNavDestination.DOCUMENTS
             "ONLINE_STORE", "STORE" -> PosNavDestination.ONLINE_STORE
             "INVENTORY", "ITEMS" -> PosNavDestination.INVENTORY
+            "SERVICE_ORDERS", "PRINT_ORDERS", "SERVICE_JOBS" -> PosNavDestination.SERVICE_ORDERS
             "OPERATIONS_HUB" -> PosNavDestination.OPERATIONS_HUB
             "CRM_SUPPLY" -> PosNavDestination.CRM_SUPPLY
             "FINANCE" -> PosNavDestination.FINANCE
@@ -415,10 +426,13 @@ fun PosAppScaffold(
         }
     ) {
         Scaffold(
+            modifier = Modifier.nestedScroll(topAppBarScrollBehavior.nestedScrollConnection),
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
+                Column {
                 TopAppBar(
+                    scrollBehavior = topAppBarScrollBehavior,
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.surface,
                         titleContentColor = MaterialTheme.colorScheme.onSurface,
@@ -664,6 +678,29 @@ fun PosAppScaffold(
                         }
                     }
                 )
+                AnimatedVisibility(
+                    visible = topAppBarScrollBehavior.state.collapsedFraction < 0.5f
+                ) {
+                                    SyncStatusBar(
+                                        hasInternet = hasInternet,
+                                        isOfflineMode = state.isOfflineMode,
+                                        isSyncing = state.isSyncingQueue || state.isDashboardRefreshing,
+                                        pendingCount = totalPendingSync,
+                                        syncErrorMessage = state.syncErrorMessage,
+                                        lastSyncEpochMs = state.lastSyncSuccessEpochMs ?: state.lastDashboardSyncEpochMs,
+                                        language = state.language,
+                                        onBarClick = { showSyncQueueDialog = true },
+                                        onActionClick = {
+                                            when {
+                                                state.isOfflineMode -> viewModel.toggleOfflineMode(false)
+                                                hasInternet && totalPendingSync > 0 -> viewModel.syncOfflineQueueNow()
+                                                hasInternet && !state.syncErrorMessage.isNullOrBlank() -> viewModel.syncOfflineQueueNow()
+                                                else -> showSyncQueueDialog = true
+                                            }
+                                        }
+                                    )
+                }
+                }
             },
             bottomBar = {
                 BoxWithConstraints {
@@ -688,24 +725,6 @@ fun PosAppScaffold(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                SyncStatusBar(
-                    hasInternet = hasInternet,
-                    isOfflineMode = state.isOfflineMode,
-                    isSyncing = state.isSyncingQueue || state.isDashboardRefreshing,
-                    pendingCount = totalPendingSync,
-                    syncErrorMessage = state.syncErrorMessage,
-                    lastSyncEpochMs = state.lastSyncSuccessEpochMs ?: state.lastDashboardSyncEpochMs,
-                    language = state.language,
-                    onBarClick = { showSyncQueueDialog = true },
-                    onActionClick = {
-                        when {
-                            state.isOfflineMode -> viewModel.toggleOfflineMode(false)
-                            hasInternet && totalPendingSync > 0 -> viewModel.syncOfflineQueueNow()
-                            hasInternet && !state.syncErrorMessage.isNullOrBlank() -> viewModel.syncOfflineQueueNow()
-                            else -> showSyncQueueDialog = true
-                        }
-                    }
-                )
                 BoxWithConstraints(
                     modifier = Modifier
                         .weight(1f)
@@ -783,6 +802,13 @@ fun PosAppScaffold(
                                 suiteState = suiteState,
                                 viewModel = viewModel,
                                 onNavigateToPos = { activeDest = PosNavDestination.POS }
+                            )
+                            PosNavDestination.SERVICE_ORDERS -> ServiceOrdersScreen(
+                                services = state.products.filter { it.isService && it.isActive },
+                                orders = serviceOrders,
+                                currency = state.activeBusiness?.currency ?: "TZS",
+                                onCreateOrder = viewModel::createServiceOrder,
+                                onUpdateStatus = viewModel::updateServiceOrderStatus
                             )
                             PosNavDestination.INVENTORY -> InventoryScreen(
                                 state = state,

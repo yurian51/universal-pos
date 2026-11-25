@@ -178,3 +178,25 @@ interface CsvDatasetDao {
     @Query("DELETE FROM bi_csv_datasets WHERE businessId = :businessId")
     suspend fun deleteForBusiness(businessId: String): Int
 }
+
+
+@Dao
+interface ServiceOrderDao {
+    @Query("SELECT * FROM service_orders WHERE businessId = :businessId ORDER BY createdEpochMs DESC")
+    fun observeForBusiness(businessId: String): Flow<List<ServiceOrderEntity>>
+
+    @Query("SELECT * FROM service_orders WHERE id = :id LIMIT 1")
+    suspend fun findById(id: String): ServiceOrderEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(order: ServiceOrderEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(orders: List<ServiceOrderEntity>)
+
+    @Query("UPDATE service_orders SET status = :status, statusNote = :note, updatedEpochMs = :updatedEpochMs WHERE id = :id AND businessId = :businessId")
+    suspend fun updateStatus(id: String, businessId: String, status: String, note: String, updatedEpochMs: Long): Int
+
+    @Query("DELETE FROM service_orders WHERE id = :id AND businessId = :businessId")
+    suspend fun delete(id: String, businessId: String): Int
+}

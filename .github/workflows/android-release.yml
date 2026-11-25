@@ -6,6 +6,8 @@ on:
       - main
       - master
       - "feat/**"
+      - "fix/**"
+      - "feature/**"
     tags:
       - "v*"
   pull_request:
@@ -117,6 +119,9 @@ jobs:
           test -s "$KEYSTORE_FILE"
           keytool -list -keystore "$KEYSTORE_FILE" -storepass "$STORE_PASSWORD" -alias upload >/dev/null
           echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+
+      - name: Run Android Lint static analysis
+        run: gradle :app:lintDebug --stacktrace
 
       - name: Run all debug unit and Robolectric tests
         run: gradle :app:testDebugUnitTest --stacktrace

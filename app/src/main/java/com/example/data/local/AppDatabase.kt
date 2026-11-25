@@ -17,9 +17,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ParkedCartEntity::class,
         OutboxEventEntity::class,
         SimulationScenarioEntity::class,
-        CsvDatasetEntity::class
+        CsvDatasetEntity::class,
+        ServiceOrderEntity::class
     ],
-    version = 10,
+    version = 11,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -33,24 +34,11 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun eventDao(): EventDao
     abstract fun simulationScenarioDao(): SimulationScenarioDao
     abstract fun csvDatasetDao(): CsvDatasetDao
+    abstract fun serviceOrderDao(): ServiceOrderDao
 
     companion object {
         @Volatile
         private var INSTANCE: AppDatabase? = null
-
-        val MIGRATION_9_10 = object : Migration(9, 10) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL(
-                    """CREATE TABLE IF NOT EXISTS bi_csv_datasets (
-                        businessId TEXT NOT NULL PRIMARY KEY,
-                        fileName TEXT NOT NULL,
-                        csvContent TEXT NOT NULL,
-                        rowCount INTEGER NOT NULL,
-                        importedEpochMs INTEGER NOT NULL
-                    )""".trimIndent()
-                )
-            }
-        }
 
         val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -58,60 +46,36 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE cached_products ADD COLUMN color TEXT NOT NULL DEFAULT ''")
                 db.execSQL("ALTER TABLE cached_products ADD COLUMN weightOrMeasure TEXT NOT NULL DEFAULT ''")
                 db.execSQL("ALTER TABLE cached_products ADD COLUMN warrantyMonths INTEGER NOT NULL DEFAULT 0")
-
                 db.execSQL("ALTER TABLE offline_sale_queue ADD COLUMN transactionId TEXT NOT NULL DEFAULT ''")
                 db.execSQL("ALTER TABLE offline_sale_queue ADD COLUMN terminalId TEXT NOT NULL DEFAULT 'POS-01'")
                 db.execSQL("ALTER TABLE offline_sale_queue ADD COLUMN localSequence INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("ALTER TABLE offline_sale_queue ADD COLUMN payloadVersion INTEGER NOT NULL DEFAULT 2")
-
-                db.execSQL(
-                    """
+                db.execSQL("""
                     CREATE TABLE IF NOT EXISTS outbox_events (
-                        id TEXT NOT NULL PRIMARY KEY,
-                        businessId TEXT NOT NULL,
-                        branchId TEXT NOT NULL,
-                        eventType TEXT NOT NULL,
-                        correlationId TEXT NOT NULL,
-                        payloadVersion INTEGER NOT NULL,
-                        payloadJson TEXT NOT NULL,
-                        status TEXT NOT NULL,
-                        retryCount INTEGER NOT NULL,
-                        lastError TEXT NOT NULL,
-                        createdEpochMs INTEGER NOT NULL
+                        id TEXT NOT NULL PRIMARY KEY, businessId TEXT NOT NULL, branchId TEXT NOT NULL,
+                        eventType TEXT NOT NULL, correlationId TEXT NOT NULL, payloadVersion INTEGER NOT NULL,
+                        payloadJson TEXT NOT NULL, status TEXT NOT NULL, retryCount INTEGER NOT NULL,
+                        lastError TEXT NOT NULL, createdEpochMs INTEGER NOT NULL
                     )
-                    """.trimIndent()
-                )
-
-                db.execSQL(
-                    """
+                """.trimIndent())
+                db.execSQL("""
                     CREATE TABLE IF NOT EXISTS simulation_scenarios (
-                        id TEXT NOT NULL PRIMARY KEY,
-                        businessId TEXT NOT NULL,
-                        name TEXT NOT NULL,
-                        scenarioType TEXT NOT NULL,
-                        parametersJson TEXT NOT NULL,
-                        resultJson TEXT NOT NULL,
-                        createdByUid TEXT NOT NULL,
-                        createdEpochMs INTEGER NOT NULL
+                        id TEXT NOT NULL PRIMARY KEY, businessId TEXT NOT NULL, name TEXT NOT NULL,
+                        scenarioType TEXT NOT NULL, parametersJson TEXT NOT NULL, resultJson TEXT NOT NULL,
+                        createdByUid TEXT NOT NULL, createdEpochMs INTEGER NOT NULL
                     )
-                    """.trimIndent()
-                )
+                """.trimIndent())
             }
         }
 
         val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL(
-                    """
+                db.execSQL("""
                     CREATE TABLE IF NOT EXISTS products (
                         id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
-                        name TEXT NOT NULL,
-                        price REAL NOT NULL,
-                        barcode TEXT NOT NULL,
-                        stock_quantity INTEGER NOT NULL
+                        name TEXT NOT NULL, price REAL NOT NULL, barcode TEXT NOT NULL, stock_quantity INTEGER NOT NULL
                     )
-                    """.trimIndent()
-                )
+                """.trimIndent())
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_products_barcode ON products (barcode)")
             }
         }
@@ -126,10 +90,7 @@ abstract class AppDatabase : RoomDatabase() {
 
         val MIGRATION_5_6 = object : Migration(5, 6) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL(
-                    "ALTER TABLE offline_sale_queue " +
-                        "ADD COLUMN requestFingerprint TEXT NOT NULL DEFAULT ''"
-                )
+                db.execSQL("ALTER TABLE offline_sale_queue ADD COLUMN requestFingerprint TEXT NOT NULL DEFAULT ''")
             }
         }
 
@@ -156,45 +117,29 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE cached_products ADD COLUMN secondaryStockRemainder INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("ALTER TABLE cached_products ADD COLUMN openingStockQty INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("ALTER TABLE cached_products ADD COLUMN customFieldsJson TEXT NOT NULL DEFAULT '{}'")
-
                 db.execSQL("ALTER TABLE offline_sale_queue ADD COLUMN invoicePrefix TEXT NOT NULL DEFAULT 'INV'")
                 db.execSQL("ALTER TABLE offline_sale_queue ADD COLUMN taxEnabled INTEGER NOT NULL DEFAULT 1")
                 db.execSQL("ALTER TABLE offline_sale_queue ADD COLUMN additionalChargeLabel TEXT NOT NULL DEFAULT ''")
                 db.execSQL("ALTER TABLE offline_sale_queue ADD COLUMN additionalChargeMinor INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("ALTER TABLE offline_sale_queue ADD COLUMN roundOffMinor INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("ALTER TABLE offline_sale_queue ADD COLUMN dueDateIso TEXT NOT NULL DEFAULT ''")
-
-                db.execSQL(
-                    """
+                db.execSQL("""
                     CREATE TABLE IF NOT EXISTS offline_expense_queue (
-                        localId TEXT NOT NULL PRIMARY KEY,
-                        businessId TEXT NOT NULL,
-                        branchId TEXT NOT NULL,
-                        expenseNumber TEXT NOT NULL,
-                        expenseDateIso TEXT NOT NULL,
-                        expenseTimeLabel TEXT NOT NULL,
-                        firmName TEXT NOT NULL,
-                        title TEXT NOT NULL,
-                        category TEXT NOT NULL,
-                        taxEnabled INTEGER NOT NULL,
-                        taxMinor INTEGER NOT NULL,
-                        amountMinor INTEGER NOT NULL,
-                        paymentMethod TEXT NOT NULL,
-                        billedItemsJson TEXT NOT NULL,
-                        notes TEXT NOT NULL,
-                        recordedByUid TEXT NOT NULL,
-                        syncStatus TEXT NOT NULL,
-                        retryCount INTEGER NOT NULL,
-                        lastError TEXT NOT NULL,
+                        localId TEXT NOT NULL PRIMARY KEY, businessId TEXT NOT NULL, branchId TEXT NOT NULL,
+                        expenseNumber TEXT NOT NULL, expenseDateIso TEXT NOT NULL, expenseTimeLabel TEXT NOT NULL,
+                        firmName TEXT NOT NULL, title TEXT NOT NULL, category TEXT NOT NULL, taxEnabled INTEGER NOT NULL,
+                        taxMinor INTEGER NOT NULL, amountMinor INTEGER NOT NULL, paymentMethod TEXT NOT NULL,
+                        billedItemsJson TEXT NOT NULL, notes TEXT NOT NULL, recordedByUid TEXT NOT NULL,
+                        syncStatus TEXT NOT NULL, retryCount INTEGER NOT NULL, lastError TEXT NOT NULL,
                         createdEpochMs INTEGER NOT NULL
                     )
-                    """.trimIndent()
-                )
+                """.trimIndent())
             }
         }
 
         val MIGRATION_9_10 = object : Migration(9, 10) {
             override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS bi_csv_datasets (businessId TEXT NOT NULL PRIMARY KEY, fileName TEXT NOT NULL, csvContent TEXT NOT NULL, rowCount INTEGER NOT NULL, importedEpochMs INTEGER NOT NULL)")
                 db.execSQL("ALTER TABLE parked_carts ADD COLUMN cashierUid TEXT NOT NULL DEFAULT ''")
                 db.execSQL("ALTER TABLE parked_carts ADD COLUMN cashierName TEXT NOT NULL DEFAULT ''")
                 db.execSQL("ALTER TABLE parked_carts ADD COLUMN taxEnabled INTEGER NOT NULL DEFAULT 1")
@@ -207,6 +152,27 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS service_orders (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        businessId TEXT NOT NULL, branchId TEXT NOT NULL, orderNumber TEXT NOT NULL,
+                        customerId TEXT NOT NULL, customerName TEXT NOT NULL, customerPhone TEXT NOT NULL,
+                        serviceProductId TEXT NOT NULL, serviceName TEXT NOT NULL, serviceCategory TEXT NOT NULL,
+                        quantity INTEGER NOT NULL, unit TEXT NOT NULL, paperSize TEXT NOT NULL, paperType TEXT NOT NULL,
+                        printSides TEXT NOT NULL, colourMode TEXT NOT NULL, pageCount INTEGER NOT NULL,
+                        copyCount INTEGER NOT NULL, finishingJson TEXT NOT NULL, eventDateIso TEXT NOT NULL,
+                        dueDateIso TEXT NOT NULL, designNotes TEXT NOT NULL, customerInstructions TEXT NOT NULL,
+                        quotedAmountMinor INTEGER NOT NULL, depositAmountMinor INTEGER NOT NULL,
+                        balanceAmountMinor INTEGER NOT NULL, status TEXT NOT NULL, statusNote TEXT NOT NULL,
+                        createdEpochMs INTEGER NOT NULL, updatedEpochMs INTEGER NOT NULL
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_service_orders_businessId_createdEpochMs ON service_orders (businessId, createdEpochMs)")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -214,14 +180,9 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "universal_pos_offline.db"
                 ).addMigrations(
-                    MIGRATION_2_3,
-                    MIGRATION_3_4,
-                    MIGRATION_4_5,
-                    MIGRATION_5_6,
-                    MIGRATION_6_7,
-                    MIGRATION_7_8,
-                    MIGRATION_8_9,
-                    MIGRATION_9_10
+                    MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
+                    MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10,
+                    MIGRATION_10_11
                 ).build().also { INSTANCE = it }
             }
         }

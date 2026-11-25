@@ -115,6 +115,8 @@ fun HomeTransactionsScreen(
     val biz = state.activeBusiness
     val currency = biz?.currency ?: "TZS"
     val tz = biz?.timezone ?: "Africa/Dar_es_Salaam"
+    val dateFormat = biz?.dateFormat ?: "DD/MM/YYYY"
+    val timeFormat = biz?.timeFormat ?: "24H"
     val todayIso = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
 
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -270,7 +272,7 @@ fun HomeTransactionsScreen(
                 }
 
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 92.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -300,6 +302,8 @@ fun HomeTransactionsScreen(
                                     isOverdue = row.isOverdue,
                                     currency = currency,
                                     timezone = tz,
+                                    dateFormat = dateFormat,
+                                    timeFormat = timeFormat,
                                     onViewReceipt = { viewModel.showReceiptPreview(row.sale) },
                                     onPrint = {
                                         if (biz != null) {
@@ -320,6 +324,8 @@ fun HomeTransactionsScreen(
                                     isOverdue = row.isOverdue,
                                     currency = currency,
                                     timezone = tz,
+                                    dateFormat = dateFormat,
+                                    timeFormat = timeFormat,
                                     onShare = {
                                         val msg = "${biz?.name ?: "Universal POS"} Purchase ${row.po.poNumber}\nSupplier: ${row.po.supplierName}\nTotal: ${MoneyFormatter.format(row.po.totalCostMinor, currency)}\nBalance: ${MoneyFormatter.format(row.po.balanceMinor, currency)}"
                                         ReceiptAndExportHelper.shareWhatsAppOrReminder(context, "", "Purchase ${row.po.poNumber}", msg)
@@ -331,6 +337,8 @@ fun HomeTransactionsScreen(
                                     expense = row.expense,
                                     currency = currency,
                                     timezone = tz,
+                                    dateFormat = dateFormat,
+                                    timeFormat = timeFormat,
                                     onShare = {
                                         val num = row.expense.expenseNumber.ifBlank { row.expense.id.take(8) }
                                         val msg = "${biz?.name ?: "Universal POS"} Expense $num\n${row.expense.title} (${row.expense.category})\nAmount: ${MoneyFormatter.format(row.expense.amountMinor, currency)}"
@@ -566,6 +574,8 @@ private fun SaleTransactionCard(
     isOverdue: Boolean,
     currency: String,
     timezone: String,
+    dateFormat: String,
+    timeFormat: String,
     onViewReceipt: () -> Unit,
     onPrint: () -> Unit,
     onShare: () -> Unit,
@@ -591,7 +601,7 @@ private fun SaleTransactionCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        "${sale.receiptNumber} · ${MoneyFormatter.formatTimestamp(sale.createdAt, timezone)}",
+                        "${sale.receiptNumber} · ${MoneyFormatter.formatTimestamp(sale.createdAt, timezone, dateFormat, timeFormat)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = posColors.mutedText
                     )
@@ -648,6 +658,8 @@ private fun PurchaseTransactionCard(
     isOverdue: Boolean,
     currency: String,
     timezone: String,
+    dateFormat: String,
+    timeFormat: String,
     onShare: () -> Unit,
     onReceiveStock: () -> Unit,
     onRecordPaymentOut: () -> Unit
@@ -664,7 +676,7 @@ private fun PurchaseTransactionCard(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(po.supplierName.ifBlank { "Supplier" }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    Text("${po.poNumber} · ${MoneyFormatter.formatTimestamp(po.createdAt, timezone)}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                    Text("${po.poNumber} · ${MoneyFormatter.formatTimestamp(po.createdAt, timezone, dateFormat, timeFormat)}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                 }
                 TxTypeBadge(
                     label = if (isOverdue) "OVERDUE" else "PURCHASE",
@@ -717,11 +729,13 @@ private fun ExpenseTransactionCard(
     expense: Expense,
     currency: String,
     timezone: String,
+    dateFormat: String,
+    timeFormat: String,
     onShare: () -> Unit
 ) {
     val posColors = LocalPosColors.current
     val number = expense.expenseNumber.ifBlank { expense.id.take(8).uppercase() }
-    val dateText = expense.expenseDateIso.ifBlank { MoneyFormatter.formatTimestamp(expense.createdAt, timezone) }
+    val dateText = expense.expenseDateIso.ifBlank { MoneyFormatter.formatTimestamp(expense.createdAt, timezone, dateFormat, timeFormat) }
     Card(
         modifier = Modifier.fillMaxWidth().testTag("home_expense_card_${expense.id}"),
         shape = RoundedCornerShape(14.dp),

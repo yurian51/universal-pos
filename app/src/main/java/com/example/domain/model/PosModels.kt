@@ -69,6 +69,7 @@ data class Business(
     val fiscalPeriodLabel: String = "FY2026",
     val timezone: String = "Africa/Dar_es_Salaam",
     val dateFormat: String = "DD/MM/YYYY",
+    val timeFormat: String = "24H", // 12H or 24H
     val quantityDecimalPlaces: Long = 2L,
     val decimalSeparator: String = ".",
     val groupingSeparator: String = ",",

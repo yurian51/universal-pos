@@ -10,6 +10,7 @@ import com.example.data.local.OfflineSaleQueueEntity
 import com.example.data.local.OfflineSyncStates
 import com.example.data.local.OutboxEventEntity
 import com.example.data.local.ParkedCartEntity
+import com.example.data.local.ServiceOrderEntity
 import com.example.data.local.PosDatabase
 import com.example.domain.automation.AutomationEventTypes
 import com.example.domain.automation.PosDomainEvent
@@ -43,6 +44,7 @@ import com.example.domain.model.RefundRecord
 import com.example.domain.model.ReturnLineItem
 import com.example.domain.model.RolePermissionMatrix
 import com.example.domain.model.Sale
+import com.example.domain.model.ServiceOrder
 import com.example.domain.model.StockMovement
 import com.example.domain.model.Supplier
 import com.example.domain.model.UserDirectoryEntry
@@ -625,6 +627,64 @@ class PosRepository(
         }
     }
 
+    /**
+     * Business-scoped cloud stream for service jobs. Room remains the UI source;
+     * callers merge snapshots into Room so the production queue works offline.
+     */
+    fun observeServiceOrders(businessId: String): Flow<List<ServiceOrderEntity>> {
+        val uid = requireUserId()
+        val path = "businesses/$businessId/service_orders"
+        return safeCollectionFlow(path) {
+            db.collection("businesses").document(businessId)
+                .collection("service_orders")
+                .whereArrayContains("memberUids", uid)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.documents.mapNotNull { doc ->
+                        val storedBusinessId = doc.getString("businessId") ?: return@mapNotNull null
+                        if (storedBusinessId != businessId) return@mapNotNull null
+                        val finishing = (doc.get("finishing") as? List<*>)
+                            ?.filterIsInstance<String>()
+                            .orEmpty()
+                        val createdAt = doc.getTimestamp("createdAt")?.toDate()?.time ?: 0L
+                        val updatedAt = doc.getTimestamp("updatedAt")?.toDate()?.time ?: createdAt
+                        ServiceOrderEntity(
+                            id = doc.id,
+                            businessId = storedBusinessId,
+                            branchId = doc.getString("branchId").orEmpty(),
+                            orderNumber = doc.getString("orderNumber").orEmpty(),
+                            customerId = doc.getString("customerId").orEmpty(),
+                            customerName = doc.getString("customerName").orEmpty(),
+                            customerPhone = doc.getString("customerPhone").orEmpty(),
+                            serviceProductId = doc.getString("serviceProductId").orEmpty(),
+                            serviceName = doc.getString("serviceName").orEmpty(),
+                            serviceCategory = doc.getString("serviceCategory").orEmpty(),
+                            quantity = doc.getLong("quantity") ?: 1L,
+                            unit = doc.getString("unit").orEmpty(),
+                            paperSize = doc.getString("paperSize").orEmpty(),
+                            paperType = doc.getString("paperType").orEmpty(),
+                            printSides = doc.getString("printSides").orEmpty(),
+                            colourMode = doc.getString("colourMode").orEmpty(),
+                            pageCount = doc.getLong("pageCount") ?: 0L,
+                            copyCount = doc.getLong("copyCount") ?: 1L,
+                            finishingJson = JSONArray(finishing).toString(),
+                            eventDateIso = doc.getString("eventDateIso").orEmpty(),
+                            dueDateIso = doc.getString("dueDateIso").orEmpty(),
+                            designNotes = doc.getString("designNotes").orEmpty(),
+                            customerInstructions = doc.getString("customerInstructions").orEmpty(),
+                            quotedAmountMinor = doc.getLong("quotedAmountMinor") ?: 0L,
+                            depositAmountMinor = doc.getLong("depositAmountMinor") ?: 0L,
+                            balanceAmountMinor = doc.getLong("balanceAmountMinor") ?: 0L,
+                            status = doc.getString("status") ?: "RECEIVED",
+                            statusNote = doc.getString("statusNote").orEmpty(),
+                            createdEpochMs = doc.getLong("createdEpochMs") ?: createdAt,
+                            updatedEpochMs = doc.getLong("updatedEpochMs") ?: updatedAt
+                        )
+                    }
+                }
+        }
+    }
+
     fun observeProducts(businessId: String): Flow<List<Product>> {
         val uid = requireUserId()
         val path = "businesses/$businessId/products"
@@ -942,6 +1002,7 @@ class PosRepository(
                     "fiscalPeriodLabel" to business.fiscalPeriodLabel.take(40),
                     "timezone" to business.timezone.take(80),
                     "dateFormat" to (business.dateFormat.takeIf { it in setOf("DD/MM/YYYY", "MM/DD/YYYY", "YYYY-MM-DD") } ?: "DD/MM/YYYY"),
+                    "timeFormat" to (business.timeFormat.takeIf { it in setOf("12H", "24H") } ?: "24H"),
                     "quantityDecimalPlaces" to business.quantityDecimalPlaces.coerceIn(0L, 4L),
                     "decimalSeparator" to (business.decimalSeparator.takeIf { it in setOf(".", ",") } ?: "."),
                     "groupingSeparator" to (business.groupingSeparator.takeIf { it in setOf(".", ",", " ", "'") } ?: ","),
@@ -1561,6 +1622,97 @@ class PosRepository(
     // -------------------------------------------------------------------------
     // Products & Inventory (Atomic Stock Movements & Audit Trails)
     // -------------------------------------------------------------------------
+    /**
+     * Writes a stable, business-scoped service order document. Firestore's Android
+     * offline persistence queues this write when the device has no network; the
+     * Room copy remains the immediate source for the local production queue.
+     */
+    suspend fun saveServiceOrder(business: Business, order: ServiceOrder): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            require(order.businessId == business.id) { "Service order belongs to another business." }
+            require(order.id.isNotBlank() && order.id.length <= 128) { "Service order ID is invalid." }
+            require(business.ownerId == uid || uid in business.memberUids) { "You are not a member of this business." }
+            val orderRef = db.collection("businesses").document(business.id)
+                .collection("service_orders").document(order.id)
+            orderRef.set(
+                mapOf(
+                    "id" to order.id,
+                    "businessId" to business.id,
+                    "ownerId" to business.ownerId,
+                    "memberUids" to business.memberUids,
+                    "branchId" to order.branchId,
+                    "orderNumber" to order.orderNumber,
+                    "customerId" to order.customerId,
+                    "customerName" to order.customerName,
+                    "customerPhone" to order.customerPhone,
+                    "serviceProductId" to order.serviceProductId,
+                    "serviceName" to order.serviceName,
+                    "serviceCategory" to order.serviceCategory,
+                    "quantity" to order.quantity,
+                    "unit" to order.unit,
+                    "paperSize" to order.paperSize,
+                    "paperType" to order.paperType,
+                    "printSides" to order.printSides,
+                    "colourMode" to order.colourMode,
+                    "pageCount" to order.pageCount,
+                    "copyCount" to order.copyCount,
+                    "finishing" to order.finishing,
+                    "finishingJson" to JSONArray(order.finishing).toString(),
+                    "createdEpochMs" to order.createdEpochMs,
+                    "updatedEpochMs" to order.updatedEpochMs,
+                    "eventDateIso" to order.eventDateIso,
+                    "dueDateIso" to order.dueDateIso,
+                    "designNotes" to order.designNotes,
+                    "customerInstructions" to order.customerInstructions,
+                    "quotedAmountMinor" to order.quotedAmountMinor,
+                    "depositAmountMinor" to order.depositAmountMinor,
+                    "balanceAmountMinor" to order.balanceAmountMinor,
+                    "status" to order.status,
+                    "statusNote" to order.statusNote,
+                    "createdByUid" to uid,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/service_orders")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateServiceOrderStatus(
+        businessId: String,
+        orderId: String,
+        nextStatus: String,
+        note: String,
+        updatedEpochMs: Long
+    ): Result<Unit> {
+        return try {
+            requireUserId()
+            require(orderId.isNotBlank()) { "Service order ID is required." }
+            db.collection("businesses").document(businessId)
+                .collection("service_orders").document(orderId)
+                .update(
+                    mapOf(
+                        "status" to nextStatus,
+                        "statusNote" to note.trim().take(500),
+                        "updatedEpochMs" to updatedEpochMs,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "businesses/$businessId/service_orders")
+            Result.failure(e)
+        }
+    }
+
     suspend fun saveProduct(
         business: Business,
         product: Product,
@@ -1584,6 +1736,8 @@ class PosRepository(
                         "memberUids" to business.memberUids,
                         "branchId" to product.branchId,
                         "warehouseId" to product.warehouseId,
+                        "itemType" to if (product.isService) "SERVICE" else "PRODUCT",
+                        "description" to product.description.take(500),
                         "name" to product.name.take(160),
                         "sku" to product.sku.take(64),
                         "barcode" to product.barcode.take(64),
@@ -1648,7 +1802,7 @@ class PosRepository(
                     bizRef.collection("audit_logs").document(newDocId("aud")),
                     auditMap(
                         business, uid, actorName, actorRole,
-                        "CREATE_PRODUCT", "PRODUCT", productId,
+                        if (product.isService) "CREATE_SERVICE" else "CREATE_PRODUCT", if (product.isService) "SERVICE" else "PRODUCT", productId,
                         "Added SKU ${product.sku} (${product.name}) qty=${product.stockQty}",
                         product.branchId
                     )
@@ -1659,6 +1813,8 @@ class PosRepository(
                     mapOf(
                         "branchId" to product.branchId,
                         "warehouseId" to product.warehouseId,
+                        "itemType" to if (product.isService) "SERVICE" else "PRODUCT",
+                        "description" to product.description.take(500),
                         "name" to product.name.take(160),
                         "sku" to product.sku.take(64),
                         "barcode" to product.barcode.take(64),
@@ -1693,13 +1849,13 @@ class PosRepository(
                 bizRef.collection("audit_logs").document(newDocId("aud")).set(
                     auditMap(
                         business, uid, actorName, actorRole,
-                        "UPDATE_PRODUCT", "PRODUCT", productId,
+                        if (product.isService) "UPDATE_SERVICE" else "UPDATE_PRODUCT", if (product.isService) "SERVICE" else "PRODUCT", productId,
                         "Updated SKU ${product.sku} (${product.name})",
                         product.branchId
                     )
                 ).await()
             }
-            if (product.stockQty <= product.minStockLevel) {
+            if (!product.isService && product.stockQty <= product.minStockLevel) {
                 enqueueAutomationOutbox(
                     event = PosDomainEvent(
                         eventType = AutomationEventTypes.INVENTORY_LOW_STOCK,

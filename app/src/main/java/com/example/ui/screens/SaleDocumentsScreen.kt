@@ -95,6 +95,8 @@ fun SaleDocumentsScreen(
     val isSw = state.language == "sw"
     val currency = state.activeBusiness?.currency ?: "TZS"
     val tz = state.activeBusiness?.timezone ?: "Africa/Dar_es_Salaam"
+    val dateFormat = state.activeBusiness?.dateFormat ?: "DD/MM/YYYY"
+    val timeFormat = state.activeBusiness?.timeFormat ?: "24H"
     val posColors = LocalPosColors.current
     val context = LocalContext.current
 
@@ -468,7 +470,7 @@ fun SaleDocumentsScreen(
                                     ) {
                                         Column {
                                             Text(q.receiptNumber, fontWeight = FontWeight.Bold)
-                                            Text("${q.customerName} • ${MoneyFormatter.formatTimestamp(q.createdAt, tz)}", style = MaterialTheme.typography.bodySmall)
+                                            Text("${q.customerName} • ${MoneyFormatter.formatTimestamp(q.createdAt, tz, dateFormat, timeFormat)}", style = MaterialTheme.typography.bodySmall)
                                         }
                                         PosStatusBadge("ESTIMATE", posColors.accentBlue, posColors.accentBlueContainer)
                                     }
@@ -529,7 +531,7 @@ fun SaleDocumentsScreen(
                                         )
                                     }
                                     Text(
-                                        text = "${MoneyFormatter.format(ref.amountMinor, currency)} • ${MoneyFormatter.formatTimestamp(ref.createdAt, tz)}",
+                                        text = "${MoneyFormatter.format(ref.amountMinor, currency)} • ${MoneyFormatter.formatTimestamp(ref.createdAt, tz, dateFormat, timeFormat)}",
                                         fontWeight = FontWeight.SemiBold,
                                         color = posColors.danger
                                     )
