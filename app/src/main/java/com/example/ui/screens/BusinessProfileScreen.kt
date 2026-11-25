@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.Paint
 import android.graphics.Path as AndroidPath
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -133,7 +132,7 @@ fun BusinessProfileScreen(
     val completionPct = draftBiz.profileCompletionPercent()
 
     val logoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
+        contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
             scope.launch {
@@ -151,7 +150,7 @@ fun BusinessProfileScreen(
     }
 
     val signaturePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
+        contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
             scope.launch {
@@ -246,7 +245,7 @@ fun BusinessProfileScreen(
                         Text("Business Logo", fontWeight = FontWeight.SemiBold)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
-                                onClick = { logoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                                onClick = { logoPicker.launch(arrayOf("image/*")) },
                                 modifier = Modifier.testTag("profile_pick_logo_button")
                             ) {
                                 Icon(Icons.Filled.PhotoLibrary, contentDescription = null)
@@ -331,7 +330,7 @@ fun BusinessProfileScreen(
                             Text(if (signatureBase64.isBlank()) "Draw Signature" else "Redraw")
                         }
                         OutlinedButton(
-                            onClick = { signaturePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                            onClick = { signaturePicker.launch(arrayOf("image/*")) },
                             modifier = Modifier.testTag("profile_upload_signature_button")
                         ) {
                             Icon(Icons.Filled.PhotoLibrary, contentDescription = null)

@@ -6,7 +6,6 @@ import android.content.Context
 import android.os.Build
 import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -1677,7 +1676,7 @@ private fun BusinessSettingsEditor(
     }
 
     val logoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
+        contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
             // Image decoding/compression can be expensive for full-resolution gallery photos.
@@ -1798,9 +1797,7 @@ private fun BusinessSettingsEditor(
                             OutlinedButton(
                                 enabled = canManageSettings && !isProcessingLogo,
                                 onClick = {
-                                    logoPickerLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
+                                    logoPickerLauncher.launch(arrayOf("image/*"))
                                 },
                                 modifier = Modifier.testTag("upload_business_logo_button")
                             ) {
