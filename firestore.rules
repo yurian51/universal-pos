@@ -899,6 +899,47 @@ service cloud.firestore {
         allow delete: if isSignedIn() && isValidId(businessId) && isValidId(productId) && isBusinessOwner(businessId);
       }
 
+      // Service Orders (stationery, commercial printing and other service jobs)
+      match /service_orders/{orderId} {
+        allow get: if isValidId(businessId) && isValidId(orderId) && canGetBusinessSubdoc(businessId);
+        allow list: if isSignedIn() &&
+                       (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow create: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(orderId) &&
+                         isValidId(incoming().branchId) &&
+                         isValidId(incoming().serviceProductId) &&
+                         incoming().orderNumber is string && incoming().orderNumber.size() >= 4 && incoming().orderNumber.size() <= 64 &&
+                         incoming().serviceName is string && incoming().serviceName.size() >= 1 && incoming().serviceName.size() <= 160 &&
+                         incoming().serviceCategory is string && incoming().serviceCategory.size() <= 100 &&
+                         incoming().customerName is string && incoming().customerName.size() >= 1 && incoming().customerName.size() <= 120 &&
+                         incoming().customerPhone is string && incoming().customerPhone.size() <= 40 &&
+                         incoming().quantity is int && incoming().quantity >= 1 &&
+                         incoming().pageCount is int && incoming().pageCount >= 0 &&
+                         incoming().copyCount is int && incoming().copyCount >= 1 &&
+                         incoming().finishing is list && incoming().finishing.size() <= 20 &&
+                         incoming().quotedAmountMinor is int && incoming().quotedAmountMinor >= 0 &&
+                         incoming().depositAmountMinor is int && incoming().depositAmountMinor >= 0 &&
+                         incoming().depositAmountMinor <= incoming().quotedAmountMinor &&
+                         incoming().balanceAmountMinor is int &&
+                         incoming().balanceAmountMinor == incoming().quotedAmountMinor - incoming().depositAmountMinor &&
+                         incoming().status == 'RECEIVED' &&
+                         incoming().createdByUid == request.auth.uid &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         hasAnyPermission(businessId, ['CREATE_SALES', 'MANAGE_PRODUCTION', 'MANAGE_INVENTORY']) &&
+                         hasBusinessTenantFields(incoming(), businessId);
+        allow update: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(orderId) &&
+                         isMemberOfDoc(existing()) &&
+                         immutableTenantFields() &&
+                         incoming().status in ['RECEIVED', 'DESIGN', 'APPROVED', 'IN_PRODUCTION', 'READY', 'DELIVERED', 'CANCELLED'] &&
+                         incoming().statusNote is string && incoming().statusNote.size() <= 500 &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         hasAnyPermission(businessId, ['CREATE_SALES', 'MANAGE_PRODUCTION', 'MANAGE_INVENTORY']) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'statusNote', 'updatedAt']);
+        allow delete: if false;
+      }
+
       // Stock Movements (Immutable Audit Ledger)
       match /stock_movements/{movementId} {
         allow get: if isValidId(businessId) && isValidId(movementId) && canGetBusinessSubdoc(businessId);
