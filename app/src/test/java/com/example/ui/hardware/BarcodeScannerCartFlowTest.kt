@@ -82,7 +82,7 @@ class BarcodeScannerCartFlowTest {
         assertEquals("Kilimanjaro Water 1.5L", roomMatch.matchedLocalProduct?.name)
 
         val receiptQrMatch = resolveBarcodeScanResult(
-            rawValue = "UPOS|REC|INV-2026-011|9000|TZS",
+            rawValue = "UPOS|REC|UPI-REC-11|INV-2026-011|9000|TZS|SIG123",
             formatLabel = barcodeFormatLabel(Barcode.FORMAT_QR_CODE),
             products = listOf(cloudProduct),
             localProducts = listOf(roomProduct),

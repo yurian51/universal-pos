@@ -63,6 +63,7 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Store
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
@@ -77,8 +78,10 @@ import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
@@ -102,6 +105,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.security.PosLocalPreferences
@@ -113,6 +117,9 @@ import com.example.domain.model.NotificationSeverity
 import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
 import com.example.ui.components.BusinessLogoBadge
+import com.example.ui.components.SyncStatusBar
+import com.example.ui.components.SyncStatusKind
+import com.example.ui.components.resolveSyncStatus
 import com.example.ui.hardware.BarcodeScannerDialog
 import com.example.ui.hardware.rememberCameraPermissionForScanner
 import com.example.ui.screens.AboutScreen
@@ -121,6 +128,7 @@ import com.example.ui.screens.BusinessProfileScreen
 import com.example.ui.screens.CrmSupplyScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.DesktopAppScreen
+import com.example.ui.screens.ExpenseTemplateStudioScreen
 import com.example.ui.screens.FinanceScreen
 import com.example.ui.screens.HomeTransactionsScreen
 import com.example.ui.screens.InventoryScreen
@@ -172,6 +180,7 @@ enum class PosNavDestination(
     OPERATIONS_HUB(Icons.Filled.Factory, NavGroup.OPERATIONS, "BOM & Restock"),
     CRM_SUPPLY(Icons.Filled.Groups, NavGroup.OPERATIONS, "CRM & Supply"),
     FINANCE(Icons.Filled.AccountBalance, NavGroup.FINANCE, "Finance"),
+    EXPENSE_TEMPLATES(Icons.Filled.TableChart, NavGroup.FINANCE, "Expense Templates"),
     REPORTS(Icons.Filled.Assessment, NavGroup.FINANCE, "Reports"),
     INTELLIGENCE(Icons.Filled.AutoAwesome, NavGroup.INTELLIGENCE, "Intel"),
     DIGITAL_TWIN(Icons.Filled.Science, NavGroup.INTELLIGENCE, "Digital Twin"),
@@ -283,6 +292,7 @@ fun PosAppScaffold(
         PosNavDestination.INVENTORY -> state.strings.inventory
         PosNavDestination.CRM_SUPPLY -> state.strings.contacts
         PosNavDestination.FINANCE -> state.strings.finance
+        PosNavDestination.EXPENSE_TEMPLATES -> if (state.language == "sw") "Template za Matumizi" else "Expense Templates"
         PosNavDestination.REPORTS -> state.strings.reports
         PosNavDestination.SETTINGS -> state.strings.settings
         PosNavDestination.INVOICE_TEMPLATES -> if (state.language == "sw") "Muundo wa Ankara" else "Invoice Themes"
@@ -308,6 +318,7 @@ fun PosAppScaffold(
             "OPERATIONS_HUB" -> PosNavDestination.OPERATIONS_HUB
             "CRM_SUPPLY" -> PosNavDestination.CRM_SUPPLY
             "FINANCE" -> PosNavDestination.FINANCE
+            "EXPENSE_TEMPLATES", "EXPENSE_BULK" -> PosNavDestination.EXPENSE_TEMPLATES
             "REPORTS" -> PosNavDestination.REPORTS
             "INTELLIGENCE" -> PosNavDestination.INTELLIGENCE
             "DIGITAL_TWIN" -> PosNavDestination.DIGITAL_TWIN
@@ -326,7 +337,55 @@ fun PosAppScaffold(
     val pendingSyncCount = state.offlineQueue.count {
         it.syncStatus != "SYNCHRONIZED" && it.syncStatus != "VERIFIED"
     }
+    val pendingOfflineExpenses = state.offlineExpenses.count {
+        it.syncStatus != "SYNCHRONIZED" && it.syncStatus != "VERIFIED"
+    }
     val pendingOutboxCount = engineState.outboxEvents.count { it.status != "ACKED" }
+    val totalPendingSync = pendingSyncCount + pendingOfflineExpenses + pendingOutboxCount
+
+    var didInitConnectivityNotice by remember { mutableStateOf(false) }
+    LaunchedEffect(hasInternet, state.isOfflineMode) {
+        if (!didInitConnectivityNotice) {
+            didInitConnectivityNotice = true
+            return@LaunchedEffect
+        }
+        val status = resolveSyncStatus(
+            hasInternet = hasInternet,
+            isOfflineMode = state.isOfflineMode,
+            isSyncing = state.isSyncingQueue || state.isDashboardRefreshing,
+            pendingCount = totalPendingSync,
+            syncErrorMessage = state.syncErrorMessage,
+            lastSyncEpochMs = state.lastSyncSuccessEpochMs ?: state.lastDashboardSyncEpochMs,
+            language = state.language
+        )
+        when (status.kind) {
+            SyncStatusKind.OFFLINE -> {
+                val res = snackbarHostState.showSnackbar(
+                    message = if (state.language == "sw") {
+                        "Upo nje ya mtandao — miamala itahifadhiwa kwenye foleni."
+                    } else {
+                        "You're offline — transactions will queue locally."
+                    },
+                    actionLabel = if (state.language == "sw") "Foleni" else "Queue",
+                    duration = SnackbarDuration.Short
+                )
+                if (res == SnackbarResult.ActionPerformed) showSyncQueueDialog = true
+            }
+            SyncStatusKind.PENDING_QUEUE -> {
+                val res = snackbarHostState.showSnackbar(
+                    message = if (state.language == "sw") {
+                        "Mtandao umerudi — miamala $totalPendingSync inasubiri."
+                    } else {
+                        "Back online — $totalPendingSync pending item(s) ready to sync."
+                    },
+                    actionLabel = if (state.language == "sw") "Sawazisha" else "Sync Now",
+                    duration = SnackbarDuration.Long
+                )
+                if (res == SnackbarResult.ActionPerformed) viewModel.syncOfflineQueueNow()
+            }
+            else -> Unit
+        }
+    }
 
     val primaryBottomTabs = remember {
         listOf(
@@ -403,17 +462,19 @@ fun PosAppScaffold(
                                     }
                                     Column {
                                         Text(
-                                            text = (state.activeBusiness?.name ?: "Universal POS").take(20),
+                                            text = state.activeBusiness?.name ?: "Universal POS",
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = (state.activeBranch?.name ?: "Main Branch").take(18),
+                                            text = state.activeBranch?.name ?: "Main Branch",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = posColors.mutedText,
-                                            maxLines = 1
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
@@ -622,13 +683,36 @@ fun PosAppScaffold(
                 }
             }
         ) { innerPadding ->
-            BoxWithConstraints(
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                val isWide = maxWidth >= 840.dp
-                Row(modifier = Modifier.fillMaxSize()) {
+                SyncStatusBar(
+                    hasInternet = hasInternet,
+                    isOfflineMode = state.isOfflineMode,
+                    isSyncing = state.isSyncingQueue || state.isDashboardRefreshing,
+                    pendingCount = totalPendingSync,
+                    syncErrorMessage = state.syncErrorMessage,
+                    lastSyncEpochMs = state.lastSyncSuccessEpochMs ?: state.lastDashboardSyncEpochMs,
+                    language = state.language,
+                    onBarClick = { showSyncQueueDialog = true },
+                    onActionClick = {
+                        when {
+                            state.isOfflineMode -> viewModel.toggleOfflineMode(false)
+                            hasInternet && totalPendingSync > 0 -> viewModel.syncOfflineQueueNow()
+                            hasInternet && !state.syncErrorMessage.isNullOrBlank() -> viewModel.syncOfflineQueueNow()
+                            else -> showSyncQueueDialog = true
+                        }
+                    }
+                )
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) {
+                    val isWide = maxWidth >= 840.dp
+                    Row(modifier = Modifier.fillMaxSize()) {
                     if (isWide) {
                         GroupedNavigationSidebar(
                             activeDest = activeDest,
@@ -679,7 +763,8 @@ fun PosAppScaffold(
                             PosNavDestination.POS -> PosTerminalScreen(
                                 state = state,
                                 viewModel = viewModel,
-                                onOpenScanCheckout = { activeDest = PosNavDestination.SCAN_CHECKOUT }
+                                onOpenScanCheckout = { activeDest = PosNavDestination.SCAN_CHECKOUT },
+                                onOpenInventoryItem = { activeDest = PosNavDestination.INVENTORY }
                             )
                             PosNavDestination.SCAN_CHECKOUT -> BarcodeTransactionScreen(
                                 state = state,
@@ -712,7 +797,17 @@ fun PosAppScaffold(
                                 engineDelegate = viewModel.engines
                             )
                             PosNavDestination.CRM_SUPPLY -> CrmSupplyScreen(state = state, viewModel = viewModel)
-                            PosNavDestination.FINANCE -> FinanceScreen(state = state, viewModel = viewModel)
+                            PosNavDestination.FINANCE -> FinanceScreen(
+                                state = state,
+                                viewModel = viewModel,
+                                onOpenExpenseTemplates = { activeDest = PosNavDestination.EXPENSE_TEMPLATES }
+                            )
+                            PosNavDestination.EXPENSE_TEMPLATES -> ExpenseTemplateStudioScreen(
+                                state = state,
+                                onImportExpenses = { candidates -> viewModel.importExpenses(candidates) },
+                                onBack = { activeDest = PosNavDestination.FINANCE },
+                                onNotify = { msg -> viewModel.notify(msg) }
+                            )
                             PosNavDestination.REPORTS -> ReportsScreen(
                                 state = state,
                                 suiteState = suiteState,
@@ -727,7 +822,8 @@ fun PosAppScaffold(
                             PosNavDestination.INTELLIGENCE -> IntelligenceScreen(
                                 posState = state,
                                 engineState = engineState,
-                                engineDelegate = viewModel.engines
+                                engineDelegate = viewModel.engines,
+                                bankAccounts = suiteState.bankAccounts
                             )
                             PosNavDestination.DIGITAL_TWIN -> DigitalTwinScreen(
                                 posState = state,
@@ -790,6 +886,7 @@ fun PosAppScaffold(
                 }
             }
         }
+        }
     }
 
     state.lastCompletedSale?.let { receiptSale ->
@@ -798,7 +895,12 @@ fun PosAppScaffold(
             branch = state.activeBranch,
             sale = receiptSale,
             preferredPrinterAddress = prefs.preferredPrinterAddress,
-            onDismiss = { viewModel.dismissLastReceipt() }
+            onDismiss = { viewModel.dismissLastReceipt() },
+            pendingSyncCount = totalPendingSync,
+            onNewSale = {
+                viewModel.dismissLastReceipt()
+                activeDest = PosNavDestination.POS
+            }
         )
     }
 
@@ -1080,13 +1182,22 @@ private fun SyncAndOutboxDialog(
                     Switch(checked = state.isOfflineMode, onCheckedChange = onToggleOffline)
                 }
                 TabRow(selectedTabIndex = syncTab) {
-                    Tab(selected = syncTab == 0, onClick = { syncTab = 0 }, text = { Text("Sales (${state.offlineQueue.size})") })
+                    val queueCount = state.offlineQueue.size + state.offlineExpenses.size
+                    Tab(selected = syncTab == 0, onClick = { syncTab = 0 }, text = { Text("Queue ($queueCount)") })
                     Tab(selected = syncTab == 1, onClick = { syncTab = 1 }, text = { Text("Outbox (${outboxEvents.size})") })
                 }
                 if (syncTab == 0) {
-                    if (state.offlineQueue.isEmpty()) {
-                        Text("All offline sales are synchronized.", style = MaterialTheme.typography.bodySmall)
+                    if (state.offlineQueue.isEmpty() && state.offlineExpenses.isEmpty()) {
+                        Text("All offline sales & expenses are synchronized.", style = MaterialTheme.typography.bodySmall)
                     } else {
+                        state.offlineExpenses.take(6).forEach { exp ->
+                            Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text("${exp.expenseNumber} • Expense: ${exp.title}", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+                                    Text("${MoneyFormatter.format(exp.amountMinor, currency)} • State: ${exp.syncStatus}", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
                         state.offlineQueue.take(12).forEach { q ->
                             Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

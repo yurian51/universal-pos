@@ -3,10 +3,14 @@ package com.example.ui.export
 import android.content.Context
 import android.net.Uri
 import com.example.domain.finance.AgingBuckets
+import com.example.domain.finance.CostEntryMode
 import com.example.domain.finance.DayBookEntry
+import com.example.domain.finance.ExpenseCategoryCatalog
+import com.example.domain.finance.ExpenseImportCandidate
 import com.example.domain.finance.ItemProfitRow
 import com.example.domain.finance.MoneyFormatter
 import com.example.domain.finance.PartyProfitRow
+import com.example.domain.finance.PurchaseCostCalculator
 import com.example.domain.finance.TaxReturnSummary
 import com.example.domain.finance.TrialBalanceRow
 import com.example.domain.model.AppBrand
@@ -513,12 +517,22 @@ $sheetDefs
         val table = parseSpreadsheetBytes(bytes)
         if (table.size <= 1) return emptyList()
         val header = table.first().map { normalizeHeader(it) }
+        val hasKnownHeaders = header.any {
+            it in setOf(
+                "name", "productname", "itemname", "item", "product",
+                "sku", "itemcode", "code",
+                "purchasepriceminor", "unitpurchasepriceminor", "unitcostminor", "purchaseprice", "costprice", "buyprice", "cost",
+                "totalcostminor", "totalpurchasepriceminor", "batchcostminor", "totalcost",
+                "sellingpriceminor", "sellingprice", "saleprice", "price",
+                "stockqty", "stock", "qty", "quantity", "openingstock"
+            )
+        }
         fun idxOf(vararg aliases: String, fallback: Int): Int {
             for (a in aliases) {
                 val found = header.indexOf(a)
                 if (found >= 0) return found
             }
-            return fallback
+            return if (hasKnownHeaders) -1 else fallback
         }
         val nameIdx = idxOf("name", "productname", "itemname", "item", "product", fallback = 0)
         val skuIdx = idxOf("sku", "itemcode", "code", fallback = 1)
@@ -526,7 +540,8 @@ $sheetDefs
         val catIdx = idxOf("category", "group", fallback = 3)
         val brandIdx = idxOf("brand", fallback = 4)
         val unitIdx = idxOf("unit", "uom", fallback = 5)
-        val buyIdx = idxOf("purchasepriceminor", "purchaseprice", "costprice", "buyprice", "cost", fallback = 6)
+        val buyIdx = idxOf("purchasepriceminor", "unitpurchasepriceminor", "unitcostminor", "purchaseprice", "costprice", "buyprice", "cost", fallback = 6)
+        val totalCostIdx = idxOf("totalcostminor", "totalpurchasepriceminor", "batchcostminor", "totalcost", fallback = -1)
         val sellIdx = idxOf("sellingpriceminor", "sellingprice", "saleprice", "price", fallback = 7)
         val wholeIdx = idxOf("wholesalepriceminor", "wholesaleprice", "wholesale", fallback = 8)
         val taxIdx = idxOf("taxratebps", "taxrate", "vat", "gst", fallback = 9)
@@ -542,8 +557,13 @@ $sheetDefs
         return table.drop(1).mapIndexedNotNull { rowOffset, cols ->
             val name = cols.getOrNull(nameIdx)?.trim().orEmpty()
             if (name.isBlank()) return@mapIndexedNotNull null
+            val qty = max(0L, cols.getOrNull(stockIdx)?.toDoubleOrNull()?.toLong() ?: 0L)
             val sell = cols.getOrNull(sellIdx)?.toDoubleOrNull()?.toLong() ?: 0L
-            val buy = cols.getOrNull(buyIdx)?.toDoubleOrNull()?.toLong() ?: 0L
+            val rawBuy = if (buyIdx >= 0) cols.getOrNull(buyIdx)?.toDoubleOrNull()?.toLong() ?: 0L else 0L
+            val rawBatchTotal = if (totalCostIdx >= 0) cols.getOrNull(totalCostIdx)?.toDoubleOrNull()?.toLong() ?: 0L else 0L
+            val buy = if (rawBuy > 0L) rawBuy else if (rawBatchTotal > 0L && qty > 0L) {
+                PurchaseCostCalculator.resolveUnitCostMinor(rawBatchTotal, qty, CostEntryMode.TOTAL_BATCH_COST)
+            } else 0L
             val whole = cols.getOrNull(wholeIdx)?.toDoubleOrNull()?.toLong() ?: sell
             val rawTax = cols.getOrNull(taxIdx)?.toDoubleOrNull() ?: 1800.0
             val taxBps = if (rawTax in 0.0..50.0 && "taxratebps" !in header) (rawTax * 100.0).toLong() else rawTax.toLong()
@@ -560,7 +580,7 @@ $sheetDefs
                 sellingPriceMinor = max(0L, sell),
                 wholesalePriceMinor = max(0L, whole),
                 taxRateBps = taxBps.coerceIn(0L, 5000L),
-                stockQty = max(0L, cols.getOrNull(stockIdx)?.toDoubleOrNull()?.toLong() ?: 0L),
+                stockQty = qty,
                 minStockLevel = max(0L, cols.getOrNull(minIdx)?.toDoubleOrNull()?.toLong() ?: 5L),
                 batchNumber = cols.getOrNull(batchIdx)?.trim().orEmpty(),
                 expiryDateIso = cols.getOrNull(expIdx)?.trim().orEmpty(),
@@ -884,6 +904,230 @@ $sheetDefs
                 numericColumns = setOf(3, 4, 5)
             )
         )
+    }
+
+    // -------------------------------------------------------------------------
+    // Expenses Excel Export / Fill-in Template / Import (.xlsx & .csv)
+    // -------------------------------------------------------------------------
+    fun buildExpensesWorkbook(
+        business: Business?,
+        expenses: List<Expense>,
+        isSwahili: Boolean = false
+    ): List<ExcelSheet> {
+        val tz = business?.timezone?.ifBlank { "Africa/Dar_es_Salaam" } ?: "Africa/Dar_es_Salaam"
+        val dateFormat = business?.dateFormat?.ifBlank { "DD/MM/YYYY" } ?: "DD/MM/YYYY"
+        val totalMinor = expenses.sumOf { it.amountMinor }
+        val expenseRows = expenses.map { e ->
+            listOf(
+                e.expenseNumber,
+                e.expenseDateIso,
+                e.expenseTimeLabel,
+                e.firmName,
+                e.title,
+                e.category,
+                ExpenseCategoryCatalog.displayLabel(e.category, isSwahili),
+                e.paymentMethod,
+                e.amountMinor,
+                e.taxEnabled,
+                e.taxMinor,
+                e.notes,
+                MoneyFormatter.formatTimestamp(e.createdAt, tz, dateFormat)
+            )
+        }
+        val categoryRows = expenses
+            .groupBy { it.category.ifBlank { ExpenseCategoryCatalog.OPERATIONS } }
+            .entries
+            .sortedByDescending { entry -> entry.value.sumOf { it.amountMinor } }
+            .map { (cat, list) ->
+                val catTotal = list.sumOf { it.amountMinor }
+                val share = if (totalMinor > 0L) (catTotal * 100.0) / totalMinor else 0.0
+                listOf(
+                    cat,
+                    ExpenseCategoryCatalog.displayLabel(cat, isSwahili),
+                    list.size,
+                    catTotal,
+                    String.format(Locale.US, "%.1f%%", share)
+                )
+            }
+        return listOf(
+            ExcelSheet(
+                name = "Expenses",
+                headers = listOf(
+                    "expenseNumber", "expenseDateIso", "expenseTimeLabel", "firmName",
+                    "title", "category", "categoryLabel", "paymentMethod",
+                    "amountMinor", "taxEnabled", "taxMinor", "notes", "recordedAt"
+                ),
+                rows = expenseRows,
+                numericColumns = setOf(8, 10)
+            ),
+            ExcelSheet(
+                name = "Category_Summary",
+                headers = listOf("categoryCode", "categoryLabel", "voucherCount", "totalAmountMinor", "sharePct"),
+                rows = categoryRows,
+                numericColumns = setOf(2, 3)
+            )
+        )
+    }
+
+    fun buildExpenseImportTemplateWorkbook(
+        currency: String = "TZS",
+        isSwahili: Boolean = false
+    ): List<ExcelSheet> {
+        val sampleOneAmount = MoneyFormatter.minorToPlainInput(
+            if (MoneyFormatter.isTwoDecimalCurrency(currency)) 5000L else 50000L,
+            currency
+        )
+        val sampleTwoAmount = MoneyFormatter.minorToPlainInput(
+            if (MoneyFormatter.isTwoDecimalCurrency(currency)) 1500L else 15000L,
+            currency
+        )
+        val guideRows = ExpenseCategoryCatalog.options.map { opt ->
+            listOf(opt.code, opt.label(false), opt.label(true), "CASH / MPESA / BANK_TRANSFER / CARD")
+        }
+        return listOf(
+            ExcelSheet(
+                name = "Expenses_Template",
+                headers = listOf(
+                    "expenseNumber", "expenseDateIso", "expenseTimeLabel", "firmName",
+                    "title", "category", "paymentMethod", "amount",
+                    "taxEnabled", "taxAmount", "notes"
+                ),
+                rows = listOf(
+                    listOf(
+                        "EXP-1001", "2026-03-15", "09:30", "TANESCO",
+                        if (isSwahili) "LUKU ya Duka" else "Monthly Electricity Token",
+                        ExpenseCategoryCatalog.UTILITIES, "MPESA", sampleOneAmount,
+                        false, "0", if (isSwahili) "Mita kuu ya duka" else "Main shop meter"
+                    ),
+                    listOf(
+                        "EXP-1002", "2026-03-15", "14:15", "Stationery Hub",
+                        if (isSwahili) "Roli za karatasi ya risiti" else "Receipt Printer Paper Rolls",
+                        ExpenseCategoryCatalog.OFFICE_SUPPLIES, "CASH", sampleTwoAmount,
+                        false, "0", if (isSwahili) "Pakiti 20 za risiti" else "20 thermal rolls"
+                    )
+                ),
+                numericColumns = setOf(7, 9)
+            ),
+            ExcelSheet(
+                name = "Categories_Guide",
+                headers = listOf("Category Code", "English Name", "Swahili Name", "Allowed Payment Methods"),
+                rows = guideRows
+            )
+        )
+    }
+
+    fun buildExpenseImportTemplateCsv(currency: String = "TZS", isSwahili: Boolean = false): String {
+        val sampleOneAmount = MoneyFormatter.minorToPlainInput(
+            if (MoneyFormatter.isTwoDecimalCurrency(currency)) 5000L else 50000L,
+            currency
+        )
+        val sampleTwoAmount = MoneyFormatter.minorToPlainInput(
+            if (MoneyFormatter.isTwoDecimalCurrency(currency)) 1500L else 15000L,
+            currency
+        )
+        val rows = listOf(
+            listOf(
+                "EXP-1001", "2026-03-15", "09:30", "TANESCO",
+                if (isSwahili) "LUKU ya Duka" else "Monthly Electricity Token",
+                ExpenseCategoryCatalog.UTILITIES, "MPESA", sampleOneAmount,
+                "false", "0", if (isSwahili) "Mita kuu ya duka" else "Main shop meter"
+            ),
+            listOf(
+                "EXP-1002", "2026-03-15", "14:15", "Stationery Hub",
+                if (isSwahili) "Roli za karatasi ya risiti" else "Receipt Printer Paper Rolls",
+                ExpenseCategoryCatalog.OFFICE_SUPPLIES, "CASH", sampleTwoAmount,
+                "false", "0", if (isSwahili) "Pakiti 20 za risiti" else "20 thermal rolls"
+            )
+        )
+        val headers = listOf(
+            "expenseNumber", "expenseDateIso", "expenseTimeLabel", "firmName",
+            "title", "category", "paymentMethod", "amount",
+            "taxEnabled", "taxAmount", "notes"
+        )
+        val sb = StringBuilder()
+        fun escCsv(raw: String) = "\"${raw.replace("\"", "\"\"")}\""
+        sb.appendLine(headers.joinToString(",") { escCsv(it) })
+        rows.forEach { row -> sb.appendLine(row.joinToString(",") { escCsv(it) }) }
+        return sb.toString()
+    }
+
+    fun parseExpensesFromSpreadsheetBytes(
+        bytes: ByteArray,
+        currency: String = "TZS",
+        defaultDateIso: String = ""
+    ): List<ExpenseImportCandidate> {
+        val table = parseSpreadsheetBytes(bytes)
+        if (table.size <= 1) return emptyList()
+        val header = table.first().map { normalizeHeader(it) }
+        fun idxOf(vararg aliases: String): Int {
+            for (a in aliases) {
+                val found = header.indexOf(a)
+                if (found >= 0) return found
+            }
+            return -1
+        }
+        val numIdx = idxOf("expensenumber", "voucherno", "voucher", "expno", "number", "ref", "namba")
+        val dateIdx = idxOf("expensedateiso", "expensedate", "date", "tarehe")
+        val timeIdx = idxOf("expensetimelabel", "time", "muda")
+        val firmIdx = idxOf("firmname", "vendorfirm", "vendor", "payee", "supplier", "merchant", "mpokeajiduka")
+        val titleIdx = idxOf("title", "description", "expensedescription", "particulars", "item", "name", "maelezo", "matumizi")
+        val catIdx = idxOf("category", "categorycode", "group", "kundi", "aina")
+        val methodIdx = idxOf("paymentmethod", "method", "payment", "mode", "malipo", "njiayamalipo")
+        val amtMinorIdx = idxOf("amountminor")
+        val amtIdx = if (amtMinorIdx >= 0) amtMinorIdx else idxOf("amount", "total", "cost", "kiasi", "gharama")
+        val taxEnabledIdx = idxOf("taxenabled", "includetax", "vat", "taxable")
+        val taxMinorIdx = idxOf("taxminor")
+        val taxIdx = if (taxMinorIdx >= 0) taxMinorIdx else idxOf("taxamount", "tax", "kodi")
+        val notesIdx = idxOf("notes", "note", "remarks", "maoni")
+
+        fun parseSpreadsheetMoney(raw: String, isMinorColumn: Boolean): Long {
+            val cleaned = raw.trim()
+                .replace(Regex("[^0-9.,\\-]"), "")
+                .replace(",", "")
+            if (cleaned.isBlank() || cleaned == "-") return 0L
+            return if (isMinorColumn) {
+                cleaned.toBigDecimalOrNull()?.setScale(0, java.math.RoundingMode.HALF_UP)?.toLong() ?: 0L
+            } else {
+                MoneyFormatter.parseInputToMinor(cleaned, currency)
+            }
+        }
+
+        return table.drop(1).mapNotNull { cols ->
+            val firstCol = cols.firstOrNull()?.trim().orEmpty()
+            if (firstCol.equals("TOTAL", ignoreCase = true) || firstCol.equals("GRAND TOTAL", ignoreCase = true)) {
+                return@mapNotNull null
+            }
+            if (cols.all { it.isBlank() }) return@mapNotNull null
+
+            val title = if (titleIdx >= 0) cols.getOrNull(titleIdx)?.trim().orEmpty()
+            else cols.getOrNull(4)?.trim().orEmpty()
+
+            val amtRaw = if (amtIdx >= 0) cols.getOrNull(amtIdx).orEmpty() else cols.getOrNull(7).orEmpty()
+            val amountMinor = parseSpreadsheetMoney(amtRaw, isMinorColumn = amtMinorIdx >= 0)
+
+            val taxRaw = if (taxIdx >= 0) cols.getOrNull(taxIdx).orEmpty() else ""
+            val taxMinor = if (taxRaw.isNotBlank()) parseSpreadsheetMoney(taxRaw, isMinorColumn = taxMinorIdx >= 0) else 0L
+            val taxEnabledRaw = if (taxEnabledIdx >= 0) cols.getOrNull(taxEnabledIdx)?.trim().orEmpty() else ""
+            val taxEnabled = taxEnabledRaw.equals("true", true) || taxEnabledRaw == "1" || taxMinor > 0L
+
+            val categoryRaw = if (catIdx >= 0) cols.getOrNull(catIdx)?.trim().orEmpty() else cols.getOrNull(5)?.trim().orEmpty()
+            val methodRaw = if (methodIdx >= 0) cols.getOrNull(methodIdx)?.trim().orEmpty() else cols.getOrNull(6)?.trim().orEmpty()
+            val dateRaw = if (dateIdx >= 0) cols.getOrNull(dateIdx)?.trim().orEmpty() else cols.getOrNull(1)?.trim().orEmpty()
+
+            ExpenseImportCandidate(
+                expenseNumber = if (numIdx >= 0) cols.getOrNull(numIdx)?.trim().orEmpty() else cols.getOrNull(0)?.trim().orEmpty(),
+                expenseDateIso = dateRaw.ifBlank { defaultDateIso },
+                expenseTimeLabel = if (timeIdx >= 0) cols.getOrNull(timeIdx)?.trim().orEmpty() else cols.getOrNull(2)?.trim().orEmpty(),
+                firmName = if (firmIdx >= 0) cols.getOrNull(firmIdx)?.trim().orEmpty() else cols.getOrNull(3)?.trim().orEmpty(),
+                title = title,
+                category = categoryRaw.ifBlank { ExpenseCategoryCatalog.OPERATIONS },
+                paymentMethod = methodRaw.ifBlank { "CASH" },
+                amountMinor = amountMinor.coerceAtLeast(0L),
+                taxEnabled = taxEnabled,
+                taxMinor = taxMinor.coerceAtLeast(0L),
+                notes = if (notesIdx >= 0) cols.getOrNull(notesIdx)?.trim().orEmpty() else cols.getOrNull(10)?.trim().orEmpty()
+            )
+        }
     }
 
     fun buildAuditLogsWorkbook(records: List<AuditRecordView>, tz: String, dateFormat: String): List<ExcelSheet> = listOf(

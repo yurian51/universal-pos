@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,10 +21,20 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -34,10 +46,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,6 +60,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -66,14 +80,38 @@ import com.example.domain.model.ReturnLineItem
 import com.example.domain.model.Sale
 import com.example.ui.components.BusinessLogoBadge
 import com.example.ui.components.BusinessLogoUtils
+import com.example.ui.components.ManagerPinOverrideDialog
+import com.example.ui.components.PosNumericKeypad
+import com.example.ui.export.NumberToWordsConverter
 import com.example.ui.export.ReceiptAndExportHelper
 import com.example.ui.export.UniversalInvoiceTemplateStyle
-import com.example.ui.export.NumberToWordsConverter
 import com.example.ui.hardware.ThermalPrinterManager
 import com.example.ui.screens.engines.QrMatrixCanvas
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalPosColors
 import kotlinx.coroutines.launch
+
+internal object CheckoutValidationHelper {
+    private val RAW_CARD_PAN_REGEX = Regex("(?:\\d[ -]?){13,19}")
+
+    fun containsRawCardNumber(input: String): Boolean =
+        RAW_CARD_PAN_REGEX.containsMatchIn(input.trim())
+
+    fun isMobileMoneyRefValid(method: PaymentMethod, ref: String, requireRef: Boolean): Boolean {
+        if (!method.isMobileMoney || !requireRef) return true
+        return ref.trim().length >= 3
+    }
+
+    fun isCardRefSafe(method: PaymentMethod, ref: String): Boolean {
+        if (method != PaymentMethod.CARD) return true
+        return !containsRawCardNumber(ref)
+    }
+
+    fun remainingCreditLimitMinor(customer: Customer?): Long {
+        if (customer == null) return 0L
+        return (customer.creditLimitMinor - customer.outstandingBalanceMinor).coerceAtLeast(0L)
+    }
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -91,15 +129,18 @@ fun CheckoutDialog(
     onApplyPromoDiscount: (discountMinor: Long, discountPercent: Int, codeLabel: String) -> Unit = { _, _, _ -> },
     onDismiss: () -> Unit,
     onConfirmSaleSaveOnly: ((payments: List<SplitPaymentEntry>, note: String, prescriptionRef: String, tableName: String) -> Unit)? = null,
-    onConfirmSale: (payments: List<SplitPaymentEntry>, note: String, prescriptionRef: String, tableName: String) -> Unit
+    onConfirmSale: (payments: List<SplitPaymentEntry>, note: String, prescriptionRef: String, tableName: String) -> Unit,
+    requireMobileMoneyRef: Boolean = false,
+    hasApplyCreditPermission: Boolean = true,
+    defaultDueDateIso: String = "",
+    onVerifyManagerPin: ((String) -> Boolean)? = null
 ) {
+    val posColors = LocalPosColors.current
+    val twoDec = MoneyFormatter.isTwoDecimalCurrency(currency)
     var selectedMethod by remember { mutableStateOf(PaymentMethod.CASH) }
     var amountEditedManually by remember { mutableStateOf(false) }
     var amountInput by remember {
-        mutableStateOf(
-            if (MoneyFormatter.isTwoDecimalCurrency(currency)) "%.2f".format(totalMinor / 100.0)
-            else totalMinor.toString()
-        )
+        mutableStateOf(MoneyFormatter.minorToPlainInput(totalMinor, currency))
     }
     var refInput by remember { mutableStateOf("") }
     var noteInput by remember { mutableStateOf("") }
@@ -109,132 +150,479 @@ fun CheckoutDialog(
     var prescriptionRef by remember { mutableStateOf("") }
     var selectedTable by remember { mutableStateOf("") }
     val splitEntries = remember { mutableStateListOf<SplitPaymentEntry>() }
+    var markRemainingAsCredit by remember { mutableStateOf(false) }
+    var creditOverrideApproved by remember { mutableStateOf(false) }
+    var showCreditPinDialog by remember { mutableStateOf(false) }
+    var showExtrasSection by remember { mutableStateOf(requiresPrescription || tableNames.isNotEmpty()) }
 
     LaunchedEffect(totalMinor) {
         if (!amountEditedManually && splitEntries.isEmpty()) {
-            amountInput = if (MoneyFormatter.isTwoDecimalCurrency(currency)) "%.2f".format(totalMinor / 100.0)
-            else totalMinor.toString()
+            amountInput = MoneyFormatter.minorToPlainInput(totalMinor, currency)
         }
     }
 
-    val activeTotalPaid = if (splitEntries.isEmpty()) {
-        MoneyFormatter.parseInputToMinor(amountInput, currency)
-    } else {
-        splitEntries.sumOf { it.amountMinor }
-    }
-    val calcResult = PosCalculator.calculatePayments(
-        totalDueMinor = totalMinor,
-        payments = if (splitEntries.isEmpty()) {
-            listOf(SplitPaymentEntry(selectedMethod, activeTotalPaid, refInput))
+    val enteredMinor = MoneyFormatter.parseInputToMinor(amountInput, currency)
+    val effectivePayments: List<SplitPaymentEntry> = remember(
+        splitEntries.toList(),
+        selectedMethod,
+        enteredMinor,
+        refInput,
+        markRemainingAsCredit,
+        totalMinor,
+        hasCustomer
+    ) {
+        val baseList = if (splitEntries.isEmpty()) {
+            if (enteredMinor > 0L) listOf(SplitPaymentEntry(selectedMethod, enteredMinor, refInput.trim()))
+            else emptyList()
         } else {
             splitEntries.toList()
         }
+        if (markRemainingAsCredit && hasCustomer) {
+            val covered = baseList.sumOf { it.amountMinor }
+            val rem = (totalMinor - covered).coerceAtLeast(0L)
+            if (rem > 0L) {
+                baseList + SplitPaymentEntry(PaymentMethod.CUSTOMER_CREDIT, rem, "CREDIT")
+            } else baseList
+        } else baseList
+    }
+
+    val calcResult = PosCalculator.calculatePayments(
+        totalDueMinor = totalMinor,
+        payments = effectivePayments
     )
 
     val adapterPreview = remember(selectedMethod) { PaymentGatewayRegistry.adapterFor(selectedMethod) }
-    val posColors = LocalPosColors.current
     val rxSatisfied = !requiresPrescription || prescriptionRef.trim().isNotEmpty()
+
+    val momoMissingRef = effectivePayments.any {
+        it.amountMinor > 0L && !CheckoutValidationHelper.isMobileMoneyRefValid(it.method, it.reference, requireMobileMoneyRef)
+    }
+    val cardPanBlocked = effectivePayments.any {
+        !CheckoutValidationHelper.isCardRefSafe(it.method, it.reference)
+    } || !CheckoutValidationHelper.isCardRefSafe(selectedMethod, refInput)
+
+    val creditAllocatedMinor = effectivePayments
+        .filter { it.method == PaymentMethod.CUSTOMER_CREDIT }
+        .sumOf { it.amountMinor }
+    val usesCredit = creditAllocatedMinor > 0L || selectedMethod == PaymentMethod.CUSTOMER_CREDIT
+    val remainingCreditLimit = CheckoutValidationHelper.remainingCreditLimitMinor(selectedCustomer)
+    val creditLimitExceeded = selectedCustomer != null && creditAllocatedMinor > remainingCreditLimit
+    val creditPermissionMissing = creditAllocatedMinor > 0L && !hasApplyCreditPermission
+    val creditNeedsOverride = (creditLimitExceeded || creditPermissionMissing) && !creditOverrideApproved
+    val creditSatisfied = if (creditAllocatedMinor <= 0L) true else (hasCustomer && !creditNeedsOverride)
+
+    val currentSplitRefValid = CheckoutValidationHelper.isMobileMoneyRefValid(selectedMethod, refInput, requireMobileMoneyRef) &&
+        CheckoutValidationHelper.isCardRefSafe(selectedMethod, refInput)
+
+    val canCompletePay = (calcResult.isFullyCovered || (markRemainingAsCredit && hasCustomer)) &&
+        !calcResult.isOverpaymentBlocked &&
+        rxSatisfied &&
+        !momoMissingRef &&
+        !cardPanBlocked &&
+        creditSatisfied
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Complete Payment (${MoneyFormatter.format(totalMinor, currency)})") },
+        title = { Text("Complete Payment", fontWeight = FontWeight.Bold) },
         text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Always visible sticky KPI bar: Amount due | Paid so far | Balance
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, posColors.border),
+                    modifier = Modifier.fillMaxWidth().testTag("checkout_kpi_bar")
                 ) {
-                    PaymentMethod.entries.forEach { method ->
-                        val enabled = method != PaymentMethod.CUSTOMER_CREDIT || hasCustomer
-                        FilterChip(
-                            selected = selectedMethod == method,
-                            onClick = { if (enabled) selectedMethod = method },
-                            enabled = enabled,
-                            label = { Text(method.label, style = MaterialTheme.typography.labelSmall) }
-                        )
-                    }
-                }
-
-                if (selectedMethod.isMobileMoney) {
-                    Surface(
-                        color = posColors.warningContainer,
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth()
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(
-                            text = if (isOfflineMode) {
-                                "${selectedMethod.label}: Offline mode — payment will be marked RECONCILIATION_REQUIRED."
-                            } else {
-                                "${selectedMethod.label} API gateway: ${adapterPreview.configStatus.name}. Transaction will require verification/reconciliation."
-                            },
-                            color = posColors.warning,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(8.dp)
-                        )
-                    }
-                }
-
-                if (requiresPrescription) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "Controlled pharmacy item in cart: Prescription / Pharmacist dispensing reference is required.",
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(8.dp)
-                        )
-                    }
-                    OutlinedTextField(
-                        value = prescriptionRef,
-                        onValueChange = { prescriptionRef = it },
-                        label = { Text("Prescription Ref / Rx No. *") },
-                        singleLine = true,
-                        isError = prescriptionRef.isBlank(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("checkout_prescription_input")
-                    )
-                }
-
-                if (tableNames.isNotEmpty()) {
-                    Text("Dining Table (optional)", style = MaterialTheme.typography.labelMedium)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        FilterChip(
-                            selected = selectedTable.isBlank(),
-                            onClick = { selectedTable = "" },
-                            label = { Text("Takeaway / Counter") }
-                        )
-                        tableNames.forEach { tName ->
-                            FilterChip(
-                                selected = selectedTable == tName,
-                                onClick = { selectedTable = tName },
-                                label = { Text(tName) }
+                        Column(Modifier.weight(1f)) {
+                            Text("Amount due", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                            Text(
+                                text = MoneyFormatter.format(totalMinor, currency),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.testTag("checkout_amount_due")
+                            )
+                        }
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Paid so far", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                            Text(
+                                text = MoneyFormatter.format(calcResult.paidMinor, currency),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = posColors.success,
+                                modifier = Modifier.testTag("checkout_paid_so_far")
+                            )
+                        }
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                            Text("Balance", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                            Text(
+                                text = MoneyFormatter.format(calcResult.balanceDueMinor, currency),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (calcResult.balanceDueMinor > 0L) posColors.danger else posColors.success,
+                                modifier = Modifier.testTag("checkout_balance_due")
                             )
                         }
                     }
                 }
 
-                if (selectedCustomer != null && selectedCustomer.loyaltyPoints > 0L) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        PaymentMethod.entries.forEach { method ->
+                            val enabled = method != PaymentMethod.CUSTOMER_CREDIT || hasCustomer
+                            FilterChip(
+                                selected = selectedMethod == method,
+                                onClick = {
+                                    if (enabled) {
+                                        selectedMethod = method
+                                        if (method != PaymentMethod.CUSTOMER_CREDIT) {
+                                            markRemainingAsCredit = false
+                                        }
+                                    }
+                                },
+                                enabled = enabled,
+                                label = { Text(method.label, style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("pay_method_${method.name.lowercase()}")
+                            )
+                        }
+                    }
+
+                    if (selectedMethod == PaymentMethod.CASH) {
+                        // Quick Banknote Buttons + Exact
+                        val quickAmounts = if (MoneyFormatter.isTwoDecimalCurrency(currency)) {
+                            listOf(1000L to "10", 2000L to "20", 5000L to "50", 10000L to "100")
+                        } else {
+                            listOf(1000L to "1,000", 5000L to "5,000", 10000L to "10,000", 20000L to "20,000")
+                        }
+                        val targetForExact = if (splitEntries.isEmpty()) totalMinor else (totalMinor - splitEntries.sumOf { it.amountMinor }).coerceAtLeast(0L)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    amountEditedManually = true
+                                    amountInput = MoneyFormatter.minorToPlainInput(targetForExact, currency)
+                                },
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("quick_cash_exact")
+                            ) {
+                                Text("Exact", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                            }
+                            quickAmounts.forEach { (amt, label) ->
+                                FilledTonalButton(
+                                    onClick = {
+                                        amountEditedManually = true
+                                        amountInput = MoneyFormatter.minorToPlainInput(amt, currency)
+                                    },
+                                    modifier = Modifier.minimumInteractiveComponentSize().testTag("quick_cash_$amt")
+                                ) {
+                                    Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+
+                        if (calcResult.changeDueMinor > 0L) {
+                            Surface(
+                                color = posColors.successContainer,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Change Due", style = MaterialTheme.typography.titleSmall, color = posColors.success)
+                                    Text(
+                                        text = MoneyFormatter.format(calcResult.changeDueMinor, currency),
+                                        style = MaterialTheme.typography.headlineSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = posColors.success,
+                                        modifier = Modifier.testTag("checkout_change_due")
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (selectedMethod.isMobileMoney) {
+                        Surface(
+                            color = posColors.warningContainer,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = if (isOfflineMode) {
+                                    "${selectedMethod.label}: Offline — marked RECONCILIATION_REQUIRED."
+                                } else {
+                                    "${selectedMethod.label} (${adapterPreview.configStatus.name})${if (requireMobileMoneyRef) " — Transaction Ref required before confirming." else ""}"
+                                },
+                                color = posColors.warning,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(8.dp)
+                            )
+                        }
+                    }
+
+                    if (usesCredit && selectedCustomer != null) {
+                        Surface(
+                            color = if (creditNeedsOverride) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("checkout_credit_panel")
+                        ) {
+                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = "Credit: ${selectedCustomer.name} (${selectedCustomer.phone.ifBlank { "No phone" }})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Credit Limit: ${MoneyFormatter.format(selectedCustomer.creditLimitMinor, currency)} • Remaining: ${MoneyFormatter.format(remainingCreditLimit, currency)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.testTag("checkout_credit_remaining")
+                                )
+                                Text(
+                                    text = "Due Date: ${defaultDueDateIso.ifBlank { "Net 30 / Set in Invoice Options" }}",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                                if (creditNeedsOverride) {
+                                    val reasonText = buildString {
+                                        if (creditPermissionMissing) append("Role lacks APPLY_CREDIT. ")
+                                        if (creditLimitExceeded) {
+                                            val over = creditAllocatedMinor - remainingCreditLimit
+                                            append("Exceeds remaining credit limit by ${MoneyFormatter.format(over, currency)}.")
+                                        }
+                                    }
+                                    Text(
+                                        text = reasonText.trim(),
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.testTag("checkout_credit_warning")
+                                    )
+                                    if (onVerifyManagerPin != null) {
+                                        OutlinedButton(
+                                            onClick = { showCreditPinDialog = true },
+                                            modifier = Modifier.minimumInteractiveComponentSize().testTag("checkout_credit_pin_override_btn")
+                                        ) {
+                                            Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Manager PIN Override")
+                                        }
+                                    }
+                                } else if (creditOverrideApproved) {
+                                    Text(
+                                        text = "Manager PIN override authorized for Credit",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = posColors.success,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Custom Keypad Amount Display + Numeric Keypad (avoids system keyboard)
                     Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer,
                         shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, if (calcResult.isOverpaymentBlocked) posColors.danger else posColors.border),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Tendered (${selectedMethod.label})", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                             Text(
-                                text = "${selectedCustomer.name} • Loyalty: ${selectedCustomer.loyaltyPoints} pts (1 pt = ${MoneyFormatter.format(100L, currency)})",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold
+                                text = "$currency ${amountInput.ifBlank { "0" }}",
+                                fontFamily = JetBrainsMonoFamily,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.End,
+                                modifier = Modifier.testTag("checkout_amount_display")
                             )
+                        }
+                    }
+
+                    PosNumericKeypad(
+                        value = amountInput,
+                        onValueChange = {
+                            amountEditedManually = true
+                            amountInput = it
+                        },
+                        allowDecimal = twoDec,
+                        showDoubleZeroWhenNoDecimal = !twoDec
+                    )
+
+                    if (calcResult.isOverpaymentBlocked) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("checkout_overpayment_error")
+                        ) {
+                            Text(
+                                text = "Overpayment (${MoneyFormatter.format(calcResult.nonCashOverpaymentMinor, currency)}) is only allowed in Cash. Reduce non-cash amount.",
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(8.dp)
+                            )
+                        }
+                    }
+
+                    if (selectedMethod != PaymentMethod.CASH) {
+                        val refLabel = when {
+                            selectedMethod == PaymentMethod.CARD -> "Terminal Auth Ref (never card number)"
+                            selectedMethod.isMobileMoney && requireMobileMoneyRef -> "${selectedMethod.label} Transaction Ref *"
+                            selectedMethod.isMobileMoney -> "${selectedMethod.label} Transaction Ref (optional)"
+                            else -> "Provider / Receipt Reference"
+                        }
+                        val refError = !currentSplitRefValid
+                        OutlinedTextField(
+                            value = refInput,
+                            onValueChange = { refInput = it },
+                            label = { Text(refLabel) },
+                            isError = refError,
+                            supportingText = when {
+                                selectedMethod == PaymentMethod.CARD && CheckoutValidationHelper.containsRawCardNumber(refInput) -> {
+                                    { Text("Do not store card numbers; enter terminal auth code only.") }
+                                }
+                                selectedMethod.isMobileMoney && requireMobileMoneyRef && !CheckoutValidationHelper.isMobileMoneyRefValid(selectedMethod, refInput, true) -> {
+                                    { Text("Required by business settings before confirming payment.") }
+                                }
+                                else -> null
+                            },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("checkout_ref_input")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            enabled = enteredMinor > 0L && currentSplitRefValid,
+                            onClick = {
+                                if (enteredMinor > 0L && currentSplitRefValid) {
+                                    splitEntries.add(SplitPaymentEntry(selectedMethod, enteredMinor, refInput.trim()))
+                                    val remaining = (totalMinor - splitEntries.sumOf { it.amountMinor }).coerceAtLeast(0L)
+                                    amountInput = MoneyFormatter.minorToPlainInput(remaining, currency)
+                                    refInput = ""
+                                }
+                            },
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("checkout_add_split_button")
+                        ) {
+                            Text("+ Add Split")
+                        }
+                        if (hasCustomer && calcResult.balanceDueMinor > 0L) {
+                            FilterChip(
+                                selected = markRemainingAsCredit,
+                                onClick = { markRemainingAsCredit = !markRemainingAsCredit },
+                                label = { Text("Balance as Credit", style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("checkout_mark_credit_chip")
+                            )
+                        }
+                        if (splitEntries.isNotEmpty()) {
+                            TextButton(
+                                onClick = {
+                                    splitEntries.clear()
+                                    markRemainingAsCredit = false
+                                    amountInput = MoneyFormatter.minorToPlainInput(totalMinor, currency)
+                                },
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) { Text("Clear") }
+                        }
+                    }
+
+                    if (splitEntries.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            splitEntries.forEachIndexed { idx, entry ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${entry.method.label}${if (entry.reference.isNotBlank()) " · ${entry.reference}" else ""}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(MoneyFormatter.format(entry.amountMinor, currency), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                    IconButton(
+                                        onClick = {
+                                            splitEntries.removeAt(idx)
+                                            val remaining = (totalMinor - splitEntries.sumOf { it.amountMinor }).coerceAtLeast(0L)
+                                            amountInput = MoneyFormatter.minorToPlainInput(remaining, currency)
+                                        },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .semantics { contentDescription = "Remove ${entry.method.label} split" }
+                                    ) {
+                                        Icon(Icons.Filled.Delete, contentDescription = "Remove split payment", modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    TextButton(
+                        onClick = { showExtrasSection = !showExtrasSection },
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Text(if (showExtrasSection) "Hide Note / Promo / Table" else "Add Note, Promo, Loyalty or Table")
+                    }
+
+                    if (showExtrasSection) {
+                        if (requiresPrescription) {
+                            OutlinedTextField(
+                                value = prescriptionRef,
+                                onValueChange = { prescriptionRef = it },
+                                label = { Text("Prescription Ref / Rx No. *") },
+                                singleLine = true,
+                                isError = prescriptionRef.isBlank(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("checkout_prescription_input")
+                            )
+                        }
+
+                        if (tableNames.isNotEmpty()) {
+                            Text("Dining Table (optional)", style = MaterialTheme.typography.labelMedium)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                FilterChip(
+                                    selected = selectedTable.isBlank(),
+                                    onClick = { selectedTable = "" },
+                                    label = { Text("Takeaway / Counter") }
+                                )
+                                tableNames.forEach { tName ->
+                                    FilterChip(
+                                        selected = selectedTable == tName,
+                                        onClick = { selectedTable = tName },
+                                        label = { Text(tName) }
+                                    )
+                                }
+                            }
+                        }
+
+                        if (selectedCustomer != null && selectedCustomer.loyaltyPoints > 0L) {
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -242,7 +630,7 @@ fun CheckoutDialog(
                                 OutlinedTextField(
                                     value = pointsToRedeemInput,
                                     onValueChange = { pointsToRedeemInput = it.filter { ch -> ch.isDigit() } },
-                                    label = { Text("Redeem pts") },
+                                    label = { Text("Redeem pts (${selectedCustomer.loyaltyPoints} avail)") },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                     singleLine = true,
                                     modifier = Modifier.weight(1f).testTag("checkout_loyalty_input")
@@ -255,152 +643,74 @@ fun CheckoutDialog(
                                         amountEditedManually = false
                                         onRedeemLoyaltyPoints(pts, currentCartDiscountMinor + discValue)
                                     },
-                                    modifier = Modifier.testTag("checkout_apply_loyalty_button")
+                                    modifier = Modifier.minimumInteractiveComponentSize().testTag("checkout_apply_loyalty_button")
                                 ) {
                                     Text("Redeem")
                                 }
                             }
                         }
-                    }
-                }
 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    OutlinedTextField(
-                        value = promoInput,
-                        onValueChange = { promoInput = it.uppercase() },
-                        label = { Text("Promo / Coupon (SAVE5, VIP10)") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f).testTag("checkout_promo_input")
-                    )
-                    OutlinedButton(
-                        enabled = promoInput.isNotBlank(),
-                        onClick = {
-                            val code = promoInput.trim().uppercase()
-                            amountEditedManually = false
-                            when (code) {
-                                "SAVE5" -> {
-                                    onApplyPromoDiscount(currentCartDiscountMinor, 5, code)
-                                    promoStatus = "5% promo applied"
-                                }
-                                "VIP10" -> {
-                                    onApplyPromoDiscount(currentCartDiscountMinor, 10, code)
-                                    promoStatus = "10% VIP discount applied"
-                                }
-                                "FLAT1000" -> {
-                                    onApplyPromoDiscount(currentCartDiscountMinor + 1000L, 0, code)
-                                    promoStatus = "Flat ${MoneyFormatter.format(1000L, currency)} applied"
-                                }
-                                else -> {
-                                    promoStatus = "Unknown code ($code). Try SAVE5, VIP10, FLAT1000."
-                                }
-                            }
-                        },
-                        modifier = Modifier.testTag("checkout_apply_promo_button")
-                    ) {
-                        Text("Apply")
-                    }
-                }
-                promoStatus?.let {
-                    Text(it, style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue)
-                }
-
-                OutlinedTextField(
-                    value = amountInput,
-                    onValueChange = {
-                        amountEditedManually = true
-                        amountInput = it
-                    },
-                    label = { Text("Amount ($currency)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                if (selectedMethod != PaymentMethod.CASH) {
-                    OutlinedTextField(
-                        value = refInput,
-                        onValueChange = { refInput = it },
-                        label = { Text("Provider / Receipt Reference") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            val amt = MoneyFormatter.parseInputToMinor(amountInput, currency)
-                            if (amt > 0L) {
-                                splitEntries.add(SplitPaymentEntry(selectedMethod, amt, refInput.trim()))
-                                val remaining = (totalMinor - splitEntries.sumOf { it.amountMinor }).coerceAtLeast(0L)
-                                amountInput = if (MoneyFormatter.isTwoDecimalCurrency(currency)) "%.2f".format(remaining / 100.0) else remaining.toString()
-                                refInput = ""
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedTextField(
+                                value = promoInput,
+                                onValueChange = { promoInput = it.uppercase() },
+                                label = { Text("Promo (SAVE5, VIP10)") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f).testTag("checkout_promo_input")
+                            )
+                            OutlinedButton(
+                                enabled = promoInput.isNotBlank(),
+                                onClick = {
+                                    val code = promoInput.trim().uppercase()
+                                    amountEditedManually = false
+                                    when (code) {
+                                        "SAVE5" -> {
+                                            onApplyPromoDiscount(currentCartDiscountMinor, 5, code)
+                                            promoStatus = "5% promo applied"
+                                        }
+                                        "VIP10" -> {
+                                            onApplyPromoDiscount(currentCartDiscountMinor, 10, code)
+                                            promoStatus = "10% VIP discount applied"
+                                        }
+                                        "FLAT1000" -> {
+                                            onApplyPromoDiscount(currentCartDiscountMinor + 1000L, 0, code)
+                                            promoStatus = "Flat ${MoneyFormatter.format(1000L, currency)} applied"
+                                        }
+                                        else -> promoStatus = "Unknown code ($code). Try SAVE5, VIP10, FLAT1000."
+                                    }
+                                },
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("checkout_apply_promo_button")
+                            ) {
+                                Text("Apply")
                             }
                         }
-                    ) {
-                        Text("+ Add Split Payment")
-                    }
-                    if (splitEntries.isNotEmpty()) {
-                        TextButton(onClick = { splitEntries.clear() }) { Text("Clear Splits") }
-                    }
-                }
-
-                if (splitEntries.isNotEmpty()) {
-                    splitEntries.forEach { entry ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("${entry.method.label} ${entry.reference}", style = MaterialTheme.typography.bodySmall)
-                            Text(MoneyFormatter.format(entry.amountMinor, currency), style = MaterialTheme.typography.labelMedium)
+                        promoStatus?.let {
+                            Text(it, style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue)
                         }
+                        OutlinedTextField(
+                            value = noteInput,
+                            onValueChange = { noteInput = it },
+                            label = { Text("Order Note (optional)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
                 }
-
-                HorizontalDivider()
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Paid:", style = MaterialTheme.typography.bodyMedium)
-                    Text(MoneyFormatter.format(calcResult.paidMinor, currency), fontWeight = FontWeight.Bold)
-                }
-                if (calcResult.balanceDueMinor > 0L) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Balance Due:", color = posColors.danger)
-                        Text(MoneyFormatter.format(calcResult.balanceDueMinor, currency), color = posColors.danger, fontWeight = FontWeight.Bold)
-                    }
-                } else {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Change Due:", color = posColors.success)
-                        Text(MoneyFormatter.format(calcResult.changeDueMinor, currency), color = posColors.success, fontWeight = FontWeight.Bold)
-                    }
-                }
-
-                OutlinedTextField(
-                    value = noteInput,
-                    onValueChange = { noteInput = it },
-                    label = { Text("Order Note (optional)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
             }
         },
         confirmButton = {
             val buildFinalPayments: () -> List<SplitPaymentEntry> = {
-                if (splitEntries.isNotEmpty()) {
-                    splitEntries.toList()
-                } else {
-                    listOf(SplitPaymentEntry(selectedMethod, activeTotalPaid, refInput.trim()))
-                }
+                effectivePayments
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (onConfirmSaleSaveOnly != null) {
                     OutlinedButton(
-                        enabled = calcResult.isFullyCovered && rxSatisfied,
-                        modifier = Modifier.testTag("confirm_save_new_sale_button"),
+                        enabled = canCompletePay,
+                        modifier = Modifier.minimumInteractiveComponentSize().testTag("confirm_save_new_sale_button"),
                         onClick = {
                             onConfirmSaleSaveOnly(buildFinalPayments(), noteInput.trim(), prescriptionRef.trim(), selectedTable)
                         }
@@ -409,20 +719,35 @@ fun CheckoutDialog(
                     }
                 }
                 Button(
-                    enabled = calcResult.isFullyCovered && rxSatisfied,
-                    modifier = Modifier.testTag("confirm_complete_sale_button"),
+                    enabled = canCompletePay,
+                    modifier = Modifier.minimumInteractiveComponentSize().testTag("confirm_complete_sale_button"),
                     onClick = {
                         onConfirmSale(buildFinalPayments(), noteInput.trim(), prescriptionRef.trim(), selectedTable)
                     }
                 ) {
-                    Text(if (onConfirmSaleSaveOnly != null) "Save & Print" else "Complete Sale (F9)")
+                    Text(if (onConfirmSaleSaveOnly != null) "Save & Confirm" else "Pay")
                 }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel (ESC)") }
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.minimumInteractiveComponentSize()
+            ) { Text("Cancel") }
         }
     )
+
+    if (showCreditPinDialog && onVerifyManagerPin != null) {
+        ManagerPinOverrideDialog(
+            reason = "Authorize Customer Credit for ${selectedCustomer?.name.orEmpty()}",
+            onVerifyPin = onVerifyManagerPin,
+            onApproved = {
+                creditOverrideApproved = true
+                showCreditPinDialog = false
+            },
+            onDismiss = { showCreditPinDialog = false }
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -432,22 +757,36 @@ fun ReceiptPreviewDialog(
     branch: Branch?,
     sale: Sale,
     preferredPrinterAddress: String = "",
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    pendingSyncCount: Int = 0,
+    onNewSale: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
+    val posColors = LocalPosColors.current
     val biz = business ?: Business(name = "Universal POS")
+    val currency = biz.currency.ifBlank { "TZS" }
     val receiptText = remember(biz, branch, sale) {
         ReceiptAndExportHelper.buildThermalReceiptText(biz, branch, sale)
     }
     var hardwareStatus by remember { mutableStateOf<String?>(null) }
+    var showFullReceipt by remember { mutableStateOf(false) }
     var selectedTemplate by remember(biz.id, biz.invoiceTemplateStyle) {
         mutableStateOf(UniversalInvoiceTemplateStyle.fromCode(biz.invoiceTemplateStyle))
     }
 
+    val isOfflineQueued = sale.syncStatus == "PENDING" ||
+        sale.status == "QUEUED_OFFLINE" ||
+        sale.receiptNumber.startsWith("OFF-")
+    val displayPendingCount = pendingSyncCount.coerceAtLeast(if (isOfflineQueued) 1 else 0)
+    val changeDueMinor = (sale.paidMinor - sale.totalMinor).coerceAtLeast(0L)
+    val isPrinterConnected = remember(context, preferredPrinterAddress) {
+        preferredPrinterAddress.isNotBlank() || ThermalPrinterManager.listAvailablePrinters(context).isNotEmpty()
+    }
+
     val qrPayload = remember(biz, sale) {
-        CommerceIdentityEngine.buildReceiptVerificationPayload(sale, biz.currency)
+        CommerceIdentityEngine.buildReceiptVerificationPayload(sale, currency)
     }
     val upiCode = remember(biz, sale) {
         CommerceIdentityEngine.generateUpiCode(
@@ -474,188 +813,110 @@ fun ReceiptPreviewDialog(
         }
     }
 
-    fun triggerEscPosPrint() {
+    fun triggerPrintAction() {
         val target = preferredPrinterAddress.ifBlank {
             ThermalPrinterManager.listAvailablePrinters(context).firstOrNull()?.id.orEmpty()
         }
-        if (target.isBlank()) {
-            hardwareStatus = "No paired Bluetooth/USB ESC/POS printer found. Configure printer in Settings."
-            return
-        }
-        scope.launch {
-            val bytes = ThermalPrinterManager.buildEscPosBytes(biz, branch, sale)
-            val res = ThermalPrinterManager.printEscPos(context, target, bytes)
-            hardwareStatus = res.getOrElse { "Print error: ${it.message}" }
+        if (target.isNotBlank()) {
+            scope.launch {
+                val bytes = ThermalPrinterManager.buildEscPosBytes(biz, branch, sale)
+                val res = ThermalPrinterManager.printEscPos(context, target, bytes)
+                hardwareStatus = res.getOrElse { "Print error: ${it.message}" }
+            }
+        } else {
+            ReceiptAndExportHelper.printReceiptHtml(
+                context, biz, branch, sale,
+                isA4Invoice = false,
+                overrideStyle = UniversalInvoiceTemplateStyle.THERMAL_80MM
+            )
         }
     }
 
     val btPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) triggerEscPosPrint()
-        else hardwareStatus = "Bluetooth permission denied. Pair or grant permission in Settings."
+        if (granted) triggerPrintAction()
+        else hardwareStatus = "Bluetooth permission denied. Opening system print dialog."
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Receipt ${sale.receiptNumber}") },
+        icon = {
+            Icon(
+                imageVector = if (isOfflineQueued) Icons.Filled.CloudOff else Icons.Filled.CheckCircle,
+                contentDescription = null,
+                tint = if (isOfflineQueued) posColors.warning else posColors.success
+            )
+        },
+        title = {
+            Text(
+                text = if (isOfflineQueued) "Sale Saved Offline" else "Sale Completed",
+                fontWeight = FontWeight.Bold
+            )
+        },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                if (biz.showLogoOnReceipt || biz.receiptHeaderNote.isNotBlank()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (biz.showLogoOnReceipt && biz.logoBase64.isNotBlank()) {
-                            BusinessLogoBadge(
-                                logoBase64 = biz.logoBase64,
-                                businessName = biz.name,
-                                sizeDp = 38.dp,
-                                cornerRadius = 8.dp,
-                                modifier = Modifier.testTag("receipt_logo_badge")
-                            )
-                            Spacer(Modifier.width(10.dp))
-                        }
-                        Column(horizontalAlignment = if (biz.showLogoOnReceipt && biz.logoBase64.isNotBlank()) Alignment.Start else Alignment.CenterHorizontally) {
-                            Text(
-                                text = biz.name.ifBlank { "Universal POS" },
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            if (biz.receiptHeaderNote.isNotBlank()) {
-                                Text(
-                                    text = biz.receiptHeaderNote,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = LocalPosColors.current.mutedText
-                                )
-                            }
-                        }
-                    }
-                }
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = receiptText,
-                        fontFamily = JetBrainsMonoFamily,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(12.dp)
-                    )
-                }
-                if (biz.showQrOnReceipt) {
-                    val qrSizeDp = BusinessLogoUtils.resolveReceiptQrSizeDp(biz.receiptQrSize)
+                if (isOfflineQueued) {
                     Surface(
+                        color = posColors.warningContainer,
                         shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = androidx.compose.foundation.BorderStroke(
-                            1.dp,
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-                        ),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().testTag("receipt_offline_pending_banner")
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            QrMatrixCanvas(
-                                content = qrPayload,
-                                sizeDp = qrSizeDp,
-                                modifier = Modifier.testTag("receipt_qr_canvas")
-                            )
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Text(
-                                    text = "Scan to Verify Receipt",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = LocalPosColors.current.accentBlue
-                                )
-                                Text(
-                                    text = "UPI: $upiCode",
-                                    fontFamily = JetBrainsMonoFamily,
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                                Text(
-                                    text = "Ref: ${sale.idempotencyKey.take(14)}",
-                                    fontFamily = JetBrainsMonoFamily,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = LocalPosColors.current.mutedText,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-                }
-                Text(
-                    "Template: ${selectedTemplate.displayName}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = LocalPosColors.current.accentBlue,
-                    fontWeight = FontWeight.SemiBold
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    UniversalInvoiceTemplateStyle.entries.forEach { tpl ->
-                        FilterChip(
-                            selected = selectedTemplate == tpl,
-                            onClick = { selectedTemplate = tpl },
-                            label = { Text(tpl.displayName.substringBefore(" "), style = MaterialTheme.typography.labelSmall) },
-                            modifier = Modifier.testTag("receipt_tpl_${tpl.code}")
+                        Text(
+                            text = "Saved offline, will sync when online ($displayPendingCount pending)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = posColors.warning,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(10.dp)
                         )
                     }
                 }
-                if (biz.invoiceShowAmountInWords) {
-                    Text(
-                        "Words: ${NumberToWordsConverter.toCurrencyWords(sale.totalMinor, biz.currency.ifBlank { "TZS" })}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = LocalPosColors.current.mutedText
-                    )
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, posColors.border),
+                    modifier = Modifier.fillMaxWidth().testTag("receipt_confirmation_summary")
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Invoice #", style = MaterialTheme.typography.labelMedium, color = posColors.mutedText)
+                            Text(sale.receiptNumber, fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold)
+                        }
+                        HorizontalDivider(color = posColors.border)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Total", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(MoneyFormatter.format(sale.totalMinor, currency), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Paid", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                            Text(MoneyFormatter.format(sale.paidMinor, currency), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = posColors.success)
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Change", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                            Text(MoneyFormatter.format(changeDueMinor, currency), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Balance", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                            Text(
+                                text = MoneyFormatter.format(sale.balanceMinor, currency),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (sale.balanceMinor > 0L) posColors.danger else posColors.mutedText
+                            )
+                        }
+                    }
                 }
-                hardwareStatus?.let {
-                    Text(
-                        text = it,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = LocalPosColors.current.accentBlue
-                    )
-                }
+
+                // Quick Share & View actions
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    OutlinedButton(
-                        onClick = { pdfInvoiceLauncher.launch("invoice_${sale.receiptNumber}.pdf") },
-                        modifier = Modifier.testTag("receipt_save_pdf_button")
-                    ) { Text("Save PDF (${selectedTemplate.paperLabel})") }
-                    OutlinedButton(
-                        onClick = {
-                            clipboardManager.setText(AnnotatedString(qrPayload))
-                            hardwareStatus = "QR verification payload copied."
-                        },
-                        modifier = Modifier.testTag("receipt_copy_qr_button")
-                    ) { Text("Copy QR Data") }
-                    OutlinedButton(
-                        onClick = {
-                            if (!ThermalPrinterManager.hasBluetoothPermission(context) &&
-                                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-                            ) {
-                                btPermLauncher.launch(android.Manifest.permission.BLUETOOTH_CONNECT)
-                            } else {
-                                triggerEscPosPrint()
-                            }
-                        },
-                        modifier = Modifier.testTag("receipt_escpos_print_button")
-                    ) { Text("BT/USB ESC-POS") }
                     OutlinedButton(
                         onClick = {
                             ReceiptAndExportHelper.shareWhatsAppOrReminder(
@@ -665,44 +926,198 @@ fun ReceiptPreviewDialog(
                                 message = receiptText
                             )
                         },
-                        modifier = Modifier.testTag("receipt_share_button")
+                        modifier = Modifier.minimumInteractiveComponentSize().testTag("receipt_share_button")
                     ) {
-                        Icon(Icons.Filled.Share, contentDescription = null)
+                        Icon(Icons.Filled.Share, contentDescription = "Share via WhatsApp or other app", modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Share")
+                    }
+                    OutlinedButton(
+                        onClick = { pdfInvoiceLauncher.launch("invoice_${sale.receiptNumber}.pdf") },
+                        modifier = Modifier.minimumInteractiveComponentSize().testTag("receipt_save_pdf_button")
+                    ) {
+                        Icon(Icons.Filled.PictureAsPdf, contentDescription = "Export PDF invoice", modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("PDF")
+                    }
+                    OutlinedButton(
+                        onClick = { showFullReceipt = !showFullReceipt },
+                        modifier = Modifier.minimumInteractiveComponentSize().testTag("receipt_toggle_view_button")
+                    ) {
+                        Icon(
+                            imageVector = if (showFullReceipt) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                            contentDescription = if (showFullReceipt) "Hide receipt details" else "View receipt details",
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (showFullReceipt) "Hide" else "View")
+                    }
+                }
+
+                hardwareStatus?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = posColors.accentBlue
+                    )
+                }
+
+                if (showFullReceipt) {
+                    if (biz.showLogoOnReceipt || biz.receiptHeaderNote.isNotBlank()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (biz.showLogoOnReceipt && biz.logoBase64.isNotBlank()) {
+                                BusinessLogoBadge(
+                                    logoBase64 = biz.logoBase64,
+                                    businessName = biz.name,
+                                    sizeDp = 36.dp,
+                                    cornerRadius = 8.dp,
+                                    modifier = Modifier.testTag("receipt_logo_badge")
+                                )
+                                Spacer(Modifier.width(10.dp))
+                            }
+                            Column {
+                                Text(biz.name.ifBlank { "Universal POS" }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                if (biz.receiptHeaderNote.isNotBlank()) {
+                                    Text(biz.receiptHeaderNote, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                }
+                            }
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = receiptText,
+                            fontFamily = JetBrainsMonoFamily,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                    if (biz.showQrOnReceipt) {
+                        val qrSizeDp = BusinessLogoUtils.resolveReceiptQrSizeDp(biz.receiptQrSize)
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                QrMatrixCanvas(
+                                    content = qrPayload,
+                                    sizeDp = qrSizeDp,
+                                    modifier = Modifier.testTag("receipt_qr_canvas")
+                                )
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text("Scan to Verify Receipt", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = posColors.accentBlue)
+                                    Text("UPI: $upiCode", fontFamily = JetBrainsMonoFamily, style = MaterialTheme.typography.labelSmall)
+                                    Text("Ref: ${sale.idempotencyKey.take(14)}", fontFamily = JetBrainsMonoFamily, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        UniversalInvoiceTemplateStyle.entries.forEach { tpl ->
+                            FilterChip(
+                                selected = selectedTemplate == tpl,
+                                onClick = { selectedTemplate = tpl },
+                                label = { Text(tpl.displayName.substringBefore(" "), style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.testTag("receipt_tpl_${tpl.code}")
+                            )
+                        }
+                    }
+                    if (biz.invoiceShowAmountInWords) {
+                        Text(
+                            "Words: ${NumberToWordsConverter.toCurrencyWords(sale.totalMinor, currency)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = posColors.mutedText
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                clipboardManager.setText(AnnotatedString(qrPayload))
+                                hardwareStatus = "QR payload copied."
+                            },
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("receipt_copy_qr_button")
+                        ) { Text("Copy QR") }
+                        OutlinedButton(
+                            onClick = {
+                                ReceiptAndExportHelper.printReceiptHtml(
+                                    context, biz, branch, sale,
+                                    isA4Invoice = true,
+                                    overrideStyle = if (selectedTemplate == UniversalInvoiceTemplateStyle.THERMAL_80MM) {
+                                        UniversalInvoiceTemplateStyle.MODERN_ACCENT
+                                    } else selectedTemplate
+                                )
+                            },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) { Text("A4 Invoice") }
                     }
                 }
             }
         },
         confirmButton = {
+            val printClick: () -> Unit = {
+                if (!ThermalPrinterManager.hasBluetoothPermission(context) &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                ) {
+                    btPermLauncher.launch(android.Manifest.permission.BLUETOOTH_CONNECT)
+                } else {
+                    triggerPrintAction()
+                }
+            }
+            val newSaleClick: () -> Unit = {
+                onNewSale?.invoke() ?: onDismiss()
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = {
-                        ReceiptAndExportHelper.printReceiptHtml(
-                            context, biz, branch, sale,
-                            isA4Invoice = false,
-                            overrideStyle = UniversalInvoiceTemplateStyle.THERMAL_80MM
-                        )
+                if (isPrinterConnected) {
+                    OutlinedButton(
+                        onClick = newSaleClick,
+                        modifier = Modifier.minimumInteractiveComponentSize().testTag("receipt_new_sale_button")
+                    ) { Text("New Sale") }
+                    Button(
+                        onClick = printClick,
+                        modifier = Modifier.minimumInteractiveComponentSize().testTag("receipt_primary_print_button")
+                    ) {
+                        Icon(Icons.Filled.Print, contentDescription = "Print receipt", modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Print")
                     }
-                ) { Text("${biz.printerWidthMm}mm Print") }
-                Button(
-                    onClick = {
-                        ReceiptAndExportHelper.printReceiptHtml(
-                            context, biz, branch, sale,
-                            isA4Invoice = true,
-                            overrideStyle = if (selectedTemplate == UniversalInvoiceTemplateStyle.THERMAL_80MM) {
-                                UniversalInvoiceTemplateStyle.MODERN_ACCENT
-                            } else selectedTemplate
-                        )
+                } else {
+                    OutlinedButton(
+                        onClick = printClick,
+                        modifier = Modifier.minimumInteractiveComponentSize().testTag("receipt_primary_print_button")
+                    ) {
+                        Icon(Icons.Filled.Print, contentDescription = "Print receipt", modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Print")
                     }
-                ) { Text("Print A4 Invoice") }
+                    Button(
+                        onClick = newSaleClick,
+                        modifier = Modifier.minimumInteractiveComponentSize().testTag("receipt_new_sale_button")
+                    ) { Text("New Sale") }
+                }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.minimumInteractiveComponentSize()
+            ) { Text("Close") }
         }
     )
 }
+
 
 @Composable
 fun CustomerPickerDialog(

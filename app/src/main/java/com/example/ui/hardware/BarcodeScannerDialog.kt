@@ -77,9 +77,7 @@ fun BarcodeScannerDialog(
                 .heightIn(max = 720.dp)
         ) {
             Column(
-                modifier = Modifier
-                    .verticalScroll(rememberScrollState())
-                    .padding(16.dp),
+                modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
@@ -150,21 +148,27 @@ fun BarcodeScannerDialog(
                     }
                 }
 
-                ProductBarcodeScannerView(
-                    products = products,
-                    localProducts = localProducts,
-                    sales = sales,
-                    currency = currency,
-                    allowContinuousMode = allowContinuousMode,
-                    initialContinuousMode = initialContinuousMode,
-                    onBarcodeScanned = { result ->
-                        if (onScanResult != null) {
-                            onScanResult(result)
-                        } else {
-                            onBarcodeDetected(result.rawValue)
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    ProductBarcodeScannerView(
+                        products = products,
+                        localProducts = localProducts,
+                        sales = sales,
+                        currency = currency,
+                        allowContinuousMode = allowContinuousMode,
+                        initialContinuousMode = initialContinuousMode,
+                        onBarcodeScanned = { result ->
+                            if (onScanResult != null) {
+                                onScanResult(result)
+                            } else {
+                                onBarcodeDetected(result.rawValue)
+                            }
                         }
-                    }
-                )
+                    )
+                }
 
                 if (cartItemCount > 0 || allowContinuousMode) {
                     Surface(

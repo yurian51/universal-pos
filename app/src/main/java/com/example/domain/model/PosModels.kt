@@ -117,6 +117,13 @@ data class Business(
     val enablePharmacyModule: Boolean = false,
     val taxInclusivePricing: Boolean = false,
     val allowNegativeStock: Boolean = false,
+    val requireMobileMoneyRef: Boolean = false,
+    val parkedBillStaleHours: Long = 4L,
+    val reserveStockForParkedBills: Boolean = false,
+    val managerOverridePin: String = "1234",
+    val cashierMaxDiscountPct: Long = 5L,
+    val managerMaxDiscountPct: Long = 20L,
+    val offlineConflictPolicy: String = "RECONCILE", // RECONCILE or ACCEPT_NEGATIVE
     val profitAlertMaxDiscountPct: Long = 20L,
     val profitAlertMinMarginPct: Long = 10L,
     val profitAlertCashVarianceMinor: Long = 500000L,
@@ -419,6 +426,10 @@ data class Sale(
     val notes: String = "",
     val prescriptionRef: String = "",
     val tableName: String = "",
+    val discountAppliedBy: String = "",
+    val voidReason: String = "",
+    val voidedByUid: String = "",
+    val voidedByName: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

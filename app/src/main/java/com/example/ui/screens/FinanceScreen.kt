@@ -10,6 +10,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,11 +25,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.Warning
@@ -61,8 +65,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.domain.finance.MoneyFormatter
 import com.example.domain.finance.ExpenseCategoryCatalog
+import com.example.domain.finance.ExpenseImportCandidate
+import com.example.domain.finance.ExpenseImportValidationEngine
+import com.example.domain.finance.ExpenseImportValidationResult
+import com.example.domain.finance.MoneyFormatter
 import com.example.domain.model.PaymentRecord
 import com.example.domain.model.PosPermission
 import com.example.domain.reports.UniversalReportBuilder
@@ -79,10 +86,12 @@ import com.example.ui.export.ExportReportSelection
 import com.example.ui.export.ReceiptAndExportHelper
 import com.example.ui.theme.LocalPosColors
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FinanceScreen(
     state: PosUiState,
-    viewModel: PosViewModel
+    viewModel: PosViewModel,
+    onOpenExpenseTemplates: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val suiteState by viewModel.suite.state.collectAsStateWithLifecycle()
@@ -104,6 +113,8 @@ fun FinanceScreen(
     var selectedLedgerAccountCode by remember { mutableStateOf("ALL") }
     var isExportingPacket by remember { mutableStateOf(false) }
     var financeBanner by remember { mutableStateOf<String?>(null) }
+    var expenseImportPreview by remember { mutableStateOf<ExpenseImportValidationResult?>(null) }
+    var pendingExpenseImport by remember { mutableStateOf<List<ExpenseImportCandidate>>(emptyList()) }
 
     val currency = state.activeBusiness?.currency ?: "TZS"
     val isSw = state.language == "sw"
@@ -275,6 +286,153 @@ fun FinanceScreen(
         }
     }
 
+    val expensesLedgerTable = remember(state.expenses, currency, tz, dateFormat, isSw) {
+        UniversalReportBuilder.buildExpensesLedgerTable(
+            expenses = state.expenses,
+            currency = currency,
+            timezone = tz,
+            dateFormat = dateFormat,
+            isSwahili = isSw
+        )
+    }
+
+    val expenseTemplateXlsxLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(ExcelWorkbookEngine.MIME_XLSX)
+    ) { uri ->
+        if (uri != null) {
+            val sheets = ExcelWorkbookEngine.buildExpenseImportTemplateWorkbook(currency = currency, isSwahili = isSw)
+            ExcelWorkbookEngine.writeWorkbookToUri(context, uri, sheets, business = state.activeBusiness)
+                .onSuccess {
+                    val msg = if (isSw) "Template ya Expenses (.xlsx) imehifadhiwa" else "Expenses template (.xlsx) saved"
+                    financeBanner = msg
+                    viewModel.notify(msg)
+                }
+                .onFailure { err ->
+                    financeBanner = "Template download failed: ${err.message}"
+                }
+        }
+    }
+
+    val expenseTemplateCsvLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val csv = ExcelWorkbookEngine.buildExpenseImportTemplateCsv(currency = currency, isSwahili = isSw)
+                context.contentResolver.openOutputStream(uri)?.use { it.write(csv.toByteArray()) }
+                    ?: error("Unable to open CSV output stream")
+            }.onSuccess {
+                val msg = if (isSw) "Template ya Expenses (.csv) imehifadhiwa" else "Expenses template (.csv) saved"
+                financeBanner = msg
+                viewModel.notify(msg)
+            }.onFailure { err ->
+                financeBanner = "CSV template failed: ${err.message}"
+            }
+        }
+    }
+
+    val expenseExportXlsxLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(ExcelWorkbookEngine.MIME_XLSX)
+    ) { uri ->
+        if (uri != null) {
+            val sheets = ExcelWorkbookEngine.buildExpensesWorkbook(state.activeBusiness, state.expenses, isSw)
+            ExcelWorkbookEngine.writeWorkbookToUri(context, uri, sheets, business = state.activeBusiness)
+                .onSuccess {
+                    val msg = if (isSw) "Matumizi yamehamishwa kwenda Excel (.xlsx)" else "Expenses exported to Excel (.xlsx)"
+                    financeBanner = msg
+                    viewModel.notify(msg)
+                }
+                .onFailure { err ->
+                    financeBanner = "Expense Excel export failed: ${err.message}"
+                }
+        }
+    }
+
+    val expenseExportCsvLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val csv = ReceiptAndExportHelper.buildGenericCsv(
+                    title = expensesLedgerTable.title,
+                    headers = expensesLedgerTable.headers,
+                    rows = expensesLedgerTable.rows,
+                    totalsRow = expensesLedgerTable.totalsRow
+                )
+                context.contentResolver.openOutputStream(uri)?.use { it.write(csv.toByteArray()) }
+                    ?: error("Unable to open CSV output stream")
+            }.onSuccess {
+                val msg = if (isSw) "Matumizi yamehamishwa kwenda CSV" else "Expenses exported to CSV"
+                financeBanner = msg
+                viewModel.notify(msg)
+            }.onFailure { err ->
+                financeBanner = "Expense CSV export failed: ${err.message}"
+            }
+        }
+    }
+
+    val expenseExportPdfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        if (uri != null) {
+            ReceiptAndExportHelper.writeTabularReportPdfToUri(
+                context = context,
+                uri = uri,
+                businessName = bizName,
+                businessMeta = bizMeta,
+                title = expensesLedgerTable.title,
+                subtitle = expensesLedgerTable.subtitle,
+                kpis = expensesLedgerTable.kpis,
+                headers = expensesLedgerTable.headers,
+                rows = expensesLedgerTable.rows,
+                totalsRow = expensesLedgerTable.totalsRow,
+                rightAlignedColumns = expensesLedgerTable.rightAlignedColumns,
+                business = state.activeBusiness
+            ).onSuccess {
+                val msg = if (isSw) "Ripoti ya Matumizi (.pdf) imehifadhiwa" else "Expenses PDF report saved"
+                financeBanner = msg
+                viewModel.notify(msg)
+            }.onFailure { err ->
+                financeBanner = "Expense PDF export failed: ${err.message}"
+            }
+        }
+    }
+
+    val expenseImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val todayIso = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+            val parsedResult = runCatching {
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw IllegalStateException("Could not read selected file")
+                require(bytes.isNotEmpty()) { "Selected spreadsheet is empty" }
+                ExcelWorkbookEngine.parseExpensesFromSpreadsheetBytes(
+                    bytes = bytes,
+                    currency = currency,
+                    defaultDateIso = todayIso
+                )
+            }
+            parsedResult.onSuccess { parsed ->
+                if (parsed.isEmpty()) {
+                    val msg = if (isSw) "Hakuna safu za matumizi zilizopatikana kwenye faili." else "No expense rows found. Check spreadsheet headers and data."
+                    financeBanner = msg
+                    viewModel.notify(msg)
+                } else {
+                    pendingExpenseImport = parsed
+                    expenseImportPreview = ExpenseImportValidationEngine.validate(
+                        incoming = parsed,
+                        existing = state.expenses
+                    )
+                }
+            }.onFailure { err ->
+                val msg = "Expense import failed: ${err.message ?: "unknown error"}"
+                financeBanner = msg
+                viewModel.notify(msg)
+            }
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("BUSINESS CONTROL", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold)
@@ -403,12 +561,116 @@ fun FinanceScreen(
                         .entries
                         .sortedByDescending { it.value }
                 }
+                val stamp = remember { SimpleDateFormat("yyyyMMdd", Locale.US).format(Date()) }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Total Expenses: ${MoneyFormatter.format(state.dashboard.totalExpensesMinor, currency)}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = if (isSw) "Jumla ya Matumizi: ${MoneyFormatter.format(state.dashboard.totalExpensesMinor, currency)}"
+                        else "Total Expenses: ${MoneyFormatter.format(state.dashboard.totalExpensesMinor, currency)}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
                     Button(onClick = { showExpenseDialog = true }, modifier = Modifier.testTag("record_expense_button")) {
                         Icon(Icons.Filled.Add, contentDescription = null)
                         Spacer(Modifier.width(4.dp))
-                        Text("Record Expense")
+                        Text(if (isSw) "Rekodi" else "Record Expense")
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = if (isSw) "Studio ya Template & Kuingiza kwa Wingi" else "Bulk Expense Template Studio",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (isSw) "Pakua template ya Excel/CSV, jaza safu nyingi kwa pamoja na uhakiki kabla ya kuhifadhi."
+                                else "Preview columns, compose or upload bulk Excel/CSV rows, validate & export branded reports.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = posColors.mutedText
+                            )
+                        }
+                        Button(
+                            onClick = onOpenExpenseTemplates,
+                            modifier = Modifier.testTag("open_expense_template_studio_button")
+                        ) {
+                            Text(if (isSw) "Fungua Studio" else "Open Studio")
+                        }
+                    }
+                }
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { expenseTemplateXlsxLauncher.launch("universal_pos_expenses_template.xlsx") },
+                        modifier = Modifier.testTag("expense_template_xlsx_button")
+                    ) {
+                        Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (isSw) "Template (.xlsx)" else "Template (.xlsx)")
+                    }
+                    OutlinedButton(
+                        onClick = { expenseTemplateCsvLauncher.launch("universal_pos_expenses_template.csv") },
+                        modifier = Modifier.testTag("expense_template_csv_button")
+                    ) {
+                        Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (isSw) "Template (.csv)" else "Template (.csv)")
+                    }
+                    OutlinedButton(
+                        onClick = { expenseImportLauncher.launch(ExcelWorkbookEngine.SPREADSHEET_IMPORT_MIMES) },
+                        modifier = Modifier.testTag("expense_import_button")
+                    ) {
+                        Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (isSw) "Import Excel/CSV" else "Import Excel/CSV")
+                    }
+                    OutlinedButton(
+                        enabled = state.expenses.isNotEmpty(),
+                        onClick = { expenseExportXlsxLauncher.launch("universal_pos_expenses_$stamp.xlsx") },
+                        modifier = Modifier.testTag("expense_export_xlsx_button")
+                    ) {
+                        Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Export XLSX")
+                    }
+                    OutlinedButton(
+                        enabled = state.expenses.isNotEmpty(),
+                        onClick = { expenseExportCsvLauncher.launch("universal_pos_expenses_$stamp.csv") },
+                        modifier = Modifier.testTag("expense_export_csv_button")
+                    ) {
+                        Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Export CSV")
+                    }
+                    OutlinedButton(
+                        enabled = state.expenses.isNotEmpty(),
+                        onClick = { expenseExportPdfLauncher.launch("universal_pos_expenses_$stamp.pdf") },
+                        modifier = Modifier.testTag("expense_export_pdf_button")
+                    ) {
+                        Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Export PDF")
+                    }
+                }
+                financeBanner?.let { banner ->
+                    Surface(
+                        color = posColors.successContainer,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("finance_status_banner")
+                    ) {
+                        Text(banner, style = MaterialTheme.typography.bodySmall, color = posColors.success, modifier = Modifier.padding(10.dp))
                     }
                 }
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -971,6 +1233,93 @@ fun FinanceScreen(
                     }) { Text("Mark Failed", color = posColors.danger) }
                     TextButton(onClick = { reconcileTarget = null }) { Text("Cancel") }
                 }
+            }
+        )
+    }
+
+    expenseImportPreview?.let { preview ->
+        AlertDialog(
+            onDismissRequest = {
+                expenseImportPreview = null
+                pendingExpenseImport = emptyList()
+            },
+            title = { Text(if (isSw) "Hakiki kabla ya kuingiza matumizi" else "Review expense import") },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).testTag("expense_import_preview"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        if (isSw)
+                            "Jumla: ${preview.totalRows} • Zimekubaliwa: ${preview.accepted.size} • Zimekataliwa: ${preview.rejected.size}"
+                        else
+                            "Rows: ${preview.totalRows} • Ready: ${preview.accepted.size} • Rejected: ${preview.rejected.size}",
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Text(
+                        if (isSw) "Hakiki hii haijahifadhi bado. Unaweza kughairi au kuendelea na safu zilizokubaliwa."
+                        else "Nothing has been saved yet. Cancel or confirm importing the validated expense rows.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    if (preview.accepted.isNotEmpty()) {
+                        Text(
+                            if (isSw) "Zitakazoingizwa" else "Ready to import",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        preview.accepted.take(8).forEach { exp ->
+                            Text(
+                                "• ${exp.title} | ${ExpenseCategoryCatalog.displayLabel(exp.category, isSw)} | ${MoneyFormatter.format(exp.amountMinor, currency)} (${exp.paymentMethod})",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        if (preview.accepted.size > 8) {
+                            Text("…and ${preview.accepted.size - 8} more ready rows", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    if (preview.rejected.isNotEmpty()) {
+                        HorizontalDivider()
+                        Text(
+                            if (isSw) "Safu zilizokataliwa" else "Rejected rows",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        preview.rejected.take(12).forEach { rejected ->
+                            Text(
+                                "Row ${rejected.rowNumber}: ${rejected.candidate.title.ifBlank { "(no description)" }} — ${rejected.reasons.joinToString { it.name }}",
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        if (preview.rejected.size > 12) {
+                            Text("…and ${preview.rejected.size - 12} more rejected rows", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = preview.accepted.isNotEmpty(),
+                    modifier = Modifier.testTag("confirm_expense_import"),
+                    onClick = {
+                        viewModel.importExpenses(pendingExpenseImport)
+                        expenseImportPreview = null
+                        pendingExpenseImport = emptyList()
+                    }
+                ) {
+                    Text(
+                        if (isSw) "Ingiza zilizokubaliwa (${preview.accepted.size})"
+                        else "Import ready rows (${preview.accepted.size})"
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    modifier = Modifier.testTag("cancel_expense_import"),
+                    onClick = {
+                        expenseImportPreview = null
+                        pendingExpenseImport = emptyList()
+                    }
+                ) { Text(if (isSw) "Ghairi" else "Cancel") }
             }
         )
     }

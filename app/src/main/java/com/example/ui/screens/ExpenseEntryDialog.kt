@@ -18,6 +18,10 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -55,7 +59,7 @@ private data class ExpenseBilledRowDraft(
     val lineTotalMinor: Long get() = qty.coerceAtLeast(1L) * rateMinor.coerceAtLeast(0L)
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun ExpenseEntryDialog(
     currency: String,
@@ -88,6 +92,7 @@ fun ExpenseEntryDialog(
     var firmName by remember { mutableStateOf("") }
     var title by remember { mutableStateOf("") }
     var selectedCategory by remember(safeCategories) { mutableStateOf(safeCategories.first()) }
+    var categoryExpanded by remember { mutableStateOf(false) }
     var newCategoryInput by remember { mutableStateOf("") }
     var showAddCategoryRow by remember { mutableStateOf(false) }
     var method by remember { mutableStateOf("CASH") }
@@ -197,16 +202,36 @@ fun ExpenseEntryDialog(
                         ) { Text("Save") }
                     }
                 }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ExposedDropdownMenuBox(
+                    expanded = categoryExpanded,
+                    onExpandedChange = { categoryExpanded = !categoryExpanded },
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    safeCategories.forEach { cat ->
-                        FilterChip(
-                            selected = selectedCategory.equals(cat, ignoreCase = true),
-                            onClick = { selectedCategory = cat },
-                            label = { Text(cat, style = MaterialTheme.typography.labelSmall) }
-                        )
+                    OutlinedTextField(
+                        value = selectedCategory,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("Category") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = categoryExpanded) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .menuAnchor()
+                            .fillMaxWidth()
+                            .testTag("expense_category_dropdown")
+                    )
+                    ExposedDropdownMenu(
+                        expanded = categoryExpanded,
+                        onDismissRequest = { categoryExpanded = false }
+                    ) {
+                        safeCategories.forEach { cat ->
+                            DropdownMenuItem(
+                                text = { Text(cat) },
+                                onClick = {
+                                    selectedCategory = cat
+                                    categoryExpanded = false
+                                }
+                            )
+                        }
                     }
                 }
 

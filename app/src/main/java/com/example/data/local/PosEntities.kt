@@ -154,6 +154,15 @@ data class ParkedCartEntity(
     val discountPercent: Int,
     val itemsJson: String,
     val note: String,
+    @ColumnInfo(defaultValue = "''") val cashierUid: String = "",
+    @ColumnInfo(defaultValue = "''") val cashierName: String = "",
+    @ColumnInfo(defaultValue = "1") val taxEnabled: Boolean = true,
+    @ColumnInfo(defaultValue = "''") val additionalChargeLabel: String = "",
+    @ColumnInfo(defaultValue = "0") val additionalChargeMinor: Long = 0L,
+    @ColumnInfo(defaultValue = "0") val roundOffStepMinor: Long = 0L,
+    @ColumnInfo(defaultValue = "0") val totalMinor: Long = 0L,
+    @ColumnInfo(defaultValue = "0") val itemCount: Int = 0,
+    @ColumnInfo(defaultValue = "0") val stockReserved: Boolean = false,
     val createdEpochMs: Long = System.currentTimeMillis()
 )
 

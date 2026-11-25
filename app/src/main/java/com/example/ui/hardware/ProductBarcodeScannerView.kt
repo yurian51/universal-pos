@@ -244,7 +244,7 @@ fun ProductBarcodeScannerView(
             )
             .build()
     }
-    val barcodeScanner = remember(scannerOptions) { BarcodeScanning.getClient(scannerOptions) }
+    val barcodeScanner = remember(scannerOptions) { runCatching { BarcodeScanning.getClient(scannerOptions) }.getOrNull() }
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     val mainExecutor = remember(context) { ContextCompat.getMainExecutor(context) }
 
@@ -252,9 +252,13 @@ fun ProductBarcodeScannerView(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            runCatching { InputImage.fromFilePath(context, uri) }
-                .onSuccess { inputImage ->
-                    barcodeScanner.process(inputImage)
+            val scanner = barcodeScanner
+            if (scanner == null) {
+                scannerError = "Barcode scanner engine is unavailable; use manual code entry."
+            } else {
+                runCatching { InputImage.fromFilePath(context, uri) }
+                    .onSuccess { inputImage ->
+                        scanner.process(inputImage)
                         .addOnSuccessListener(mainExecutor) { barcodes ->
                             val detected = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }
                             val raw = detected?.rawValue?.trim().orEmpty()
@@ -282,6 +286,7 @@ fun ProductBarcodeScannerView(
                 .onFailure { err ->
                     scannerError = err.localizedMessage ?: "Unable to read selected image."
                 }
+            }
         }
     }
 
@@ -299,7 +304,7 @@ fun ProductBarcodeScannerView(
     DisposableEffect(barcodeScanner, analysisExecutor) {
         onDispose {
             runCatching { cameraProvider?.unbindAll() }
-            runCatching { barcodeScanner.close() }
+            runCatching { barcodeScanner?.close() }
             analysisExecutor.shutdown()
         }
     }
@@ -380,11 +385,16 @@ fun ProductBarcodeScannerView(
                                             imageProxy.close()
                                             return@setAnalyzer
                                         }
+                                        val scanner = barcodeScanner
+                                        if (scanner == null) {
+                                            imageProxy.close()
+                                            return@setAnalyzer
+                                        }
                                         val input = InputImage.fromMediaImage(
                                             mediaImage,
                                             imageProxy.imageInfo.rotationDegrees
                                         )
-                                        barcodeScanner.process(input)
+                                        scanner.process(input)
                                             .addOnSuccessListener(mainExecutor) { barcodes ->
                                                 val barcode = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }
                                                 val raw = barcode?.rawValue?.trim().orEmpty()

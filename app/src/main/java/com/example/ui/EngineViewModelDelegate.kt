@@ -1,8 +1,15 @@
 package com.example.ui
 
+import android.content.Context
+import android.net.Uri
 import com.example.data.local.OutboxEventEntity
 import com.example.data.remote.PosRepository
 import com.example.domain.ai.AiOrchestrator
+import com.example.domain.analyst.AnalystTable
+import com.example.domain.analyst.AnalyticalReport
+import com.example.domain.analyst.CsvAndGcsLoader
+import com.example.domain.analyst.DataProfilerAndAnalyticsEngine
+import com.example.domain.analyst.DatasetProfile
 import com.example.domain.engines.BusinessDnaEngine
 import com.example.domain.engines.BusinessHealthEngine
 import com.example.domain.engines.BusinessIntelligenceEngine
@@ -12,6 +19,7 @@ import com.example.domain.engines.ProfitProtectionEngine
 import com.example.domain.engines.ReplenishmentEngine
 import com.example.domain.engines.VoiceCommerceParser
 import com.example.domain.finance.MoneyFormatter
+import com.example.domain.model.BankAccount
 import com.example.domain.model.BiQueryMessage
 import com.example.domain.model.BiSnapshot
 import com.example.domain.model.BranchTransferSuggestion
@@ -58,7 +66,15 @@ data class EngineLocalState(
     val voiceTranscript: String = "",
     val voiceIntent: VoiceIntentResult? = null,
     val isVoiceAiProcessing: Boolean = false,
-    val activeConversationId: String = "ch_general"
+    val activeConversationId: String = "ch_general",
+    val analystTables: List<AnalystTable> = emptyList(),
+    val analystDatasetName: String = "Universal POS Workspace",
+    val analystProfile: DatasetProfile? = null,
+    val analystReport: AnalyticalReport? = null,
+    val analystHistory: List<AnalyticalReport> = emptyList(),
+    val isAnalystBusy: Boolean = false,
+    val analystError: String? = null,
+    val analystStatusMessage: String? = null
 )
 
 data class EngineRemoteBundle(
@@ -101,7 +117,15 @@ data class EngineUiState(
     val healthSnapshots: List<BusinessHealthSnapshot> = emptyList(),
     val marketplaceCatalog: List<MarketplaceAppSpec> = MarketplaceCatalogEngine.catalog,
     val integrationConnections: List<IntegrationConnection> = emptyList(),
-    val outboxEvents: List<OutboxEventEntity> = emptyList()
+    val outboxEvents: List<OutboxEventEntity> = emptyList(),
+    val analystTables: List<AnalystTable> = emptyList(),
+    val analystDatasetName: String = "Universal POS Workspace",
+    val analystProfile: DatasetProfile? = null,
+    val analystReport: AnalyticalReport? = null,
+    val analystHistory: List<AnalyticalReport> = emptyList(),
+    val isAnalystBusy: Boolean = false,
+    val analystError: String? = null,
+    val analystStatusMessage: String? = null
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -227,7 +251,15 @@ class EngineViewModelDelegate(
             healthEvaluation = healthEval,
             healthSnapshots = remote.healthSnapshots,
             integrationConnections = remote.integrationConnections,
-            outboxEvents = remote.outboxEvents
+            outboxEvents = remote.outboxEvents,
+            analystTables = loc.analystTables,
+            analystDatasetName = loc.analystDatasetName,
+            analystProfile = loc.analystProfile,
+            analystReport = loc.analystReport,
+            analystHistory = loc.analystHistory,
+            isAnalystBusy = loc.isAnalystBusy,
+            analystError = loc.analystError,
+            analystStatusMessage = loc.analystStatusMessage
         )
     }.stateIn(scope, SharingStarted.WhileSubscribed(5000L), EngineUiState())
 
@@ -633,6 +665,205 @@ class EngineViewModelDelegate(
             engineRepo.saveIntegrationConnection(biz, spec, webhookUrl, masked, status, testRes)
                 .onSuccess { notifyFn("${spec.name} saved as $status") }
                 .onFailure { notifyFn(it.message ?: "Failed to save integration") }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Engine 11: Integrated AI Data Analyst ("Chat with your CSV & Live POS")
+    // -------------------------------------------------------------------------
+    fun loadLivePosTablesForAnalyst(bankAccounts: List<BankAccount> = emptyList()) {
+        val pos = baseStateFlow.value
+        val bizName = pos.activeBusiness?.name?.ifBlank { "Universal POS" } ?: "Universal POS"
+        val liveTables = CsvAndGcsLoader.buildLivePosTables(
+            sales = pos.sales,
+            products = pos.products,
+            purchases = pos.purchases,
+            expenses = pos.expenses,
+            customers = pos.customers,
+            suppliers = pos.suppliers,
+            bankAccounts = bankAccounts
+        )
+        if (liveTables.isEmpty()) {
+            localEngineState.update {
+                it.copy(analystError = "No sales, products, purchases, expenses, or parties found in the active workspace yet.")
+            }
+            return
+        }
+        val merged = (liveTables + localEngineState.value.analystTables.filter { it.sourceType != "POS_LIVE" })
+        val profile = DataProfilerAndAnalyticsEngine.profileDataset(bizName, merged)
+        localEngineState.update {
+            it.copy(
+                analystTables = merged,
+                analystDatasetName = bizName,
+                analystProfile = profile,
+                analystError = null,
+                analystStatusMessage = "Loaded ${liveTables.size} live POS tables (${profile.totalRows()} rows)."
+            )
+        }
+    }
+
+    fun importCsvUriForAnalyst(context: Context, uri: Uri) {
+        localEngineState.update { it.copy(isAnalystBusy = true, analystError = null) }
+        scope.launch {
+            CsvAndGcsLoader.loadCsvFromSafUri(context, uri).fold(
+                onSuccess = { newTable ->
+                    val updated = localEngineState.value.analystTables
+                        .filterNot { it.name == newTable.name } + newTable
+                    val datasetTitle = updated.joinToString(" + ") { it.name }.take(48)
+                    val profile = DataProfilerAndAnalyticsEngine.profileDataset(datasetTitle, updated)
+                    localEngineState.update {
+                        it.copy(
+                            isAnalystBusy = false,
+                            analystTables = updated,
+                            analystDatasetName = datasetTitle,
+                            analystProfile = profile,
+                            analystError = null,
+                            analystStatusMessage = "Imported '${newTable.name}' (${newTable.rows.size} rows, ${newTable.headers.size} cols)."
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    localEngineState.update {
+                        it.copy(isAnalystBusy = false, analystError = err.message ?: "Failed to import CSV file.")
+                    }
+                }
+            )
+        }
+    }
+
+    fun downloadRemoteCsvForAnalyst(context: Context, uriInput: String) {
+        val clean = uriInput.trim()
+        if (clean.isBlank()) return
+        localEngineState.update { it.copy(isAnalystBusy = true, analystError = null) }
+        scope.launch {
+            CsvAndGcsLoader.downloadRemoteCsv(context, clean).fold(
+                onSuccess = { newTable ->
+                    val updated = localEngineState.value.analystTables
+                        .filterNot { it.name == newTable.name } + newTable
+                    val datasetTitle = updated.joinToString(" + ") { it.name }.take(48)
+                    val profile = DataProfilerAndAnalyticsEngine.profileDataset(datasetTitle, updated)
+                    localEngineState.update {
+                        it.copy(
+                            isAnalystBusy = false,
+                            analystTables = updated,
+                            analystDatasetName = datasetTitle,
+                            analystProfile = profile,
+                            analystError = null,
+                            analystStatusMessage = "Downloaded '${newTable.name}' (${newTable.rows.size} rows) from remote URI."
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    localEngineState.update {
+                        it.copy(isAnalystBusy = false, analystError = err.message ?: "Remote download failed.")
+                    }
+                }
+            )
+        }
+    }
+
+    fun removeAnalystTable(tableName: String) {
+        val remaining = localEngineState.value.analystTables.filterNot { it.name == tableName }
+        if (remaining.isEmpty()) {
+            clearAnalystWorkspace()
+            return
+        }
+        val title = remaining.joinToString(" + ") { it.name }.take(48)
+        val profile = DataProfilerAndAnalyticsEngine.profileDataset(title, remaining)
+        localEngineState.update {
+            it.copy(
+                analystTables = remaining,
+                analystDatasetName = title,
+                analystProfile = profile,
+                analystStatusMessage = "Removed $tableName."
+            )
+        }
+    }
+
+    fun clearAnalystWorkspace() {
+        localEngineState.update {
+            it.copy(
+                analystTables = emptyList(),
+                analystProfile = null,
+                analystReport = null,
+                analystError = null,
+                analystStatusMessage = null
+            )
+        }
+    }
+
+    fun selectAnalystHistoryReport(report: AnalyticalReport) {
+        localEngineState.update { it.copy(analystReport = report) }
+    }
+
+    fun runCsvAnalystQuery(question: String, bankAccounts: List<BankAccount> = emptyList()) {
+        val currentTables = localEngineState.value.analystTables.ifEmpty {
+            val pos = baseStateFlow.value
+            val live = CsvAndGcsLoader.buildLivePosTables(
+                sales = pos.sales,
+                products = pos.products,
+                purchases = pos.purchases,
+                expenses = pos.expenses,
+                customers = pos.customers,
+                suppliers = pos.suppliers,
+                bankAccounts = bankAccounts
+            )
+            if (live.isEmpty()) {
+                localEngineState.update {
+                    it.copy(analystError = "Load a CSV file, paste a gs:// or https:// CSV link, or create POS records first.")
+                }
+                return
+            }
+            live
+        }
+
+        val pos = baseStateFlow.value
+        val datasetName = localEngineState.value.analystDatasetName.ifBlank {
+            pos.activeBusiness?.name?.ifBlank { "Universal POS" } ?: "Universal POS"
+        }
+        val cleanQuestion = question.trim().ifBlank {
+            "Summarize key trends, top performers, outliers, and actionable opportunities across this dataset."
+        }
+
+        localEngineState.update {
+            it.copy(
+                analystTables = currentTables,
+                analystDatasetName = datasetName,
+                isAnalystBusy = true,
+                analystError = null
+            )
+        }
+
+        scope.launch {
+            val bundle = DataProfilerAndAnalyticsEngine.analyze(datasetName, currentTables, cleanQuestion)
+            val aiRes = aiOrchestrator.generateCsvAnalystReport(
+                question = cleanQuestion,
+                analysisBundle = bundle,
+                language = pos.language
+            )
+            val finalReport = aiRes.fold(
+                onSuccess = { it },
+                onFailure = { err ->
+                    bundle.fallbackReport.copy(
+                        isAiGenerated = false,
+                        fallbackNotice = "Deterministic statistical report shown (${err.message ?: "AI model unavailable"})."
+                    )
+                }
+            )
+            localEngineState.update { st ->
+                st.copy(
+                    isAnalystBusy = false,
+                    analystProfile = bundle.profile,
+                    analystReport = finalReport,
+                    analystHistory = (listOf(finalReport) + st.analystHistory).take(12),
+                    analystError = aiRes.exceptionOrNull()?.message,
+                    analystStatusMessage = if (finalReport.isAiGenerated) {
+                        "Gemini AI synthesized grounded report."
+                    } else {
+                        "Deterministic statistical report ready."
+                    }
+                )
+            }
         }
     }
 }

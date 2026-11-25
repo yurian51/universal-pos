@@ -35,20 +35,58 @@
       "properties": {
         "name": { "type": "string" },
         "businessType": { "type": "string" },
+        "businessCategory": { "type": "string" },
+        "industryProfiles": { "type": "array" },
         "country": { "type": "string" },
         "currency": { "type": "string" },
+        "baseCurrency": { "type": "string" },
+        "fxRatesSummary": { "type": "string" },
+        "fiscalPeriodLabel": { "type": "string" },
         "timezone": { "type": "string" },
+        "dateFormat": { "type": "string" },
+        "quantityDecimalPlaces": { "type": "integer" },
+        "decimalSeparator": { "type": "string" },
+        "groupingSeparator": { "type": "string" },
         "taxRateBps": { "type": "integer", "description": "Tax rate in basis points (1800 = 18.00%)" },
         "tinNumber": { "type": "string" },
         "vatNumber": { "type": "string" },
         "address": { "type": "string" },
+        "pincode": { "type": "string" },
         "phone": { "type": "string" },
+        "secondaryPhone": { "type": "string" },
+        "email": { "type": "string" },
+        "description": { "type": "string" },
+        "logoBase64": { "type": "string" },
+        "signatureBase64": { "type": "string" },
+        "showSignatureOnInvoice": { "type": "boolean" },
+        "showBusinessTypeOnInvoice": { "type": "boolean" },
+        "showBusinessCategoryOnInvoice": { "type": "boolean" },
+        "enableItemModule": { "type": "boolean" },
+        "enableStockMaintenance": { "type": "boolean" },
+        "enableManufacturingBom": { "type": "boolean" },
+        "invoicePrefixes": { "type": "object" },
+        "expenseCategories": { "type": "array" },
+        "syncShareCode": { "type": "string" },
+        "autoBackupFrequency": { "type": "string", "enum": ["OFF", "DAILY", "WEEKLY"] },
+        "onlineStoreSlug": { "type": "string" },
+        "onlineStoreEnabled": { "type": "boolean" },
+        "reminderSmsEnabled": { "type": "boolean" },
+        "reminderWhatsappEnabled": { "type": "boolean" },
+        "reminderPushEnabled": { "type": "boolean" },
+        "roundOffStepMinor": { "type": "integer" },
         "receiptFooter": { "type": "string" },
         "printerWidthMm": { "type": "integer", "enum": [58, 80] },
         "enableRestaurantModule": { "type": "boolean" },
         "enablePharmacyModule": { "type": "boolean" },
         "taxInclusivePricing": { "type": "boolean" },
         "allowNegativeStock": { "type": "boolean" },
+        "requireMobileMoneyRef": { "type": "boolean" },
+        "parkedBillStaleHours": { "type": "integer" },
+        "reserveStockForParkedBills": { "type": "boolean" },
+        "managerOverridePin": { "type": "string" },
+        "cashierMaxDiscountPct": { "type": "integer" },
+        "managerMaxDiscountPct": { "type": "integer" },
+        "offlineConflictPolicy": { "type": "string", "enum": ["RECONCILE", "ACCEPT_NEGATIVE"] },
         "ownerId": { "type": "string" },
         "memberUids": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -124,12 +162,19 @@
         "branchId": { "type": "string" },
         "warehouseId": { "type": "string" },
         "name": { "type": "string" },
+        "itemType": { "type": "string", "enum": ["PRODUCT", "SERVICE"] },
+        "description": { "type": "string" },
         "sku": { "type": "string" },
         "barcode": { "type": "string" },
         "category": { "type": "string" },
         "brand": { "type": "string" },
         "variantName": { "type": "string" },
         "unit": { "type": "string" },
+        "secondaryUnit": { "type": "string" },
+        "unitConversionFactor": { "type": "integer" },
+        "secondaryStockRemainder": { "type": "integer" },
+        "openingStockQty": { "type": "integer" },
+        "customFields": { "type": "object" },
         "purchasePriceMinor": { "type": "integer" },
         "sellingPriceMinor": { "type": "integer" },
         "wholesalePriceMinor": { "type": "integer" },
@@ -187,7 +232,13 @@
         "memberUids": { "type": "array" },
         "name": { "type": "string" },
         "phone": { "type": "string" },
+        "secondaryPhone": { "type": "string" },
         "email": { "type": "string" },
+        "address": { "type": "string" },
+        "gstinOrTin": { "type": "string" },
+        "inviteToken": { "type": "string" },
+        "openingBalanceMinor": { "type": "integer" },
+        "openingBalanceType": { "type": "string", "enum": ["TO_RECEIVE", "TO_PAY"] },
         "category": { "type": "string" },
         "priceTier": { "type": "string", "enum": ["RETAIL", "WHOLESALE"] },
         "creditLimitMinor": { "type": "integer" },
@@ -210,8 +261,13 @@
         "name": { "type": "string" },
         "contactPerson": { "type": "string" },
         "phone": { "type": "string" },
+        "secondaryPhone": { "type": "string" },
         "email": { "type": "string" },
         "address": { "type": "string" },
+        "gstinOrTin": { "type": "string" },
+        "inviteToken": { "type": "string" },
+        "openingBalanceMinor": { "type": "integer" },
+        "openingBalanceType": { "type": "string", "enum": ["TO_PAY", "TO_RECEIVE"] },
         "outstandingBalanceMinor": { "type": "integer" },
         "totalPurchasedMinor": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -273,6 +329,10 @@
         "notes": { "type": "string" },
         "prescriptionRef": { "type": "string" },
         "tableName": { "type": "string" },
+        "discountAppliedBy": { "type": "string" },
+        "voidReason": { "type": "string" },
+        "voidedByUid": { "type": "string" },
+        "voidedByName": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -444,6 +504,140 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["businessId", "ownerId", "memberUids", "branchId", "name", "seats", "status", "kitchenStatus", "createdAt", "updatedAt"]
+    },
+    "LoanAccount": {
+      "title": "LoanAccount",
+      "description": "Loans taken or given with interest, tenure, and EMI installment schedule.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "direction": { "type": "string", "enum": ["TAKEN", "GIVEN"] },
+        "lenderName": { "type": "string" },
+        "accountName": { "type": "string" },
+        "principalMinor": { "type": "integer" },
+        "outstandingMinor": { "type": "integer" },
+        "interestRateBps": { "type": "integer" },
+        "tenureMonths": { "type": "integer" },
+        "emiMinor": { "type": "integer" },
+        "installments": { "type": "array" },
+        "status": { "type": "string", "enum": ["ACTIVE", "CLOSED"] },
+        "recordedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "memberUids", "lenderName", "accountName", "principalMinor", "outstandingMinor", "status", "recordedByUid", "createdAt", "updatedAt"]
+    },
+    "BankTransaction": {
+      "title": "BankTransaction",
+      "description": "Bank register transaction and reconciliation state.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "bankAccountId": { "type": "string" },
+        "bankName": { "type": "string" },
+        "type": { "type": "string", "enum": ["OPENING", "DEPOSIT", "WITHDRAWAL", "PAYMENT_IN", "PAYMENT_OUT", "CONTRA"] },
+        "amountMinor": { "type": "integer" },
+        "reconciled": { "type": "boolean" },
+        "recordedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "memberUids", "bankAccountId", "bankName", "type", "amountMinor", "reconciled", "recordedByUid", "createdAt", "updatedAt"]
+    },
+    "PartyItemRate": {
+      "title": "PartyItemRate",
+      "description": "Custom party-wise pricing override per item.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "partyId": { "type": "string" },
+        "partyType": { "type": "string", "enum": ["CUSTOMER", "SUPPLIER"] },
+        "partyName": { "type": "string" },
+        "productId": { "type": "string" },
+        "productName": { "type": "string" },
+        "customRateMinor": { "type": "integer" },
+        "discountBps": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "memberUids", "partyId", "partyType", "productId", "customRateMinor", "discountBps", "createdAt", "updatedAt"]
+    },
+    "PartyTransfer": {
+      "title": "PartyTransfer",
+      "description": "Immutable party-to-party balance journal transfer.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "fromPartyType": { "type": "string", "enum": ["CUSTOMER", "SUPPLIER"] },
+        "fromPartyId": { "type": "string" },
+        "toPartyType": { "type": "string", "enum": ["CUSTOMER", "SUPPLIER"] },
+        "toPartyId": { "type": "string" },
+        "amountMinor": { "type": "integer" },
+        "recordedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "memberUids", "fromPartyType", "fromPartyId", "toPartyType", "toPartyId", "amountMinor", "recordedByUid", "createdAt"]
+    },
+    "TaxRate": {
+      "title": "TaxRate",
+      "description": "Configurable tax rate definition.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "name": { "type": "string" },
+        "rateBps": { "type": "integer" },
+        "taxType": { "type": "string" },
+        "isDefault": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "memberUids", "name", "rateBps", "createdAt", "updatedAt"]
+    },
+    "TaxGroup": {
+      "title": "TaxGroup",
+      "description": "Composite tax group combining multiple tax rates.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "name": { "type": "string" },
+        "componentRateIds": { "type": "array" },
+        "combinedRateBps": { "type": "integer" },
+        "isDefault": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "memberUids", "name", "combinedRateBps", "createdAt", "updatedAt"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "Persisted application and transaction notifications.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "tabType": { "type": "string", "enum": ["APP", "TRANSACTION"] },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "isRead": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "memberUids", "tabType", "title", "isRead", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -574,6 +768,34 @@
     },
     "/businesses/{businessId}/store_orders/{orderId}": {
       "description": "Online Store / Digital Catalogue orders and fulfilment pipeline"
+    },
+    "/businesses/{businessId}/loan_accounts/{loanId}": {
+      "schema": { "$ref": "#/entities/LoanAccount" },
+      "description": "Business loans taken and given with EMI installments"
+    },
+    "/businesses/{businessId}/bank_transactions/{txId}": {
+      "schema": { "$ref": "#/entities/BankTransaction" },
+      "description": "Bank ledger transactions and reconciliation state"
+    },
+    "/businesses/{businessId}/party_item_rates/{rateId}": {
+      "schema": { "$ref": "#/entities/PartyItemRate" },
+      "description": "Party-wise custom item pricing overrides"
+    },
+    "/businesses/{businessId}/party_transfers/{transferId}": {
+      "schema": { "$ref": "#/entities/PartyTransfer" },
+      "description": "Immutable party-to-party journal transfers"
+    },
+    "/businesses/{businessId}/tax_rates/{rateId}": {
+      "schema": { "$ref": "#/entities/TaxRate" },
+      "description": "Custom tax rate definitions"
+    },
+    "/businesses/{businessId}/tax_groups/{groupId}": {
+      "schema": { "$ref": "#/entities/TaxGroup" },
+      "description": "Composite tax groups combining multiple tax rates"
+    },
+    "/businesses/{businessId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "Persisted application and transaction notifications"
     }
   }
 }

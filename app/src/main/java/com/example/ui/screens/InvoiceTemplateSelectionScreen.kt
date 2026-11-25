@@ -421,7 +421,14 @@ fun InvoiceTemplateSelectionScreen(
                                 selected = selectedStyle == style,
                                 accentColor = accentColor,
                                 isSw = isSw,
-                                onClick = { selectedStyle = style }
+                                onClick = {
+                                    val usingStyleDefault = accentHex.isBlank() ||
+                                        accentHex.equals(selectedStyle.defaultAccentHex, ignoreCase = true)
+                                    selectedStyle = style
+                                    if (usingStyleDefault) {
+                                        accentHex = style.defaultAccentHex
+                                    }
+                                }
                             )
                         }
                     }
@@ -537,7 +544,14 @@ fun InvoiceTemplateSelectionScreen(
                                 selected = selectedStyle == style,
                                 accentColor = accentColor,
                                 isSw = isSw,
-                                onClick = { selectedStyle = style }
+                                onClick = {
+                                    val usingStyleDefault = accentHex.isBlank() ||
+                                        accentHex.equals(selectedStyle.defaultAccentHex, ignoreCase = true)
+                                    selectedStyle = style
+                                    if (usingStyleDefault) {
+                                        accentHex = style.defaultAccentHex
+                                    }
+                                }
                             )
                         }
                     }

@@ -176,7 +176,7 @@ class InvoiceTemplateSelectionScreenTest {
 
         composeRule.onNodeWithTag("tpl_cat_PROFESSIONAL").performScrollTo().performClick()
         composeRule.onNodeWithTag("tpl_card_PREMIUM_GOLD").performScrollTo().performClick()
-        composeRule.onNodeWithTag("invoice_templates_save_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("invoice_templates_save_button").performClick()
         composeRule.waitForIdle()
 
         assertEquals(UniversalInvoiceTemplateStyle.PREMIUM_GOLD.code, savedBusiness?.invoiceTemplateStyle)

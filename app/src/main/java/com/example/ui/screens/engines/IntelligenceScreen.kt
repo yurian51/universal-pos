@@ -32,10 +32,13 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -52,6 +55,7 @@ import com.example.domain.ai.CsvDatasetAnalyzer
 import com.example.data.local.AppDatabase
 import com.example.data.local.CsvDatasetEntity
 import com.example.domain.finance.MoneyFormatter
+import com.example.domain.model.BankAccount
 import com.example.domain.model.NotificationSeverity
 import com.example.ui.EngineUiState
 import com.example.ui.EngineViewModelDelegate
@@ -84,15 +88,13 @@ private fun buildCsvAiContext(content: String): Pair<String, Int> {
 fun IntelligenceScreen(
     posState: PosUiState,
     engineState: EngineUiState,
-    engineDelegate: EngineViewModelDelegate
+    engineDelegate: EngineViewModelDelegate,
+    bankAccounts: List<BankAccount> = emptyList()
 ) {
     val currency = posState.activeBusiness?.currency ?: "TZS"
     val snap = engineState.biSnapshot
     val posColors = LocalPosColors.current
-    val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
-    val database = remember(context) { AppDatabase.getInstance(context) }
-    val businessId = posState.activeBusiness?.id.orEmpty()
+    var activeTab by remember { mutableIntStateOf(0) }
     var queryInput by remember { mutableStateOf("") }
     var csvContext by remember { mutableStateOf<String?>(null) }
     var csvFileName by remember { mutableStateOf<String?>(null) }
@@ -183,12 +185,36 @@ fun IntelligenceScreen(
         )
     }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
+    Column(Modifier.fillMaxSize()) {
+        TabRow(selectedTabIndex = activeTab) {
+            Tab(
+                selected = activeTab == 0,
+                onClick = { activeTab = 0 },
+                text = { Text(if (posState.language == "sw") "Akili ya Biashara" else "BI & KPIs") },
+                modifier = Modifier.testTag("intelligence_tab_bi")
+            )
+            Tab(
+                selected = activeTab == 1,
+                onClick = { activeTab = 1 },
+                text = { Text(if (posState.language == "sw") "Mchambuzi wa CSV & AI" else "CSV & AI Analyst") },
+                modifier = Modifier.testTag("intelligence_tab_csv_analyst")
+            )
+        }
+
+        if (activeTab == 1) {
+            CsvAnalystWorkspace(
+                posState = posState,
+                engineState = engineState,
+                engineDelegate = engineDelegate,
+                bankAccounts = bankAccounts
+            )
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
         item {
             PosPageHeader(
                 title = if (posState.language == "sw") "Uchambuzi wa Biashara" else "Business Intelligence",
@@ -445,6 +471,8 @@ fun IntelligenceScreen(
                 }
             }
         }
+    }
+    }
     }
 }
 

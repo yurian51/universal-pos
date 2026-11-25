@@ -86,7 +86,9 @@ import com.example.nativebridge.services.InventoryMonitorScheduler
 import kotlinx.coroutines.launch
 import com.example.domain.engines.CommerceIdentityEngine
 import com.example.domain.engines.ScannedCodeParser
+import com.example.domain.finance.CostEntryMode
 import com.example.domain.finance.MoneyFormatter
+import com.example.domain.finance.PurchaseCostCalculator
 import com.example.domain.inventory.ProductImportValidationEngine
 import com.example.domain.inventory.ProductImportValidationResult
 import com.example.domain.model.Business
@@ -277,7 +279,7 @@ fun InventoryScreen(
             TabRow(selectedTabIndex = selectedTab) {
                 Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Products (${state.products.size})") })
                 Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Movements (${state.stockMovements.size})") })
-                Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Local Room") })
+                Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Offline Quick Catalog") })
             }
 
             if (selectedTab == 0) {
@@ -631,10 +633,39 @@ fun InventoryScreen(
                                         container = if (prod.stockQty <= 0) posColors.dangerContainer else if (prod.stockQty <= prod.minStockLevel) posColors.warningContainer else posColors.successContainer
                                     )
                                 }
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("Buy: ${MoneyFormatter.format(prod.purchasePriceMinor, currency)} | Sell: ${MoneyFormatter.format(prod.sellingPriceMinor, currency)}", style = MaterialTheme.typography.bodySmall)
-                                    if (prod.expiryDateIso.isNotBlank() || prod.batchNumber.isNotBlank()) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = if (prod.sellingPriceMinor <= 0L) "Buy: ${MoneyFormatter.format(prod.purchasePriceMinor, currency)} | Sell: NOT SET" else "Buy: ${MoneyFormatter.format(prod.purchasePriceMinor, currency)} | Sell: ${MoneyFormatter.format(prod.sellingPriceMinor, currency)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (prod.sellingPriceMinor <= 0L) posColors.danger else MaterialTheme.colorScheme.onSurface
+                                    )
+                                    if (prod.sellingPriceMinor <= 0L && canManage) {
+                                        TextButton(
+                                            onClick = { editingProduct = prod },
+                                            modifier = Modifier.testTag("inventory_set_price_${prod.sku}")
+                                        ) {
+                                            Text("Set Price", color = posColors.danger, fontWeight = FontWeight.Bold)
+                                        }
+                                    } else if (prod.expiryDateIso.isNotBlank() || prod.batchNumber.isNotBlank()) {
                                         Text("Batch ${prod.batchNumber} Exp ${prod.expiryDateIso}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                    }
+                                }
+                                if (PurchaseCostCalculator.isSuspiciousBatchTotalCost(prod.purchasePriceMinor, prod.sellingPriceMinor, prod.stockQty)) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = posColors.warningContainer,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        val estUnitFromTotal = PurchaseCostCalculator.suggestUnitCostFromBatchTotal(prod.purchasePriceMinor, prod.stockQty)
+                                        Text(
+                                            text = if (state.language == "sw")
+                                                "Tahadhari: Bei ya kununua (${MoneyFormatter.format(prod.purchasePriceMinor, currency)}) ni kubwa kuliko ya kuuza (${MoneyFormatter.format(prod.sellingPriceMinor, currency)}). Thamani ya stoo inahesabika ${MoneyFormatter.format(prod.stockQty * prod.purchasePriceMinor, currency)}. Kama ni jumla ya ${prod.stockQty} ${prod.unit}, hariri ili iwe ${MoneyFormatter.format(estUnitFromTotal, currency)}/kimoja."
+                                            else
+                                                "Review Cost: Unit cost (${MoneyFormatter.format(prod.purchasePriceMinor, currency)}) > selling (${MoneyFormatter.format(prod.sellingPriceMinor, currency)}). Stock value = ${MoneyFormatter.format(prod.stockQty * prod.purchasePriceMinor, currency)}. Edit if that was batch total (${MoneyFormatter.format(estUnitFromTotal, currency)}/unit).",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = posColors.warning,
+                                            modifier = Modifier.padding(8.dp)
+                                        )
                                     }
                                 }
                                 Text(
@@ -755,6 +786,7 @@ fun InventoryScreen(
             prefillDraft = prefillDraft,
             branchId = state.activeBranch?.id ?: "",
             currency = currency,
+            isSwahili = state.language == "sw",
             defaultTaxBps = state.activeBusiness?.taxRateBps ?: 1800L,
             pharmacyEnabled = state.activeBusiness?.enablePharmacyModule == true,
             categoryOptions = state.products.map { it.category.trim() }.filter { it.isNotBlank() }.distinct().sorted(),
@@ -1415,6 +1447,7 @@ private fun ProductEditorDialog(
     prefillDraft: Product? = null,
     branchId: String,
     currency: String,
+    isSwahili: Boolean = false,
     defaultTaxBps: Long,
     pharmacyEnabled: Boolean,
     categoryOptions: List<String>,
@@ -1424,22 +1457,24 @@ private fun ProductEditorDialog(
     onSave: (Product) -> Unit
 ) {
     val seed = existing ?: prefillDraft
+    fun minorToInputOrBlank(minor: Long?): String =
+        minor?.takeIf { it > 0L }?.let { MoneyFormatter.minorToPlainInput(it, currency) } ?: ""
+
     var name by remember { mutableStateOf(seed?.name ?: "") }
     var sku by remember { mutableStateOf(seed?.sku?.takeIf { it.isNotBlank() } ?: "SKU-${(1000..9999).random()}") }
     var barcode by remember { mutableStateOf(seed?.barcode ?: "") }
     var hsnCode by remember { mutableStateOf(seed?.hsnCode ?: "") }
-    var mrpPrice by remember { mutableStateOf(seed?.mrpMinor?.takeIf { it > 0L }?.toString() ?: "") }
+    var mrpPrice by remember { mutableStateOf(minorToInputOrBlank(seed?.mrpMinor)) }
     var category by remember { mutableStateOf(seed?.category?.takeIf { it.isNotBlank() } ?: "General") }
     var brand by remember { mutableStateOf(seed?.brand ?: "") }
     var unit by remember { mutableStateOf(seed?.unit?.takeIf { it.isNotBlank() } ?: "Pcs") }
-    var buyPrice by remember { mutableStateOf(seed?.purchasePriceMinor?.takeIf { it > 0L }?.toString() ?: "") }
-    var sellPrice by remember { mutableStateOf(seed?.sellingPriceMinor?.takeIf { it > 0L }?.toString() ?: "") }
+    var costEntryMode by remember { mutableStateOf(CostEntryMode.UNIT_COST) }
+    var buyPrice by remember { mutableStateOf(minorToInputOrBlank(seed?.purchasePriceMinor)) }
+    var sellPrice by remember { mutableStateOf(minorToInputOrBlank(seed?.sellingPriceMinor)) }
     var taxKind by remember { mutableStateOf(seed?.taxCalculationType?.takeIf { it == "FIXED_AMOUNT" } ?: "PERCENTAGE") }
     var percentageTaxText by remember { mutableStateOf(String.format(java.util.Locale.US, "%.2f", (seed?.taxRateBps ?: defaultTaxBps).coerceAtLeast(0L) / 100.0)) }
-    var fixedTaxText by remember { mutableStateOf(seed?.fixedTaxMinorPerUnit?.takeIf { it > 0L }?.let { amount ->
-        if (MoneyFormatter.isTwoDecimalCurrency(currency)) java.math.BigDecimal.valueOf(amount).divide(java.math.BigDecimal.valueOf(100L)).stripTrailingZeros().toPlainString() else amount.toString()
-    } ?: "") }
-    var wholesalePrice by remember { mutableStateOf(seed?.wholesalePriceMinor?.takeIf { it > 0L }?.toString() ?: "") }
+    var fixedTaxText by remember { mutableStateOf(minorToInputOrBlank(seed?.fixedTaxMinorPerUnit)) }
+    var wholesalePrice by remember { mutableStateOf(minorToInputOrBlank(seed?.wholesalePriceMinor)) }
     var stockQty by remember { mutableStateOf(seed?.stockQty?.toString() ?: "0") }
     var minStock by remember { mutableStateOf(seed?.minStockLevel?.takeIf { it > 0L }?.toString() ?: "5") }
     var batch by remember { mutableStateOf(seed?.batchNumber ?: "") }
@@ -1538,9 +1573,124 @@ private fun ProductEditorDialog(
                     OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Category") }, singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = brand, onValueChange = { brand = it }, label = { Text("Brand") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
+                val enteredStockQty = (existing?.stockQty ?: stockQty.toLongOrNull() ?: 0L).coerceAtLeast(0L)
+                val rawBuyMinor = MoneyFormatter.parseInputToMinor(buyPrice, currency)
+                val resolvedUnitCostMinor = PurchaseCostCalculator.resolveUnitCostMinor(
+                    enteredAmountMinor = rawBuyMinor,
+                    quantity = enteredStockQty,
+                    mode = costEntryMode
+                )
+                val resolvedSellMinor = MoneyFormatter.parseInputToMinor(sellPrice, currency)
+
+                Text(
+                    text = if (isSwahili) "Njia ya kuingiza gharama ya manunuzi" else "Purchase cost entry mode",
+                    style = MaterialTheme.typography.labelLarge
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = buyPrice, onValueChange = { buyPrice = it }, label = { Text("Cost ($currency)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = sellPrice, onValueChange = { sellPrice = it }, label = { Text("Sell ($currency)*") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
+                    FilterChip(
+                        selected = costEntryMode == CostEntryMode.UNIT_COST,
+                        onClick = { costEntryMode = CostEntryMode.UNIT_COST },
+                        label = { Text(if (isSwahili) "Bei / Kimoja" else "Unit Cost") },
+                        modifier = Modifier.testTag("cost_mode_unit")
+                    )
+                    FilterChip(
+                        selected = costEntryMode == CostEntryMode.TOTAL_BATCH_COST,
+                        onClick = { costEntryMode = CostEntryMode.TOTAL_BATCH_COST },
+                        label = { Text(if (isSwahili) "Jumla ya Stoo" else "Total Batch Cost") },
+                        modifier = Modifier.testTag("cost_mode_total")
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = buyPrice,
+                        onValueChange = { buyPrice = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } },
+                        label = {
+                            Text(
+                                if (costEntryMode == CostEntryMode.TOTAL_BATCH_COST)
+                                    (if (isSwahili) "Jumla ya Manunuzi ($currency)" else "Total Batch Cost ($currency)")
+                                else
+                                    (if (isSwahili) "Bei ya Kununua / Kimoja ($currency)" else "Unit Cost ($currency)")
+                            )
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("product_cost_input")
+                    )
+                    OutlinedTextField(
+                        value = sellPrice,
+                        onValueChange = { sellPrice = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } },
+                        label = { Text(if (isSwahili) "Bei ya Kuuza / Kimoja ($currency)*" else "Sell / Unit ($currency)*") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("product_sell_input")
+                    )
+                }
+                if (costEntryMode == CostEntryMode.TOTAL_BATCH_COST && enteredStockQty <= 0L) {
+                    Text(
+                        text = if (isSwahili) "Weka idadi ya Opening Stock (> 0) ili gharama igawanywe kwa kila kimoja." else "Enter Opening Stock (> 0) so Total Batch Cost divides into a per-unit cost.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                if (rawBuyMinor > 0L || resolvedSellMinor > 0L) {
+                    val totalCostPreview = resolvedUnitCostMinor * enteredStockQty
+                    val totalRetailPreview = resolvedSellMinor * enteredStockQty
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        modifier = Modifier.fillMaxWidth().testTag("product_valuation_preview")
+                    ) {
+                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = if (isSwahili)
+                                    "Bei ya kununua / kimoja: ${MoneyFormatter.format(resolvedUnitCostMinor, currency)}"
+                                else
+                                    "Saved unit cost: ${MoneyFormatter.format(resolvedUnitCostMinor, currency)} per $unit",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (isSwahili)
+                                    "Thamani ya stoo ($enteredStockQty $unit): Manunuzi ${MoneyFormatter.format(totalCostPreview, currency)} • Mauzo ${MoneyFormatter.format(totalRetailPreview, currency)}"
+                                else
+                                    "Stock valuation ($enteredStockQty $unit): Cost ${MoneyFormatter.format(totalCostPreview, currency)} • Retail ${MoneyFormatter.format(totalRetailPreview, currency)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+                if (costEntryMode == CostEntryMode.UNIT_COST &&
+                    PurchaseCostCalculator.isSuspiciousBatchTotalCost(resolvedUnitCostMinor, resolvedSellMinor, enteredStockQty)
+                ) {
+                    val suggestedUnit = PurchaseCostCalculator.suggestUnitCostFromBatchTotal(resolvedUnitCostMinor, enteredStockQty)
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                        modifier = Modifier.fillMaxWidth().testTag("product_cost_mismatch_warning")
+                    ) {
+                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = if (isSwahili)
+                                    "Bei ya kununua kwa kimoja (${MoneyFormatter.format(resolvedUnitCostMinor, currency)}) ni kubwa kuliko ya kuuza (${MoneyFormatter.format(resolvedSellMinor, currency)}), hivyo thamani ya manunuzi kwenye ripoti itakuwa ${MoneyFormatter.format(resolvedUnitCostMinor * enteredStockQty, currency)}. Kama ${MoneyFormatter.format(resolvedUnitCostMinor, currency)} ilikuwa JUMLA ya $enteredStockQty $unit, bonyeza chini:"
+                                else
+                                    "Unit cost (${MoneyFormatter.format(resolvedUnitCostMinor, currency)}) exceeds selling price (${MoneyFormatter.format(resolvedSellMinor, currency)}), making report Cost Value ${MoneyFormatter.format(resolvedUnitCostMinor * enteredStockQty, currency)}. If ${MoneyFormatter.format(resolvedUnitCostMinor, currency)} was the TOTAL for $enteredStockQty $unit, convert it below:",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            OutlinedButton(
+                                onClick = { costEntryMode = CostEntryMode.TOTAL_BATCH_COST },
+                                modifier = Modifier.testTag("convert_batch_cost_button")
+                            ) {
+                                Text(
+                                    if (isSwahili)
+                                        "Tumia kama Jumla ($enteredStockQty $unit → ${MoneyFormatter.format(suggestedUnit, currency)}/kimoja)"
+                                    else
+                                        "Use as Total for $enteredStockQty $unit (${MoneyFormatter.format(suggestedUnit, currency)}/unit)"
+                                )
+                            }
+                        }
+                    }
                 }
                 Text("Product tax calculation", style = MaterialTheme.typography.labelLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1585,9 +1735,9 @@ private fun ProductEditorDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = wholesalePrice,
-                        onValueChange = { wholesalePrice = it },
+                        onValueChange = { wholesalePrice = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } },
                         label = { Text("Wholesale") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
@@ -1626,7 +1776,7 @@ private fun ProductEditorDialog(
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = stockQty, onValueChange = { stockQty = it.filter { c -> c.isDigit() } }, enabled = existing == null, label = { Text("Opening Stock") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = stockQty, onValueChange = { stockQty = it.filter { c -> c.isDigit() } }, enabled = existing == null, label = { Text("Opening Stock") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f).testTag("product_opening_stock_input"))
                     OutlinedTextField(value = minStock, onValueChange = { minStock = it.filter { c -> c.isDigit() } }, label = { Text("Min Alert") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1659,7 +1809,12 @@ private fun ProductEditorDialog(
                 modifier = Modifier.testTag("save_product_button"),
                 onClick = {
                     val sell = MoneyFormatter.parseInputToMinor(sellPrice, currency)
-                    val buy = MoneyFormatter.parseInputToMinor(buyPrice, currency)
+                    val qty = (existing?.stockQty ?: stockQty.toLongOrNull() ?: 0L).coerceAtLeast(0L)
+                    val buy = PurchaseCostCalculator.resolveUnitCostMinor(
+                        enteredAmountMinor = MoneyFormatter.parseInputToMinor(buyPrice, currency),
+                        quantity = qty,
+                        mode = costEntryMode
+                    )
                     val whole = if (wholesalePrice.isBlank()) sell else MoneyFormatter.parseInputToMinor(wholesalePrice, currency)
                     onSave(
                         (seed ?: Product()).copy(

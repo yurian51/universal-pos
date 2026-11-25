@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -87,12 +88,12 @@ fun MenuHubScreen(
     val completionPct = biz?.profileCompletionPercent() ?: 20
     var query by remember { mutableStateOf("") }
 
-    val modules = remember(unreadNotifications) {
+    val modules = remember(unreadNotifications, completionPct, state.language) {
         listOf(
             MenuModuleEntry("POS Billing Terminal", "Fast cart, discounts, split pay", "POS", Icons.Filled.PointOfSale, "Sales & Billing"),
             MenuModuleEntry("Scan & Sell Checkout", "Camera & USB barcode checkout", "SCAN_CHECKOUT", Icons.Filled.QrCodeScanner, "Sales & Billing"),
             MenuModuleEntry("Bills, Quotes & Orders", "Sale orders, pro-forma, challans", "DOCUMENTS", Icons.AutoMirrored.Filled.ReceiptLong, "Sales & Billing"),
-            MenuModuleEntry("Online Storefront", "Catalog catalog & digital orders", "ONLINE_STORE", Icons.Filled.Storefront, "Sales & Billing"),
+            MenuModuleEntry("Online Storefront", "Digital catalog & online orders", "ONLINE_STORE", Icons.Filled.Storefront, "Sales & Billing"),
             MenuModuleEntry("Invoice Themes & Style", "Modern, Classic & Minimal layouts", "INVOICE_TEMPLATES", Icons.Filled.Palette, "Sales & Billing"),
 
             MenuModuleEntry("Inventory & Items", "Products, services, units & barcodes", "INVENTORY", Icons.Filled.Inventory2, "Inventory & Parties"),
@@ -100,6 +101,7 @@ fun MenuHubScreen(
             MenuModuleEntry("Parties & Transfers", "Customers, suppliers, item rates", "CRM_SUPPLY", Icons.Filled.Groups, "Inventory & Parties"),
 
             MenuModuleEntry("Cash, Bank & Loans", "Reconciliation, cheques & EMIs", "FINANCE", Icons.Filled.AccountBalance, "Cash, Bank & Reports"),
+            MenuModuleEntry("Expense Template & Bulk Log", "CSV/Excel fill-in, bulk upload & export", "EXPENSE_TEMPLATES", Icons.Filled.TableChart, "Cash, Bank & Reports"),
             MenuModuleEntry("All Financial Reports", "20+ PDF & Excel analytics reports", "REPORTS", Icons.Filled.Assessment, "Cash, Bank & Reports"),
             MenuModuleEntry("n8n Workflow Automation", "Webhooks & scheduled jobs", "AUTOMATION", Icons.Filled.Hub, "Cash, Bank & Reports"),
 
@@ -108,7 +110,7 @@ fun MenuHubScreen(
             MenuModuleEntry("Users, Roles & Taxes", "4 Core Presets, 14 Roles, Tax Groups", "SETTINGS", Icons.Filled.Settings, "Workspace & Settings"),
             MenuModuleEntry("QR & Warranty Hub", "Verified receipts & serial lookup", "IDENTITY_HUB", Icons.Filled.QrCode2, "Workspace & Settings"),
             MenuModuleEntry("Profit & Risk Guard", "Discount caps & margin anomalies", "PROFIT_PROTECTION", Icons.Filled.Shield, "Intelligence & Team"),
-            MenuModuleEntry("Business Intelligence", "Forecasting & sales velocity", "INTELLIGENCE", Icons.Filled.AutoAwesome, "Intelligence & Team"),
+            MenuModuleEntry("BI & CSV AI Analyst", "Forecasting, CSV chat, charts & reports", "INTELLIGENCE", Icons.Filled.AutoAwesome, "Intelligence & Team"),
             MenuModuleEntry("Digital Twin Lab", "What-if pricing & stock simulation", "DIGITAL_TWIN", Icons.Filled.Science, "Intelligence & Team"),
             MenuModuleEntry("Team Command Chat", "Branch staff collaboration", "COMMAND_CENTER", Icons.Filled.Forum, "Intelligence & Team"),
             MenuModuleEntry("Health & Extensions", "Store health & utility plugins", "HEALTH_MARKET", Icons.Filled.Favorite, "Intelligence & Team"),

@@ -89,7 +89,11 @@ enum class PosPermission(val label: String) {
     USE_COMMAND_CENTER("Use Team Command Center & Channels"),
     MANAGE_MARKETPLACE("Configure Marketplace Integrations"),
     MANAGE_PRODUCTION("Manage BOMs & Production Orders"),
-    APPROVE_REPLENISHMENT("Approve Auto-Replenishment Purchase Orders")
+    APPROVE_REPLENISHMENT("Approve Auto-Replenishment Purchase Orders"),
+    EDIT_POS_PRICE("Override Item Price at POS"),
+    VOID_SALE("Void Completed Sales"),
+    APPLY_CREDIT("Approve Customer Credit Sales"),
+    REOPEN_HELD_BILL("Reopen / Resume Held Bills")
 }
 
 object RolePermissionMatrix {
@@ -119,7 +123,11 @@ object RolePermissionMatrix {
             PosPermission.MANAGE_RISK_ALERTS,
             PosPermission.USE_COMMAND_CENTER,
             PosPermission.MANAGE_PRODUCTION,
-            PosPermission.APPROVE_REPLENISHMENT
+            PosPermission.APPROVE_REPLENISHMENT,
+            PosPermission.EDIT_POS_PRICE,
+            PosPermission.VOID_SALE,
+            PosPermission.APPLY_CREDIT,
+            PosPermission.REOPEN_HELD_BILL
         )
 
         PosRole.FINANCE_MANAGER,
@@ -157,13 +165,17 @@ object RolePermissionMatrix {
             PosPermission.VIEW_SALES,
             PosPermission.CREATE_SALES,
             PosPermission.ACCESS_FINANCIALS,
-            PosPermission.USE_COMMAND_CENTER
+            PosPermission.USE_COMMAND_CENTER,
+            PosPermission.APPLY_CREDIT,
+            PosPermission.REOPEN_HELD_BILL
         )
 
         PosRole.SALESPERSON -> setOf(
             PosPermission.VIEW_SALES,
             PosPermission.CREATE_SALES,
             PosPermission.APPLY_DISCOUNTS,
+            PosPermission.APPLY_CREDIT,
+            PosPermission.REOPEN_HELD_BILL,
             PosPermission.USE_COMMAND_CENTER
         )
 
@@ -227,8 +239,37 @@ object RolePermissionMatrix {
             return true
         }
         if (member.permissions.isNotEmpty()) {
-            return member.permissions.contains(permission.name)
+            if (member.permissions.contains(permission.name)) return true
+            // Backward compatibility: legacy member permission lists granted EDIT_TRANSACTIONS for held bills
+            if (permission == PosPermission.REOPEN_HELD_BILL &&
+                member.permissions.contains(PosPermission.EDIT_TRANSACTIONS.name)
+            ) {
+                return true
+            }
+            return false
         }
         return parsedRole != null && defaultPermissionsFor(parsedRole).contains(permission)
+    }
+
+    fun maxDiscountPctFor(member: BusinessMember?, business: Business?, actorUid: String = ""): Int {
+        if (business != null && actorUid.isNotBlank() && business.ownerId == actorUid) return 100
+        if (member == null || !member.isActive) return 0
+        val parsedRole = resolveRole(member.role)
+        val cashierCap = (business?.cashierMaxDiscountPct ?: 5L).toInt().coerceIn(0, 100)
+        val managerCap = (business?.managerMaxDiscountPct ?: 20L).toInt().coerceIn(0, 100)
+        return when (parsedRole) {
+            PosRole.PLATFORM_SUPER_ADMIN,
+            PosRole.ORGANIZATION_OWNER,
+            PosRole.BUSINESS_OWNER,
+            PosRole.ADMIN -> 100
+            PosRole.GENERAL_MANAGER,
+            PosRole.MANAGER,
+            PosRole.BRANCH_MANAGER -> managerCap
+            PosRole.SALESPERSON -> if (hasPermission(member, PosPermission.APPLY_DISCOUNTS)) {
+                managerCap.coerceAtMost(10).coerceAtLeast(cashierCap)
+            } else 0
+            PosRole.CASHIER -> if (hasPermission(member, PosPermission.APPLY_DISCOUNTS)) cashierCap else 0
+            else -> if (hasPermission(member, PosPermission.APPLY_DISCOUNTS)) cashierCap else 0
+        }
     }
 }
