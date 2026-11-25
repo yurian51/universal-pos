@@ -3,6 +3,7 @@ package com.example.ui.navigation
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -423,6 +424,7 @@ fun PosAppScaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
+                Column {
                 TopAppBar(
                     scrollBehavior = topAppBarScrollBehavior,
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -670,6 +672,29 @@ fun PosAppScaffold(
                         }
                     }
                 )
+                AnimatedVisibility(
+                    visible = topAppBarScrollBehavior.state.collapsedFraction < 0.5f
+                ) {
+                                    SyncStatusBar(
+                                        hasInternet = hasInternet,
+                                        isOfflineMode = state.isOfflineMode,
+                                        isSyncing = state.isSyncingQueue || state.isDashboardRefreshing,
+                                        pendingCount = totalPendingSync,
+                                        syncErrorMessage = state.syncErrorMessage,
+                                        lastSyncEpochMs = state.lastSyncSuccessEpochMs ?: state.lastDashboardSyncEpochMs,
+                                        language = state.language,
+                                        onBarClick = { showSyncQueueDialog = true },
+                                        onActionClick = {
+                                            when {
+                                                state.isOfflineMode -> viewModel.toggleOfflineMode(false)
+                                                hasInternet && totalPendingSync > 0 -> viewModel.syncOfflineQueueNow()
+                                                hasInternet && !state.syncErrorMessage.isNullOrBlank() -> viewModel.syncOfflineQueueNow()
+                                                else -> showSyncQueueDialog = true
+                                            }
+                                        }
+                                    )
+                }
+                }
             },
             bottomBar = {
                 BoxWithConstraints {
@@ -694,24 +719,6 @@ fun PosAppScaffold(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                SyncStatusBar(
-                    hasInternet = hasInternet,
-                    isOfflineMode = state.isOfflineMode,
-                    isSyncing = state.isSyncingQueue || state.isDashboardRefreshing,
-                    pendingCount = totalPendingSync,
-                    syncErrorMessage = state.syncErrorMessage,
-                    lastSyncEpochMs = state.lastSyncSuccessEpochMs ?: state.lastDashboardSyncEpochMs,
-                    language = state.language,
-                    onBarClick = { showSyncQueueDialog = true },
-                    onActionClick = {
-                        when {
-                            state.isOfflineMode -> viewModel.toggleOfflineMode(false)
-                            hasInternet && totalPendingSync > 0 -> viewModel.syncOfflineQueueNow()
-                            hasInternet && !state.syncErrorMessage.isNullOrBlank() -> viewModel.syncOfflineQueueNow()
-                            else -> showSyncQueueDialog = true
-                        }
-                    }
-                )
                 BoxWithConstraints(
                     modifier = Modifier
                         .weight(1f)
