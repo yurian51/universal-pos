@@ -43,6 +43,7 @@ import com.example.domain.model.RefundRecord
 import com.example.domain.model.ReturnLineItem
 import com.example.domain.model.RolePermissionMatrix
 import com.example.domain.model.Sale
+import com.example.domain.model.ServiceOrder
 import com.example.domain.model.StockMovement
 import com.example.domain.model.Supplier
 import com.example.domain.model.UserDirectoryEntry
@@ -1562,6 +1563,91 @@ class PosRepository(
     // -------------------------------------------------------------------------
     // Products & Inventory (Atomic Stock Movements & Audit Trails)
     // -------------------------------------------------------------------------
+    /**
+     * Writes a stable, business-scoped service order document. Firestore's Android
+     * offline persistence queues this write when the device has no network; the
+     * Room copy remains the immediate source for the local production queue.
+     */
+    suspend fun saveServiceOrder(business: Business, order: ServiceOrder): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            require(order.businessId == business.id) { "Service order belongs to another business." }
+            require(order.id.isNotBlank() && order.id.length <= 128) { "Service order ID is invalid." }
+            require(business.ownerId == uid || uid in business.memberUids) { "You are not a member of this business." }
+            val orderRef = db.collection("businesses").document(business.id)
+                .collection("service_orders").document(order.id)
+            orderRef.set(
+                mapOf(
+                    "businessId" to business.id,
+                    "ownerId" to business.ownerId,
+                    "memberUids" to business.memberUids,
+                    "branchId" to order.branchId,
+                    "orderNumber" to order.orderNumber,
+                    "customerId" to order.customerId,
+                    "customerName" to order.customerName,
+                    "customerPhone" to order.customerPhone,
+                    "serviceProductId" to order.serviceProductId,
+                    "serviceName" to order.serviceName,
+                    "serviceCategory" to order.serviceCategory,
+                    "quantity" to order.quantity,
+                    "unit" to order.unit,
+                    "paperSize" to order.paperSize,
+                    "paperType" to order.paperType,
+                    "printSides" to order.printSides,
+                    "colourMode" to order.colourMode,
+                    "pageCount" to order.pageCount,
+                    "copyCount" to order.copyCount,
+                    "finishing" to order.finishing,
+                    "eventDateIso" to order.eventDateIso,
+                    "dueDateIso" to order.dueDateIso,
+                    "designNotes" to order.designNotes,
+                    "customerInstructions" to order.customerInstructions,
+                    "quotedAmountMinor" to order.quotedAmountMinor,
+                    "depositAmountMinor" to order.depositAmountMinor,
+                    "balanceAmountMinor" to order.balanceAmountMinor,
+                    "status" to order.status,
+                    "statusNote" to order.statusNote,
+                    "createdByUid" to uid,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/service_orders")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateServiceOrderStatus(
+        businessId: String,
+        orderId: String,
+        nextStatus: String,
+        note: String
+    ): Result<Unit> {
+        return try {
+            requireUserId()
+            require(orderId.isNotBlank()) { "Service order ID is required." }
+            db.collection("businesses").document(businessId)
+                .collection("service_orders").document(orderId)
+                .update(
+                    mapOf(
+                        "status" to nextStatus,
+                        "statusNote" to note.trim().take(500),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "businesses/$businessId/service_orders")
+            Result.failure(e)
+        }
+    }
+
     suspend fun saveProduct(
         business: Business,
         product: Product,
