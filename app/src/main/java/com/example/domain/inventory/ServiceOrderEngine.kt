@@ -23,9 +23,12 @@ object ServiceOrderEngine {
         val errors = buildList {
             if (order.id.isBlank()) add("Order ID is required")
             if (order.businessId.isBlank()) add("Business is required")
+            if (order.branchId.isBlank()) add("Branch is required")
             if (order.orderNumber.isBlank()) add("Order number is required")
             if (order.serviceProductId.isBlank()) add("A service catalogue item is required")
             if (order.serviceName.isBlank()) add("Service name is required")
+            if (order.customerName.isBlank()) add("Customer name is required")
+            if (order.finishing.size > 20 || order.finishing.any { it.length > 80 }) add("Finishing options are invalid")
             if (order.quantity <= 0L) add("Quantity must be greater than zero")
             if (order.pageCount < 0L || order.copyCount <= 0L) add("Page and copy counts are invalid")
             if (order.quotedAmountMinor < 0L || order.depositAmountMinor < 0L) add("Amounts cannot be negative")
