@@ -15,6 +15,9 @@ import com.example.data.local.PosDatabase
 import com.example.domain.automation.AutomationEventTypes
 import com.example.domain.automation.PosDomainEvent
 import com.example.domain.finance.AccountingEngine
+import com.example.domain.numbering.DocumentNumberFormatter
+import com.example.domain.numbering.DocumentType
+import com.example.domain.numbering.FinancialYear
 import com.example.domain.finance.ExpenseValidationEngine
 import com.example.domain.finance.CartItem
 import com.example.domain.finance.TaxCalculationType
@@ -2350,7 +2353,7 @@ class PosRepository(
                 balanceMinor = paymentResult.balanceDueMinor,
                 payments = payments,
                 idempotencyKey = idempotencyKey,
-                receiptNumber = receiptNumber,
+                requestedReceiptNumber = receiptNumber,
                 notes = notes,
                 prescriptionRef = prescriptionRef,
                 tableName = tableName,
@@ -2793,7 +2796,7 @@ class PosRepository(
                     balanceMinor = paymentResult.balanceDueMinor,
                     payments = payments,
                     idempotencyKey = idempotencyKey,
-                    receiptNumber = receiptNumber,
+                    requestedReceiptNumber = receiptNumber,
                     notes = notes,
                     prescriptionRef = prescriptionRef,
                     tableName = tableName,
@@ -2823,7 +2826,7 @@ class PosRepository(
         balanceMinor: Long,
         payments: List<SplitPaymentEntry>,
         idempotencyKey: String,
-        receiptNumber: String,
+        requestedReceiptNumber: String,
         notes: String,
         prescriptionRef: String,
         tableName: String,
@@ -2834,6 +2837,27 @@ class PosRepository(
             ?: return Result.failure(IllegalStateException("Offline database unavailable"))
         val dao = database.offlineSaleQueueDao()
         val productDao = database.productCacheDao()
+
+        // Provisional offline numbers keep the "OFF-" prefix so sync can replace them
+        // with the authoritative server sequence.
+        val offlineFinancialYear = FinancialYear.labelFor(System.currentTimeMillis())
+        val offlineSequence = database.documentSequenceDao().allocateNext(
+            businessId = business.id,
+            branchId = branchId,
+            documentType = DocumentType.OFFLINE_SALE.key,
+            financialYear = offlineFinancialYear,
+            prefix = DocumentType.OFFLINE_SALE.defaultPrefix
+        )
+        val receiptNumber = if (requestedReceiptNumber.startsWith("OFF-")) {
+            DocumentNumberFormatter.format(
+                prefix = DocumentType.OFFLINE_SALE.defaultPrefix,
+                branchCode = branchId.takeLast(4),
+                financialYear = offlineFinancialYear,
+                sequence = offlineSequence
+            )
+        } else {
+            requestedReceiptNumber
+        }
 
         // Legacy local_room_ products have no tenant/branch identity. Do not sell them
         // offline until they are migrated into the active business stock cache.
@@ -2914,7 +2938,7 @@ class PosRepository(
             idempotencyKey = idempotencyKey,
             transactionId = idempotencyKey,
             terminalId = "POS-01",
-            localSequence = System.currentTimeMillis() % 1_000_000L,
+            localSequence = offlineSequence,
             payloadVersion = 2,
             cashierUid = cashierUid,
             cashierName = cashierName,

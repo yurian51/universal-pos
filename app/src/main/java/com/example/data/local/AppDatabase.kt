@@ -18,9 +18,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         OutboxEventEntity::class,
         SimulationScenarioEntity::class,
         CsvDatasetEntity::class,
-        ServiceOrderEntity::class
+        ServiceOrderEntity::class,
+        DocumentSequenceEntity::class
     ],
-    version = 11,
+    version = 12,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -35,6 +36,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun simulationScenarioDao(): SimulationScenarioDao
     abstract fun csvDatasetDao(): CsvDatasetDao
     abstract fun serviceOrderDao(): ServiceOrderDao
+    abstract fun documentSequenceDao(): DocumentSequenceDao
 
     companion object {
         @Volatile
@@ -173,6 +175,19 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS document_sequences (
+                        businessId TEXT NOT NULL, branchId TEXT NOT NULL, documentType TEXT NOT NULL,
+                        financialYear TEXT NOT NULL, prefix TEXT NOT NULL, nextNumber INTEGER NOT NULL,
+                        updatedEpochMs INTEGER NOT NULL,
+                        PRIMARY KEY(businessId, branchId, documentType, financialYear)
+                    )
+                """.trimIndent())
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -182,7 +197,7 @@ abstract class AppDatabase : RoomDatabase() {
                 ).addMigrations(
                     MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
                     MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10,
-                    MIGRATION_10_11
+                    MIGRATION_10_11, MIGRATION_11_12
                 ).build().also { INSTANCE = it }
             }
         }
