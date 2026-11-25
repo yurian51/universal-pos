@@ -1639,7 +1639,7 @@ private fun ProductEditorDialog(
                         Triple("Document Editing", "Typing & Documentation", "Page") to "Editing and formatting documents",
                         Triple("PDF Conversion", "Digital Services", "File") to "Convert documents to and from PDF",
                         Triple("Photo Editing", "Photography", "Photo") to "Photo retouching and editing",
-                        Triple("Document Binding", "Binding & Finishing", "Book") to "Bind reports, projects and documents"
+                        Triple("Document Binding", "Binding & Finishing", "Book") to "Bind reports, projects and documents",
                         Triple("A4 Printing (B/W)", "Printing", "Page") to "A4 black and white printing",
                         Triple("A4 Printing (Colour)", "Printing", "Page") to "A4 colour printing",
                         Triple("A3 Printing (B/W)", "Printing", "Page") to "A3 black and white printing",
