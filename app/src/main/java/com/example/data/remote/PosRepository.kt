@@ -1585,6 +1585,8 @@ class PosRepository(
                         "memberUids" to business.memberUids,
                         "branchId" to product.branchId,
                         "warehouseId" to product.warehouseId,
+                        "itemType" to if (product.isService) "SERVICE" else "PRODUCT",
+                        "description" to product.description.take(500),
                         "name" to product.name.take(160),
                         "sku" to product.sku.take(64),
                         "barcode" to product.barcode.take(64),
@@ -1649,7 +1651,7 @@ class PosRepository(
                     bizRef.collection("audit_logs").document(newDocId("aud")),
                     auditMap(
                         business, uid, actorName, actorRole,
-                        "CREATE_PRODUCT", "PRODUCT", productId,
+                        if (product.isService) "CREATE_SERVICE" else "CREATE_PRODUCT", if (product.isService) "SERVICE" else "PRODUCT", productId,
                         "Added SKU ${product.sku} (${product.name}) qty=${product.stockQty}",
                         product.branchId
                     )
@@ -1660,6 +1662,8 @@ class PosRepository(
                     mapOf(
                         "branchId" to product.branchId,
                         "warehouseId" to product.warehouseId,
+                        "itemType" to if (product.isService) "SERVICE" else "PRODUCT",
+                        "description" to product.description.take(500),
                         "name" to product.name.take(160),
                         "sku" to product.sku.take(64),
                         "barcode" to product.barcode.take(64),
@@ -1694,13 +1698,13 @@ class PosRepository(
                 bizRef.collection("audit_logs").document(newDocId("aud")).set(
                     auditMap(
                         business, uid, actorName, actorRole,
-                        "UPDATE_PRODUCT", "PRODUCT", productId,
+                        if (product.isService) "UPDATE_SERVICE" else "UPDATE_PRODUCT", if (product.isService) "SERVICE" else "PRODUCT", productId,
                         "Updated SKU ${product.sku} (${product.name})",
                         product.branchId
                     )
                 ).await()
             }
-            if (product.stockQty <= product.minStockLevel) {
+            if (!product.isService && product.stockQty <= product.minStockLevel) {
                 enqueueAutomationOutbox(
                     event = PosDomainEvent(
                         eventType = AutomationEventTypes.INVENTORY_LOW_STOCK,
