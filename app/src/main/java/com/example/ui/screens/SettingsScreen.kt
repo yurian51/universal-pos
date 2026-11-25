@@ -264,8 +264,8 @@ fun SettingsScreen(
     )
 
     Column(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
@@ -274,8 +274,8 @@ fun SettingsScreen(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f))
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(9.dp)
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -303,7 +303,7 @@ fun SettingsScreen(
                 }
                 Text(
                     state.strings.settings,
-                    style = MaterialTheme.typography.headlineMedium,
+                    style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
@@ -427,6 +427,14 @@ fun SettingsScreen(
             )
         }
 
+        // Keep the workspace identity, search and section tabs compact above this
+        // bounded content viewport. Each section's vertical list now receives the
+        // remaining screen height instead of competing with the entire page.
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
         when (selectedTab) {
             0 -> {
                 Column(
@@ -1106,6 +1114,7 @@ fun SettingsScreen(
                     onOpenAbout = onOpenAbout
                 )
             }
+        }
         }
     }
 
