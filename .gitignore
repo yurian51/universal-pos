@@ -24,3 +24,11 @@ my-upload-key.jks
 keystore.properties
 
 
+
+# Firebase client configs are provisioned per environment, never committed
+google-services.json
+GoogleService-Info.plist
+public/assets/aistudio/
+
+# Node (Firestore rules test harness)
+node_modules/

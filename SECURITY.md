@@ -1,0 +1,29 @@
+# Security Policy
+
+## Reporting a vulnerability
+
+Do not open a public issue for security problems. Email the maintainers (ALTAVOX TECH) with a description, reproduction steps, and the affected version. We aim to acknowledge reports within 3 business days.
+
+## Secrets and configuration
+
+- Never commit `google-services.json`, `GoogleService-Info.plist`, keystores (`*.jks`, `*.keystore`), `keystore.properties`, `local.properties`, or `.env` files. They are listed in `.gitignore`.
+- Firebase client configuration is provisioned per environment (see `docs/SIGNING_AND_RELEASE.md`). Release signing material is supplied to CI through GitHub encrypted secrets only.
+- Copy `.env.example` to `.env` for local values. Keep `.env.example` free of real values.
+- CI runs a gitleaks secret scan on every push and pull request (`.github/workflows/quality.yml`). A finding blocks the merge.
+
+### Known historical exposure
+
+A Firebase Android client config (`public/assets/aistudio/google-services_1261287a.json`, project `space-altavox-universalp-ea47a`) was committed in an AI Studio export and has been removed from the working tree. It remains in Git history. Maintainers must:
+
+1. Restrict that API key in Google Cloud Console to the Android package name and SHA-1 signing fingerprints, and to the Firebase APIs actually used, or rotate it.
+2. Rely on `firestore.rules` (not the API key) for data access control. Firebase API keys identify a project; they do not authorize data access.
+
+## Data access controls
+
+- Firestore access is enforced by `firestore.rules` and verified by `firestore.test.js` against the emulator in CI.
+- On-device secrets use the Android Keystore (`AndroidKeystoreVault`).
+- Document numbers (invoices, receipts) are allocated atomically per branch and financial year so they cannot be duplicated or reused.
+
+## Supported versions
+
+Only the latest release on `main` receives security fixes.

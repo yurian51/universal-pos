@@ -85,6 +85,22 @@ Workflow: [`.github/workflows/android-release.yml`](.github/workflows/android-re
 
 **Important:** Release signing in `app/build.gradle.kts` uses the alias `upload`. Keep the keystore and passwords private; never commit them to the repository.
 
+### Quality gates
+Workflow: [`.github/workflows/quality.yml`](.github/workflows/quality.yml) runs on every push and pull request:
+
+- **Secret scan** with gitleaks.
+- **Flutter** (`universal_pos/`): `flutter analyze` and `flutter test tests`.
+- **Firestore rules**: `npm ci`, `npm audit`, then `firestore.test.js` against the Firestore emulator.
+
+Run the rules tests locally with Node 20+ and Java 21:
+
+```bash
+npm ci
+npm run test:rules:emulator
+```
+
+See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`SECURITY.md`](SECURITY.md).
+
 ---
 
 ## Project Structure
