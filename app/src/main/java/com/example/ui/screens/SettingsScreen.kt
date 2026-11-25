@@ -55,6 +55,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -1638,6 +1639,8 @@ private fun BusinessSettingsEditor(
     var fiscalPeriod by remember(biz.id) { mutableStateOf(biz.fiscalPeriodLabel) }
     var timezone by remember(biz.id) { mutableStateOf(biz.timezone) }
     var dateFormat by remember(biz.id) { mutableStateOf(biz.dateFormat.ifBlank { "DD/MM/YYYY" }) }
+    var timeFormat by remember(biz.id) { mutableStateOf(biz.timeFormat.takeIf { it in setOf("12H", "24H") } ?: "24H") }
+    var dateFormatMenuExpanded by remember(biz.id) { mutableStateOf(false) }
     var quantityPrecision by remember(biz.id) { mutableStateOf(biz.quantityDecimalPlaces.coerceIn(0L, 4L).toString()) }
     var decimalSeparator by remember(biz.id) { mutableStateOf(biz.decimalSeparator.ifBlank { "." }) }
     var groupingSeparator by remember(biz.id) { mutableStateOf(biz.groupingSeparator.ifBlank { "," }) }
@@ -1990,17 +1993,32 @@ private fun BusinessSettingsEditor(
                     )
                 }
                 Text("Regional display & quantity precision", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("Date format", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
-                        listOf("DD/MM/YYYY", "MM/DD/YYYY", "YYYY-MM-DD").forEach { format ->
-                            FilterChip(
-                            enabled = canManageSettings,
-                                selected = dateFormat == format,
-                                onClick = { dateFormat = format },
-                                label = { Text(format) },
-                                modifier = Modifier.testTag("settings_date_format_${format.lowercase().replace('/', '_').replace('-', '_')}")
-                            )
+                        Box {
+                            OutlinedButton(
+                                enabled = canManageSettings,
+                                onClick = { dateFormatMenuExpanded = true },
+                                modifier = Modifier.fillMaxWidth().testTag("settings_date_format_selector")
+                            ) {
+                                Text(dateFormat)
+                            }
+                            DropdownMenu(
+                                expanded = dateFormatMenuExpanded,
+                                onDismissRequest = { dateFormatMenuExpanded = false }
+                            ) {
+                                listOf("DD/MM/YYYY", "MM/DD/YYYY", "YYYY-MM-DD").forEach { format ->
+                                    DropdownMenuItem(
+                                        text = { Text(format) },
+                                        onClick = {
+                                            dateFormat = format
+                                            dateFormatMenuExpanded = false
+                                        },
+                                        modifier = Modifier.testTag("settings_date_format_${format.lowercase().replace('/', '_').replace('-', '_')}")
+                                    )
+                                }
+                            }
                         }
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -2008,7 +2026,7 @@ private fun BusinessSettingsEditor(
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             (0L..4L).forEach { precision ->
                                 FilterChip(
-                            enabled = canManageSettings,
+                                    enabled = canManageSettings,
                                     selected = quantityPrecision == precision.toString(),
                                     onClick = { quantityPrecision = precision.toString() },
                                     label = { Text(precision.toString()) }
@@ -2016,6 +2034,30 @@ private fun BusinessSettingsEditor(
                             }
                         }
                     }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Time format", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            enabled = canManageSettings,
+                            selected = timeFormat == "12H",
+                            onClick = { timeFormat = "12H" },
+                            label = { Text("12-hour (AM/PM)") },
+                            modifier = Modifier.testTag("settings_time_format_12h")
+                        )
+                        FilterChip(
+                            enabled = canManageSettings,
+                            selected = timeFormat == "24H",
+                            onClick = { timeFormat = "24H" },
+                            label = { Text("24-hour") },
+                            modifier = Modifier.testTag("settings_time_format_24h")
+                        )
+                    }
+                    Text(
+                        if (timeFormat == "12H") "Example: 08:30 PM" else "Example: 20:30",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = posColors.mutedText
+                    )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Column(Modifier.weight(1f)) {
@@ -2556,6 +2598,7 @@ private fun BusinessSettingsEditor(
                         fiscalPeriodLabel = fiscalPeriod.trim().ifBlank { "FY2026" },
                         timezone = timezone.trim().ifBlank { TimeZone.getDefault().id },
                         dateFormat = dateFormat,
+                        timeFormat = timeFormat,
                         quantityDecimalPlaces = precision,
                         decimalSeparator = decimalSeparator,
                         groupingSeparator = groupingSeparator,
