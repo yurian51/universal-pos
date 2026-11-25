@@ -436,7 +436,7 @@ class PosViewModel @AssistedInject constructor(
             notify("Service order ${order.orderNumber} saved locally")
             repository.saveServiceOrder(business, order).onFailure { error ->
                 Log.w("PosViewModel", "Service order cloud sync deferred/failed: ${error.message}")
-                notify("Order saved on this device; cloud sync will retry when available")
+                notify("Order is saved locally; cloud sync needs attention")
             }
         }
     }
@@ -479,7 +479,7 @@ class PosViewModel @AssistedInject constructor(
             )
             remoteResult.onFailure { error ->
                 Log.w("PosViewModel", "Service order status sync deferred/failed: ${error.message}")
-                notify("Status saved locally; cloud sync will retry when available")
+                notify("Status is saved locally; cloud sync needs attention")
             }
         }
     }
