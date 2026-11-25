@@ -39,6 +39,8 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Factory
 import androidx.compose.material.icons.filled.Favorite
@@ -1120,6 +1122,7 @@ private fun GroupedNavigationSidebar(
     modifier: Modifier = Modifier
 ) {
     val posColors = LocalPosColors.current
+    var expandedGroups by remember { mutableStateOf(NavGroup.entries.associateWith { true }) }
     Column(
         modifier = modifier
             .background(MaterialTheme.colorScheme.surface)
@@ -1148,13 +1151,30 @@ private fun GroupedNavigationSidebar(
         NavGroup.entries.forEach { group ->
             val items = PosNavDestination.entries.filter { it.group == group }
             if (items.isNotEmpty()) {
-                Text(
-                    text = group.title,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = posColors.mutedText,
-                    modifier = Modifier.padding(start = 8.dp, top = 8.dp, bottom = 2.dp)
-                )
-                items.forEach { dest ->
+                val isExpanded = expandedGroups[group] ?: true
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { expandedGroups = expandedGroups + (group to !isExpanded) }
+                        .testTag("nav_group_${group.name.lowercase()}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = group.title,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (items.any { it == activeDest }) MaterialTheme.colorScheme.primary else posColors.mutedText,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(start = 8.dp, top = 8.dp, bottom = 2.dp)
+                    )
+                    Icon(
+                        imageVector = if (isExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        contentDescription = if (isExpanded) "Collapse ${group.title}" else "Expand ${group.title}",
+                        tint = posColors.mutedText,
+                        modifier = Modifier.padding(end = 6.dp).size(18.dp)
+                    )
+                }
+                if (isExpanded) items.forEach { dest ->
                     val selected = activeDest == dest
                     Surface(
                         shape = RoundedCornerShape(8.dp),
