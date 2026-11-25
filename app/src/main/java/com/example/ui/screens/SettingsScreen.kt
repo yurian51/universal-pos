@@ -1,9 +1,18 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.KeyguardManager
 import android.content.Context
+import android.content.pm.PackageManager
+import android.location.Geocoder
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -39,6 +48,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Print
@@ -88,6 +98,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
 import com.example.data.backup.DatabaseSnapshotExporter
 import com.example.data.backup.DeviceBackupRestoreManager
@@ -153,6 +164,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.Locale
 import java.util.TimeZone
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1676,6 +1688,41 @@ private fun BusinessSettingsEditor(
     var maxDiscPct by remember(biz.id) { mutableStateOf(biz.profitAlertMaxDiscountPct.toString()) }
     var minMarginPct by remember(biz.id) { mutableStateOf(biz.profitAlertMinMarginPct.toString()) }
     var cashVarLimit by remember(biz.id) { mutableStateOf(biz.profitAlertCashVarianceMinor.toString()) }
+    var isResolvingBusinessLocation by remember(biz.id) { mutableStateOf(false) }
+    var businessLocationStatus by remember(biz.id) { mutableStateOf<String?>(null) }
+    val businessLocationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { permissions ->
+        if (permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        ) {
+            isResolvingBusinessLocation = true
+            businessLocationStatus = null
+            requestCurrentBusinessLocation(context.applicationContext) { location ->
+                if (location == null) {
+                    isResolvingBusinessLocation = false
+                    businessLocationStatus = if (isSw) "Eneo halikupatikana. Washa GPS na ujaribu tena." else "Location unavailable. Turn on device location and try again."
+                } else {
+                    scope.launch {
+                        val details = withContext(Dispatchers.IO) {
+                            resolveBusinessLocation(context.applicationContext, location)
+                        }
+                        address = details.address
+                        if (details.country.isNotBlank()) country = details.country
+                        timezone = TimeZone.getDefault().id
+                        isResolvingBusinessLocation = false
+                        businessLocationStatus = if (isSw) {
+                            "Eneo limewekwa kutoka kifaa hiki. Hakuna ufuatiliaji wa nyuma unaofanyika."
+                        } else {
+                            "Location filled from this device. No background tracking is used."
+                        }
+                    }
+                }
+            }
+        } else {
+            businessLocationStatus = if (isSw) "Ruhusa ya eneo haijatolewa." else "Location permission was not granted."
+        }
+    }
 
     // Prefixes, Automated Reminders & Backup Cadence
     var prefixSale by remember(biz.id) { mutableStateOf(biz.prefixFor("SALE")) }
@@ -1972,7 +2019,7 @@ private fun BusinessSettingsEditor(
                         label = { Text("Timezone") },
                         isError = !isTimezoneValid,
                         supportingText = {
-                            if (!isTimezoneValid) Text("Use a valid IANA timezone, for example Africa/Dar_es_Salaam.")
+                            if (!isTimezoneValid) Text("Use a valid IANA timezone, for example Europe/London.")
                         },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
@@ -2103,6 +2150,42 @@ private fun BusinessSettingsEditor(
                     OutlinedTextField(
                     enabled = canManageSettings,value = phone, onValueChange = { phone = it }, label = { Text("Phone") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
+                OutlinedButton(
+                    enabled = canManageSettings && !isResolvingBusinessLocation,
+                    onClick = {
+                        businessLocationPermissionLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                            )
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("business_use_current_location")
+                ) {
+                    if (isResolvingBusinessLocation) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Filled.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        when {
+                            isResolvingBusinessLocation && isSw -> "Inatafuta eneo..."
+                            isResolvingBusinessLocation -> "Finding location..."
+                            isSw -> "Tumia eneo langu la sasa"
+                            else -> "Use current location"
+                        }
+                    )
+                }
+                Text(
+                    businessLocationStatus ?: if (isSw) {
+                        "Tumia GPS mara moja kujaza anwani na nchi. Saa za eneo zitatumia mpangilio wa kifaa."
+                    } else {
+                        "Use GPS once to fill the address and country. Time zone follows this device's setting."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (businessLocationStatus?.contains("not granted", ignoreCase = true) == true || businessLocationStatus?.contains("unavailable", ignoreCase = true) == true || businessLocationStatus?.contains("haijatolewa", ignoreCase = true) == true || businessLocationStatus?.contains("halikupatikana", ignoreCase = true) == true) MaterialTheme.colorScheme.error else posColors.mutedText
+                )
             }
         }
 
@@ -4321,6 +4404,94 @@ private fun TaxGroupEditorDialog(
             ) { Text("Save Tax Group") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+private data class BusinessLocationDetails(
+    val address: String,
+    val country: String
+)
+
+@SuppressLint("MissingPermission")
+private fun requestCurrentBusinessLocation(
+    context: Context,
+    onResult: (Location?) -> Unit
+) {
+    val manager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+    if (manager == null) {
+        onResult(null)
+        return
+    }
+
+    val hasFineLocation = ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.ACCESS_FINE_LOCATION
+    ) == PackageManager.PERMISSION_GRANTED
+    val providers = if (hasFineLocation) {
+        listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+    } else {
+        listOf(LocationManager.NETWORK_PROVIDER)
+    }
+    val provider = providers.firstOrNull { name ->
+        runCatching { manager.isProviderEnabled(name) }.getOrDefault(false)
+    }
+    if (provider == null) {
+        onResult(null)
+        return
+    }
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        runCatching {
+            manager.getCurrentLocation(provider, null, context.mainExecutor) { location ->
+                onResult(location)
+            }
+        }.onFailure { onResult(null) }
+        return
+    }
+
+    val handler = Handler(Looper.getMainLooper())
+    var completed = false
+    lateinit var listener: LocationListener
+    lateinit var timeout: Runnable
+    fun complete(location: Location?) {
+        if (completed) return
+        completed = true
+        handler.removeCallbacks(timeout)
+        runCatching { manager.removeUpdates(listener) }
+        onResult(location)
+    }
+    listener = object : LocationListener {
+        override fun onLocationChanged(location: Location) = complete(location)
+    }
+    timeout = Runnable { complete(null) }
+    handler.postDelayed(timeout, 25_000L)
+    runCatching {
+        manager.requestSingleUpdate(provider, listener, Looper.getMainLooper())
+    }.onFailure { complete(null) }
+}
+
+@Suppress("DEPRECATION")
+private fun resolveBusinessLocation(context: Context, location: Location): BusinessLocationDetails {
+    val place = if (Geocoder.isPresent()) {
+        runCatching {
+            Geocoder(context, Locale.getDefault())
+                .getFromLocation(location.latitude, location.longitude, 1)
+                ?.firstOrNull()
+        }.getOrNull()
+    } else {
+        null
+    }
+    val address = listOfNotNull(
+        place?.subLocality,
+        place?.locality,
+        place?.subAdminArea,
+        place?.adminArea,
+        place?.countryName
+    ).map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(3).joinToString(", ")
+    val coordinateFallback = String.format(Locale.US, "%.5f, %.5f", location.latitude, location.longitude)
+    return BusinessLocationDetails(
+        address = address.ifBlank { coordinateFallback },
+        country = place?.countryName.orEmpty()
     )
 }
 
