@@ -942,6 +942,7 @@ class PosRepository(
                     "fiscalPeriodLabel" to business.fiscalPeriodLabel.take(40),
                     "timezone" to business.timezone.take(80),
                     "dateFormat" to (business.dateFormat.takeIf { it in setOf("DD/MM/YYYY", "MM/DD/YYYY", "YYYY-MM-DD") } ?: "DD/MM/YYYY"),
+                    "timeFormat" to (business.timeFormat.takeIf { it in setOf("12H", "24H") } ?: "24H"),
                     "quantityDecimalPlaces" to business.quantityDecimalPlaces.coerceIn(0L, 4L),
                     "decimalSeparator" to (business.decimalSeparator.takeIf { it in setOf(".", ",") } ?: "."),
                     "groupingSeparator" to (business.groupingSeparator.takeIf { it in setOf(".", ",", " ", "'") } ?: ","),
