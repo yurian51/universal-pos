@@ -102,6 +102,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -229,6 +230,9 @@ fun PosAppScaffold(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val posColors = LocalPosColors.current
+    // Let the global workspace bar collapse while a screen's scroll container moves.
+    // This returns vertical space to inventory/settings lists without removing navigation.
+    val topAppBarScrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
     val inventoryMonitorScheduler = remember(context) {
         com.example.nativebridge.services.InventoryMonitorScheduler(context.applicationContext)
     }
@@ -415,10 +419,12 @@ fun PosAppScaffold(
         }
     ) {
         Scaffold(
+            modifier = Modifier.nestedScroll(topAppBarScrollBehavior.nestedScrollConnection),
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
                 TopAppBar(
+                    scrollBehavior = topAppBarScrollBehavior,
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.surface,
                         titleContentColor = MaterialTheme.colorScheme.onSurface,
