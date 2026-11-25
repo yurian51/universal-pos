@@ -492,7 +492,8 @@ class PosViewModel @AssistedInject constructor(
                 businessId = order.businessId,
                 orderId = order.id,
                 nextStatus = nextStatus,
-                note = note
+                note = note,
+                updatedEpochMs = updatedAt
             )
             remoteResult.onFailure { error ->
                 Log.w("PosViewModel", "Service order status sync deferred/failed: ${error.message}")
