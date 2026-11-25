@@ -2169,7 +2169,7 @@ class PosViewModel @AssistedInject constructor(
         val sku = product.sku.trim()
         val barcode = product.barcode.trim()
         if (product.name.isBlank() || sku.isBlank()) {
-            notify("Product name and SKU are required")
+            notify(if (product.isService) "Service name and service code are required" else "Product name and SKU are required")
             return
         }
         val identityConflict = state.products.firstOrNull { current ->
@@ -2200,7 +2200,7 @@ class PosViewModel @AssistedInject constructor(
                 ),
                 actorName = state.activeMember?.displayName ?: userDisplayName,
                 actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
-            ).onSuccess { notify("Product saved") }
+            ).onSuccess { notify(if (product.isService) "Service saved" else "Product saved") }
                 .onFailure { notify(it.message ?: "Failed to save product") }
         }
     }
