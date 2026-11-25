@@ -1641,6 +1641,7 @@ private fun BusinessSettingsEditor(
     var dateFormat by remember(biz.id) { mutableStateOf(biz.dateFormat.ifBlank { "DD/MM/YYYY" }) }
     var timeFormat by remember(biz.id) { mutableStateOf(biz.timeFormat.takeIf { it in setOf("12H", "24H") } ?: "24H") }
     var dateFormatMenuExpanded by remember(biz.id) { mutableStateOf(false) }
+    var timeFormatMenuExpanded by remember(biz.id) { mutableStateOf(false) }
     var quantityPrecision by remember(biz.id) { mutableStateOf(biz.quantityDecimalPlaces.coerceIn(0L, 4L).toString()) }
     var decimalSeparator by remember(biz.id) { mutableStateOf(biz.decimalSeparator.ifBlank { "." }) }
     var groupingSeparator by remember(biz.id) { mutableStateOf(biz.groupingSeparator.ifBlank { "," }) }
@@ -2037,27 +2038,31 @@ private fun BusinessSettingsEditor(
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Time format", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
+                    Box {
+                        OutlinedButton(
                             enabled = canManageSettings,
-                            selected = timeFormat == "12H",
-                            onClick = { timeFormat = "12H" },
-                            label = { Text("12-hour (AM/PM)") },
-                            modifier = Modifier.testTag("settings_time_format_12h")
-                        )
-                        FilterChip(
-                            enabled = canManageSettings,
-                            selected = timeFormat == "24H",
-                            onClick = { timeFormat = "24H" },
-                            label = { Text("24-hour") },
-                            modifier = Modifier.testTag("settings_time_format_24h")
-                        )
+                            onClick = { timeFormatMenuExpanded = true },
+                            modifier = Modifier.testTag("settings_time_format_selector")
+                        ) {
+                            Text(if (timeFormat == "12H") "12-hour (AM/PM)" else "24-hour")
+                        }
+                        DropdownMenu(
+                            expanded = timeFormatMenuExpanded,
+                            onDismissRequest = { timeFormatMenuExpanded = false }
+                        ) {
+                            listOf("12H" to "12-hour (AM/PM)", "24H" to "24-hour").forEach { (value, label) ->
+                                DropdownMenuItem(
+                                    text = { Text(label) },
+                                    onClick = {
+                                        timeFormat = value
+                                        timeFormatMenuExpanded = false
+                                    },
+                                    modifier = Modifier.testTag("settings_time_format_${value.lowercase()}")
+                                )
+                            }
+                        }
                     }
-                    Text(
-                        if (timeFormat == "12H") "Example: 08:30 PM" else "Example: 20:30",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = posColors.mutedText
-                    )
+                    Text(if (timeFormat == "12H") "Example: 08:30 PM" else "Example: 20:30", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Column(Modifier.weight(1f)) {
