@@ -11,6 +11,8 @@ import com.example.data.local.CachedProductEntity
 import com.example.data.local.OfflineExpenseQueueEntity
 import com.example.data.local.OfflineSaleQueueEntity
 import com.example.data.local.ParkedCartEntity
+import com.example.data.local.ServiceOrderDao
+import com.example.data.local.ServiceOrderEntity
 import com.example.data.local.Product as LocalProduct
 import com.example.data.local.ProductDao
 import com.example.data.remote.PosRepository
@@ -61,6 +63,8 @@ import com.example.domain.model.Sale
 import com.example.domain.model.SaleDocument
 import com.example.domain.model.StockMovement
 import com.example.domain.model.StoreOrder
+import com.example.domain.model.ServiceOrder
+import com.example.domain.inventory.ServiceOrderEngine
 import com.example.domain.model.Supplier
 import com.example.domain.model.UserDirectoryEntry
 import com.example.domain.model.UserProfile
@@ -324,6 +328,7 @@ private data class LedgerBusinessData(
 class PosViewModel @AssistedInject constructor(
     private val repository: PosRepository,
     private val productDao: ProductDao,
+    private val serviceOrderDao: ServiceOrderDao,
     private val firestoreExportService: FirestoreDataExportService,
     @Assisted("currentUserId") private val currentUserId: String,
     @Assisted("userDisplayName") private val userDisplayName: String,
@@ -348,6 +353,116 @@ class PosViewModel @AssistedInject constructor(
 
     private val localState = MutableStateFlow(PosLocalState())
     private val activeBizIdFlow = MutableStateFlow("")
+    val serviceOrders: StateFlow<List<ServiceOrderEntity>> = activeBizIdFlow
+        .flatMapLatest { businessId ->
+            if (businessId.isBlank()) flowOf(emptyList())
+            else serviceOrderDao.observeForBusiness(businessId)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    fun createServiceOrder(
+        serviceProductId: String,
+        serviceName: String,
+        serviceCategory: String,
+        customerName: String,
+        customerPhone: String,
+        quantity: Long,
+        unit: String,
+        paperSize: String,
+        paperType: String,
+        printSides: String,
+        colourMode: String,
+        pageCount: Long,
+        copyCount: Long,
+        finishing: String,
+        dueDateIso: String,
+        eventDateIso: String,
+        designNotes: String,
+        customerInstructions: String,
+        quotedAmountMinor: Long,
+        depositAmountMinor: Long
+    ) {
+        val business = uiState.value.activeBusiness ?: return
+        val order = ServiceOrder(
+            id = UUID.randomUUID().toString(),
+            businessId = business.id,
+            branchId = uiState.value.activeBranch?.id.orEmpty(),
+            orderNumber = "JOB-${System.currentTimeMillis()}",
+            customerName = customerName.trim(),
+            customerPhone = customerPhone.trim(),
+            serviceProductId = serviceProductId,
+            serviceName = serviceName,
+            serviceCategory = serviceCategory,
+            quantity = quantity,
+            unit = unit,
+            paperSize = paperSize,
+            paperType = paperType,
+            printSides = printSides,
+            colourMode = colourMode,
+            pageCount = pageCount,
+            copyCount = copyCount,
+            finishing = finishing.split(",").map { it.trim() }.filter { it.isNotBlank() },
+            dueDateIso = dueDateIso,
+            eventDateIso = eventDateIso,
+            designNotes = designNotes,
+            customerInstructions = customerInstructions,
+            quotedAmountMinor = quotedAmountMinor,
+            depositAmountMinor = depositAmountMinor,
+            balanceAmountMinor = quotedAmountMinor - depositAmountMinor
+        )
+        val validation = ServiceOrderEngine.validate(order)
+        if (!validation.isValid) {
+            notify(validation.errors.joinToString("; "))
+            return
+        }
+        viewModelScope.launch {
+            serviceOrderDao.upsert(
+                ServiceOrderEntity(
+                    id = order.id, businessId = order.businessId, branchId = order.branchId,
+                    orderNumber = order.orderNumber, customerId = order.customerId,
+                    customerName = order.customerName, customerPhone = order.customerPhone,
+                    serviceProductId = order.serviceProductId, serviceName = order.serviceName,
+                    serviceCategory = order.serviceCategory, quantity = order.quantity, unit = order.unit,
+                    paperSize = order.paperSize, paperType = order.paperType, printSides = order.printSides,
+                    colourMode = order.colourMode, pageCount = order.pageCount, copyCount = order.copyCount,
+                    finishingJson = JSONArray(order.finishing).toString(), eventDateIso = order.eventDateIso,
+                    dueDateIso = order.dueDateIso, designNotes = order.designNotes,
+                    customerInstructions = order.customerInstructions, quotedAmountMinor = order.quotedAmountMinor,
+                    depositAmountMinor = order.depositAmountMinor, balanceAmountMinor = order.balanceAmountMinor,
+                    status = order.status, statusNote = order.statusNote,
+                    createdEpochMs = order.createdEpochMs, updatedEpochMs = order.updatedEpochMs
+                )
+            )
+            notify("Service order ${order.orderNumber} saved offline")
+        }
+    }
+
+    fun updateServiceOrderStatus(order: ServiceOrderEntity, nextStatus: String, note: String = "") {
+        val domain = ServiceOrder(
+            id = order.id, businessId = order.businessId, branchId = order.branchId,
+            orderNumber = order.orderNumber, customerId = order.customerId,
+            customerName = order.customerName, customerPhone = order.customerPhone,
+            serviceProductId = order.serviceProductId, serviceName = order.serviceName,
+            serviceCategory = order.serviceCategory, quantity = order.quantity, unit = order.unit,
+            paperSize = order.paperSize, paperType = order.paperType, printSides = order.printSides,
+            colourMode = order.colourMode, pageCount = order.pageCount, copyCount = order.copyCount,
+            finishing = runCatching { JSONArray(order.finishingJson).let { a -> (0 until a.length()).map { a.getString(it) } } }.getOrDefault(emptyList()),
+            eventDateIso = order.eventDateIso, dueDateIso = order.dueDateIso,
+            designNotes = order.designNotes, customerInstructions = order.customerInstructions,
+            quotedAmountMinor = order.quotedAmountMinor, depositAmountMinor = order.depositAmountMinor,
+            balanceAmountMinor = order.balanceAmountMinor, status = order.status,
+            statusNote = order.statusNote, createdEpochMs = order.createdEpochMs, updatedEpochMs = order.updatedEpochMs
+        )
+        val next = ServiceOrderEngine.transition(domain, nextStatus, note)
+        if (next.isFailure) {
+            notify(next.exceptionOrNull()?.message ?: "Invalid status change")
+            return
+        }
+        viewModelScope.launch {
+            serviceOrderDao.updateStatus(order.id, order.businessId, nextStatus, note, System.currentTimeMillis())
+        }
+    }
+
     private val activeRefundSaleIds = mutableSetOf<String>()
     private val refundRequestKeys = mutableMapOf<String, String>()
     private val activeCheckoutFingerprints = mutableSetOf<String>()
