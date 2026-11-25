@@ -1,9 +1,10 @@
 package com.example.data.local
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
-@Entity(tableName = "service_orders")
+@Entity(tableName = "service_orders", indices = [Index(value = ["businessId", "createdEpochMs"])])
 data class ServiceOrderEntity(
     @PrimaryKey val id: String,
     val businessId: String,
