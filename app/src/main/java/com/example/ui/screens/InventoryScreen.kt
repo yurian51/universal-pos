@@ -484,7 +484,7 @@ fun InventoryScreen(
                                         }
                                         if (biz != null) {
                                             monitorScheduler.triggerImmediateCheck(biz.id, biz.name, parsedOverride)
-                                            val liveBreaches = InventoryAlertEvaluator.findThresholdBreaches(state.products, parsedOverride)
+                                            val liveBreaches = InventoryAlertEvaluator.findThresholdBreaches(state.products.filterNot { it.isService }, parsedOverride)
                                             val msg = if (liveBreaches.isEmpty()) {
                                                 "Firestore stock check queued — all active SKUs are healthy."
                                             } else {
@@ -935,7 +935,7 @@ fun InventoryScreen(
 
     if (showBulkCategoryDialog) {
         val targets = state.products.filter { product ->
-            product.isActive &&
+            !product.isService && product.isActive &&
                 (selectedCategory == "ALL" || product.category.equals(selectedCategory, ignoreCase = true)) &&
                 (selectedUnit == "ALL" || product.unit.equals(selectedUnit, ignoreCase = true)) &&
                 (search.isBlank() || product.name.contains(search, true) || product.sku.contains(search, true) || product.barcode.contains(search, true))
