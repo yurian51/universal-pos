@@ -55,6 +55,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PointOfSale
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Science
@@ -142,6 +143,7 @@ import com.example.ui.screens.ReceiptPreviewDialog
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.SaleDocumentsScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.ServiceOrdersScreen
 import com.example.ui.screens.automation.AutomationCenterScreen
 import com.example.ui.screens.engines.CommandCenterScreen
 import com.example.ui.screens.engines.DigitalTwinScreen
@@ -179,6 +181,7 @@ enum class PosNavDestination(
     DOCUMENTS(Icons.AutoMirrored.Filled.ReceiptLong, NavGroup.COMMERCE, "Bills & Orders"),
     ONLINE_STORE(Icons.Filled.Storefront, NavGroup.COMMERCE, "Online Store"),
     INVENTORY(Icons.Filled.Inventory2, NavGroup.OPERATIONS, "Items"),
+    SERVICE_ORDERS(Icons.Filled.Print, NavGroup.OPERATIONS, "Service Orders"),
     OPERATIONS_HUB(Icons.Filled.Factory, NavGroup.OPERATIONS, "BOM & Restock"),
     CRM_SUPPLY(Icons.Filled.Groups, NavGroup.OPERATIONS, "CRM & Supply"),
     FINANCE(Icons.Filled.AccountBalance, NavGroup.FINANCE, "Finance"),
@@ -225,6 +228,7 @@ fun PosAppScaffold(
     )
 
     val engineState by viewModel.engines.state.collectAsStateWithLifecycle()
+    val serviceOrders by viewModel.serviceOrders.collectAsStateWithLifecycle()
     val suiteState by viewModel.suite.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
@@ -295,6 +299,7 @@ fun PosAppScaffold(
         PosNavDestination.DOCUMENTS -> state.strings.documents
         PosNavDestination.ONLINE_STORE -> state.strings.onlineStore
         PosNavDestination.INVENTORY -> state.strings.inventory
+        PosNavDestination.SERVICE_ORDERS -> if (state.language == "sw") "Oda za Huduma" else "Service Orders"
         PosNavDestination.CRM_SUPPLY -> state.strings.contacts
         PosNavDestination.FINANCE -> state.strings.finance
         PosNavDestination.EXPENSE_TEMPLATES -> if (state.language == "sw") "Template za Matumizi" else "Expense Templates"
@@ -320,6 +325,7 @@ fun PosAppScaffold(
             "DOCUMENTS", "SALE_ORDERS", "BILLS" -> PosNavDestination.DOCUMENTS
             "ONLINE_STORE", "STORE" -> PosNavDestination.ONLINE_STORE
             "INVENTORY", "ITEMS" -> PosNavDestination.INVENTORY
+            "SERVICE_ORDERS", "PRINT_ORDERS", "SERVICE_JOBS" -> PosNavDestination.SERVICE_ORDERS
             "OPERATIONS_HUB" -> PosNavDestination.OPERATIONS_HUB
             "CRM_SUPPLY" -> PosNavDestination.CRM_SUPPLY
             "FINANCE" -> PosNavDestination.FINANCE
@@ -796,6 +802,13 @@ fun PosAppScaffold(
                                 suiteState = suiteState,
                                 viewModel = viewModel,
                                 onNavigateToPos = { activeDest = PosNavDestination.POS }
+                            )
+                            PosNavDestination.SERVICE_ORDERS -> ServiceOrdersScreen(
+                                services = state.products.filter { it.isService && it.isActive },
+                                orders = serviceOrders,
+                                currency = state.activeBusiness?.currency ?: "TZS",
+                                onCreateOrder = viewModel::createServiceOrder,
+                                onUpdateStatus = viewModel::updateServiceOrderStatus
                             )
                             PosNavDestination.INVENTORY -> InventoryScreen(
                                 state = state,
