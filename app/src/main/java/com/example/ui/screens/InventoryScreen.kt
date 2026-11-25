@@ -371,8 +371,9 @@ fun InventoryScreen(
                         }
                     }
                     val overrideVal = customThresholdInput.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
-                    val currentBreaches = remember(state.products, overrideVal) {
-                        InventoryAlertEvaluator.findThresholdBreaches(state.products, overrideVal)
+                    val productStock = state.products.filterNot { it.isService }
+                    val currentBreaches = remember(productStock, overrideVal) {
+                        InventoryAlertEvaluator.findThresholdBreaches(productStock, overrideVal)
                     }
                     OutlinedButton(
                         onClick = { showMonitorConfig = !showMonitorConfig },
@@ -387,8 +388,9 @@ fun InventoryScreen(
                 }
                 if (showMonitorConfig) {
                     val overrideVal = customThresholdInput.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
-                    val currentBreaches = remember(state.products, overrideVal) {
-                        InventoryAlertEvaluator.findThresholdBreaches(state.products, overrideVal)
+                    val productStock = state.products.filterNot { it.isService }
+                    val currentBreaches = remember(productStock, overrideVal) {
+                        InventoryAlertEvaluator.findThresholdBreaches(productStock, overrideVal)
                     }
                     Card(
                         shape = RoundedCornerShape(12.dp),
@@ -504,10 +506,10 @@ fun InventoryScreen(
 
                 val pharmacyEnabled = state.activeBusiness?.enablePharmacyModule == true
                 val categories = remember(state.products) {
-                    state.products.map { it.category.trim() }.filter { it.isNotBlank() }.distinct().sorted()
+                    state.products.filterNot { it.isService }.map { it.category.trim() }.filter { it.isNotBlank() }.distinct().sorted()
                 }
                 val units = remember(state.products) {
-                    state.products.map { it.unit.trim() }.filter { it.isNotBlank() }.distinct().sorted()
+                    state.products.filterNot { it.isService }.map { it.unit.trim() }.filter { it.isNotBlank() }.distinct().sorted()
                 }
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -516,9 +518,9 @@ fun InventoryScreen(
                 ) {
                     listOf("ACTIVE", "ARCHIVED", "ALL").forEach { status ->
                         val count = when (status) {
-                            "ACTIVE" -> state.products.count { it.isActive }
-                            "ARCHIVED" -> state.products.count { !it.isActive }
-                            else -> state.products.size
+                            "ACTIVE" -> state.products.count { !it.isService && it.isActive }
+                            "ARCHIVED" -> state.products.count { !it.isService && !it.isActive }
+                            else -> state.products.count { !it.isService }
                         }
                         FilterChip(
                             selected = selectedProductStatus == status,
@@ -546,7 +548,7 @@ fun InventoryScreen(
                         label = { Text("All categories (${categories.size})") }
                     )
                     categories.forEach { categoryName ->
-                        val count = state.products.count { it.category.equals(categoryName, ignoreCase = true) }
+                        val count = state.products.count { !it.isService && it.category.equals(categoryName, ignoreCase = true) }
                         FilterChip(
                             selected = selectedCategory.equals(categoryName, ignoreCase = true),
                             onClick = { selectedCategory = if (selectedCategory.equals(categoryName, true)) "ALL" else categoryName },
@@ -879,7 +881,7 @@ fun InventoryScreen(
 
     if (showBulkPriceDialog) {
         val targets = state.products.filter { product ->
-            product.isActive &&
+            !product.isService && product.isActive &&
                 (selectedCategory == "ALL" || product.category.equals(selectedCategory, ignoreCase = true)) &&
                 (selectedUnit == "ALL" || product.unit.equals(selectedUnit, ignoreCase = true)) &&
                 (search.isBlank() || product.name.contains(search, true) || product.sku.contains(search, true) || product.barcode.contains(search, true))
