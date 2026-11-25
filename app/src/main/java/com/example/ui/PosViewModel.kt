@@ -433,7 +433,11 @@ class PosViewModel @AssistedInject constructor(
                     createdEpochMs = order.createdEpochMs, updatedEpochMs = order.updatedEpochMs
                 )
             )
-            notify("Service order ${order.orderNumber} saved offline")
+            notify("Service order ${order.orderNumber} saved locally")
+            repository.saveServiceOrder(business, order).onFailure { error ->
+                Log.w("PosViewModel", "Service order cloud sync deferred/failed: ${error.message}")
+                notify("Order saved on this device; cloud sync will retry when available")
+            }
         }
     }
 
@@ -459,7 +463,24 @@ class PosViewModel @AssistedInject constructor(
             return
         }
         viewModelScope.launch {
-            serviceOrderDao.updateStatus(order.id, order.businessId, nextStatus, note, System.currentTimeMillis())
+            val updatedAt = System.currentTimeMillis()
+            val changed = serviceOrderDao.updateStatus(
+                order.id, order.businessId, nextStatus, note, updatedAt
+            )
+            if (changed == 0) {
+                notify("Service order was not found in this business workspace")
+                return@launch
+            }
+            val remoteResult = repository.updateServiceOrderStatus(
+                businessId = order.businessId,
+                orderId = order.id,
+                nextStatus = nextStatus,
+                note = note
+            )
+            remoteResult.onFailure { error ->
+                Log.w("PosViewModel", "Service order status sync deferred/failed: ${error.message}")
+                notify("Status saved locally; cloud sync will retry when available")
+            }
         }
     }
 
