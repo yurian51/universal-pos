@@ -324,6 +324,8 @@ fun HomeTransactionsScreen(
                                     isOverdue = row.isOverdue,
                                     currency = currency,
                                     timezone = tz,
+                                    dateFormat = dateFormat,
+                                    timeFormat = timeFormat,
                                     onShare = {
                                         val msg = "${biz?.name ?: "Universal POS"} Purchase ${row.po.poNumber}\nSupplier: ${row.po.supplierName}\nTotal: ${MoneyFormatter.format(row.po.totalCostMinor, currency)}\nBalance: ${MoneyFormatter.format(row.po.balanceMinor, currency)}"
                                         ReceiptAndExportHelper.shareWhatsAppOrReminder(context, "", "Purchase ${row.po.poNumber}", msg)
@@ -335,6 +337,8 @@ fun HomeTransactionsScreen(
                                     expense = row.expense,
                                     currency = currency,
                                     timezone = tz,
+                                    dateFormat = dateFormat,
+                                    timeFormat = timeFormat,
                                     onShare = {
                                         val num = row.expense.expenseNumber.ifBlank { row.expense.id.take(8) }
                                         val msg = "${biz?.name ?: "Universal POS"} Expense $num\n${row.expense.title} (${row.expense.category})\nAmount: ${MoneyFormatter.format(row.expense.amountMinor, currency)}"
