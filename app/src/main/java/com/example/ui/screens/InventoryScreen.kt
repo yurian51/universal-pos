@@ -277,7 +277,7 @@ fun InventoryScreen(
                 Text("OPERATIONS", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold)
                 PosPageHeader(
                     title = state.strings.inventory,
-                    subtitle = if (state.language == "sw") "${state.products.size} bidhaa • ${state.stockMovements.size} miamala ya stoo" else "${state.products.size} products • ${state.stockMovements.size} stock movements"
+                    subtitle = if (state.language == "sw") "${${state.products.count { !it.isService }} bidhaa • ${state.products.count { it.isService }} huduma • ${state.stockMovements.size} miamala ya stoo" else "${${state.products.count { !it.isService }} products • ${state.products.count { it.isService }} services • ${state.stockMovements.size} stock movements"
                 )
             }
             TabRow(selectedTabIndex = selectedTab) {
@@ -1606,8 +1606,8 @@ private fun ProductEditorDialog(
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(if (itemType == "SERVICE") "Service Name*" else "Product Name*") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("product_name_input"))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = itemType == "PRODUCT", onClick = { itemType = "PRODUCT" }, label = { Text("Product") }, modifier = Modifier.testTag("item_type_product"))
-                    FilterChip(selected = itemType == "SERVICE", onClick = { itemType = "SERVICE" }, label = { Text("Service") }, modifier = Modifier.testTag("item_type_service"))
+                    FilterChip(selected = itemType == "PRODUCT", enabled = existing == null, onClick = { itemType = "PRODUCT" }, label = { Text("Product") }, modifier = Modifier.testTag("item_type_product"))
+                    FilterChip(selected = itemType == "SERVICE", enabled = existing == null, onClick = { itemType = "SERVICE" }, label = { Text("Service") }, modifier = Modifier.testTag("item_type_service"))
                 }
                 if (itemType == "SERVICE") {
                     OutlinedTextField(value = description, onValueChange = { description = it.take(500) }, label = { Text("Service description (optional)") }, minLines = 2, modifier = Modifier.fillMaxWidth().testTag("service_description_input"))
