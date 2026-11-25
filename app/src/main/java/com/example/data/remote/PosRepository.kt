@@ -1688,7 +1688,8 @@ class PosRepository(
         businessId: String,
         orderId: String,
         nextStatus: String,
-        note: String
+        note: String,
+        updatedEpochMs: Long
     ): Result<Unit> {
         return try {
             requireUserId()
@@ -1699,6 +1700,7 @@ class PosRepository(
                     mapOf(
                         "status" to nextStatus,
                         "statusNote" to note.trim().take(500),
+                        "updatedEpochMs" to updatedEpochMs,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
