@@ -155,6 +155,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.TimeZone
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     state: PosUiState,
@@ -166,6 +167,7 @@ fun SettingsScreen(
     onOpenInvoiceTemplates: () -> Unit = {}
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
+    var settingsSectionExpanded by remember { mutableStateOf(false) }
     var settingsSearch by remember { mutableStateOf("") }
     var auditSearch by remember { mutableStateOf("") }
     var auditActionFilter by remember { mutableStateOf("ALL") }
@@ -408,24 +410,54 @@ fun SettingsScreen(
                 color = posColors.mutedText,
                 fontWeight = FontWeight.Bold
             )
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ExposedDropdownMenuBox(
+                expanded = settingsSectionExpanded,
+                onExpandedChange = { settingsSectionExpanded = it },
+                modifier = Modifier.fillMaxWidth()
             ) {
-                settingsTabTitles.forEachIndexed { index, title ->
-                    FilterChip(
-                        selected = selectedTab == index,
-                        onClick = { selectedTab = index },
-                        label = { Text(title) },
-                        modifier = Modifier.testTag("settings_tab_${index}")
-                    )
+                OutlinedTextField(
+                    value = settingsTabTitles[selectedTab.coerceIn(0, settingsTabTitles.lastIndex)],
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text(if (state.language == "sw") "Sehemu" else "Section") },
+                    supportingText = {
+                        Text(settingsTabDescriptions[selectedTab.coerceIn(0, settingsTabDescriptions.lastIndex)])
+                    },
+                    trailingIcon = {
+                        ExposedDropdownMenuDefaults.TrailingIcon(expanded = settingsSectionExpanded)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .menuAnchor()
+                        .testTag("settings_section_dropdown"),
+                    shape = RoundedCornerShape(16.dp)
+                )
+                ExposedDropdownMenu(
+                    expanded = settingsSectionExpanded,
+                    onDismissRequest = { settingsSectionExpanded = false },
+                    modifier = Modifier.heightIn(max = 420.dp)
+                ) {
+                    settingsTabTitles.forEachIndexed { index, title ->
+                        DropdownMenuItem(
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(title, fontWeight = if (selectedTab == index) FontWeight.Bold else FontWeight.Medium)
+                                    Text(
+                                        settingsTabDescriptions[index],
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            },
+                            onClick = {
+                                selectedTab = index
+                                settingsSectionExpanded = false
+                            },
+                            modifier = Modifier.testTag("settings_tab_${index}")
+                        )
+                    }
                 }
             }
-            Text(
-                settingsTabDescriptions[selectedTab.coerceIn(0, settingsTabDescriptions.lastIndex)],
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
 
         // Keep the workspace identity, search and section tabs compact above this
