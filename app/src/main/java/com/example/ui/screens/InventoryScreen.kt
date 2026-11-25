@@ -278,7 +278,7 @@ fun InventoryScreen(
                 Text("OPERATIONS", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold)
                 PosPageHeader(
                     title = state.strings.inventory,
-                    subtitle = if (state.language == "sw") "${${state.products.count { !it.isService }} bidhaa • ${state.products.count { it.isService }} huduma • ${state.stockMovements.size} miamala ya stoo" else "${${state.products.count { !it.isService }} products • ${state.products.count { it.isService }} services • ${state.stockMovements.size} stock movements"
+                    subtitle = if (state.language == "sw") "${state.products.count { !it.isService }} bidhaa • ${state.products.count { it.isService }} huduma • ${state.stockMovements.size} miamala ya stoo" else "${state.products.count { !it.isService }} products • ${state.products.count { it.isService }} services • ${state.stockMovements.size} stock movements"
                 )
             }
             ScrollableTabRow(selectedTabIndex = selectedTab) {
