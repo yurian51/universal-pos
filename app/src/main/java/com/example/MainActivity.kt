@@ -24,8 +24,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -36,6 +39,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,7 +63,9 @@ import com.example.ui.navigation.PosAppScaffold
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalPosColors
 import com.example.ui.theme.UniversalPosTheme
+import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.auth
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
@@ -70,6 +76,7 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -88,15 +95,24 @@ class MainActivity : ComponentActivity() {
             val systemDark = isSystemInDarkTheme()
             val hasInternet by remember(context) { context.networkConnectivityFlow() }.collectAsStateWithLifecycle(initialValue = false)
             val isDarkTheme = prefs.darkTheme ?: systemDark
-            var showSplash by remember { mutableStateOf(true) }
+            var showSplash by rememberSaveable {
+                mutableStateOf(
+                    FirebaseApp.getApps(context).isEmpty() ||
+                        runCatching { Firebase.auth.currentUser == null }.getOrDefault(true)
+                )
+            }
 
             LaunchedEffect(Unit) {
-                androidx.compose.runtime.withFrameNanos { }
-                withContext(Dispatchers.IO) {
-                    prefsStore.ensureDeviceSessionId()
+                if (showSplash) {
+                    androidx.compose.runtime.withFrameNanos { }
+                    withTimeoutOrNull(1500L) {
+                        withContext(Dispatchers.IO) {
+                            runCatching { prefsStore.ensureDeviceSessionId() }
+                        }
+                    }
+                    delay(180L)
+                    showSplash = false
                 }
-                delay(180L)
-                showSplash = false
             }
 
             UniversalPosTheme(darkTheme = isDarkTheme) {
@@ -248,6 +264,14 @@ fun AppNavigation(
                         )
                     }
                 }
+            } else if (!uiState.isPlatformAdmin && uiState.activeBusiness == null && uiState.userProfile?.activeBusinessId.isNullOrBlank()) {
+                BootstrapRecoveryScreen(
+                    errorMessage = uiState.errorMessage ?: "Workspace setup did not finish. Check internet access and retry.",
+                    onRetry = { viewModel.retryWorkspaceBootstrap() },
+                    onSignOut = {
+                        authViewModel.signOut(credentialManager = CredentialManager.create(context))
+                    }
+                )
             } else {
                 PosAppScaffold(
                     state = uiState,
@@ -261,6 +285,62 @@ fun AppNavigation(
                         authViewModel.signOut(credentialManager = CredentialManager.create(context))
                     }
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BootstrapRecoveryScreen(
+    errorMessage: String,
+    onRetry: () -> Unit,
+    onSignOut: () -> Unit
+) {
+    val posColors = LocalPosColors.current
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .safeDrawingPadding()
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = AppBrand.APP_NAME,
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "Workspace Initialization Needed",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.error,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = errorMessage,
+                style = MaterialTheme.typography.bodyMedium,
+                color = posColors.mutedText
+            )
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = onRetry,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("bootstrap_retry_button")
+            ) {
+                Text("Retry Workspace Setup")
+            }
+            OutlinedButton(
+                onClick = onSignOut,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("bootstrap_sign_out_button")
+            ) {
+                Text("Sign Out")
             }
         }
     }

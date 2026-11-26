@@ -12,9 +12,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -33,6 +35,7 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -67,6 +70,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.domain.engines.CommerceIdentityEngine
 import com.example.domain.finance.MoneyFormatter
 import com.example.domain.finance.PaymentGatewayRegistry
@@ -164,11 +169,14 @@ fun CheckoutDialog(
     }
 
     val enteredMinor = MoneyFormatter.parseInputToMinor(amountInput, currency)
+    val currentSplitRefValid = CheckoutValidationHelper.isMobileMoneyRefValid(selectedMethod, refInput, requireMobileMoneyRef) &&
+        CheckoutValidationHelper.isCardRefSafe(selectedMethod, refInput)
     val effectivePayments: List<SplitPaymentEntry> = remember(
         splitEntries.toList(),
         selectedMethod,
         enteredMinor,
         refInput,
+        currentSplitRefValid,
         markRemainingAsCredit,
         totalMinor,
         hasCustomer
@@ -177,7 +185,17 @@ fun CheckoutDialog(
             if (enteredMinor > 0L) listOf(SplitPaymentEntry(selectedMethod, enteredMinor, refInput.trim()))
             else emptyList()
         } else {
-            splitEntries.toList()
+            val committed = splitEntries.toList()
+            val committedSum = committed.sumOf { it.amountMinor }
+            if (!markRemainingAsCredit &&
+                committedSum < totalMinor &&
+                enteredMinor > 0L &&
+                currentSplitRefValid
+            ) {
+                committed + SplitPaymentEntry(selectedMethod, enteredMinor, refInput.trim())
+            } else {
+                committed
+            }
         }
         if (markRemainingAsCredit && hasCustomer) {
             val covered = baseList.sumOf { it.amountMinor }
@@ -213,9 +231,6 @@ fun CheckoutDialog(
     val creditNeedsOverride = (creditLimitExceeded || creditPermissionMissing) && !creditOverrideApproved
     val creditSatisfied = if (creditAllocatedMinor <= 0L) true else (hasCustomer && !creditNeedsOverride)
 
-    val currentSplitRefValid = CheckoutValidationHelper.isMobileMoneyRefValid(selectedMethod, refInput, requireMobileMoneyRef) &&
-        CheckoutValidationHelper.isCardRefSafe(selectedMethod, refInput)
-
     val canCompletePay = (calcResult.isFullyCovered || (markRemainingAsCredit && hasCustomer)) &&
         !calcResult.isOverpaymentBlocked &&
         rxSatisfied &&
@@ -223,11 +238,24 @@ fun CheckoutDialog(
         !cardPanBlocked &&
         creditSatisfied
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        title = { Text("Complete Payment", fontWeight = FontWeight.Bold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = AlertDialogDefaults.containerColor,
+            tonalElevation = AlertDialogDefaults.TonalElevation,
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .widthIn(max = 520.dp)
+                .heightIn(max = 620.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Complete Payment", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 // Always visible sticky KPI bar: Amount due | Paid so far | Balance
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceVariant,
@@ -272,7 +300,9 @@ fun CheckoutDialog(
                 }
 
                 Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     FlowRow(
@@ -493,23 +523,28 @@ fun CheckoutDialog(
                             else -> "Provider / Receipt Reference"
                         }
                         val refError = !currentSplitRefValid
+                        val refSupportingMsg = when {
+                            selectedMethod == PaymentMethod.CARD && CheckoutValidationHelper.containsRawCardNumber(refInput) ->
+                                "Do not store card numbers; enter terminal auth code only."
+                            selectedMethod.isMobileMoney && requireMobileMoneyRef && !CheckoutValidationHelper.isMobileMoneyRefValid(selectedMethod, refInput, true) ->
+                                "Required by business settings before confirming payment."
+                            else -> null
+                        }
                         OutlinedTextField(
                             value = refInput,
                             onValueChange = { refInput = it },
                             label = { Text(refLabel) },
                             isError = refError,
-                            supportingText = when {
-                                selectedMethod == PaymentMethod.CARD && CheckoutValidationHelper.containsRawCardNumber(refInput) -> {
-                                    { Text("Do not store card numbers; enter terminal auth code only.") }
-                                }
-                                selectedMethod.isMobileMoney && requireMobileMoneyRef && !CheckoutValidationHelper.isMobileMoneyRefValid(selectedMethod, refInput, true) -> {
-                                    { Text("Required by business settings before confirming payment.") }
-                                }
-                                else -> null
-                            },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth().testTag("checkout_ref_input")
                         )
+                        refSupportingMsg?.let { msg ->
+                            Text(
+                                text = msg,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (refError) MaterialTheme.colorScheme.error else posColors.mutedText
+                            )
+                        }
                     }
 
                     Row(
@@ -703,12 +738,18 @@ fun CheckoutDialog(
                     }
                 }
             }
-        },
-        confirmButton = {
             val buildFinalPayments: () -> List<SplitPaymentEntry> = {
                 effectivePayments
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) { Text("Cancel") }
                 if (onConfirmSaleSaveOnly != null) {
                     OutlinedButton(
                         enabled = canCompletePay,
@@ -730,14 +771,8 @@ fun CheckoutDialog(
                     Text(if (onConfirmSaleSaveOnly != null) "Save & Confirm" else "Pay")
                 }
             }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.minimumInteractiveComponentSize()
-            ) { Text("Cancel") }
         }
-    )
+    }
 
     if (showCreditPinDialog && onVerifyManagerPin != null) {
         ManagerPinOverrideDialog(

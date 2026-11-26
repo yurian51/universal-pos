@@ -93,6 +93,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
 import java.time.ZoneId
 import java.util.Calendar
@@ -536,10 +537,21 @@ class PosViewModel @AssistedInject constructor(
     private val checkoutRequestKeys = mutableMapOf<String, String>()
 
     init {
+        bootstrapWorkspace()
+    }
+
+    fun retryWorkspaceBootstrap() {
+        localState.update { it.copy(isBootstrapping = true, errorMessage = null) }
+        bootstrapWorkspace()
+    }
+
+    private fun bootstrapWorkspace() {
         viewModelScope.launch {
-            val res = withContext(Dispatchers.IO) {
-                repository.ensureWorkspaceBootstrapped(userDisplayName, userEmail)
-            }
+            val res = withTimeoutOrNull(15_000L) {
+                withContext(Dispatchers.IO) {
+                    repository.ensureWorkspaceBootstrapped(userDisplayName, userEmail)
+                }
+            } ?: Result.failure(IllegalStateException("Workspace initialization timed out. Check your internet connection and retry."))
             res.onSuccess { profile ->
                 val isPlatformAdmin = repository.isPlatformAdminUser()
                 val initialBusinessId = if (isPlatformAdmin) "" else profile.activeBusinessId
@@ -561,7 +573,8 @@ class PosViewModel @AssistedInject constructor(
                         userProfile = profile,
                         activeBusinessId = initialBusinessId,
                         activeBranchId = if (isPlatformAdmin) "" else profile.activeBranchId,
-                        language = preferredLanguage
+                        language = preferredLanguage,
+                        errorMessage = null
                     )
                 }
             }.onFailure { err ->

@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PointOfSale
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Science
@@ -92,6 +93,7 @@ fun MenuHubScreen(
         listOf(
             MenuModuleEntry("POS Billing Terminal", "Fast cart, discounts, split pay", "POS", Icons.Filled.PointOfSale, "Sales & Billing"),
             MenuModuleEntry("Scan & Sell Checkout", "Camera & USB barcode checkout", "SCAN_CHECKOUT", Icons.Filled.QrCodeScanner, "Sales & Billing"),
+            MenuModuleEntry("Print & Service Orders", "Stationery, printing, binding & jobs", "SERVICE_ORDERS", Icons.Filled.Print, "Sales & Billing"),
             MenuModuleEntry("Bills, Quotes & Orders", "Sale orders, pro-forma, challans", "DOCUMENTS", Icons.AutoMirrored.Filled.ReceiptLong, "Sales & Billing"),
             MenuModuleEntry("Online Storefront", "Digital catalog & online orders", "ONLINE_STORE", Icons.Filled.Storefront, "Sales & Billing"),
             MenuModuleEntry("Invoice Themes & Style", "Modern, Classic & Minimal layouts", "INVOICE_TEMPLATES", Icons.Filled.Palette, "Sales & Billing"),

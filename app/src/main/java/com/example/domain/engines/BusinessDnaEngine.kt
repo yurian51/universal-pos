@@ -16,6 +16,20 @@ object BusinessDnaEngine {
     fun findMatchingProfile(businessType: String): IndustryProfile? {
         val trimmed = businessType.trim()
         if (trimmed.isBlank()) return null
+        val lower = trimmed.lowercase()
+        if (lower.contains("stationery") || lower.contains("stationary")) {
+            return if (
+                lower.contains("service") ||
+                lower.contains("print") ||
+                lower.contains("photocopy") ||
+                lower.contains("binding") ||
+                lower.contains("secretarial")
+            ) {
+                IndustryProfile.STATIONERY_AND_SERVICES
+            } else {
+                IndustryProfile.STATIONERY
+            }
+        }
         return IndustryProfile.entries.firstOrNull {
             trimmed.equals(it.displayName, ignoreCase = true) ||
                 trimmed.equals(it.name, ignoreCase = true)
@@ -58,6 +72,11 @@ object BusinessDnaEngine {
 
     fun supportsManufacturingBoms(profiles: Set<IndustryProfile>): Boolean =
         profiles.contains(IndustryProfile.MANUFACTURING) || profiles.contains(IndustryProfile.RESTAURANT)
+
+    fun supportsStationeryAndServices(profiles: Set<IndustryProfile>): Boolean =
+        profiles.contains(IndustryProfile.STATIONERY) ||
+            profiles.contains(IndustryProfile.STATIONERY_AND_SERVICES) ||
+            profiles.contains(IndustryProfile.SERVICES)
 
     fun computeBomBatchCostMinor(
         bom: ProductionBom,

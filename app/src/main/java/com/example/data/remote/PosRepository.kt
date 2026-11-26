@@ -469,17 +469,30 @@ class PosRepository(
                 batch.commit().await()
             }
 
-            val profilePayload = mapOf(
-                "userId" to uid,
-                "displayName" to displayName.ifBlank { "Store User" }.take(100),
-                "email" to email.take(150),
-                "activeBusinessId" to businessId,
-                "activeBranchId" to branchId,
-                "language" to (existingUser?.language ?: "en"),
-                "createdAt" to (existingUser?.createdAt ?: FieldValue.serverTimestamp()),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            userRef.set(profilePayload).await()
+            if (existingUser != null) {
+                userRef.update(
+                    mapOf(
+                        "displayName" to displayName.ifBlank { existingUser.displayName }.ifBlank { "Store User" }.take(100),
+                        "email" to email.ifBlank { existingUser.email }.take(150),
+                        "activeBusinessId" to businessId,
+                        "activeBranchId" to branchId,
+                        "language" to existingUser.language.ifBlank { "en" },
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                val profilePayload = mapOf(
+                    "userId" to uid,
+                    "displayName" to displayName.ifBlank { "Store User" }.take(100),
+                    "email" to email.take(150),
+                    "activeBusinessId" to businessId,
+                    "activeBranchId" to branchId,
+                    "language" to "en",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                userRef.set(profilePayload).await()
+            }
             upsertUserDirectoryEntry(uid, displayName.ifBlank { "Store User" }, email)
             val refreshed = userRef.get().await().toObject(
                 UserProfile::class.java,

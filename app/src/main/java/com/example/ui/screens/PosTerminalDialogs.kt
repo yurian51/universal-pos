@@ -456,7 +456,7 @@ internal fun SalesHistoryAndVoidDialog(
         text = {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(state.sales.take(25), key = { it.id }) { sale ->
-                    val isVoided = sale.status == "VOIDED"
+                    val isVoided = sale.status == "CANCELLED" || sale.status == "VOIDED"
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant,

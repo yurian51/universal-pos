@@ -10,6 +10,8 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.NoCredentialException
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
@@ -21,6 +23,7 @@ import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -60,6 +63,8 @@ class AuthViewModel @Inject constructor(
     private val auth: FirebaseAuth
 ) : ViewModel() {
 
+    private var autoSignInJob: Job? = null
+
     private val localState = MutableStateFlow(
         AuthUiState(
             status = auth.currentUser?.let { AuthUiStatus.Authenticated(it) }
@@ -79,14 +84,15 @@ class AuthViewModel @Inject constructor(
         firebaseUserFlow,
         localState
     ) { firebaseUser, local ->
+        val resolvedUser = firebaseUser ?: auth.currentUser
         val resolvedStatus = when {
-            firebaseUser != null -> AuthUiStatus.Authenticated(firebaseUser)
+            resolvedUser != null -> AuthUiStatus.Authenticated(resolvedUser)
             local.isLoading -> AuthUiStatus.SigningIn
             else -> AuthUiStatus.Unauthenticated
         }
         local.copy(
             status = resolvedStatus,
-            isLoading = if (firebaseUser != null) false else local.isLoading
+            isLoading = if (resolvedUser != null) false else local.isLoading
         )
     }.stateIn(
         scope = viewModelScope,
@@ -98,10 +104,11 @@ class AuthViewModel @Inject constructor(
     )
 
     fun attemptAutoSignIn(context: Context, credentialManager: CredentialManager) {
-        if (auth.currentUser != null || localState.value.hasAttemptedAutoSignIn) return
+        if (auth.currentUser != null || localState.value.hasAttemptedAutoSignIn || localState.value.isLoading) return
         localState.update { it.copy(hasAttemptedAutoSignIn = true) }
 
         val clientId = resolveWebClientId(context) ?: return
+        val targetContext = context.findActivity() ?: context
         val googleIdOption = GetGoogleIdOption.Builder()
             .setFilterByAuthorizedAccounts(true)
             .setServerClientId(clientId)
@@ -112,14 +119,16 @@ class AuthViewModel @Inject constructor(
             .addCredentialOption(googleIdOption)
             .build()
 
-        viewModelScope.launch {
+        autoSignInJob?.cancel()
+        autoSignInJob = viewModelScope.launch {
             try {
-                val result = credentialManager.getCredential(context, request)
+                val result = credentialManager.getCredential(targetContext, request)
                 val credential = result.credential
                 if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                     val googleIdToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
                     val authCredential = GoogleAuthProvider.getCredential(googleIdToken, null)
                     auth.signInWithCredential(authCredential).await()
+                    localState.update { it.copy(isLoading = false, errorMessage = null) }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -152,6 +161,9 @@ class AuthViewModel @Inject constructor(
             return
         }
 
+        autoSignInJob?.cancel()
+        autoSignInJob = null
+
         val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
         val request = GetCredentialRequest.Builder()
             .addCredentialOption(signInOption)
@@ -166,7 +178,14 @@ class AuthViewModel @Inject constructor(
                     val googleIdToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
                     val authCredential = GoogleAuthProvider.getCredential(googleIdToken, null)
                     auth.signInWithCredential(authCredential).await()
-                    localState.update { it.copy(isLoading = false, errorMessage = null) }
+                    localState.update {
+                        it.copy(
+                            status = auth.currentUser?.let { user -> AuthUiStatus.Authenticated(user) }
+                                ?: it.status,
+                            isLoading = false,
+                            errorMessage = null
+                        )
+                    }
                 } else {
                     localState.update {
                         it.copy(
@@ -175,9 +194,32 @@ class AuthViewModel @Inject constructor(
                         )
                     }
                 }
+            } catch (e: NoCredentialException) {
+                Log.w(AUTH_VM_TAG, "No Google account available for Credential Manager: ${e.message}", e)
+                localState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = "No Google account found on this device. Please sign into a Google account in device Settings and try again."
+                    )
+                }
             } catch (e: GetCredentialCancellationException) {
-                Log.w(AUTH_VM_TAG, "Google Sign-In flow cancelled by user: ${e.message}", e)
-                localState.update { it.copy(isLoading = false) }
+                Log.w(AUTH_VM_TAG, "Google Sign-In flow cancelled or rejected: ${e.message}", e)
+                localState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = "Google Sign-In was cancelled or blocked by Google Play Services. Make sure a Google account is active on this device and try again."
+                    )
+                }
+            } catch (e: GetCredentialException) {
+                Log.e(AUTH_VM_TAG, "Credential Manager error (${e.type}): ${e.errorMessage}", e)
+                localState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = e.errorMessage?.toString()?.takeIf { msg -> msg.isNotBlank() }
+                            ?: e.localizedMessage
+                            ?: "Google Sign-In failed (${e.type})"
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

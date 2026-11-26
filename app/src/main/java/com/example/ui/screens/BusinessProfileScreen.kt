@@ -70,6 +70,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.example.domain.engines.BusinessDnaEngine
 import com.example.domain.model.Business
 import com.example.ui.PosUiState
 import com.example.ui.components.BusinessLogoBadge
@@ -111,9 +112,16 @@ fun BusinessProfileScreen(
     var showDrawSignaturePad by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
+    val matchedProfile = BusinessDnaEngine.findMatchingProfile(businessType)
+    val updatedProfiles = if (matchedProfile != null) {
+        (biz.industryProfiles + matchedProfile.name).distinct()
+    } else {
+        biz.industryProfiles
+    }
     val draftBiz = biz.copy(
         name = name.trim(),
         businessType = businessType,
+        industryProfiles = updatedProfiles,
         businessCategory = businessCategory.trim(),
         tinNumber = tinNumber.trim(),
         vatNumber = vatNumber.trim(),
@@ -267,7 +275,7 @@ fun BusinessProfileScreen(
                     OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Business Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("profile_name_input"))
                     Text("Business Type", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("Trading", "Service", "Manufacturing", "Retail", "Wholesale").forEach { t ->
+                        listOf("Trading", "Service", "Stationery & Services", "Manufacturing", "Retail", "Wholesale").forEach { t ->
                             FilterChip(selected = businessType.equals(t, true), onClick = { businessType = t }, label = { Text(t) })
                         }
                     }

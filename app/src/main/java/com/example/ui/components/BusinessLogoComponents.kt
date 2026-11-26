@@ -46,29 +46,58 @@ object BusinessLogoUtils {
     fun processPickedLogoBase64(context: Context, uri: Uri): Result<String> = runCatching {
         val resolver = context.contentResolver
         val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)?.use { stream ->
+        val boundsStream = resolver.openInputStream(uri) ?: error("Unable to read selected image")
+        boundsStream.use { stream ->
             BitmapFactory.decodeStream(stream, null, boundsOpts)
-        } ?: error("Unable to read selected image")
+        }
 
         val rawW = boundsOpts.outWidth
         val rawH = boundsOpts.outHeight
-        require(rawW > 0 && rawH > 0) { "Selected file is not a valid image" }
 
-        var sampleSize = 1
-        while ((rawW / sampleSize) > MAX_LOGO_DIMENSION_PX * 2 || (rawH / sampleSize) > MAX_LOGO_DIMENSION_PX * 2) {
-            sampleSize *= 2
+        val decoded: Bitmap = if (rawW > 0 && rawH > 0) {
+            var sampleSize = 1
+            while ((rawW / sampleSize) > MAX_LOGO_DIMENSION_PX * 2 || (rawH / sampleSize) > MAX_LOGO_DIMENSION_PX * 2) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val decodeStream = resolver.openInputStream(uri) ?: error("Unable to read selected image")
+            decodeStream.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOpts)
+            } ?: decodeWithImageDecoderFallback(resolver, uri)
+                ?: error("Failed to decode selected image")
+        } else {
+            decodeWithImageDecoderFallback(resolver, uri)
+                ?: error("Selected file is not a valid image")
         }
-
-        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-        val decoded = resolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, decodeOpts)
-        } ?: error("Failed to decode logo bitmap")
 
         try {
             encodeScaledBitmap(decoded)
         } finally {
             decoded.recycle()
         }
+    }
+
+    private fun decodeWithImageDecoderFallback(
+        resolver: android.content.ContentResolver,
+        uri: Uri
+    ): Bitmap? {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.P) return null
+        return runCatching {
+            val source = android.graphics.ImageDecoder.createSource(resolver, uri)
+            android.graphics.ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                val w = info.size.width.coerceAtLeast(1)
+                val h = info.size.height.coerceAtLeast(1)
+                val longest = max(w, h)
+                if (longest > MAX_LOGO_DIMENSION_PX * 2) {
+                    val ratio = (MAX_LOGO_DIMENSION_PX * 2).toFloat() / longest.toFloat()
+                    decoder.setTargetSize(
+                        (w * ratio).roundToInt().coerceAtLeast(1),
+                        (h * ratio).roundToInt().coerceAtLeast(1)
+                    )
+                }
+            }
+        }.getOrNull()
     }
 
     internal fun encodeScaledBitmap(source: Bitmap): String {

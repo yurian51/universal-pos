@@ -3,6 +3,7 @@ package com.example.data.backup
 import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.local.APP_DATABASE_VERSION
 import com.example.data.local.AppDatabase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -41,7 +42,7 @@ class DatabaseSnapshotExporterTest {
                 }
                 copy.rawQuery("PRAGMA user_version", null).use { cursor ->
                     assertTrue(cursor.moveToFirst())
-                    assertEquals(11, cursor.getInt(0))
+                    assertEquals(APP_DATABASE_VERSION, cursor.getInt(0))
                 }
             } finally {
                 copy.close()

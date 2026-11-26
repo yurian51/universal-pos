@@ -91,6 +91,26 @@ class SeamlessReceiptPrinterController internal constructor(
     val bluetoothPrinterManager = BluetoothPrinterManager(context, usbPrinterUtility)
     private val printingFlow = MutableStateFlow(false)
 
+    var preferredAddress by mutableStateOf("")
+        internal set
+    var preferredName by mutableStateOf("")
+        internal set
+    var discoveredPrinters by mutableStateOf<List<ThermalPrinterDevice>>(emptyList())
+        internal set
+    var isPrinting by mutableStateOf(false)
+        internal set
+    var statusMessage by mutableStateOf<String?>(null)
+        internal set
+    var isErrorStatus by mutableStateOf(false)
+        internal set
+
+    val activePrinterDevice: ThermalPrinterDevice?
+        get() = discoveredPrinters.firstOrNull { it.id == preferredAddress }
+            ?: if (preferredAddress.isBlank()) discoveredPrinters.firstOrNull() else null
+
+    val hasAnyThermalPrinter: Boolean
+        get() = preferredAddress.isNotBlank() || discoveredPrinters.isNotEmpty()
+
     val connectionStatus: StateFlow<PrinterConnectionStatus> = combine(
         usbPrinterUtility.connectionStatus,
         bluetoothPrinterManager.connectionStatus,
@@ -115,31 +135,11 @@ class SeamlessReceiptPrinterController internal constructor(
         initialValue = computeImmediateStatus()
     )
 
-    var preferredAddress by mutableStateOf("")
-        internal set
-    var preferredName by mutableStateOf("")
-        internal set
-    var discoveredPrinters by mutableStateOf<List<ThermalPrinterDevice>>(emptyList())
-        internal set
-    var isPrinting by mutableStateOf(false)
-        internal set
-    var statusMessage by mutableStateOf<String?>(null)
-        internal set
-    var isErrorStatus by mutableStateOf(false)
-        internal set
-
-    val activePrinterDevice: ThermalPrinterDevice?
-        get() = discoveredPrinters.firstOrNull { it.id == preferredAddress }
-            ?: if (preferredAddress.isBlank()) discoveredPrinters.firstOrNull() else null
-
-    val hasAnyThermalPrinter: Boolean
-        get() = preferredAddress.isNotBlank() || discoveredPrinters.isNotEmpty()
-
     private fun computeImmediateStatus(): PrinterConnectionStatus {
         val usb = usbPrinterUtility.getConnectionStatus()
         val bt = bluetoothPrinterManager.getConnectionStatus()
         return when {
-            isPrinting ||
+            printingFlow.value ||
                 usb == PrinterConnectionStatus.BUSY ||
                 bt == PrinterConnectionStatus.BUSY -> PrinterConnectionStatus.BUSY
             bt == PrinterConnectionStatus.CONNECTED ||

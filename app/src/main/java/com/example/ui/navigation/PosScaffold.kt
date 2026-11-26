@@ -840,7 +840,8 @@ fun PosAppScaffold(
                                 orders = serviceOrders,
                                 currency = state.activeBusiness?.currency ?: "TZS",
                                 onCreateOrder = viewModel::createServiceOrder,
-                                onUpdateStatus = viewModel::updateServiceOrderStatus
+                                onUpdateStatus = viewModel::updateServiceOrderStatus,
+                                onOpenServiceCatalog = { activeDest = PosNavDestination.INVENTORY }
                             )
                             PosNavDestination.INVENTORY -> InventoryScreen(
                                 state = state,

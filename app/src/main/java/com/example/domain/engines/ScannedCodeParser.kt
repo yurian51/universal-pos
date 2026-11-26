@@ -263,16 +263,18 @@ object ScannedCodeParser {
     private fun parseDecimalOrMinor(raw: String, currency: String): Long? {
         val clean = raw.trim().replace(",", "")
         if (clean.isEmpty()) return null
-        return if (MoneyFormatter.isTwoDecimalCurrency(currency) || clean.contains(".")) {
+        val effectiveCurrency = currency.ifBlank { "TZS" }
+        return if (MoneyFormatter.isTwoDecimalCurrency(effectiveCurrency) || clean.contains(".")) {
             val dbl = clean.toDoubleOrNull() ?: return null
-            if (MoneyFormatter.isTwoDecimalCurrency(currency)) kotlin.math.round(dbl * 100.0).toLong() else dbl.toLong()
+            if (MoneyFormatter.isTwoDecimalCurrency(effectiveCurrency)) kotlin.math.round(dbl * 100.0).toLong() else dbl.toLong()
         } else {
             clean.toLongOrNull()
         }
     }
 
     private fun formatMinorInput(minor: Long, currency: String): String {
-        return if (MoneyFormatter.isTwoDecimalCurrency(currency)) {
+        val effectiveCurrency = currency.ifBlank { "TZS" }
+        return if (MoneyFormatter.isTwoDecimalCurrency(effectiveCurrency)) {
             "%.2f".format(java.util.Locale.US, minor / 100.0)
         } else {
             minor.toString()
