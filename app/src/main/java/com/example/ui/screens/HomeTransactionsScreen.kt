@@ -67,6 +67,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.security.PosLocalPreferences
+import com.example.data.security.PosPreferencesStore
 import com.example.domain.finance.MoneyFormatter
 import com.example.domain.model.Customer
 import com.example.domain.model.Expense
@@ -77,6 +79,8 @@ import com.example.ui.BusinessSuiteUiState
 import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
 import com.example.ui.export.ReceiptAndExportHelper
+import com.example.ui.export.UniversalInvoiceTemplateStyle
+import com.example.ui.hardware.rememberSeamlessReceiptPrinter
 import com.example.ui.theme.LocalPosColors
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -108,7 +112,9 @@ fun HomeTransactionsScreen(
     suiteState: BusinessSuiteUiState,
     viewModel: PosViewModel,
     onNavigateToPos: () -> Unit,
-    onNavigateRoute: (String) -> Unit
+    onNavigateRoute: (String) -> Unit,
+    prefs: PosLocalPreferences = PosLocalPreferences(),
+    prefsStore: PosPreferencesStore? = null
 ) {
     val context = LocalContext.current
     val posColors = LocalPosColors.current
@@ -118,6 +124,11 @@ fun HomeTransactionsScreen(
     val dateFormat = biz?.dateFormat ?: "DD/MM/YYYY"
     val timeFormat = biz?.timeFormat ?: "24H"
     val todayIso = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
+    val printerController = rememberSeamlessReceiptPrinter(
+        preferredPrinterAddress = prefs.preferredPrinterAddress,
+        preferredPrinterName = prefs.preferredPrinterName,
+        prefsStore = prefsStore
+    )
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
@@ -312,7 +323,13 @@ fun HomeTransactionsScreen(
                                     onViewReceipt = { viewModel.showReceiptPreview(row.sale) },
                                     onPrint = {
                                         if (biz != null) {
-                                            ReceiptAndExportHelper.printReceiptHtml(context, biz, state.activeBranch, row.sale, isA4Invoice = true)
+                                            printerController.printSale(
+                                                business = biz,
+                                                branch = state.activeBranch,
+                                                sale = row.sale,
+                                                fallbackStyle = UniversalInvoiceTemplateStyle.fromCode(biz.invoiceTemplateStyle),
+                                                isA4Fallback = true
+                                            )
                                         }
                                     },
                                     onShare = {

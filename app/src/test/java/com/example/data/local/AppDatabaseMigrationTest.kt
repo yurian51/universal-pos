@@ -11,13 +11,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
 class AppDatabaseMigrationTest {
 
     @Test
     fun migrationChainIsContiguousAndEndsAtCurrentVersion() {
-        val migrations = AppDatabase.ALL_MIGRATIONS
+        val migrations = AppDatabase.ALL_MIGRATIONS.toList()
         migrations.zipWithNext().forEach { (previous, next) ->
             assertEquals("Gap after ${previous.startVersion}->${previous.endVersion}", previous.endVersion, next.startVersion)
         }

@@ -75,12 +75,11 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
 
-        // STEP 1: Configure Firebase App Check with launch intent before any UI or Firebase calls
+        // Configure Firebase App Check before Firebase calls execute
         configureAppCheck(this, intent)
 
-        // STEP 2: Enable edge-to-edge and mount Compose UI
-        enableEdgeToEdge()
         setContent {
             val context = LocalContext.current
             val scope = rememberCoroutineScope()
@@ -92,10 +91,11 @@ class MainActivity : ComponentActivity() {
             var showSplash by remember { mutableStateOf(true) }
 
             LaunchedEffect(Unit) {
+                androidx.compose.runtime.withFrameNanos { }
                 withContext(Dispatchers.IO) {
                     prefsStore.ensureDeviceSessionId()
                 }
-                delay(240L)
+                delay(180L)
                 showSplash = false
             }
 

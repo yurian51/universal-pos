@@ -537,7 +537,9 @@ class PosViewModel @AssistedInject constructor(
 
     init {
         viewModelScope.launch {
-            val res = repository.ensureWorkspaceBootstrapped(userDisplayName, userEmail)
+            val res = withContext(Dispatchers.IO) {
+                repository.ensureWorkspaceBootstrapped(userDisplayName, userEmail)
+            }
             res.onSuccess { profile ->
                 val isPlatformAdmin = repository.isPlatformAdminUser()
                 val initialBusinessId = if (isPlatformAdmin) "" else profile.activeBusinessId

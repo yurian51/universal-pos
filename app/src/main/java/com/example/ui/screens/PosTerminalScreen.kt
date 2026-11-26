@@ -97,12 +97,18 @@ import com.example.domain.model.RolePermissionMatrix
 import com.example.domain.model.Sale
 import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
+import com.example.data.security.PosLocalPreferences
+import com.example.data.security.PosPreferencesStore
 import com.example.ui.components.ManagerPinOverrideDialog
 import com.example.ui.components.PosPriceOverrideKeypadDialog
 import com.example.ui.components.PosQuantityKeypadDialog
 import com.example.ui.components.ZeroPriceQuickSetDialog
 import com.example.ui.hardware.BarcodeScannerDialog
+import com.example.ui.hardware.ReceiptPrinterStatusPill
+import com.example.ui.hardware.ReceiptPrinterUtilityDialog
+import com.example.ui.hardware.SeamlessReceiptPrinterController
 import com.example.ui.hardware.rememberCameraPermissionForScanner
+import com.example.ui.hardware.rememberSeamlessReceiptPrinter
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalPosColors
 import java.math.BigDecimal
@@ -112,7 +118,9 @@ fun PosTerminalScreen(
     state: PosUiState,
     viewModel: PosViewModel,
     onOpenScanCheckout: () -> Unit = {},
-    onOpenInventoryItem: (Product) -> Unit = {}
+    onOpenInventoryItem: (Product) -> Unit = {},
+    prefs: PosLocalPreferences = PosLocalPreferences(),
+    prefsStore: PosPreferencesStore? = null
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("All") }
@@ -126,11 +134,18 @@ fun PosTerminalScreen(
     var showTablesDialog by remember { mutableStateOf(false) }
     var showSalesHistoryDialog by remember { mutableStateOf(false) }
     var showInvoiceOptionsDialog by remember { mutableStateOf(false) }
+    var showPrinterUtilityDialog by remember { mutableStateOf(false) }
     var showCameraScanner by remember { mutableStateOf(false) }
     var showReceiptScanner by remember { mutableStateOf(false) }
     var scannerCartFeedback by remember { mutableStateOf<String?>(null) }
     var scannerCartError by remember { mutableStateOf(false) }
     var refundTargetSale by remember { mutableStateOf<Sale?>(null) }
+
+    val printerController = rememberSeamlessReceiptPrinter(
+        preferredPrinterAddress = prefs.preferredPrinterAddress,
+        preferredPrinterName = prefs.preferredPrinterName,
+        prefsStore = prefsStore
+    )
 
     // Line-item interactive dialogs
     var qtyEditTarget by remember { mutableStateOf<CartItem?>(null) }
@@ -277,6 +292,7 @@ fun PosTerminalScreen(
                     modifier = Modifier.weight(0.45f).fillMaxHeight(),
                     state = state,
                     viewModel = viewModel,
+                    printerController = printerController,
                     restaurantEnabled = restaurantEnabled,
                     allowNegativeStock = allowNegativeStock,
                     qtyDecimalPlaces = qtyDecimalPlaces,
@@ -287,6 +303,7 @@ fun PosTerminalScreen(
                     onOpenTables = { showTablesDialog = true },
                     onOpenHistory = { showSalesHistoryDialog = true },
                     onOpenInvoiceOptions = { showInvoiceOptionsDialog = true },
+                    onOpenPrinterUtility = { showPrinterUtilityDialog = true },
                     onOpenHoldPrompt = { showHoldDialog = true },
                     onScanOrSearch = launchBarcodeScanner,
                     onEditQty = { qtyEditTarget = it },
@@ -301,7 +318,8 @@ fun PosTerminalScreen(
             Column(modifier = Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     FilterChip(
                         selected = compactTab == 0,
@@ -329,6 +347,10 @@ fun PosTerminalScreen(
                             .weight(1f)
                             .minimumInteractiveComponentSize()
                             .testTag("pos_compact_tab_cart")
+                    )
+                    ReceiptPrinterStatusPill(
+                        controller = printerController,
+                        onClick = { showPrinterUtilityDialog = true }
                     )
                 }
 
@@ -397,6 +419,7 @@ fun PosTerminalScreen(
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                         state = state,
                         viewModel = viewModel,
+                        printerController = printerController,
                         restaurantEnabled = restaurantEnabled,
                         allowNegativeStock = allowNegativeStock,
                         qtyDecimalPlaces = qtyDecimalPlaces,
@@ -407,6 +430,7 @@ fun PosTerminalScreen(
                         onOpenTables = { showTablesDialog = true },
                         onOpenHistory = { showSalesHistoryDialog = true },
                         onOpenInvoiceOptions = { showInvoiceOptionsDialog = true },
+                        onOpenPrinterUtility = { showPrinterUtilityDialog = true },
                         onOpenHoldPrompt = { showHoldDialog = true },
                         onScanOrSearch = {
                             compactTab = 0
@@ -780,6 +804,14 @@ fun PosTerminalScreen(
             }
         )
     }
+
+    if (showPrinterUtilityDialog) {
+        ReceiptPrinterUtilityDialog(
+            controller = printerController,
+            business = state.activeBusiness,
+            onDismiss = { showPrinterUtilityDialog = false }
+        )
+    }
 }
 
 @Composable
@@ -1015,6 +1047,7 @@ private fun CartPane(
     modifier: Modifier,
     state: PosUiState,
     viewModel: PosViewModel,
+    printerController: SeamlessReceiptPrinterController,
     restaurantEnabled: Boolean,
     allowNegativeStock: Boolean,
     qtyDecimalPlaces: Int,
@@ -1025,6 +1058,7 @@ private fun CartPane(
     onOpenTables: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenInvoiceOptions: () -> Unit,
+    onOpenPrinterUtility: () -> Unit,
     onOpenHoldPrompt: () -> Unit,
     onScanOrSearch: () -> Unit,
     onEditQty: (CartItem) -> Unit,
@@ -1147,6 +1181,12 @@ private fun CartPane(
                             Text("#$activePrefix$chg$due", style = MaterialTheme.typography.labelSmall)
                         },
                         modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_invoice_meta_chip")
+                    )
+                }
+                item {
+                    ReceiptPrinterStatusPill(
+                        controller = printerController,
+                        onClick = onOpenPrinterUtility
                     )
                 }
             }

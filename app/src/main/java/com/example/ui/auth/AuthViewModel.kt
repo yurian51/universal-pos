@@ -2,7 +2,9 @@ package com.example.ui.auth
 
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.util.Log
+import com.example.R
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
@@ -139,7 +141,7 @@ class AuthViewModel @Inject constructor(
             return
         }
 
-        val activity = context as? Activity
+        val activity = context.findActivity()
         if (activity == null) {
             localState.update {
                 it.copy(
@@ -210,13 +212,15 @@ class AuthViewModel @Inject constructor(
         localState.update { it.copy(errorMessage = null) }
     }
 
-    private fun resolveWebClientId(context: Context): String? {
-        val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
-        if (resId == 0) return null
-        return try {
-            context.getString(resId).takeIf { it.isNotBlank() }
-        } catch (_: Exception) {
-            null
-        }
+    private fun resolveWebClientId(context: Context): String? = try {
+        context.getString(R.string.default_web_client_id).takeIf { it.isNotBlank() }
+    } catch (_: Exception) {
+        null
+    }
+
+    private tailrec fun Context.findActivity(): Activity? = when (this) {
+        is Activity -> this
+        is ContextWrapper -> baseContext.findActivity()
+        else -> null
     }
 }

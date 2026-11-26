@@ -35,10 +35,9 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                     Context.MODE_PRIVATE
                 )
                 if (prefs.getString(DEBUG_SECRET_KEY, null) != debugToken) {
-                    // Synchronous commit only when secret changed so DebugAppCheckProviderFactory reads it immediately.
                     prefs.edit()
                         .putString(DEBUG_SECRET_KEY, debugToken)
-                        .commit()
+                        .apply()
                 }
                 Log.d(TAG, "App Check debug secret configured successfully.")
             } else {

@@ -82,14 +82,16 @@ import com.example.ui.components.BusinessLogoBadge
 import com.example.ui.components.BusinessLogoUtils
 import com.example.ui.components.ManagerPinOverrideDialog
 import com.example.ui.components.PosNumericKeypad
+import com.example.data.security.PosPreferencesStore
 import com.example.ui.export.NumberToWordsConverter
 import com.example.ui.export.ReceiptAndExportHelper
 import com.example.ui.export.UniversalInvoiceTemplateStyle
-import com.example.ui.hardware.ThermalPrinterManager
+import com.example.ui.hardware.ReceiptPrinterStatusPill
+import com.example.ui.hardware.ReceiptPrinterUtilityDialog
+import com.example.ui.hardware.rememberSeamlessReceiptPrinter
 import com.example.ui.screens.engines.QrMatrixCanvas
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalPosColors
-import kotlinx.coroutines.launch
 
 internal object CheckoutValidationHelper {
     private val RAW_CARD_PAN_REGEX = Regex("(?:\\d[ -]?){13,19}")
@@ -757,13 +759,14 @@ fun ReceiptPreviewDialog(
     branch: Branch?,
     sale: Sale,
     preferredPrinterAddress: String = "",
+    preferredPrinterName: String = "",
+    prefsStore: PosPreferencesStore? = null,
     onDismiss: () -> Unit,
     pendingSyncCount: Int = 0,
     onNewSale: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
-    val scope = rememberCoroutineScope()
     val posColors = LocalPosColors.current
     val biz = business ?: Business(name = "Universal POS")
     val currency = biz.currency.ifBlank { "TZS" }
@@ -772,18 +775,23 @@ fun ReceiptPreviewDialog(
     }
     var hardwareStatus by remember { mutableStateOf<String?>(null) }
     var showFullReceipt by remember { mutableStateOf(false) }
+    var showPrinterUtility by remember { mutableStateOf(false) }
     var selectedTemplate by remember(biz.id, biz.invoiceTemplateStyle) {
         mutableStateOf(UniversalInvoiceTemplateStyle.fromCode(biz.invoiceTemplateStyle))
     }
+
+    val printerController = rememberSeamlessReceiptPrinter(
+        preferredPrinterAddress = preferredPrinterAddress,
+        preferredPrinterName = preferredPrinterName,
+        prefsStore = prefsStore
+    )
 
     val isOfflineQueued = sale.syncStatus == "PENDING" ||
         sale.status == "QUEUED_OFFLINE" ||
         sale.receiptNumber.startsWith("OFF-")
     val displayPendingCount = pendingSyncCount.coerceAtLeast(if (isOfflineQueued) 1 else 0)
     val changeDueMinor = (sale.paidMinor - sale.totalMinor).coerceAtLeast(0L)
-    val isPrinterConnected = remember(context, preferredPrinterAddress) {
-        preferredPrinterAddress.isNotBlank() || ThermalPrinterManager.listAvailablePrinters(context).isNotEmpty()
-    }
+    val isPrinterConnected = printerController.hasAnyThermalPrinter
 
     val qrPayload = remember(biz, sale) {
         CommerceIdentityEngine.buildReceiptVerificationPayload(sale, currency)
@@ -814,29 +822,15 @@ fun ReceiptPreviewDialog(
     }
 
     fun triggerPrintAction() {
-        val target = preferredPrinterAddress.ifBlank {
-            ThermalPrinterManager.listAvailablePrinters(context).firstOrNull()?.id.orEmpty()
+        printerController.printSale(
+            business = biz,
+            branch = branch,
+            sale = sale,
+            fallbackStyle = UniversalInvoiceTemplateStyle.THERMAL_80MM,
+            isA4Fallback = false
+        ) { msg ->
+            hardwareStatus = msg
         }
-        if (target.isNotBlank()) {
-            scope.launch {
-                val bytes = ThermalPrinterManager.buildEscPosBytes(biz, branch, sale)
-                val res = ThermalPrinterManager.printEscPos(context, target, bytes)
-                hardwareStatus = res.getOrElse { "Print error: ${it.message}" }
-            }
-        } else {
-            ReceiptAndExportHelper.printReceiptHtml(
-                context, biz, branch, sale,
-                isA4Invoice = false,
-                overrideStyle = UniversalInvoiceTemplateStyle.THERMAL_80MM
-            )
-        }
-    }
-
-    val btPermLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) triggerPrintAction()
-        else hardwareStatus = "Bluetooth permission denied. Opening system print dialog."
     }
 
     AlertDialog(
@@ -954,11 +948,17 @@ fun ReceiptPreviewDialog(
                     }
                 }
 
-                hardwareStatus?.let {
+                ReceiptPrinterStatusPill(
+                    controller = printerController,
+                    onClick = { showPrinterUtility = true }
+                )
+
+                val displayStatus = hardwareStatus ?: printerController.statusMessage
+                displayStatus?.let {
                     Text(
                         text = it,
                         style = MaterialTheme.typography.labelSmall,
-                        color = posColors.accentBlue
+                        color = if (printerController.isErrorStatus) posColors.danger else posColors.accentBlue
                     )
                 }
 
@@ -1068,13 +1068,7 @@ fun ReceiptPreviewDialog(
         },
         confirmButton = {
             val printClick: () -> Unit = {
-                if (!ThermalPrinterManager.hasBluetoothPermission(context) &&
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-                ) {
-                    btPermLauncher.launch(android.Manifest.permission.BLUETOOTH_CONNECT)
-                } else {
-                    triggerPrintAction()
-                }
+                triggerPrintAction()
             }
             val newSaleClick: () -> Unit = {
                 onNewSale?.invoke() ?: onDismiss()
@@ -1086,21 +1080,23 @@ fun ReceiptPreviewDialog(
                         modifier = Modifier.minimumInteractiveComponentSize().testTag("receipt_new_sale_button")
                     ) { Text("New Sale") }
                     Button(
+                        enabled = !printerController.isPrinting,
                         onClick = printClick,
                         modifier = Modifier.minimumInteractiveComponentSize().testTag("receipt_primary_print_button")
                     ) {
                         Icon(Icons.Filled.Print, contentDescription = "Print receipt", modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Print")
+                        Text(if (printerController.isPrinting) "Printing..." else "Print")
                     }
                 } else {
                     OutlinedButton(
+                        enabled = !printerController.isPrinting,
                         onClick = printClick,
                         modifier = Modifier.minimumInteractiveComponentSize().testTag("receipt_primary_print_button")
                     ) {
                         Icon(Icons.Filled.Print, contentDescription = "Print receipt", modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Print")
+                        Text(if (printerController.isPrinting) "Printing..." else "Print")
                     }
                     Button(
                         onClick = newSaleClick,
@@ -1116,6 +1112,14 @@ fun ReceiptPreviewDialog(
             ) { Text("Close") }
         }
     )
+
+    if (showPrinterUtility) {
+        ReceiptPrinterUtilityDialog(
+            controller = printerController,
+            business = biz,
+            onDismiss = { showPrinterUtility = false }
+        )
+    }
 }
 
 

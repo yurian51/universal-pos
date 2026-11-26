@@ -10,6 +10,7 @@ import com.example.domain.analyst.AnalyticalReport
 import com.example.domain.analyst.CsvAndGcsLoader
 import com.example.domain.analyst.DataProfilerAndAnalyticsEngine
 import com.example.domain.analyst.DatasetProfile
+import com.example.domain.analyst.RemoteCsvAnalystClient
 import com.example.domain.engines.BusinessDnaEngine
 import com.example.domain.engines.BusinessHealthEngine
 import com.example.domain.engines.BusinessIntelligenceEngine

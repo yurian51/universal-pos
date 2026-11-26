@@ -776,7 +776,9 @@ fun PosAppScaffold(
                                 suiteState = suiteState,
                                 viewModel = viewModel,
                                 onNavigateToPos = { activeDest = PosNavDestination.POS },
-                                onNavigateRoute = ::navigateByRouteName
+                                onNavigateRoute = ::navigateByRouteName,
+                                prefs = prefs,
+                                prefsStore = prefsStore
                             )
                             PosNavDestination.DASHBOARD -> DashboardScreen(
                                 state = state,
@@ -811,7 +813,9 @@ fun PosAppScaffold(
                                 state = state,
                                 viewModel = viewModel,
                                 onOpenScanCheckout = { activeDest = PosNavDestination.SCAN_CHECKOUT },
-                                onOpenInventoryItem = { activeDest = PosNavDestination.INVENTORY }
+                                onOpenInventoryItem = { activeDest = PosNavDestination.INVENTORY },
+                                prefs = prefs,
+                                prefsStore = prefsStore
                             )
                             PosNavDestination.SCAN_CHECKOUT -> BarcodeTransactionScreen(
                                 state = state,
@@ -949,6 +953,8 @@ fun PosAppScaffold(
             branch = state.activeBranch,
             sale = receiptSale,
             preferredPrinterAddress = prefs.preferredPrinterAddress,
+            preferredPrinterName = prefs.preferredPrinterName,
+            prefsStore = prefsStore,
             onDismiss = { viewModel.dismissLastReceipt() },
             pendingSyncCount = totalPendingSync,
             onNewSale = {

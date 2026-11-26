@@ -75,7 +75,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
+import android.graphics.BitmapFactory
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -100,12 +105,14 @@ fun AuthScreen(
     onAuthSuccess: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    var credentialManager by remember(context) { mutableStateOf<CredentialManager?>(null) }
     val authState by authViewModel.uiState.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
         withFrameNanos { }
-        authViewModel.attemptAutoSignIn(context, credentialManager)
+        val manager = CredentialManager.create(context)
+        credentialManager = manager
+        authViewModel.attemptAutoSignIn(context, manager)
     }
 
     LaunchedEffect(authState.currentUser?.uid) {
@@ -116,7 +123,10 @@ fun AuthScreen(
 
     AuthScreenContent(
         authState = authState,
-        onGoogleSignIn = { authViewModel.signInWithGoogle(context, credentialManager) },
+        onGoogleSignIn = {
+            val manager = credentialManager ?: CredentialManager.create(context).also { credentialManager = it }
+            authViewModel.signInWithGoogle(context, manager)
+        },
         onClearError = { authViewModel.clearError() }
     )
 }
@@ -626,13 +636,39 @@ private fun FramedShowcaseArtwork(
             .fillMaxWidth()
             .height(heightDp.dp)
     ) {
+        val context = LocalContext.current
+        val showcaseBitmap by produceState<ImageBitmap?>(initialValue = null, context) {
+            value = withContext(Dispatchers.IO) {
+                runCatching {
+                    val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+                    BitmapFactory.decodeResource(
+                        context.resources,
+                        R.drawable.auth_showcase_1795337224172,
+                        opts
+                    )?.asImageBitmap()
+                }.getOrNull()
+            }
+        }
         Box(modifier = Modifier.fillMaxSize()) {
-            Image(
-                painter = painterResource(id = R.drawable.auth_showcase_1795337224172),
-                contentDescription = "Universal POS enterprise counter, scanner, and analytics showcase",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
+            val loadedBitmap = showcaseBitmap
+            if (loadedBitmap != null) {
+                Image(
+                    bitmap = loadedBitmap,
+                    contentDescription = "Universal POS enterprise counter, scanner, and analytics showcase",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(Color(0xFF0D213A), Color(0xFF132D4A))
+                            )
+                        )
+                )
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
