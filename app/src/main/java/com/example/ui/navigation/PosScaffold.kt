@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudQueue
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.ExpandLess
@@ -649,6 +651,7 @@ fun PosAppScaffold(
                                     },
                                     modifier = Modifier.testTag("sync_status_button")
                                 )
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                                 DropdownMenuItem(
                                     text = { Text(if (isDarkTheme) "Switch to Light Theme" else "Switch to Dark Theme") },
                                     leadingIcon = {
@@ -672,8 +675,9 @@ fun PosAppScaffold(
                                     },
                                     modifier = Modifier.testTag("whats_new_menu_button")
                                 )
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                                 DropdownMenuItem(
-                                    text = { Text("Language: ${state.language.uppercase()} -> ${if (state.language == "en") "SW" else "EN"}") },
+                                    text = { Text("Language: ${state.language.uppercase()} → ${if (state.language == "en") "SW" else "EN"}") },
                                     onClick = {
                                         showHeaderMoreMenu = false
                                         viewModel.switchLanguage(if (state.language == "en") "sw" else "en")
@@ -1035,16 +1039,48 @@ fun PosAppScaffold(
 
         AlertDialog(
             onDismissRequest = { showNotificationsDialog = false },
-            title = { Text("Notifications Center") },
+            shape = RoundedCornerShape(24.dp),
+            containerColor = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.Notifications, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                        }
+                    }
+                    Text("Notifications", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                }
+            },
             text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     TabRow(selectedTabIndex = notifTab) {
                         Tab(selected = notifTab == 0, onClick = { notifTab = 0 }, text = { Text("App (${appAlerts.size})") })
                         Tab(selected = notifTab == 1, onClick = { notifTab = 1 }, text = { Text("Transactions (${txAlerts.size})") })
                     }
                     val activeList = if (notifTab == 0) appAlerts else txAlerts
                     if (activeList.isEmpty() && persistentFiltered.isEmpty()) {
-                        Text("All operational checks normal. No alerts in this tab.", style = MaterialTheme.typography.bodySmall)
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            color = posColors.successContainer.copy(alpha = 0.72f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = posColors.success)
+                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text("You're all caught up", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                    Text("No alerts in this tab right now.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                                }
+                            }
+                        }
                     } else {
                         activeList.forEach { n ->
                             val bg = when (n.severity) {
@@ -1058,7 +1094,7 @@ fun PosAppScaffold(
                                 NotificationSeverity.INFO -> MaterialTheme.colorScheme.onSurface
                             }
                             Surface(
-                                shape = RoundedCornerShape(8.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 color = bg,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1075,7 +1111,7 @@ fun PosAppScaffold(
                         }
                         persistentFiltered.forEach { rec ->
                             Surface(
-                                shape = RoundedCornerShape(8.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1135,7 +1171,13 @@ private fun GroupedNavigationSidebar(
     modifier: Modifier = Modifier
 ) {
     val posColors = LocalPosColors.current
-    var expandedGroups by remember { mutableStateOf(NavGroup.entries.associateWith { true }) }
+    var expandedGroups by remember(activeDest.group) {
+        mutableStateOf(
+            NavGroup.entries.associateWith { group ->
+                group == NavGroup.WORKSPACE || group == activeDest.group
+            }
+        )
+    }
     Column(
         modifier = modifier
             .background(MaterialTheme.colorScheme.surface)
@@ -1168,6 +1210,7 @@ private fun GroupedNavigationSidebar(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .clickable { expandedGroups = expandedGroups + (group to !isExpanded) }
                         .testTag("nav_group_${group.name.lowercase()}"),
                     verticalAlignment = Alignment.CenterVertically,

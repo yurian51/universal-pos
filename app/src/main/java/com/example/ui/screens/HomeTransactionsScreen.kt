@@ -245,7 +245,12 @@ fun HomeTransactionsScreen(
                         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                         placeholder = { Text("Search invoice #, party, category or firm") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("home_tx_search_input")
+                        modifier = Modifier.fillMaxWidth().testTag("home_tx_search_input"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = posColors.accentBlue,
+                            unfocusedBorderColor = posColors.border
+                        )
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(HomeTxFilter.entries) { f ->
@@ -588,7 +593,8 @@ private fun SaleTransactionCard(
 
     Card(
         modifier = Modifier.fillMaxWidth().testTag("home_sale_card_${sale.id}"),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(18.dp),
+        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, if (isOverdue) posColors.danger.copy(alpha = 0.45f) else posColors.border)
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -670,7 +676,8 @@ private fun PurchaseTransactionCard(
 
     Card(
         modifier = Modifier.fillMaxWidth().testTag("home_po_card_${po.id}"),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(18.dp),
+        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, if (isOverdue) posColors.danger.copy(alpha = 0.45f) else posColors.border)
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -739,7 +746,8 @@ private fun ExpenseTransactionCard(
     val dateText = expense.expenseDateIso.ifBlank { MoneyFormatter.formatTimestamp(expense.createdAt, timezone, dateFormat, timeFormat) }
     Card(
         modifier = Modifier.fillMaxWidth().testTag("home_expense_card_${expense.id}"),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(18.dp),
+        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, posColors.border)
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

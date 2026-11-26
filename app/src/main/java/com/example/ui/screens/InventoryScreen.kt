@@ -8,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FactCheck
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.QrCode2
@@ -41,6 +43,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -130,6 +133,7 @@ fun InventoryScreen(
         mutableStateOf(if (prefs.lowStockThresholdOverride > 0L) prefs.lowStockThresholdOverride.toString() else "")
     }
     var showMonitorConfig by remember { mutableStateOf(false) }
+    var inventoryToolsExpanded by remember { mutableStateOf(false) }
     val requestNotifPerm = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -305,89 +309,103 @@ fun InventoryScreen(
                         }
                     },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = posColors.accentBlue,
+                        unfocusedBorderColor = posColors.border
+                    )
                 )
-                FlowRow(
+                val overrideVal = customThresholdInput.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+                val productStock = state.products.filterNot { it.isService }
+                val currentBreaches = remember(productStock, overrideVal) {
+                    InventoryAlertEvaluator.findThresholdBreaches(productStock, overrideVal)
+                }
+                Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (canManage) {
                         FilledTonalButton(
                             onClick = launchScanAndLoadScanner,
-                            modifier = Modifier.testTag("inventory_scan_load_button")
+                            modifier = Modifier.weight(1f).testTag("inventory_scan_load_button")
                         ) {
-                            Icon(Icons.Filled.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Filled.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Scan & Load", maxLines = 1)
+                        }
+                    }
+                    Box {
+                        OutlinedButton(
+                            onClick = { inventoryToolsExpanded = true },
+                            modifier = Modifier.testTag("inventory_more_tools_button")
+                        ) {
+                            Icon(Icons.Filled.MoreVert, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Scan & Load QR/Barcode")
+                            Text("Tools")
                         }
-                        OutlinedButton(
-                            onClick = { showStockCountDialog = true },
-                            modifier = Modifier.testTag("inventory_stock_count_button")
+                        DropdownMenu(
+                            expanded = inventoryToolsExpanded,
+                            onDismissRequest = { inventoryToolsExpanded = false }
                         ) {
-                            Icon(Icons.Filled.FactCheck, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(state.strings.stockCount)
+                            if (canManage) {
+                                DropdownMenuItem(
+                                    text = { Text(state.strings.stockCount) },
+                                    leadingIcon = { Icon(Icons.Filled.FactCheck, contentDescription = null) },
+                                    onClick = { inventoryToolsExpanded = false; showStockCountDialog = true },
+                                    modifier = Modifier.testTag("inventory_stock_count_button")
+                                )
+                            }
+                            DropdownMenuItem(
+                                enabled = state.products.isNotEmpty(),
+                                text = { Text("Barcode Labels") },
+                                leadingIcon = { Icon(Icons.Filled.Print, contentDescription = null) },
+                                onClick = { inventoryToolsExpanded = false; showBarcodeBatchDialog = true },
+                                modifier = Modifier.testTag("inventory_print_labels_button")
+                            )
+                            DropdownMenuItem(
+                                enabled = state.products.isNotEmpty(),
+                                text = { Text("Price List PDF") },
+                                leadingIcon = { Icon(Icons.Filled.Upload, contentDescription = null) },
+                                onClick = {
+                                    inventoryToolsExpanded = false
+                                    exportCatalogPdfLauncher.launch("universal_pos_price_catalog.pdf")
+                                },
+                                modifier = Modifier.testTag("inventory_catalog_pdf_button")
+                            )
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                            DropdownMenuItem(
+                                text = { Text("Export Excel (.xlsx)") },
+                                leadingIcon = { Icon(Icons.Filled.Upload, contentDescription = null) },
+                                onClick = { inventoryToolsExpanded = false; exportExcelLauncher.launch("universal_pos_products.xlsx") },
+                                modifier = Modifier.testTag("inventory_export_xlsx_button")
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Export CSV") },
+                                leadingIcon = { Icon(Icons.Filled.Upload, contentDescription = null) },
+                                onClick = { inventoryToolsExpanded = false; exportCsvLauncher.launch("universal_pos_products.csv") },
+                                modifier = Modifier.testTag("inventory_export_csv_button")
+                            )
+                            if (canManage) {
+                                DropdownMenuItem(
+                                    text = { Text("Import Excel / CSV") },
+                                    leadingIcon = { Icon(Icons.Filled.Download, contentDescription = null) },
+                                    onClick = {
+                                        inventoryToolsExpanded = false
+                                        importSpreadsheetLauncher.launch(ExcelWorkbookEngine.SPREADSHEET_IMPORT_MIMES)
+                                    },
+                                    modifier = Modifier.testTag("inventory_import_spreadsheet_button")
+                                )
+                            }
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                            DropdownMenuItem(
+                                text = { Text(if (currentBreaches.isNotEmpty()) "Stock Alerts (${currentBreaches.size})" else "Stock Monitor") },
+                                leadingIcon = { Icon(Icons.Filled.NotificationsActive, contentDescription = null) },
+                                onClick = { inventoryToolsExpanded = false; showMonitorConfig = !showMonitorConfig },
+                                modifier = Modifier.testTag("inventory_alerts_toggle_card_button")
+                            )
                         }
-                    }
-                    OutlinedButton(
-                        enabled = state.products.isNotEmpty(),
-                        onClick = { showBarcodeBatchDialog = true },
-                        modifier = Modifier.testTag("inventory_print_labels_button")
-                    ) {
-                        Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Barcode Labels")
-                    }
-                    OutlinedButton(
-                        enabled = state.products.isNotEmpty(),
-                        onClick = { exportCatalogPdfLauncher.launch("universal_pos_price_catalog.pdf") },
-                        modifier = Modifier.testTag("inventory_catalog_pdf_button")
-                    ) {
-                        Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Price List PDF")
-                    }
-                    OutlinedButton(
-                        onClick = { exportExcelLauncher.launch("universal_pos_products.xlsx") },
-                        modifier = Modifier.testTag("inventory_export_xlsx_button")
-                    ) {
-                        Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Excel (.xlsx)")
-                    }
-                    OutlinedButton(
-                        onClick = { exportCsvLauncher.launch("universal_pos_products.csv") },
-                        modifier = Modifier.testTag("inventory_export_csv_button")
-                    ) {
-                        Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("CSV")
-                    }
-                    if (canManage) {
-                        OutlinedButton(
-                            onClick = { importSpreadsheetLauncher.launch(ExcelWorkbookEngine.SPREADSHEET_IMPORT_MIMES) },
-                            modifier = Modifier.testTag("inventory_import_spreadsheet_button")
-                        ) {
-                            Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Import Excel/CSV")
-                        }
-                    }
-                    val overrideVal = customThresholdInput.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
-                    val productStock = state.products.filterNot { it.isService }
-                    val currentBreaches = remember(productStock, overrideVal) {
-                        InventoryAlertEvaluator.findThresholdBreaches(productStock, overrideVal)
-                    }
-                    OutlinedButton(
-                        onClick = { showMonitorConfig = !showMonitorConfig },
-                        modifier = Modifier.testTag("inventory_alerts_toggle_card_button")
-                    ) {
-                        Icon(Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            if (currentBreaches.isNotEmpty()) "Stock Alerts (${currentBreaches.size})" else "Stock Monitor"
-                        )
                     }
                 }
                 if (showMonitorConfig) {
@@ -633,8 +651,9 @@ fun InventoryScreen(
                 ) {
                     items(filtered, key = { it.id }) { prod ->
                         Card(
-                            shape = RoundedCornerShape(12.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                            shape = RoundedCornerShape(18.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, posColors.border)
                         ) {
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -1570,6 +1589,15 @@ private fun ProductEditorDialog(
     var colorAttr by remember { mutableStateOf(seed?.color ?: "") }
     var weightAttr by remember { mutableStateOf(seed?.weightOrMeasure ?: "") }
     var warrantyMonths by remember { mutableStateOf(seed?.warrantyMonths?.takeIf { it > 0L }?.toString() ?: "") }
+    var showAdvancedDetails by remember(seed?.id) {
+        mutableStateOf(
+            seed?.let {
+                it.hsnCode.isNotBlank() || it.mrpMinor > 0L || it.batchNumber.isNotBlank() ||
+                    it.expiryDateIso.isNotBlank() || it.size.isNotBlank() || it.color.isNotBlank() ||
+                    it.weightOrMeasure.isNotBlank() || it.warrantyMonths > 0L
+            } ?: false
+        )
+    }
     val normalizedSku = sku.trim()
     val normalizedBarcode = barcode.trim()
     val duplicateSku = normalizedSku.isNotBlank() && existingProducts.any {
@@ -1608,7 +1636,23 @@ private fun ProductEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (itemType == "SERVICE") { if (existing == null) "Add Service" else "Edit Service" } else { if (existing == null) "Add Product" else "Edit Product" }) },
+        shape = RoundedCornerShape(24.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        tonalElevation = 6.dp,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.Add, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                    }
+                }
+                Text(if (itemType == "SERVICE") { if (existing == null) "Add Service" else "Edit Service" } else { if (existing == null) "Add Product" else "Edit Product" })
+            }
+        },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (itemType == "PRODUCT") OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Product Name*") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("product_name_input"))
@@ -1809,9 +1853,11 @@ private fun ProductEditorDialog(
                         modifier = Modifier.weight(1f)
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = hsnCode, onValueChange = { hsnCode = it.take(40) }, label = { Text("HSN / Item Code") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = mrpPrice, onValueChange = { mrpPrice = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } }, label = { Text("MRP ($currency)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                if (showAdvancedDetails) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = hsnCode, onValueChange = { hsnCode = it.take(40) }, label = { Text("HSN / Item Code") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = mrpPrice, onValueChange = { mrpPrice = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } }, label = { Text("MRP ($currency)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                    }
                 }
                 if (categoryOptions.isNotEmpty()) {
                     Text("Existing categories", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1828,6 +1874,12 @@ private fun ProductEditorDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Category") }, singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = brand, onValueChange = { brand = it }, label = { Text("Brand") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                TextButton(
+                    onClick = { showAdvancedDetails = !showAdvancedDetails },
+                    modifier = Modifier.testTag("product_advanced_fields_toggle")
+                ) {
+                    Text(if (showAdvancedDetails) "Hide optional details" else "Add optional details")
                 }
                 val enteredStockQty = (existing?.stockQty ?: stockQty.toLongOrNull() ?: 0L).coerceAtLeast(0L)
                 val rawBuyMinor = MoneyFormatter.parseInputToMinor(buyPrice, currency)
@@ -2035,17 +2087,19 @@ private fun ProductEditorDialog(
                     OutlinedTextField(value = stockQty, onValueChange = { stockQty = it.filter { c -> c.isDigit() } }, enabled = existing == null, label = { Text("Opening Stock") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f).testTag("product_opening_stock_input"))
                     OutlinedTextField(value = minStock, onValueChange = { minStock = it.filter { c -> c.isDigit() } }, label = { Text("Min Alert") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = batch, onValueChange = { batch = it }, label = { Text("Batch #") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = expiry, onValueChange = { expiry = it }, label = { Text("Expiry YYYY-MM-DD") }, singleLine = true, modifier = Modifier.weight(1f))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = sizeAttr, onValueChange = { sizeAttr = it }, label = { Text("Size (Fashion/Pack)") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = colorAttr, onValueChange = { colorAttr = it }, label = { Text("Color / Finish") }, singleLine = true, modifier = Modifier.weight(1f))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = weightAttr, onValueChange = { weightAttr = it }, label = { Text("Weight / Measure") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = warrantyMonths, onValueChange = { warrantyMonths = it.filter { c -> c.isDigit() } }, label = { Text("Warranty (Months)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
+                if (showAdvancedDetails) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = batch, onValueChange = { batch = it }, label = { Text("Batch #") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = expiry, onValueChange = { expiry = it }, label = { Text("Expiry YYYY-MM-DD") }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = sizeAttr, onValueChange = { sizeAttr = it }, label = { Text("Size (Fashion/Pack)") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = colorAttr, onValueChange = { colorAttr = it }, label = { Text("Color / Finish") }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = weightAttr, onValueChange = { weightAttr = it }, label = { Text("Weight / Measure") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = warrantyMonths, onValueChange = { warrantyMonths = it.filter { c -> c.isDigit() } }, label = { Text("Warranty (Months)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
+                    }
                 }
                 if (pharmacyEnabled) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {

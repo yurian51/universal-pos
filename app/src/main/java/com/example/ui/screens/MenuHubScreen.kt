@@ -136,7 +136,7 @@ fun MenuHubScreen(
         item {
             Card(
                 modifier = Modifier.fillMaxWidth().testTag("menu_business_profile_banner"),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
             ) {
@@ -180,7 +180,12 @@ fun MenuHubScreen(
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                 placeholder = { Text("Search all 20+ modules, reports & tools") },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth().testTag("menu_hub_search_input")
+                modifier = Modifier.fillMaxWidth().testTag("menu_hub_search_input"),
+                shape = RoundedCornerShape(16.dp),
+                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = posColors.accentBlue,
+                    unfocusedBorderColor = posColors.border
+                )
             )
         }
 
@@ -205,22 +210,23 @@ fun MenuHubScreen(
                                             else -> onNavigateRoute(entry.route)
                                         }
                                     },
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(18.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                                     border = BorderStroke(1.dp, posColors.border),
                                     modifier = Modifier.weight(1f).testTag("menu_tile_${entry.route}")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(12.dp),
+                                        modifier = Modifier.padding(14.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         Surface(
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = MaterialTheme.colorScheme.secondaryContainer,
-                                            modifier = Modifier.size(38.dp)
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                            modifier = Modifier.size(44.dp)
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
-                                                Icon(entry.icon, contentDescription = entry.title, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                                                Icon(entry.icon, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(21.dp))
                                             }
                                         }
                                         Column(Modifier.weight(1f)) {
