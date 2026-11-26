@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Palette
@@ -2994,6 +2995,8 @@ private fun SecurityPrinterBackupTab(
     var showPortableBackupDialog by remember { mutableStateOf(false) }
     var portableBackupMode by remember { mutableStateOf("EXPORT") }
     var portableBackupPassword by remember { mutableStateOf("") }
+    var exportMenuExpanded by remember { mutableStateOf(false) }
+    var importMenuExpanded by remember { mutableStateOf(false) }
 
     val manualJsonBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -3511,33 +3514,84 @@ private fun SecurityPrinterBackupTab(
             border = cardBorder
         ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Manual JSON Snapshot & Excel Import / Export", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text("Data Import & Export", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Text(
                     "Export a readable JSON workspace snapshot or import/export Items and Parties via Excel (.xlsx / .csv).",
                     style = MaterialTheme.typography.bodySmall,
                     color = posColors.mutedText
                 )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilledTonalButton(
-                        onClick = { manualJsonBackupLauncher.launch("universal_pos_workspace_${System.currentTimeMillis()}.json") },
-                        modifier = Modifier.testTag("export_manual_json_backup_button")
-                    ) { Text("Export JSON Backup") }
-                    OutlinedButton(
-                        onClick = { exportItemsXlsxLauncher.launch("universal_pos_items_${System.currentTimeMillis()}.xlsx") },
-                        modifier = Modifier.testTag("settings_export_items_xlsx_button")
-                    ) { Text("Export Items (.xlsx)") }
-                    OutlinedButton(
-                        onClick = { importItemsLauncher.launch(ExcelWorkbookEngine.SPREADSHEET_IMPORT_MIMES) },
-                        modifier = Modifier.testTag("settings_import_items_button")
-                    ) { Text("Import Items (.xlsx/.csv)") }
-                    OutlinedButton(
-                        onClick = { exportPartiesXlsxLauncher.launch("universal_pos_parties_${System.currentTimeMillis()}.xlsx") },
-                        modifier = Modifier.testTag("settings_export_parties_xlsx_button")
-                    ) { Text("Export Parties (.xlsx)") }
-                    OutlinedButton(
-                        onClick = { importPartiesLauncher.launch(ExcelWorkbookEngine.SPREADSHEET_IMPORT_MIMES) },
-                        modifier = Modifier.testTag("settings_import_parties_button")
-                    ) { Text("Import Parties (.xlsx/.csv)") }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        FilledTonalButton(
+                            onClick = { exportMenuExpanded = true },
+                            modifier = Modifier.fillMaxWidth().testTag("manual_export_menu_button")
+                        ) {
+                            Text("Export")
+                            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null)
+                        }
+                        DropdownMenu(
+                            expanded = exportMenuExpanded,
+                            onDismissRequest = { exportMenuExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("JSON workspace backup") },
+                                onClick = {
+                                    exportMenuExpanded = false
+                                    manualJsonBackupLauncher.launch("universal_pos_workspace_${System.currentTimeMillis()}.json")
+                                },
+                                modifier = Modifier.testTag("export_manual_json_backup_button")
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Items (.xlsx)") },
+                                onClick = {
+                                    exportMenuExpanded = false
+                                    exportItemsXlsxLauncher.launch("universal_pos_items_${System.currentTimeMillis()}.xlsx")
+                                },
+                                modifier = Modifier.testTag("settings_export_items_xlsx_button")
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Parties (.xlsx)") },
+                                onClick = {
+                                    exportMenuExpanded = false
+                                    exportPartiesXlsxLauncher.launch("universal_pos_parties_${System.currentTimeMillis()}.xlsx")
+                                },
+                                modifier = Modifier.testTag("settings_export_parties_xlsx_button")
+                            )
+                        }
+                    }
+                    Box(modifier = Modifier.weight(1f)) {
+                        OutlinedButton(
+                            onClick = { importMenuExpanded = true },
+                            modifier = Modifier.fillMaxWidth().testTag("manual_import_menu_button")
+                        ) {
+                            Text("Import")
+                            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null)
+                        }
+                        DropdownMenu(
+                            expanded = importMenuExpanded,
+                            onDismissRequest = { importMenuExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Items (.xlsx / .csv)") },
+                                onClick = {
+                                    importMenuExpanded = false
+                                    importItemsLauncher.launch(ExcelWorkbookEngine.SPREADSHEET_IMPORT_MIMES)
+                                },
+                                modifier = Modifier.testTag("settings_import_items_button")
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Parties (.xlsx / .csv)") },
+                                onClick = {
+                                    importMenuExpanded = false
+                                    importPartiesLauncher.launch(ExcelWorkbookEngine.SPREADSHEET_IMPORT_MIMES)
+                                },
+                                modifier = Modifier.testTag("settings_import_parties_button")
+                            )
+                        }
+                    }
                 }
             }
         }
