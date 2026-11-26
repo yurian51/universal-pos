@@ -300,6 +300,22 @@ data class AppNotificationRecord(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
+data class GlobalAnnouncement(
+    @DocumentId val id: String = "",
+    val title: String = "",
+    val message: String = "",
+    val severity: String = "INFO",
+    val targetRoute: String = "DASHBOARD",
+    val status: String = "PUBLISHED", // PUBLISHED or ARCHIVED
+    val createdByUid: String = "",
+    val createdByEmail: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+    val expiresAt: Timestamp? = null
+)
+
 data class ReturnLineItem(
     val productId: String,
     val name: String,

@@ -48,6 +48,7 @@ import com.example.domain.model.CashSession
 import com.example.domain.model.Customer
 import com.example.domain.model.DiningTable
 import com.example.domain.model.Expense
+import com.example.domain.model.GlobalAnnouncement
 import com.example.domain.model.JournalEntry
 import com.example.domain.model.LedgerAccount
 import com.example.domain.model.NotificationSeverity
@@ -227,6 +228,8 @@ data class PosUiState(
     val snackbarMessage: String? = null,
     val userProfile: UserProfile? = null,
     val isPlatformAdmin: Boolean = false,
+    val globalAnnouncements: List<GlobalAnnouncement> = emptyList(),
+    val globalAnnouncementReadIds: Set<String> = emptySet(),
     val businesses: List<Business> = emptyList(),
     val activeBusiness: Business? = null,
     val branches: List<Branch> = emptyList(),
@@ -302,7 +305,6 @@ data class PosUiState(
 }
 
 private data class CoreBusinessData(
-    val businesses: List<Business> = emptyList(),
     val branches: List<Branch> = emptyList(),
     val warehouses: List<Warehouse> = emptyList(),
     val invoiceTemplates: List<InvoiceTemplateDefinition> = emptyList(),
@@ -310,6 +312,12 @@ private data class CoreBusinessData(
     val members: List<BusinessMember> = emptyList(),
     val products: List<Product> = emptyList(),
     val cachedProducts: List<CachedProductEntity> = emptyList()
+)
+
+private data class PlatformUiData(
+    val businesses: List<Business> = emptyList(),
+    val announcements: List<GlobalAnnouncement> = emptyList(),
+    val readAnnouncementIds: Set<String> = emptySet()
 )
 
 private data class LedgerBusinessData(
@@ -362,6 +370,17 @@ class PosViewModel @AssistedInject constructor(
 
     private val localState = MutableStateFlow(PosLocalState())
     private val activeBizIdFlow = MutableStateFlow("")
+    private val platformUiDataFlow = combine(
+        safeRepoFlow(emptyList()) { repository.observeBusinesses() },
+        safeRepoFlow(emptyList()) { repository.observeGlobalAnnouncements() },
+        safeRepoFlow(emptyList()) { repository.observeGlobalAnnouncementReadIds() }
+    ) { businesses, announcements, readIds ->
+        PlatformUiData(
+            businesses = businesses,
+            announcements = announcements,
+            readAnnouncementIds = readIds.toSet()
+        )
+    }
     val serviceOrders: StateFlow<List<ServiceOrderEntity>> = activeBizIdFlow
         .flatMapLatest { businessId ->
             if (businessId.isBlank()) flowOf(emptyList())
@@ -572,7 +591,6 @@ class PosViewModel @AssistedInject constructor(
             flowOf(CoreBusinessData())
         } else {
             combine(
-                safeRepoFlow(emptyList()) { repository.observeBusinesses() },
                 safeRepoFlow(emptyList()) { repository.observeBranches(bizId) },
                 safeRepoFlow(emptyList()) { repository.observeWarehouses(bizId) },
                 safeRepoFlow(emptyList()) { repository.observeInvoiceTemplates(bizId) },
@@ -583,14 +601,13 @@ class PosViewModel @AssistedInject constructor(
             ) { values ->
                 @Suppress("UNCHECKED_CAST")
                 CoreBusinessData(
-                    businesses = values[0] as List<Business>,
-                    branches = values[1] as List<Branch>,
-                    warehouses = values[2] as List<Warehouse>,
-                    invoiceTemplates = values[3] as List<InvoiceTemplateDefinition>,
-                    integrationConnections = values[4] as List<IntegrationConnection>,
-                    members = values[5] as List<BusinessMember>,
-                    products = values[6] as List<Product>,
-                    cachedProducts = values[7] as List<CachedProductEntity>
+                    branches = values[0] as List<Branch>,
+                    warehouses = values[1] as List<Warehouse>,
+                    invoiceTemplates = values[2] as List<InvoiceTemplateDefinition>,
+                    integrationConnections = values[3] as List<IntegrationConnection>,
+                    members = values[4] as List<BusinessMember>,
+                    products = values[5] as List<Product>,
+                    cachedProducts = values[6] as List<CachedProductEntity>
                 )
             }
         }
@@ -652,10 +669,11 @@ class PosViewModel @AssistedInject constructor(
     val uiState: StateFlow<PosUiState> = combine(
         localState,
         coreDataFlow,
-        ledgerDataFlow
-    ) { local, core, ledger ->
-        val activeBiz = core.businesses.firstOrNull { it.id == local.activeBusinessId }
-            ?: core.businesses.firstOrNull()
+        ledgerDataFlow,
+        platformUiDataFlow
+    ) { local, core, ledger, platform ->
+        val activeBiz = platform.businesses.firstOrNull { it.id == local.activeBusinessId }
+            ?: if (!local.isPlatformAdmin) platform.businesses.firstOrNull() else null
         val activeBranch = core.branches.firstOrNull { it.id == local.activeBranchId }
             ?: core.branches.firstOrNull { it.isMain }
             ?: core.branches.firstOrNull()
@@ -741,7 +759,10 @@ class PosViewModel @AssistedInject constructor(
             errorMessage = local.errorMessage,
             snackbarMessage = local.snackbarMessage,
             userProfile = local.userProfile,
-            businesses = core.businesses,
+            isPlatformAdmin = local.isPlatformAdmin,
+            globalAnnouncements = platform.announcements,
+            globalAnnouncementReadIds = platform.readAnnouncementIds,
+            businesses = platform.businesses,
             activeBusiness = activeBiz,
             branches = core.branches,
             activeBranch = activeBranch,
