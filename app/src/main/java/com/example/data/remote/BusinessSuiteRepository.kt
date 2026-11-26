@@ -51,6 +51,9 @@ class BusinessSuiteRepository(
 
     private fun requireUserId(): String = requireUid()
 
+    private val platformAdminAllowed: Boolean
+        get() = auth.isVerifiedPlatformAdmin()
+
     private fun newDocId(prefix: String): String =
         "${prefix}_${UUID.randomUUID().toString().replace("-", "").take(16)}"
 
@@ -106,7 +109,7 @@ class BusinessSuiteRepository(
         val uid = requireUid()
         return safeFlow("businesses/$businessId/sale_documents") {
             db.collection("businesses").document(businessId).collection("sale_documents")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(SaleDocument::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -116,7 +119,7 @@ class BusinessSuiteRepository(
         val uid = requireUid()
         return safeFlow("businesses/$businessId/party_payments") {
             db.collection("businesses").document(businessId).collection("party_payments")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(PartyPayment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -126,7 +129,7 @@ class BusinessSuiteRepository(
         val uid = requireUid()
         return safeFlow("businesses/$businessId/purchase_returns") {
             db.collection("businesses").document(businessId).collection("purchase_returns")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(PurchaseReturn::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -136,7 +139,7 @@ class BusinessSuiteRepository(
         val uid = requireUid()
         return safeFlow("businesses/$businessId/bank_accounts") {
             db.collection("businesses").document(businessId).collection("bank_accounts")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(BankAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -146,7 +149,7 @@ class BusinessSuiteRepository(
         val uid = requireUid()
         return safeFlow("businesses/$businessId/cheque_entries") {
             db.collection("businesses").document(businessId).collection("cheque_entries")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(ChequeEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -156,7 +159,7 @@ class BusinessSuiteRepository(
         val uid = requireUid()
         return safeFlow("businesses/$businessId/other_incomes") {
             db.collection("businesses").document(businessId).collection("other_incomes")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(OtherIncome::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -166,7 +169,7 @@ class BusinessSuiteRepository(
         val uid = requireUid()
         return safeFlow("businesses/$businessId/store_orders") {
             db.collection("businesses").document(businessId).collection("store_orders")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(StoreOrder::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -176,7 +179,7 @@ class BusinessSuiteRepository(
         val uid = requireUid()
         return safeFlow("businesses/$businessId/loan_accounts") {
             db.collection("businesses").document(businessId).collection("loan_accounts")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(LoanAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -186,7 +189,7 @@ class BusinessSuiteRepository(
         val uid = requireUid()
         return safeFlow("businesses/$businessId/bank_transactions") {
             db.collection("businesses").document(businessId).collection("bank_transactions")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(BankTransaction::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -196,7 +199,7 @@ class BusinessSuiteRepository(
         val uid = requireUid()
         return safeFlow("businesses/$businessId/party_item_rates") {
             db.collection("businesses").document(businessId).collection("party_item_rates")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(PartyItemRate::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -206,7 +209,7 @@ class BusinessSuiteRepository(
         val uid = requireUid()
         return safeFlow("businesses/$businessId/party_transfers") {
             db.collection("businesses").document(businessId).collection("party_transfers")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(PartyTransfer::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -216,7 +219,7 @@ class BusinessSuiteRepository(
         val uid = requireUid()
         return safeFlow("businesses/$businessId/tax_rates") {
             db.collection("businesses").document(businessId).collection("tax_rates")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(TaxRate::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -226,7 +229,7 @@ class BusinessSuiteRepository(
         val uid = requireUid()
         return safeFlow("businesses/$businessId/tax_groups") {
             db.collection("businesses").document(businessId).collection("tax_groups")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(TaxGroup::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -236,7 +239,7 @@ class BusinessSuiteRepository(
         val uid = requireUid()
         return safeFlow("businesses/$businessId/notifications") {
             db.collection("businesses").document(businessId).collection("notifications")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(AppNotificationRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }

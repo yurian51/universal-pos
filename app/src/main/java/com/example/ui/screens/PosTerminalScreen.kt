@@ -1126,7 +1126,14 @@ private fun CartPane(
                     FilterChip(
                         selected = state.taxEnabled,
                         onClick = { viewModel.setTaxEnabled(!state.taxEnabled) },
-                        label = { Text(if (state.taxEnabled) "Tax: ON" else "No Tax", style = MaterialTheme.typography.labelSmall) },
+                        label = {
+                            val taxLabel = when {
+                                !state.taxEnabled -> "Tax Off"
+                                state.activeBusiness?.taxInclusivePricing == true -> "VAT Included"
+                                else -> "VAT Added"
+                            }
+                            Text(taxLabel, style = MaterialTheme.typography.labelSmall)
+                        },
                         modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_tax_toggle_chip")
                     )
                 }

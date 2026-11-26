@@ -40,6 +40,7 @@ import com.example.domain.model.JournalEntry
 import com.example.domain.model.LedgerAccount
 import com.example.domain.model.PaymentRecord
 import com.example.domain.model.PosPermission
+import com.example.domain.model.PlatformAdminAccess
 import com.example.domain.model.PosRole
 import com.example.domain.model.Product
 import com.example.domain.model.PurchaseOrder
@@ -124,6 +125,11 @@ class PosRepository(
     private fun requireUserId(): String =
         auth.currentUser?.uid
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
+
+    private val platformAdminAllowed: Boolean
+        get() = auth.isVerifiedPlatformAdmin()
+
+    fun isPlatformAdminUser(): Boolean = platformAdminAllowed
 
     private fun sanitizeId(raw: String): String =
         raw.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120).ifBlank { UUID.randomUUID().toString() }
@@ -272,6 +278,38 @@ class PosRepository(
                 UserProfile::class.java,
                 DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
             )
+            if (platformAdminAllowed) {
+                val adminDisplayName = existingUser?.displayName?.ifBlank { displayName }
+                    ?.takeIf { it.isNotBlank() } ?: "Platform Admin"
+                if (existingUser != null) {
+                    upsertUserDirectoryEntry(uid, adminDisplayName, email)
+                    return Result.success(existingUser)
+                }
+                userRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "displayName" to adminDisplayName.take(100),
+                        "email" to email.trim().lowercase().take(150),
+                        "activeBusinessId" to "",
+                        "activeBranchId" to "",
+                        "language" to (existingUser?.language ?: "en"),
+                        "createdAt" to (existingUser?.createdAt ?: FieldValue.serverTimestamp()),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                upsertUserDirectoryEntry(uid, adminDisplayName, email)
+                val adminProfile = userRef.get().await().toObject(
+                    UserProfile::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ) ?: UserProfile(
+                    id = uid,
+                    userId = uid,
+                    displayName = adminDisplayName,
+                    email = email.trim().lowercase(),
+                    language = existingUser?.language ?: "en"
+                )
+                return Result.success(adminProfile)
+            }
             if (existingUser != null && existingUser.activeBusinessId.isNotBlank()) {
                 upsertUserDirectoryEntry(uid, existingUser.displayName.ifBlank { displayName }, email.ifBlank { existingUser.email })
                 return Result.success(existingUser)
@@ -279,7 +317,7 @@ class PosRepository(
 
             // Check if user already owns/belongs to a business
             val bizSnap = db.collection("businesses")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .limit(1)
                 .get()
                 .await()
@@ -292,7 +330,7 @@ class PosRepository(
                 businessId = existingBiz.id
                 val branchesSnap = db.collection("businesses").document(businessId)
                     .collection("branches")
-                    .whereArrayContains("memberUids", uid)
+                    .memberScopedQuery(uid, platformAdminAllowed)
                     .limit(1)
                     .get()
                     .await()
@@ -539,7 +577,7 @@ class PosRepository(
         val uid = requireUserId()
         return safeCollectionFlow("businesses") {
             db.collection("businesses")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(Business::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -550,7 +588,7 @@ class PosRepository(
         val path = "businesses/$businessId/branches"
         return safeCollectionFlow(path) {
             db.collection("businesses").document(businessId).collection("branches")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(Branch::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -561,7 +599,7 @@ class PosRepository(
         val path = "businesses/$businessId/warehouses"
         return safeCollectionFlow(path) {
             db.collection("businesses").document(businessId).collection("warehouses")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(Warehouse::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -572,7 +610,7 @@ class PosRepository(
         val path = "businesses/$businessId/invoice_templates"
         return safeCollectionFlow(path) {
             db.collection("businesses").document(businessId).collection("invoice_templates")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.documents.mapNotNull { doc ->
@@ -598,7 +636,7 @@ class PosRepository(
         val path = "businesses/$businessId/integration_connections"
         return safeCollectionFlow(path) {
             db.collection("businesses").document(businessId).collection("integration_connections")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.documents.mapNotNull { doc ->
@@ -624,7 +662,7 @@ class PosRepository(
         val path = "businesses/$businessId/members"
         return safeCollectionFlow(path) {
             db.collection("businesses").document(businessId).collection("members")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(BusinessMember::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -640,7 +678,7 @@ class PosRepository(
         return safeCollectionFlow(path) {
             db.collection("businesses").document(businessId)
                 .collection("service_orders")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.documents.mapNotNull { doc ->
@@ -693,7 +731,7 @@ class PosRepository(
         val path = "businesses/$businessId/products"
         return safeCollectionFlow(path) {
             db.collection("businesses").document(businessId).collection("products")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { snap ->
                     val list = snap.toObjects(Product::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -749,7 +787,7 @@ class PosRepository(
             val uid = requireUserId()
             val bizRef = db.collection("businesses").document(businessId)
             val prodSnap = bizRef.collection("products")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .get()
                 .await()
             val products = prodSnap.toObjects(Product::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -794,11 +832,11 @@ class PosRepository(
             )
             // Also refresh sales and expenses collections from Firestore so real-time listeners stay warm
             bizRef.collection("sales")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .get()
                 .await()
             bizRef.collection("expenses")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .get()
                 .await()
             Result.success(Unit)
@@ -830,7 +868,7 @@ class PosRepository(
         val path = "businesses/$businessId/stock_movements"
         return safeCollectionFlow(path) {
             db.collection("businesses").document(businessId).collection("stock_movements")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(StockMovement::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -841,7 +879,7 @@ class PosRepository(
         val path = "businesses/$businessId/customers"
         return safeCollectionFlow(path) {
             db.collection("businesses").document(businessId).collection("customers")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { snap ->
                     val list = snap.toObjects(Customer::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -870,7 +908,7 @@ class PosRepository(
         val path = "businesses/$businessId/suppliers"
         return safeCollectionFlow(path) {
             db.collection("businesses").document(businessId).collection("suppliers")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(Supplier::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -881,7 +919,7 @@ class PosRepository(
         val path = "businesses/$businessId/purchases"
         return safeCollectionFlow(path) {
             db.collection("businesses").document(businessId).collection("purchases")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(PurchaseOrder::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -892,7 +930,7 @@ class PosRepository(
         val path = "businesses/$businessId/sales"
         return safeCollectionFlow(path) {
             db.collection("businesses").document(businessId).collection("sales")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(Sale::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -903,7 +941,7 @@ class PosRepository(
         val path = "businesses/$businessId/payments"
         return safeCollectionFlow(path) {
             db.collection("businesses").document(businessId).collection("payments")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(PaymentRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -914,7 +952,7 @@ class PosRepository(
         val path = "businesses/$businessId/refunds"
         return safeCollectionFlow(path) {
             db.collection("businesses").document(businessId).collection("refunds")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(RefundRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -925,7 +963,7 @@ class PosRepository(
         val path = "businesses/$businessId/expenses"
         return safeCollectionFlow(path) {
             db.collection("businesses").document(businessId).collection("expenses")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(Expense::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -936,7 +974,7 @@ class PosRepository(
         val path = "businesses/$businessId/cash_sessions"
         return safeCollectionFlow(path) {
             db.collection("businesses").document(businessId).collection("cash_sessions")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(CashSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -947,7 +985,7 @@ class PosRepository(
         val path = "businesses/$businessId/audit_logs"
         return safeCollectionFlow(path) {
             db.collection("businesses").document(businessId).collection("audit_logs")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(AuditLog::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -958,7 +996,7 @@ class PosRepository(
         val path = "businesses/$businessId/accounts"
         return safeCollectionFlow(path) {
             db.collection("businesses").document(businessId).collection("accounts")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(LedgerAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -969,7 +1007,7 @@ class PosRepository(
         val path = "businesses/$businessId/journal_entries"
         return safeCollectionFlow(path) {
             db.collection("businesses").document(businessId).collection("journal_entries")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(JournalEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -980,7 +1018,7 @@ class PosRepository(
         val path = "businesses/$businessId/tables"
         return safeCollectionFlow(path) {
             db.collection("businesses").document(businessId).collection("tables")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(DiningTable::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -1116,7 +1154,7 @@ class PosRepository(
         return try {
             val uid = requireUserId()
             val memberSnap = db.collection("businesses")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .get()
                 .await()
             val matching = memberSnap.toObjects(Business::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -1340,7 +1378,7 @@ class PosRepository(
             val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
 
             val allMemberTemplates = templatesRef
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .get()
                 .await()
                 .documents
@@ -1484,7 +1522,7 @@ class PosRepository(
             val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
 
             val existingDefaultWarehouseRefs = if (makeDefault) {
-                warehousesRef.whereArrayContains("memberUids", uid)
+                warehousesRef.memberScopedQuery(uid, platformAdminAllowed)
                     .get().await().documents
                     .filter { it.getString("branchId") == branchId && it.getBoolean("isDefault") == true }
                     .map { it.reference }
@@ -1559,7 +1597,7 @@ class PosRepository(
             val warehousesRef = bizRef.collection("warehouses")
             val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
 
-            val peerWarehouseRefs = warehousesRef.whereArrayContains("memberUids", uid)
+            val peerWarehouseRefs = warehousesRef.memberScopedQuery(uid, platformAdminAllowed)
                 .get().await().documents
                 .filter { it.getString("branchId") == branchId && it.id != warehouseId }
                 .map { it.reference }
@@ -2069,7 +2107,7 @@ class PosRepository(
 
             // Look up matching SKU in destination branch if it already exists (single-filter query, no composite index needed)
             val branchProductsSnap = bizRef.collection("products")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .get()
                 .await()
             val existingDestDoc = branchProductsSnap.documents.firstOrNull {
@@ -2464,6 +2502,7 @@ class PosRepository(
                     if (snap.getBoolean("isQuarantined") == true) {
                         throw IllegalStateException("Product ${item.name} is quarantined (expired/recalled) and cannot be sold.")
                     }
+                    if (snap.getString("itemType")?.equals("SERVICE", ignoreCase = true) == true) continue
                     val currentStock = snap.getLong("stockQty") ?: 0L
                     val neededUnits = item.effectiveStockUnitsForDeduction
                     if (!allowNeg && currentStock < neededUnits) {
@@ -2508,6 +2547,7 @@ class PosRepository(
                 // 4. Write stock deductions & movements
                 for ((item, pair) in productSnaps) {
                     val (ref, snap) = pair
+                    if (snap.getString("itemType")?.equals("SERVICE", ignoreCase = true) == true) continue
                     val prevQty = snap.getLong("stockQty") ?: 0L
                     val deductedUnits = item.effectiveStockUnitsForDeduction
                     val newQty = prevQty - deductedUnits
@@ -2623,9 +2663,15 @@ class PosRepository(
                 val resolvedDiscountAuthor = discountAppliedBy.ifBlank {
                     if (totals.totalDiscountMinor > 0L) cashierName else ""
                 }
+                val serviceProductIds = productSnaps.mapNotNull { (item, pair) ->
+                    item.productId.takeIf {
+                        pair.second.getString("itemType")?.equals("SERVICE", ignoreCase = true) == true
+                    }
+                }.toSet()
                 val itemMaps = cartItems.map { ci ->
                     mapOf(
                         "productId" to ci.productId,
+                        "isService" to (ci.isService || ci.productId in serviceProductIds),
                         "name" to ci.name,
                         "sku" to ci.sku,
                         "barcode" to ci.barcode,
@@ -2641,6 +2687,7 @@ class PosRepository(
                         "taxRateBps" to ci.taxRateBps,
                         "taxCalculationType" to ci.taxCalculationType.name,
                         "fixedTaxMinorPerUnit" to ci.fixedTaxMinorPerUnit,
+                        "taxEnabled" to ci.taxEnabled,
                         "netLineMinor" to ci.netLineMinor
                     )
                 }
@@ -2883,6 +2930,7 @@ class PosRepository(
                     put("sku", ci.sku)
                     put("barcode", ci.barcode)
                     put("unit", ci.unit)
+                    put("isService", ci.isService)
                     put("qty", ci.effectiveStockUnitsForDeduction)
                     put("fractionalQty", ci.fractionalQty?.stripTrailingZeros()?.toPlainString() ?: "")
                     put("unitCostMinor", ci.unitCostMinor)
@@ -2985,6 +3033,7 @@ class PosRepository(
                     existing to false
                 } else {
                     cartItems.forEach { item ->
+                        if (item.isService) return@forEach
                         val deductUnits = item.effectiveStockUnitsForDeduction
                         val updatedRows = if (business.allowNegativeStock) {
                             productDao.decrementLocalStockAllowNegative(
@@ -3069,7 +3118,7 @@ class PosRepository(
         var nextInvoiceSeq = runCatching {
             val existingDocs = db.collection("businesses").document(business.id)
                 .collection("sales")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .get()
                 .await()
                 .documents
@@ -3325,7 +3374,7 @@ class PosRepository(
             val bizRef = db.collection("businesses").document(business.id)
             val saleRef = bizRef.collection("sales").document(sale.id)
             val paymentDocs = bizRef.collection("payments")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .get()
                 .await()
                 .documents
@@ -3571,6 +3620,7 @@ class PosRepository(
 
                 val fullBasketReads = if (activeReturnLines.isEmpty() && restoreInventory) {
                     authItems.mapNotNull { itemMap ->
+                        if (itemMap["isService"] == true) return@mapNotNull null
                         val pid = itemMap["productId"] as? String ?: return@mapNotNull null
                         val qty = (itemMap["qty"] as? Number)?.toLong() ?: 0L
                         val name = itemMap["name"] as? String ?: "Item"
@@ -3621,6 +3671,7 @@ class PosRepository(
                     for ((line, pair) in itemLevelReads) {
                         val (pRef, prodSnap) = pair
                         if (!prodSnap.exists() || line.returnedQty <= 0L) continue
+                        if (prodSnap.getString("itemType")?.equals("SERVICE", ignoreCase = true) == true) continue
                         val prevStock = prodSnap.getLong("stockQty") ?: 0L
                         val prevDamaged = prodSnap.getLong("damagedQty") ?: 0L
                         val prevExpired = prodSnap.getLong("expiredQty") ?: 0L
@@ -3711,7 +3762,8 @@ class PosRepository(
                 } else {
                     for ((triple, prodSnap) in fullBasketReads) {
                         val (pRef, qty, name) = triple
-                        if (prodSnap.exists() && qty > 0L) {
+                        val isService = prodSnap.getString("itemType")?.equals("SERVICE", ignoreCase = true) == true
+                        if (prodSnap.exists() && !isService && qty > 0L) {
                             val prevQty = prodSnap.getLong("stockQty") ?: 0L
                             val nextQty = prevQty + qty
                             tx.update(pRef, mapOf("stockQty" to nextQty, "updatedAt" to FieldValue.serverTimestamp()))
@@ -3865,7 +3917,7 @@ class PosRepository(
 
             val candidateDuplicateRefs = if (normalizedProviderTxId.isNotBlank()) {
                 bizRef.collection("payments")
-                    .whereArrayContains("memberUids", uid)
+                    .memberScopedQuery(uid, platformAdminAllowed)
                     .get()
                     .await()
                     .documents
@@ -4884,7 +4936,7 @@ class PosRepository(
             val bizRef = db.collection("businesses").document(business.id)
             val memberRef = bizRef.collection("members").document(cleanStaffUid)
             val existingSnap = bizRef.collection("members")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .get()
                 .await()
                 .documents
@@ -5033,7 +5085,7 @@ class PosRepository(
         val refsToUpdate = mutableListOf<com.google.firebase.firestore.DocumentReference>()
         for (col in mutableCollections) {
             val docs = bizRef.collection(col)
-                .whereArrayContains("memberUids", callerUid)
+                .memberScopedQuery(callerUid, platformAdminAllowed)
                 .get()
                 .await()
                 .documents
@@ -5117,10 +5169,11 @@ class PosRepository(
                     "unitPriceMinor" to ci.unitPriceMinor,
                     "unitCostMinor" to ci.unitCostMinor,
                     "lineDiscountMinor" to ci.lineDiscountMinor,
-                    "taxRateBps" to ci.taxRateBps,
-                    "taxCalculationType" to ci.taxCalculationType.name,
-                    "fixedTaxMinorPerUnit" to ci.fixedTaxMinorPerUnit,
-                    "netLineMinor" to ci.netLineMinor
+                        "taxRateBps" to ci.taxRateBps,
+                        "taxCalculationType" to ci.taxCalculationType.name,
+                        "fixedTaxMinorPerUnit" to ci.fixedTaxMinorPerUnit,
+                        "taxEnabled" to ci.taxEnabled,
+                        "netLineMinor" to ci.netLineMinor
                 )
             }
             bizRef.collection("sales").document(quoteId).set(
@@ -5286,7 +5339,7 @@ class PosRepository(
             // 1. Discover all businesses associated with this user
             val bizDocs = runCatching {
                 db.collection("businesses")
-                    .whereArrayContains("memberUids", uid)
+                    .memberScopedQuery(uid, platformAdminAllowed)
                     .get()
                     .await()
                     .documents
@@ -5323,7 +5376,7 @@ class PosRepository(
                 for (sub in ownerDeletableSubcollections) {
                     runCatching {
                         val subDocs = bizRef.collection(sub)
-                            .whereArrayContains("memberUids", uid)
+                            .memberScopedQuery(uid, platformAdminAllowed)
                             .get()
                             .await()
                             .documents
@@ -5345,7 +5398,7 @@ class PosRepository(
                 }
                 runCatching {
                     val memberDocs = bizRef.collection("members")
-                        .whereArrayContains("memberUids", uid)
+                        .memberScopedQuery(uid, platformAdminAllowed)
                         .get()
                         .await()
                         .documents

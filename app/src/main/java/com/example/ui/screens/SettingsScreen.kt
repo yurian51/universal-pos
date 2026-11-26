@@ -1627,7 +1627,7 @@ private fun SettingsMetricCard(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun BusinessSettingsEditor(
     biz: Business,
@@ -1648,6 +1648,8 @@ private fun BusinessSettingsEditor(
     var name by remember(biz.id) { mutableStateOf(biz.name) }
     var bizType by remember(biz.id) { mutableStateOf(biz.businessType) }
     var activeProfiles by remember(biz.id) { mutableStateOf(BusinessDnaEngine.activeProfiles(biz)) }
+    var dnaProfileSearch by remember(biz.id) { mutableStateOf("") }
+    var dnaProfileMenuExpanded by remember(biz.id) { mutableStateOf(false) }
     var country by remember(biz.id) { mutableStateOf(biz.country) }
     var currency by remember(biz.id) { mutableStateOf(biz.currency.ifBlank { "TZS" }.uppercase()) }
     var fxSummary by remember(biz.id) { mutableStateOf(biz.fxRatesSummary) }
@@ -2294,21 +2296,84 @@ private fun BusinessSettingsEditor(
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Universal Business DNA (${activeProfiles.size}/${IndustryProfile.entries.size} Active)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Text("Activate any combination of industry profiles simultaneously without hard-coded silos.", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    IndustryProfile.entries.forEach { prof ->
-                        val selected = activeProfiles.contains(prof)
-                        FilterChip(
-                            enabled = canManageSettings,
-                            selected = selected,
-                            onClick = {
-                                val next = if (selected && activeProfiles.size > 1) activeProfiles - prof else activeProfiles + prof
-                                activeProfiles = next
-                                if (next.contains(IndustryProfile.RESTAURANT) || next.contains(IndustryProfile.HOSPITALITY)) enableRestaurant = true
-                                if (next.contains(IndustryProfile.PHARMACY) || next.contains(IndustryProfile.HEALTHCARE)) enablePharmacy = true
-                            },
-                            label = { Text(prof.displayName, style = MaterialTheme.typography.labelSmall) },
-                            modifier = Modifier.testTag("dna_profile_${prof.name}")
-                        )
+                val activeProfileSummary = activeProfiles
+                    .sortedBy { it.displayName }
+                    .take(3)
+                    .joinToString(" · ") { it.displayName }
+                Text(
+                    text = if (activeProfiles.size > 3) "$activeProfileSummary +${activeProfiles.size - 3} more" else activeProfileSummary,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = posColors.mutedText,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                ExposedDropdownMenuBox(
+                    expanded = dnaProfileMenuExpanded && canManageSettings,
+                    onExpandedChange = { if (canManageSettings) dnaProfileMenuExpanded = it },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedTextField(
+                        enabled = canManageSettings,
+                        value = dnaProfileSearch,
+                        onValueChange = {
+                            dnaProfileSearch = it
+                            dnaProfileMenuExpanded = true
+                        },
+                        label = { Text("Search industry profiles (${IndustryProfile.entries.size})") },
+                        placeholder = { Text("Try retail, stationery, healthcare...") },
+                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = dnaProfileMenuExpanded && canManageSettings) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().menuAnchor().testTag("settings_dna_profile_search")
+                    )
+                    val query = dnaProfileSearch.trim()
+                    val matchingProfiles = IndustryProfile.entries.filter { profile ->
+                        query.isBlank() || profile.displayName.contains(query, ignoreCase = true) ||
+                            profile.categoryGroup.contains(query, ignoreCase = true) ||
+                            profile.highlights.contains(query, ignoreCase = true)
+                    }
+                    ExposedDropdownMenu(
+                        expanded = dnaProfileMenuExpanded && canManageSettings,
+                        onDismissRequest = { dnaProfileMenuExpanded = false }
+                    ) {
+                        if (matchingProfiles.isEmpty()) {
+                            DropdownMenuItem(
+                                text = { Text("No matching industry profiles") },
+                                enabled = false,
+                                onClick = {}
+                            )
+                        } else {
+                            matchingProfiles.groupBy { it.categoryGroup }.toSortedMap().forEach { (group, profiles) ->
+                                Text(
+                                    group,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = posColors.accentBlue,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                )
+                                profiles.forEach { profile ->
+                                    val selected = activeProfiles.contains(profile)
+                                    DropdownMenuItem(
+                                        text = {
+                                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Text(profile.displayName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                                Text(profile.highlights, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                        },
+                                        leadingIcon = {
+                                            Checkbox(checked = selected, onCheckedChange = null, enabled = canManageSettings)
+                                        },
+                                        onClick = {
+                                            val next = if (selected && activeProfiles.size > 1) activeProfiles - profile else activeProfiles + profile
+                                            activeProfiles = next
+                                            if (next.contains(IndustryProfile.RESTAURANT) || next.contains(IndustryProfile.HOSPITALITY)) enableRestaurant = true
+                                            if (next.contains(IndustryProfile.PHARMACY) || next.contains(IndustryProfile.HEALTHCARE)) enablePharmacy = true
+                                        },
+                                        modifier = Modifier.testTag("dna_profile_${profile.name}")
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -2376,8 +2441,24 @@ private fun BusinessSettingsEditor(
                     Switch(enabled = canManageSettings, checked = enablePharmacy, onCheckedChange = { enablePharmacy = it }, modifier = Modifier.testTag("toggle_pharmacy_module"))
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Tax-Inclusive Catalog Pricing", style = MaterialTheme.typography.bodySmall)
-                    Switch(enabled = canManageSettings, checked = taxInclusive, onCheckedChange = { taxInclusive = it })
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Tax-Inclusive Catalog Pricing", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (isSw) {
+                                if (taxInclusive) "VAT hutolewa ndani ya bei; jumla haiongezeki." else "VAT huongezwa juu ya bei iliyowekwa."
+                            } else {
+                                if (taxInclusive) "VAT is extracted from the price; the total stays fixed." else "VAT is added on top of the listed price."
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = posColors.mutedText
+                        )
+                    }
+                    Switch(
+                        enabled = canManageSettings,
+                        checked = taxInclusive,
+                        onCheckedChange = { taxInclusive = it },
+                        modifier = Modifier.testTag("tax_inclusive_pricing_switch")
+                    )
                 }
             }
         }

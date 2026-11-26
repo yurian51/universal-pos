@@ -54,7 +54,7 @@ object InventoryAlertEvaluator {
         customThresholdOverride: Long = 0L
     ): List<InventoryThresholdBreach> {
         return products.asSequence()
-            .filter { it.isActive }
+            .filter { it.isActive && !it.isService }
             .mapNotNull { product ->
                 val threshold = if (customThresholdOverride > 0L) {
                     customThresholdOverride

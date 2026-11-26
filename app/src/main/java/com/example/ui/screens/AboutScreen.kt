@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,29 +10,38 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.VerifiedUser
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.data.security.AndroidKeystoreVault
@@ -48,6 +56,7 @@ fun AboutScreen(
 ) {
     val uriHandler = LocalUriHandler.current
     val posColors = LocalPosColors.current
+    var showTechnicalDetails by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -56,143 +65,189 @@ fun AboutScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Clean text-based developer identity (no invented logo)
         Card(
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, posColors.accentBlue.copy(alpha = 0.25f)),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f))
         ) {
-            Column(
-                modifier = Modifier.padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = posColors.accentBlueContainer
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(60.dp)
                 ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                        Icon(
+                            Icons.Filled.PointOfSale,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = AppBrand.DEVELOPER_NAME.uppercase(),
-                        style = MaterialTheme.typography.labelMedium,
+                        "ABOUT THE APP",
+                        style = MaterialTheme.typography.labelSmall,
                         fontFamily = JetBrainsMonoFamily,
                         fontWeight = FontWeight.Bold,
-                        color = posColors.accentBlue,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = AppBrand.APP_NAME.uppercase(),
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = AppBrand.DEVELOPER_ATTRIBUTION,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.testTag("about_developer_attribution")
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier
-                        .clickable { uriHandler.openUri(AppBrand.OFFICIAL_WEBSITE) }
-                        .padding(vertical = 4.dp)
-                        .testTag("about_website_link")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Language,
-                        contentDescription = "Official Website",
-                        tint = posColors.accentBlue,
-                        modifier = Modifier.size(18.dp)
+                        color = posColors.accentBlue
                     )
                     Text(
-                        text = AppBrand.OFFICIAL_WEBSITE,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = posColors.accentBlue,
-                        textDecoration = TextDecoration.Underline,
-                        fontWeight = FontWeight.SemiBold
+                        AppBrand.APP_NAME,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                        contentDescription = "Open website",
-                        tint = posColors.accentBlue,
-                        modifier = Modifier.size(15.dp)
-                    )
-                }
-            }
-        }
-
-        Card(
-            shape = RoundedCornerShape(14.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Application Information", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                HorizontalDivider()
-                InfoLine("Application", AppBrand.APP_NAME)
-                InfoLine("Developer", AppBrand.DEVELOPER_NAME)
-                InfoLine("Official Website", AppBrand.OFFICIAL_WEBSITE)
-                InfoLine("Platform", AppBrand.PLATFORM)
-                InfoLine("Package ID", AppBrand.PACKAGE_ID)
-                InfoLine("Version", "${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})")
-                InfoLine("Minimum Android SDK", "API 26 (Android 8.0)")
-                if (deviceSessionId.isNotBlank()) {
-                    InfoLine("Device Session ID", deviceSessionId)
-                }
-                if (preferredPrinterName.isNotBlank()) {
-                    InfoLine("Configured Printer", preferredPrinterName)
-                }
-            }
-        }
-
-        Card(
-            shape = RoundedCornerShape(14.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Filled.Security, contentDescription = null, tint = posColors.success)
-                    Text("Security & Storage Architecture", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                }
-                Text(
-                    text = AndroidKeystoreVault.getKeystoreStatusSummary(),
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = JetBrainsMonoFamily
-                )
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = posColors.accentBlue, modifier = Modifier.size(16.dp))
                     Text(
-                        text = "Zero-trust Firebase tenant isolation, offline-first Room v3 outbox, and hardware-backed encryption.",
+                        AppBrand.DEVELOPER_ATTRIBUTION,
                         style = MaterialTheme.typography.bodySmall,
-                        color = posColors.mutedText
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f),
+                        modifier = Modifier.testTag("about_developer_attribution")
                     )
+                    Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f)) {
+                        Text(
+                            "Version ${BuildConfig.VERSION_NAME}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = posColors.mutedText,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
                 }
             }
         }
 
-        Button(
-            onClick = { uriHandler.openUri(AppBrand.OFFICIAL_WEBSITE) },
-            modifier = Modifier.fillMaxWidth().testTag("open_altavox_website_button")
-        ) {
-            Icon(Icons.Filled.Language, contentDescription = null)
-            Spacer(Modifier.size(8.dp))
-            Text("Visit Official Altavox Tech Website (${AppBrand.OFFICIAL_WEBSITE})")
+        Column(Modifier.fillMaxWidth().testTag("about_website_link")) {
+            OutlinedButton(
+                onClick = { uriHandler.openUri(AppBrand.OFFICIAL_WEBSITE) },
+                modifier = Modifier.fillMaxWidth().testTag("open_altavox_website_button"),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Icon(Icons.Filled.Language, contentDescription = null, tint = posColors.accentBlue)
+                Spacer(Modifier.width(10.dp))
+                Text(AppBrand.OFFICIAL_WEBSITE, modifier = Modifier.weight(1f), textAlign = TextAlign.Start)
+                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open official website")
+            }
         }
+
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = posColors.successContainer.copy(alpha = 0.7f)
+        ) {
+            Row(
+                modifier = Modifier.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = posColors.success)
+                Text(
+                    "Business data is protected with workspace access controls and Android Keystore encryption.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, posColors.border)
+        ) {
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                TextButton(
+                    onClick = { showTechnicalDetails = !showTechnicalDetails },
+                    modifier = Modifier.fillMaxWidth().testTag("about_technical_details_toggle")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                if (showTechnicalDetails) "Hide technical details" else "Technical details",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                "Package, device and security information",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = posColors.mutedText
+                            )
+                        }
+                        Icon(
+                            if (showTechnicalDetails) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            contentDescription = null,
+                            tint = posColors.accentBlue
+                        )
+                    }
+                }
+                if (showTechnicalDetails) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(bottom = 12.dp)) {
+                        HorizontalDivider(color = posColors.border)
+                        InfoLine("Application", AppBrand.APP_NAME)
+                        InfoLine("Developer", AppBrand.DEVELOPER_NAME)
+                        InfoLine("Platform", AppBrand.PLATFORM)
+                        InfoLine("Package ID", AppBrand.PACKAGE_ID, monospace = true)
+                        InfoLine("Version", "${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})")
+                        InfoLine("Minimum Android", "API 26 · Android 8.0+")
+                        if (deviceSessionId.isNotBlank()) InfoLine("Device session", deviceSessionId, monospace = true)
+                        if (preferredPrinterName.isNotBlank()) InfoLine("Configured printer", preferredPrinterName)
+                        HorizontalDivider(color = posColors.border)
+                        Text("Storage security", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Text(
+                                AndroidKeystoreVault.getKeystoreStatusSummary(),
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = JetBrainsMonoFamily,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
     }
 }
 
 @Composable
-private fun InfoLine(label: String, value: String) {
+private fun InfoLine(label: String, value: String, monospace: Boolean = false) {
+    val posColors = LocalPosColors.current
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label, style = MaterialTheme.typography.bodySmall, color = LocalPosColors.current.mutedText)
-        Text(value, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+        Text(
+            label,
+            modifier = Modifier.weight(0.85f),
+            style = MaterialTheme.typography.bodySmall,
+            color = posColors.mutedText,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            value,
+            modifier = Modifier.weight(1.15f),
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = if (monospace) JetBrainsMonoFamily else MaterialTheme.typography.bodySmall.fontFamily,
+            textAlign = TextAlign.End,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

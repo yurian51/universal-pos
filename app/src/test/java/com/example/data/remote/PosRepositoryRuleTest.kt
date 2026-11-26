@@ -902,6 +902,78 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
         assertTrue(warranties.first().upiCode.startsWith("UPI-"))
     }
 
+    @Test
+    fun serviceSaleDoesNotRequireOrDeductInventoryStock() = runBlocking {
+        val email = "service_sale_${UUID.randomUUID().toString().take(8)}@pos.co.tz"
+        signInTestUser(email)
+        val repo = PosRepository(firestore, localDb = null, auth = auth)
+        val profile = withTimeout(TIMEOUT_MS) {
+            repo.ensureWorkspaceBootstrapped("Service Seller", email).getOrThrow()
+        }
+        val business = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeBusinesses().first { rows -> rows.any { it.id == profile.activeBusinessId } }
+        }.first { it.id == profile.activeBusinessId }
+        val serviceId = withTimeout(TIMEOUT_MS) {
+            repo.saveProduct(
+                business = business,
+                product = Product(
+                    branchId = profile.activeBranchId,
+                    itemType = "SERVICE",
+                    name = "Passport-size Photos",
+                    sku = "SRV-PHOTO-${UUID.randomUUID().toString().take(6)}",
+                    unit = "Photo",
+                    sellingPriceMinor = 3000L,
+                    stockQty = 0L,
+                    minStockLevel = 5L
+                ),
+                actorName = "Service Seller",
+                actorRole = "BUSINESS_OWNER"
+            ).getOrThrow()
+        }
+        val service = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeProducts(business.id).first { rows -> rows.any { it.id == serviceId } }
+        }.first { it.id == serviceId }
+        val cartItem = CartItem(
+            productId = service.id,
+            name = service.name,
+            sku = service.sku,
+            unit = service.unit,
+            qty = 1L,
+            availableStock = 0L,
+            unitCostMinor = 0L,
+            unitPriceMinor = service.sellingPriceMinor,
+            taxRateBps = service.taxRateBps,
+            isService = true
+        )
+        val totals = PosCalculator.calculateSaleTotals(listOf(cartItem))
+        val idempotencyKey = "service_${UUID.randomUUID()}"
+
+        withTimeout(TIMEOUT_MS) {
+            repo.completeSaleAtomic(
+                business = business,
+                branchId = profile.activeBranchId,
+                cashierName = "Service Seller",
+                cashierRole = "BUSINESS_OWNER",
+                customer = null,
+                cartItems = listOf(cartItem),
+                cartDiscountMinor = 0L,
+                cartDiscountPercent = 0,
+                payments = listOf(SplitPaymentEntry(PaymentMethod.CASH, totals.totalMinor)),
+                activeCashSessionId = null,
+                idempotencyKey = idempotencyKey
+            ).getOrThrow()
+        }
+
+        val savedService = firestore.collection("businesses").document(business.id)
+            .collection("products").document(serviceId).get().await()
+        assertEquals(0L, savedService.getLong("stockQty"))
+        val stockMovements = firestore.collection("businesses").document(business.id)
+            .collection("stock_movements")
+            .whereArrayContains("memberUids", business.ownerId)
+            .get().await().documents
+        assertFalse(stockMovements.any { it.getString("productId") == serviceId })
+    }
+
     private companion object {
         const val TIMEOUT_MS = 8000L
         const val FLOW_TIMEOUT_MS = 5000L
