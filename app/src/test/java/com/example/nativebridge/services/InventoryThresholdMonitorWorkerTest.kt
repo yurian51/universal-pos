@@ -37,16 +37,18 @@ class InventoryThresholdMonitorWorkerTest {
     }
 
     @Test
-    fun `evaluator detects out-of-stock and low-stock items using SKU threshold and ignores inactive SKUs`() {
+    fun `evaluator detects stock breaches and ignores inactive SKUs and services`() {
         val products = listOf(
             Product(id = "p1", name = "Cooking Oil 5L", sku = "OIL-5L", stockQty = 0L, minStockLevel = 5L, isActive = true),
             Product(id = "p2", name = "Basmati Rice 2kg", sku = "RIC-2K", stockQty = 4L, minStockLevel = 5L, isActive = true),
             Product(id = "p3", name = "Sugar 1kg", sku = "SUG-1K", stockQty = 12L, minStockLevel = 5L, isActive = true),
-            Product(id = "p4", name = "Discontinued Soda", sku = "OLD-1", stockQty = 0L, minStockLevel = 5L, isActive = false)
+            Product(id = "p4", name = "Discontinued Soda", sku = "OLD-1", stockQty = 0L, minStockLevel = 5L, isActive = false),
+            Product(id = "p5", itemType = "SERVICE", name = "Passport Photo", sku = "SRV-PHOTO", stockQty = 0L, minStockLevel = 5L, isActive = true)
         )
 
         val breaches = InventoryAlertEvaluator.findThresholdBreaches(products)
         assertEquals(2, breaches.size)
+        assertFalse(breaches.any { it.productId == "p5" })
         assertEquals("p1", breaches[0].productId)
         assertTrue(breaches[0].isOutOfStock)
         assertEquals("p2", breaches[1].productId)

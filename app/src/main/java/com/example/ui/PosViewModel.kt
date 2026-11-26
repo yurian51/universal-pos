@@ -3433,7 +3433,8 @@ class PosViewModel @AssistedInject constructor(
         cashSessions: List<CashSession>
     ): List<PosNotification> {
         val list = mutableListOf<PosNotification>()
-        val outCount = products.count { it.stockQty <= 0L }
+        val stockTrackedProducts = products.filter { it.isActive && !it.isService }
+        val outCount = stockTrackedProducts.count { it.stockQty <= 0L }
         if (outCount > 0) {
             list.add(
                 PosNotification(
@@ -3445,7 +3446,7 @@ class PosViewModel @AssistedInject constructor(
                 )
             )
         }
-        val lowCount = products.count { it.stockQty in 1..it.minStockLevel }
+        val lowCount = stockTrackedProducts.count { it.stockQty in 1..it.minStockLevel }
         if (lowCount > 0) {
             list.add(
                 PosNotification(
@@ -3460,8 +3461,8 @@ class PosViewModel @AssistedInject constructor(
         val cutoffIso = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(
             Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, 90) }.time
         )
-        val quarantined = products.count { it.isQuarantined }
-        val expiring = products.count { it.expiryDateIso.isNotBlank() && it.expiryDateIso <= cutoffIso }
+        val quarantined = stockTrackedProducts.count { it.isQuarantined }
+        val expiring = stockTrackedProducts.count { it.expiryDateIso.isNotBlank() && it.expiryDateIso <= cutoffIso }
         if (quarantined > 0 || expiring > 0) {
             list.add(
                 PosNotification(

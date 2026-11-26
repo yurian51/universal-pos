@@ -2464,6 +2464,7 @@ class PosRepository(
                     if (snap.getBoolean("isQuarantined") == true) {
                         throw IllegalStateException("Product ${item.name} is quarantined (expired/recalled) and cannot be sold.")
                     }
+                    if (snap.getString("itemType")?.equals("SERVICE", ignoreCase = true) == true) continue
                     val currentStock = snap.getLong("stockQty") ?: 0L
                     val neededUnits = item.effectiveStockUnitsForDeduction
                     if (!allowNeg && currentStock < neededUnits) {
@@ -2508,6 +2509,7 @@ class PosRepository(
                 // 4. Write stock deductions & movements
                 for ((item, pair) in productSnaps) {
                     val (ref, snap) = pair
+                    if (snap.getString("itemType")?.equals("SERVICE", ignoreCase = true) == true) continue
                     val prevQty = snap.getLong("stockQty") ?: 0L
                     val deductedUnits = item.effectiveStockUnitsForDeduction
                     val newQty = prevQty - deductedUnits
@@ -2623,9 +2625,15 @@ class PosRepository(
                 val resolvedDiscountAuthor = discountAppliedBy.ifBlank {
                     if (totals.totalDiscountMinor > 0L) cashierName else ""
                 }
+                val serviceProductIds = productSnaps.mapNotNull { (item, pair) ->
+                    item.productId.takeIf {
+                        pair.second.getString("itemType")?.equals("SERVICE", ignoreCase = true) == true
+                    }
+                }.toSet()
                 val itemMaps = cartItems.map { ci ->
                     mapOf(
                         "productId" to ci.productId,
+                        "isService" to (ci.isService || ci.productId in serviceProductIds),
                         "name" to ci.name,
                         "sku" to ci.sku,
                         "barcode" to ci.barcode,
@@ -2883,6 +2891,7 @@ class PosRepository(
                     put("sku", ci.sku)
                     put("barcode", ci.barcode)
                     put("unit", ci.unit)
+                    put("isService", ci.isService)
                     put("qty", ci.effectiveStockUnitsForDeduction)
                     put("fractionalQty", ci.fractionalQty?.stripTrailingZeros()?.toPlainString() ?: "")
                     put("unitCostMinor", ci.unitCostMinor)
@@ -2985,6 +2994,7 @@ class PosRepository(
                     existing to false
                 } else {
                     cartItems.forEach { item ->
+                        if (item.isService) return@forEach
                         val deductUnits = item.effectiveStockUnitsForDeduction
                         val updatedRows = if (business.allowNegativeStock) {
                             productDao.decrementLocalStockAllowNegative(
@@ -3571,6 +3581,7 @@ class PosRepository(
 
                 val fullBasketReads = if (activeReturnLines.isEmpty() && restoreInventory) {
                     authItems.mapNotNull { itemMap ->
+                        if (itemMap["isService"] == true) return@mapNotNull null
                         val pid = itemMap["productId"] as? String ?: return@mapNotNull null
                         val qty = (itemMap["qty"] as? Number)?.toLong() ?: 0L
                         val name = itemMap["name"] as? String ?: "Item"
@@ -3621,6 +3632,7 @@ class PosRepository(
                     for ((line, pair) in itemLevelReads) {
                         val (pRef, prodSnap) = pair
                         if (!prodSnap.exists() || line.returnedQty <= 0L) continue
+                        if (prodSnap.getString("itemType")?.equals("SERVICE", ignoreCase = true) == true) continue
                         val prevStock = prodSnap.getLong("stockQty") ?: 0L
                         val prevDamaged = prodSnap.getLong("damagedQty") ?: 0L
                         val prevExpired = prodSnap.getLong("expiredQty") ?: 0L
@@ -3711,7 +3723,8 @@ class PosRepository(
                 } else {
                     for ((triple, prodSnap) in fullBasketReads) {
                         val (pRef, qty, name) = triple
-                        if (prodSnap.exists() && qty > 0L) {
+                        val isService = prodSnap.getString("itemType")?.equals("SERVICE", ignoreCase = true) == true
+                        if (prodSnap.exists() && !isService && qty > 0L) {
                             val prevQty = prodSnap.getLong("stockQty") ?: 0L
                             val nextQty = prevQty + qty
                             tx.update(pRef, mapOf("stockQty" to nextQty, "updatedAt" to FieldValue.serverTimestamp()))
