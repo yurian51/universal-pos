@@ -37,6 +37,53 @@ import java.io.File
 class ExcelAndTemplateEngineTest {
 
     @Test
+    fun inclusiveVatReceipt_keepsGrandTotalAndShowsTaxableBaseAndVat() {
+        val business = Business(
+            id = "biz_inclusive_receipt",
+            name = "Yurian Enterprise",
+            currency = "TZS",
+            taxRateBps = 1800L,
+            taxInclusivePricing = true
+        )
+        val sale = Sale(
+            id = "sale_inclusive_receipt",
+            businessId = business.id,
+            receiptNumber = "INV-2000",
+            taxEnabled = true,
+            subtotalMinor = 2000L,
+            taxMinor = 305L,
+            totalMinor = 2000L,
+            paidMinor = 2000L,
+            items = listOf(
+                mapOf(
+                    "productId" to "service_typing",
+                    "isService" to true,
+                    "name" to "Typing",
+                    "qty" to 4L,
+                    "unitPriceMinor" to 500L,
+                    "netLineMinor" to 2000L,
+                    "taxRateBps" to 1800L,
+                    "taxEnabled" to true
+                )
+            )
+        )
+
+        val thermal = ReceiptAndExportHelper.buildThermalReceiptText(business, null, sale)
+        val html = ReceiptAndExportHelper.buildReceiptHtml(business, null, sale, isA4Invoice = false)
+        val taxableValue = "Taxable value (excluding VAT): ${MoneyFormatter.format(1695L, "TZS")}"
+        val vatLine = "VAT included (18.0%): ${MoneyFormatter.format(305L, "TZS")}"
+
+        assertTrue(thermal.contains("Subtotal (tax inclusive)"))
+        assertTrue(thermal.contains(taxableValue))
+        assertTrue(thermal.contains(vatLine))
+        assertTrue(thermal.contains(MoneyFormatter.format(2000L, "TZS")))
+        assertTrue(html.contains("Subtotal (tax inclusive)"))
+        assertTrue(html.contains(taxableValue))
+        assertTrue(html.contains(vatLine))
+        assertTrue(html.contains(MoneyFormatter.format(2000L, "TZS")))
+    }
+
+    @Test
     fun excelWorkbook_productsRoundTripXlsxAndCsv() {
         val biz = Business(id = "b1", name = "Kariakoo Traders", currency = "TZS")
         val products = listOf(
@@ -506,7 +553,19 @@ class ExcelAndTemplateEngineTest {
         assertTrue(inclusiveHtml.contains("Subtotal (tax inclusive)"))
         assertTrue(inclusiveHtml.contains("Tax / VAT (included)"))
         assertTrue("Inclusive tax breakdown must extract 18% from 11,800 to 10,000 taxable value", inclusiveHtml.contains(MoneyFormatter.format(10_000L, "TZS")))
+        assertTrue(inclusiveHtml.contains(MoneyFormatter.format(1800L, "TZS")))
         assertTrue(inclusiveHtml.contains("Percentage-based tax"))
+
+        val taxOffHtml = UniversalInvoiceTemplateEngine.buildStyledHtml(
+            business = business.copy(taxInclusivePricing = true),
+            branch = null,
+            payload = payload.copy(taxMinor = 0L, taxEnabled = false),
+            overrideStyle = UniversalInvoiceTemplateStyle.CORPORATE_CLASSIC
+        )
+        assertTrue(taxOffHtml.contains("Tax / VAT (off)"))
+        assertTrue(taxOffHtml.contains("Tax disabled for this sale"))
+        assertTrue(taxOffHtml.contains("No tax"))
+        assertFalse(taxOffHtml.contains("TAX / VAT BREAKDOWN"))
 
         val exclusiveHtml = UniversalInvoiceTemplateEngine.buildStyledHtml(
             business = business.copy(taxInclusivePricing = false),

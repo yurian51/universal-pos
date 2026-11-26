@@ -2441,8 +2441,24 @@ private fun BusinessSettingsEditor(
                     Switch(enabled = canManageSettings, checked = enablePharmacy, onCheckedChange = { enablePharmacy = it }, modifier = Modifier.testTag("toggle_pharmacy_module"))
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Tax-Inclusive Catalog Pricing", style = MaterialTheme.typography.bodySmall)
-                    Switch(enabled = canManageSettings, checked = taxInclusive, onCheckedChange = { taxInclusive = it })
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Tax-Inclusive Catalog Pricing", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (isSw) {
+                                if (taxInclusive) "VAT hutolewa ndani ya bei; jumla haiongezeki." else "VAT huongezwa juu ya bei iliyowekwa."
+                            } else {
+                                if (taxInclusive) "VAT is extracted from the price; the total stays fixed." else "VAT is added on top of the listed price."
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = posColors.mutedText
+                        )
+                    }
+                    Switch(
+                        enabled = canManageSettings,
+                        checked = taxInclusive,
+                        onCheckedChange = { taxInclusive = it },
+                        modifier = Modifier.testTag("tax_inclusive_pricing_switch")
+                    )
                 }
             }
         }

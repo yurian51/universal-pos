@@ -2649,6 +2649,7 @@ class PosRepository(
                         "taxRateBps" to ci.taxRateBps,
                         "taxCalculationType" to ci.taxCalculationType.name,
                         "fixedTaxMinorPerUnit" to ci.fixedTaxMinorPerUnit,
+                        "taxEnabled" to ci.taxEnabled,
                         "netLineMinor" to ci.netLineMinor
                     )
                 }
@@ -5130,10 +5131,11 @@ class PosRepository(
                     "unitPriceMinor" to ci.unitPriceMinor,
                     "unitCostMinor" to ci.unitCostMinor,
                     "lineDiscountMinor" to ci.lineDiscountMinor,
-                    "taxRateBps" to ci.taxRateBps,
-                    "taxCalculationType" to ci.taxCalculationType.name,
-                    "fixedTaxMinorPerUnit" to ci.fixedTaxMinorPerUnit,
-                    "netLineMinor" to ci.netLineMinor
+                        "taxRateBps" to ci.taxRateBps,
+                        "taxCalculationType" to ci.taxCalculationType.name,
+                        "fixedTaxMinorPerUnit" to ci.fixedTaxMinorPerUnit,
+                        "taxEnabled" to ci.taxEnabled,
+                        "netLineMinor" to ci.netLineMinor
                 )
             }
             bizRef.collection("sales").document(quoteId).set(

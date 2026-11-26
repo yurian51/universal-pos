@@ -22,6 +22,29 @@ import com.example.domain.model.SaleDocument
 
 object ReceiptAndExportHelper {
 
+    private fun taxBreakdownLines(business: Business, sale: Sale, currency: String): List<String> {
+        if (!sale.taxEnabled) return listOf("Tax/VAT (off): ${MoneyFormatter.format(0L, currency)}")
+        if (!business.taxInclusivePricing) {
+            return listOf("Tax/VAT added: ${MoneyFormatter.format(sale.taxMinor, currency)}")
+        }
+
+        val taxableValue = (sale.subtotalMinor - sale.discountMinor - sale.taxMinor).coerceAtLeast(0L)
+        val rateBps = sale.items.asSequence()
+            .filter { it["taxEnabled"] as? Boolean != false }
+            .mapNotNull { (it["taxRateBps"] as? Number)?.toLong() }
+            .distinct()
+            .sorted()
+            .toList()
+            .ifEmpty { listOf(business.taxRateBps) }
+        val rateLabel = rateBps.joinToString(", ") { rate ->
+            String.format(java.util.Locale.US, "%.1f%%", rate / 100.0)
+        }
+        return listOf(
+            "Taxable value (excluding VAT): ${MoneyFormatter.format(taxableValue, currency)}",
+            "VAT included ($rateLabel): ${MoneyFormatter.format(sale.taxMinor, currency)}"
+        )
+    }
+
     fun buildThermalReceiptText(
         business: Business,
         branch: Branch?,
@@ -52,11 +75,12 @@ object ReceiptAndExportHelper {
             sb.appendLine("  $qty x ${MoneyFormatter.format(price, currency)} = ${MoneyFormatter.format(net, currency)}")
         }
         sb.appendLine(divider)
-        sb.appendLine("Subtotal: ${MoneyFormatter.format(sale.subtotalMinor, currency)}")
+        val subtotalLabel = if (sale.taxEnabled && business.taxInclusivePricing) "Subtotal (tax inclusive)" else "Subtotal"
+        sb.appendLine("$subtotalLabel: ${MoneyFormatter.format(sale.subtotalMinor, currency)}")
         if (sale.discountMinor > 0L) {
             sb.appendLine("Discount: -${MoneyFormatter.format(sale.discountMinor, currency)}")
         }
-        sb.appendLine("Tax/VAT:  ${MoneyFormatter.format(sale.taxMinor, currency)}")
+        taxBreakdownLines(business, sale, currency).forEach(sb::appendLine)
         sb.appendLine("TOTAL:    ${MoneyFormatter.format(sale.totalMinor, currency)}")
         sb.appendLine("Paid (${sale.paymentSummary}): ${MoneyFormatter.format(sale.paidMinor, currency)}")
         if (sale.balanceMinor > 0L) {
@@ -125,7 +149,11 @@ object ReceiptAndExportHelper {
             val net = (item["netLineMinor"] as? Number)?.toLong() ?: (qty * price)
             "<tr><td>$name</td><td style='text-align:right;'>$qty</td><td style='text-align:right;'>${MoneyFormatter.format(price, currency)}</td><td style='text-align:right;'>${MoneyFormatter.format(net, currency)}</td></tr>"
         }
+        val taxSummaryHtml = taxBreakdownLines(business, sale, currency).joinToString("") { line ->
+            "<div>${escapeHtml(line)}</div>"
+        }
         val title = if (isA4Invoice) "TAX INVOICE" else "POS RECEIPT"
+        val subtotalLabel = if (sale.taxEnabled && business.taxInclusivePricing) "Subtotal (tax inclusive)" else "Subtotal"
         val style = UniversalInvoiceTemplateStyle.fromCode(business.invoiceTemplateStyle)
         val accent = UniversalInvoiceTemplateEngine.resolveAccentColorHex(business, style)
         val frameCss = if (isA4Invoice) {
@@ -168,9 +196,9 @@ object ReceiptAndExportHelper {
               $rows
             </table>
             <div class="totals">
-              <div>Subtotal: ${MoneyFormatter.format(sale.subtotalMinor, currency)}</div>
+              <div>$subtotalLabel: ${MoneyFormatter.format(sale.subtotalMinor, currency)}</div>
               <div>Discount: -${MoneyFormatter.format(sale.discountMinor, currency)}</div>
-              <div>Tax/VAT: ${MoneyFormatter.format(sale.taxMinor, currency)}</div>
+              $taxSummaryHtml
               <div class="bold">GRAND TOTAL: ${MoneyFormatter.format(sale.totalMinor, currency)}</div>
               <div>Payment (${escapeHtml(sale.paymentSummary)}): ${MoneyFormatter.format(sale.paidMinor, currency)}</div>
               <div>Change: ${MoneyFormatter.format(sale.balanceMinor, currency)}</div>

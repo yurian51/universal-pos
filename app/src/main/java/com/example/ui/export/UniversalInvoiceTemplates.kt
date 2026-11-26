@@ -271,7 +271,8 @@ data class UniversalInvoiceRenderPayload(
     val notes: String,
     val qrPayload: String,
     val upiCode: String,
-    val idempotencyRef: String
+    val idempotencyRef: String,
+    val taxEnabled: Boolean = true
 )
 
 object UniversalInvoiceTemplateEngine {
@@ -309,6 +310,7 @@ object UniversalInvoiceTemplateEngine {
             subtotalMinor = sale.subtotalMinor,
             discountMinor = sale.discountMinor,
             taxMinor = sale.taxMinor,
+            taxEnabled = sale.taxEnabled,
             totalMinor = sale.totalMinor,
             paidMinor = sale.paidMinor,
             balanceMinor = sale.balanceMinor,
@@ -423,7 +425,10 @@ object UniversalInvoiceTemplateEngine {
             CommerceIdentityEngine.encodeQrSvg(payload.qrPayload, modulePx = qrModulePx, quietZoneModules = 1)
         } else ""
 
-        val hasFixedTaxItems = payload.items.any { item ->
+        val taxedItems = payload.items.filter { item ->
+            payload.taxEnabled && (item["taxEnabled"] as? Boolean ?: true)
+        }
+        val hasFixedTaxItems = taxedItems.any { item ->
             val typeStr = (item["taxCalculationType"] as? String).orEmpty()
             val fixedPerUnit = (item["fixedTaxMinorPerUnit"] as? Number)?.toLong() ?: 0L
             typeStr.equals("FIXED_AMOUNT", ignoreCase = true) || fixedPerUnit > 0L
@@ -445,10 +450,12 @@ object UniversalInvoiceTemplateEngine {
                 "background:#F8FAFC;"
             } else ""
             val skuSub = if (sku.isNotBlank()) "<div style='font-size:10px;color:#64748B;'>SKU: $sku</div>" else ""
-            val taxCell = if (isFixedLine) {
-                "Fixed ${MoneyFormatter.format(fixedPerUnit, currency)}/unit"
-            } else {
-                String.format(Locale.US, "%.1f%%", taxRate / 100.0)
+            val itemTaxEnabled = payload.taxEnabled && (item["taxEnabled"] as? Boolean ?: true)
+            val taxCell = when {
+                !itemTaxEnabled -> "No tax"
+                isFixedLine -> "Fixed ${MoneyFormatter.format(fixedPerUnit, currency)}/unit"
+                business.taxInclusivePricing -> "${String.format(Locale.US, "%.1f%%", taxRate / 100.0)} included"
+                else -> String.format(Locale.US, "%.1f%%", taxRate / 100.0)
             }
             """
             <tr style="$zebra">
@@ -467,7 +474,7 @@ object UniversalInvoiceTemplateEngine {
         val percentageSlabs = linkedMapOf<Long, Pair<BigInteger, BigInteger>>()
         var fixedTaxTotalBig = BigInteger.ZERO
         var fixedTaxableBig = BigInteger.ZERO
-        payload.items.forEach { item ->
+        taxedItems.forEach { item ->
             val qty = ((item["qty"] as? Number)?.toLong() ?: 1L).coerceAtLeast(0L)
             val price = ((item["unitPriceMinor"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
             val disc = ((item["lineDiscountMinor"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
@@ -503,6 +510,7 @@ object UniversalInvoiceTemplateEngine {
         }
 
         val taxModeText = when {
+            !payload.taxEnabled -> "Tax disabled for this sale"
             hasFixedTaxItems -> "Tax type: Fixed amount ($currency per unit)"
             business.taxInclusivePricing -> "Tax type: Percentage-based tax • Inclusive (included in item prices)"
             else -> "Tax type: Percentage-based tax • Exclusive (added to item prices)"
@@ -625,8 +633,9 @@ object UniversalInvoiceTemplateEngine {
         val bodyPad = if (usesFullBanner) "padding:14px 18px;" else ""
         val termsText = business.invoiceTermsAndConditions.ifBlank { business.receiptFooter }
         val sigLabel = business.invoiceSignatureLabel.ifBlank { "Authorized Signatory" }
-        val subtotalLabel = if (!hasFixedTaxItems && business.taxInclusivePricing) "Subtotal (tax inclusive)" else "Subtotal"
+        val subtotalLabel = if (payload.taxEnabled && !hasFixedTaxItems && business.taxInclusivePricing) "Subtotal (tax inclusive)" else "Subtotal"
         val taxTotalLabel = when {
+            !payload.taxEnabled -> "Tax / VAT (off)"
             hasFixedTaxItems -> "Tax / Fixed Levy"
             business.taxInclusivePricing -> "Tax / VAT (included)"
             else -> "Tax / VAT (added)"
@@ -747,17 +756,35 @@ object UniversalInvoiceTemplateEngine {
             business = business,
             inlineStyle = "width:42px;height:42px;object-fit:cover;border-radius:50%;display:block;margin:0 auto 6px;border:1px solid #CBD5E1;background:#FFFFFF;"
         )
-        val hasFixedTaxItems = payload.items.any { item ->
+        val taxedItems = payload.items.filter { item ->
+            payload.taxEnabled && (item["taxEnabled"] as? Boolean ?: true)
+        }
+        val hasFixedTaxItems = taxedItems.any { item ->
             val typeStr = (item["taxCalculationType"] as? String).orEmpty()
             val fixedPerUnit = (item["fixedTaxMinorPerUnit"] as? Number)?.toLong() ?: 0L
             typeStr.equals("FIXED_AMOUNT", ignoreCase = true) || fixedPerUnit > 0L
         }
-        val subtotalLabel = if (!hasFixedTaxItems && business.taxInclusivePricing) "Subtotal (tax inclusive)" else "Subtotal"
+        val subtotalLabel = if (payload.taxEnabled && !hasFixedTaxItems && business.taxInclusivePricing) "Subtotal (tax inclusive)" else "Subtotal"
         val taxNote = when {
+            !payload.taxEnabled -> "Tax disabled for this sale"
             hasFixedTaxItems -> "Tax type: Fixed amount per unit"
             business.taxInclusivePricing -> "Tax type: Percentage • Tax included in item prices"
             else -> "Tax type: Percentage • Tax added to item prices"
         }
+        val inclusiveTaxableValue = BigInteger.valueOf(payload.subtotalMinor)
+            .subtract(BigInteger.valueOf(payload.discountMinor))
+            .subtract(BigInteger.valueOf(payload.taxMinor))
+            .max(BigInteger.ZERO)
+        val inclusiveTaxRates = taxedItems.mapNotNull { item ->
+            (item["taxRateBps"] as? Number)?.toLong()
+        }.distinct().joinToString(", ") { rate -> String.format(Locale.US, "%.1f%%", rate / 100.0) }
+        val inclusiveVatBreakdown = if (
+            payload.taxEnabled && business.taxInclusivePricing && !hasFixedTaxItems && business.invoiceShowTaxTable
+        ) {
+            "<div>Taxable value (excluding VAT): ${MoneyFormatter.format(clampLong(inclusiveTaxableValue), currency)}</div>" +
+                "<div>VAT included${inclusiveTaxRates.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()}: ${MoneyFormatter.format(payload.taxMinor, currency)}</div>"
+        } else ""
+        val taxLabel = if (payload.taxEnabled) "Tax/VAT" else "Tax/VAT (off)"
         val rows = payload.items.joinToString("") { item ->
             val name = escapeHtml(item["name"] as? String ?: "Item")
             val qty = ((item["qty"] as? Number)?.toLong() ?: 1L).coerceAtLeast(0L)
@@ -795,7 +822,8 @@ object UniversalInvoiceTemplateEngine {
             <div style="margin-top:6px;">
               <div>$subtotalLabel: ${MoneyFormatter.format(payload.subtotalMinor, currency)}</div>
               ${if (payload.discountMinor > 0L) "<div>Discount: -${MoneyFormatter.format(payload.discountMinor, currency)}</div>" else ""}
-              <div>Tax/VAT: ${MoneyFormatter.format(payload.taxMinor, currency)}</div>
+              <div>$taxLabel: ${MoneyFormatter.format(payload.taxMinor, currency)}</div>
+              $inclusiveVatBreakdown
               <div style="font-size:9.5px;color:#475569;">${escapeHtml(taxNote)}</div>
               <div class="bold">GRAND TOTAL: ${MoneyFormatter.format(payload.totalMinor, currency)}</div>
               <div>Paid (${escapeHtml(payload.paymentSummary)}): ${MoneyFormatter.format(payload.paidMinor, currency)}</div>
