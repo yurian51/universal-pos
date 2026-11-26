@@ -44,6 +44,33 @@ class PosCalculatorTest {
     }
 
     @Test
+    fun servicePricePerPage_multipliesByQuantityAndAcceptsExactPayment() {
+        val service = CartItem(
+            productId = "service_typing",
+            name = "Typing",
+            sku = "SRV-TYPING",
+            unit = "Page",
+            qty = 4L,
+            availableStock = 0L,
+            unitCostMinor = 0L,
+            unitPriceMinor = 500L,
+            taxEnabled = false,
+            isService = true
+        )
+
+        val totals = PosCalculator.calculateSaleTotals(items = listOf(service))
+        val payment = PosCalculator.calculatePayments(
+            totalDueMinor = totals.totalMinor,
+            payments = listOf(SplitPaymentEntry(PaymentMethod.CASH, 2000L))
+        )
+
+        assertEquals(2000L, totals.subtotalMinor)
+        assertEquals(2000L, totals.totalMinor)
+        assertTrue(payment.isFullyCovered)
+        assertEquals(0L, payment.balanceDueMinor)
+    }
+
+    @Test
     fun calculateSaleTotals_taxInclusivePricing_extractsTaxAndBalancesJournal() {
         val items = listOf(
             CartItem(

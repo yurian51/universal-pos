@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Upload
@@ -1537,7 +1538,7 @@ private fun ProductQrPreviewDialog(
     )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun ProductEditorDialog(
     existing: Product?,
@@ -1563,7 +1564,14 @@ private fun ProductEditorDialog(
     var itemType by remember { mutableStateOf(seed?.itemType?.takeIf { it == "SERVICE" || it == "PRODUCT" } ?: initialItemType) }
     var description by remember { mutableStateOf(seed?.description ?: "") }
     var serviceUnit by remember { mutableStateOf(seed?.unit?.takeIf { it.isNotBlank() } ?: "Job") }
-    var selectedServicePreset by remember { mutableStateOf("") }
+    var serviceSearchQuery by remember(seed?.id) {
+        mutableStateOf(seed?.takeIf { it.isService }?.name.orEmpty())
+    }
+    var serviceCategoryFilter by remember(seed?.id) {
+        mutableStateOf(if (isSwahili) "Aina zote" else "All types")
+    }
+    var servicePresetMenuExpanded by remember { mutableStateOf(false) }
+    var serviceCategoryMenuExpanded by remember { mutableStateOf(false) }
     var sku by remember { mutableStateOf(seed?.sku?.takeIf { it.isNotBlank() } ?: "SKU-${(1000..9999).random()}") }
     var barcode by remember { mutableStateOf(seed?.barcode ?: "") }
     var hsnCode by remember { mutableStateOf(seed?.hsnCode ?: "") }
@@ -1783,30 +1791,120 @@ private fun ProductEditorDialog(
                             Triple(preset.name, preset.category, preset.unit) to preset.description
                         })
                     }.distinctBy { it.first.first }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        servicePresets.forEach { (preset, presetDescription) ->
-                            val (presetName, presetCategory, presetUnit) = preset
-                            FilterChip(
-                                selected = selectedServicePreset == presetName,
+                    val allServiceTypesLabel = if (isSwahili) "Aina zote" else "All service types"
+                    val serviceCategories = remember(servicePresets, isSwahili) {
+                        listOf(allServiceTypesLabel) + servicePresets.map { it.first.second }.distinct().sorted()
+                    }
+                    val searchText = serviceSearchQuery.trim()
+                    val matchingServicePresets = servicePresets.filter { (preset, presetDescription) ->
+                        val (presetName, presetCategory, presetUnit) = preset
+                        (serviceCategoryFilter == allServiceTypesLabel || presetCategory == serviceCategoryFilter) &&
+                            (searchText.isBlank() || presetName.contains(searchText, ignoreCase = true) ||
+                                presetCategory.contains(searchText, ignoreCase = true) ||
+                                presetUnit.contains(searchText, ignoreCase = true) ||
+                                presetDescription.contains(searchText, ignoreCase = true))
+                    }.take(40)
+
+                    ExposedDropdownMenuBox(
+                        expanded = servicePresetMenuExpanded,
+                        onExpandedChange = { servicePresetMenuExpanded = it },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = serviceSearchQuery,
+                            onValueChange = {
+                                serviceSearchQuery = it
+                                servicePresetMenuExpanded = true
+                            },
+                            label = { Text(if (isSwahili) "Tafuta huduma" else "Search service") },
+                            placeholder = { Text(if (isSwahili) "Mfano: graphics, typing, printing" else "Try graphics, typing, or printing") },
+                            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = servicePresetMenuExpanded) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().menuAnchor().testTag("service_catalog_search_input")
+                        )
+                        ExposedDropdownMenu(
+                            expanded = servicePresetMenuExpanded,
+                            onDismissRequest = { servicePresetMenuExpanded = false }
+                        ) {
+                            matchingServicePresets.groupBy { it.first.second }.toSortedMap().forEach { (serviceType, typePresets) ->
+                                Text(
+                                    serviceType,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = LocalPosColors.current.accentBlue,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                )
+                                typePresets.forEach { (preset, presetDescription) ->
+                                    val (presetName, presetCategory, presetUnit) = preset
+                                    DropdownMenuItem(
+                                        text = {
+                                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Text(presetName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                                Text("$presetUnit · $presetDescription", style = MaterialTheme.typography.labelSmall, color = LocalPosColors.current.mutedText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                        },
+                                        onClick = {
+                                            name = presetName
+                                            category = presetCategory
+                                            serviceUnit = presetUnit
+                                            description = presetDescription
+                                            serviceSearchQuery = presetName
+                                            serviceCategoryFilter = presetCategory
+                                            servicePresetMenuExpanded = false
+                                        },
+                                        modifier = Modifier.testTag("service_preset_${presetName.lowercase().replace(" ", "_").replace("(", "").replace(")", "").replace("-", "_")}")
+                                    )
+                                }
+                            }
+                            DropdownMenuItem(
+                                text = { Text(if (isSwahili) "Huduma nyingine / maalum" else "Other / custom service") },
                                 onClick = {
-                                    selectedServicePreset = presetName
-                                    name = presetName
-                                    category = presetCategory
-                                    serviceUnit = presetUnit
-                                    description = presetDescription
+                                    name = ""
+                                    description = ""
+                                    category = "Other Services"
+                                    serviceUnit = "Job"
+                                    serviceSearchQuery = ""
+                                    serviceCategoryFilter = allServiceTypesLabel
+                                    servicePresetMenuExpanded = false
                                 },
-                                label = { Text(presetName) },
-                                modifier = Modifier.testTag("service_preset_${presetName.lowercase().replace(" ", "_").replace("(", "").replace(")", "").replace("-", "_")}")
+                                modifier = Modifier.testTag("service_preset_custom")
                             )
                         }
-                        FilterChip(
-                            selected = selectedServicePreset == "CUSTOM",
-                            onClick = { selectedServicePreset = "CUSTOM"; name = ""; description = ""; category = "Other Services"; serviceUnit = "Job" },
-                            label = { Text(if (isSwahili) "Huduma nyingine" else "Other / Custom") },
-                            modifier = Modifier.testTag("service_preset_custom")
-                        )
                     }
-                    OutlinedTextField(value = name, onValueChange = { name = it; selectedServicePreset = "" }, label = { Text("Service Name*") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("product_name_input"))
+
+                    ExposedDropdownMenuBox(
+                        expanded = serviceCategoryMenuExpanded,
+                        onExpandedChange = { serviceCategoryMenuExpanded = it },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = serviceCategoryFilter,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text(if (isSwahili) "Chuja kwa aina" else "Filter by service type") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = serviceCategoryMenuExpanded) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().menuAnchor().testTag("service_category_filter")
+                        )
+                        ExposedDropdownMenu(
+                            expanded = serviceCategoryMenuExpanded,
+                            onDismissRequest = { serviceCategoryMenuExpanded = false }
+                        ) {
+                            serviceCategories.forEach { serviceType ->
+                                DropdownMenuItem(
+                                    text = { Text(serviceType) },
+                                    onClick = {
+                                        serviceCategoryFilter = serviceType
+                                        serviceCategoryMenuExpanded = false
+                                        servicePresetMenuExpanded = true
+                                    },
+                                    modifier = Modifier.testTag("service_category_${serviceType.lowercase().replace(" ", "_")}")
+                                )
+                            }
+                        }
+                    }
+                    OutlinedTextField(value = name, onValueChange = { name = it; serviceSearchQuery = "" }, label = { Text("Service Name*") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("product_name_input"))
                     OutlinedTextField(value = description, onValueChange = { description = it.take(500) }, label = { Text("Service description (optional)") }, minLines = 2, modifier = Modifier.fillMaxWidth().testTag("service_description_input"))
                     OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Service category") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Text("Service unit", style = MaterialTheme.typography.labelSmall)
