@@ -953,23 +953,54 @@ private fun CatalogPane(
                                     }
                                 }
                             }
-                            Spacer(Modifier.height(2.dp))
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = if (isZeroPrice) "Set selling price" else MoneyFormatter.format(price, currency),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isZeroPrice) posColors.danger else MaterialTheme.colorScheme.primary
-                                )
-                                if (prod.isService) {
-                                    Text("Service charge", style = MaterialTheme.typography.labelSmall, color = posColors.success)
-                                } else {
+                            Spacer(Modifier.height(4.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val priceSurface = if (isZeroPrice) posColors.dangerContainer else MaterialTheme.colorScheme.primaryContainer
+                                val priceForeground = if (isZeroPrice) posColors.danger else MaterialTheme.colorScheme.onPrimaryContainer
+                                Surface(
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = priceSurface
+                                ) {
                                     Text(
-                                        text = "${prod.stockQty} ${prod.unit}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (prod.stockQty <= prod.minStockLevel) posColors.warning else posColors.mutedText
+                                        text = if (isZeroPrice) "Set price" else MoneyFormatter.format(price, currency),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = priceForeground,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp)
                                     )
                                 }
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            Icons.Filled.Add,
+                                            contentDescription = null,
+                                            tint = posColors.accentBlue,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            if (prod.isService) {
+                                Text("Service charge", style = MaterialTheme.typography.labelSmall, color = posColors.success)
+                            } else {
+                                Text(
+                                    text = "${prod.stockQty} ${prod.unit} available",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (prod.stockQty <= prod.minStockLevel) posColors.warning else posColors.mutedText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
