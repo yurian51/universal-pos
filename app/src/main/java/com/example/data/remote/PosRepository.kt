@@ -36,6 +36,7 @@ import com.example.domain.model.CashSession
 import com.example.domain.model.Customer
 import com.example.domain.model.DiningTable
 import com.example.domain.model.Expense
+import com.example.domain.model.GlobalAnnouncement
 import com.example.domain.model.JournalEntry
 import com.example.domain.model.LedgerAccount
 import com.example.domain.model.PaymentRecord
@@ -581,6 +582,14 @@ class PosRepository(
                 .snapshots()
                 .map { it.toObjects(Business::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
+    }
+
+    fun observeGlobalAnnouncements(): Flow<List<GlobalAnnouncement>> = flow {
+        emit(emptyList())
+    }
+
+    fun observeGlobalAnnouncementReadIds(): Flow<List<String>> = flow {
+        emit(emptyList())
     }
 
     fun observeBranches(businessId: String): Flow<List<Branch>> {

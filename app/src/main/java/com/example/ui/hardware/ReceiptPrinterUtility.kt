@@ -64,11 +64,19 @@ import com.example.data.security.PosPreferencesStore
 import com.example.domain.model.Branch
 import com.example.domain.model.Business
 import com.example.domain.model.Sale
+import com.example.pos.BluetoothPrinterManager
+import com.example.pos.PrinterConnectionStatus
+import com.example.pos.UsbPrinterUtility
 import com.example.ui.export.ReceiptAndExportHelper
 import com.example.ui.export.UniversalInvoiceTemplateStyle
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalPosColors
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 @Stable
@@ -79,6 +87,34 @@ class SeamlessReceiptPrinterController internal constructor(
     private val requestBluetoothPermission: (() -> Unit) -> Unit,
     private val requestDiscoveryPermissions: (() -> Unit) -> Unit
 ) {
+    val usbPrinterUtility = UsbPrinterUtility(context)
+    val bluetoothPrinterManager = BluetoothPrinterManager(context, usbPrinterUtility)
+    private val printingFlow = MutableStateFlow(false)
+
+    val connectionStatus: StateFlow<PrinterConnectionStatus> = combine(
+        usbPrinterUtility.connectionStatus,
+        bluetoothPrinterManager.connectionStatus,
+        BluetoothEscPosPrinterManager.connectionState,
+        BluetoothEscPosPrinterManager.isDiscovering,
+        printingFlow
+    ) { usbStatus, btStatus, legacyBtState, legacyDiscovering, printing ->
+        when {
+            printing ||
+                usbStatus == PrinterConnectionStatus.BUSY ||
+                btStatus == PrinterConnectionStatus.BUSY ||
+                legacyBtState == BluetoothPrinterConnectionState.CONNECTING ||
+                legacyDiscovering -> PrinterConnectionStatus.BUSY
+            btStatus == PrinterConnectionStatus.CONNECTED ||
+                legacyBtState == BluetoothPrinterConnectionState.CONNECTED ||
+                usbStatus == PrinterConnectionStatus.CONNECTED -> PrinterConnectionStatus.CONNECTED
+            else -> PrinterConnectionStatus.DISCONNECTED
+        }
+    }.stateIn(
+        scope = scope,
+        started = SharingStarted.Eagerly,
+        initialValue = computeImmediateStatus()
+    )
+
     var preferredAddress by mutableStateOf("")
         internal set
     var preferredName by mutableStateOf("")
@@ -99,18 +135,48 @@ class SeamlessReceiptPrinterController internal constructor(
     val hasAnyThermalPrinter: Boolean
         get() = preferredAddress.isNotBlank() || discoveredPrinters.isNotEmpty()
 
+    private fun computeImmediateStatus(): PrinterConnectionStatus {
+        val usb = usbPrinterUtility.getConnectionStatus()
+        val bt = bluetoothPrinterManager.getConnectionStatus()
+        return when {
+            isPrinting ||
+                usb == PrinterConnectionStatus.BUSY ||
+                bt == PrinterConnectionStatus.BUSY -> PrinterConnectionStatus.BUSY
+            bt == PrinterConnectionStatus.CONNECTED ||
+                BluetoothEscPosPrinterManager.isConnected() ||
+                usb == PrinterConnectionStatus.CONNECTED -> PrinterConnectionStatus.CONNECTED
+            else -> PrinterConnectionStatus.DISCONNECTED
+        }
+    }
+
+    fun getConnectionStatus(): PrinterConnectionStatus = computeImmediateStatus()
+
+    internal fun startMonitoring() {
+        usbPrinterUtility.startMonitoring()
+        bluetoothPrinterManager.startMonitoring()
+    }
+
+    internal fun stopMonitoring() {
+        usbPrinterUtility.stopMonitoring()
+        bluetoothPrinterManager.stopMonitoring()
+    }
+
     fun refreshPrinters(requestBtIfMissing: Boolean = false) {
         if (requestBtIfMissing && !ThermalPrinterManager.hasBluetoothPermission(context) &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
         ) {
             requestBluetoothPermission {
                 discoveredPrinters = ThermalPrinterManager.listAvailablePrinters(context)
+                usbPrinterUtility.getConnectionStatus()
+                bluetoothPrinterManager.getConnectionStatus()
                 statusMessage = "Found ${discoveredPrinters.size} Bluetooth/USB receipt printer(s)."
                 isErrorStatus = false
             }
             return
         }
         discoveredPrinters = ThermalPrinterManager.listAvailablePrinters(context)
+        usbPrinterUtility.getConnectionStatus()
+        bluetoothPrinterManager.getConnectionStatus()
         if (requestBtIfMissing) {
             statusMessage = "Found ${discoveredPrinters.size} Bluetooth/USB receipt printer(s)."
             isErrorStatus = false
@@ -144,6 +210,7 @@ class SeamlessReceiptPrinterController internal constructor(
     fun selectPrinter(device: ThermalPrinterDevice?) {
         scope.launch {
             if (device == null) {
+                bluetoothPrinterManager.disconnect()
                 prefsStore?.setPreferredPrinter("", "")
                 preferredAddress = ""
                 preferredName = ""
@@ -156,6 +223,50 @@ class SeamlessReceiptPrinterController internal constructor(
                 statusMessage = "Active printer set to ${device.name} (${device.transport})."
                 isErrorStatus = false
             }
+            usbPrinterUtility.getConnectionStatus()
+            bluetoothPrinterManager.getConnectionStatus()
+        }
+    }
+
+    fun connectPrinter(device: ThermalPrinterDevice? = activePrinterDevice) {
+        if (device == null) {
+            statusMessage = "Select a Bluetooth or USB printer first."
+            isErrorStatus = true
+            return
+        }
+        if (ThermalPrinterManager.isUsbDeviceId(device.id)) {
+            requestUsbAccess(device) {
+                usbPrinterUtility.getConnectionStatus()
+            }
+            return
+        }
+        if (!ThermalPrinterManager.hasBluetoothPermission(context) &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        ) {
+            requestBluetoothPermission { connectPrinter(device) }
+            return
+        }
+        scope.launch {
+            statusMessage = "Connecting to ${device.name}…"
+            isErrorStatus = false
+            bluetoothPrinterManager.connect(device.id)
+                .onSuccess { info ->
+                    statusMessage = "Connected to ${info.name}."
+                    isErrorStatus = false
+                }
+                .onFailure { err ->
+                    statusMessage = "Connection failed: ${err.message}"
+                    isErrorStatus = true
+                }
+        }
+    }
+
+    fun disconnectPrinter() {
+        scope.launch {
+            bluetoothPrinterManager.disconnect()
+            BluetoothEscPosPrinterManager.disconnect()
+            statusMessage = "Printer disconnected."
+            isErrorStatus = false
         }
     }
 
@@ -167,8 +278,7 @@ class SeamlessReceiptPrinterController internal constructor(
         scope.launch {
             statusMessage = "Pairing with ${device.name}…"
             isErrorStatus = false
-            val btManager = com.example.pos.BluetoothPrinterManager(context)
-            val bonded = btManager.bondDevice(device.id)
+            val bonded = bluetoothPrinterManager.bondDevice(device.id)
             bonded.onSuccess { success ->
                 if (success) {
                     refreshPrinters(requestBtIfMissing = false)
@@ -276,6 +386,28 @@ class SeamlessReceiptPrinterController internal constructor(
         dispatchEscPosSale(biz, branch, sale, targetId, onComplete)
     }
 
+    private suspend fun sendEscPosBytes(
+        targetId: String?,
+        bytes: ByteArray,
+        fallbackToUsb: Boolean = true
+    ): Result<String> {
+        return if (!targetId.isNullOrBlank() && UsbPrinterUtility.isUsbPrinterId(targetId)) {
+            usbPrinterUtility.sendRawCommands(bytes, deviceId = targetId)
+                .map { sent -> "Printed $sent ESC/POS bytes via USB OutputStream" }
+        } else {
+            bluetoothPrinterManager.writeRaw(
+                rawEscPosBytes = bytes,
+                targetDeviceAddress = targetId,
+                fallbackToUsb = fallbackToUsb
+            ).map { sent -> "Printed $sent ESC/POS bytes" }
+        }
+    }
+
+    private fun setBusyPrinting(busy: Boolean) {
+        isPrinting = busy
+        printingFlow.value = busy
+    }
+
     private fun dispatchEscPosSale(
         business: Business,
         branch: Branch?,
@@ -284,10 +416,10 @@ class SeamlessReceiptPrinterController internal constructor(
         onComplete: ((String) -> Unit)?
     ) {
         scope.launch {
-            isPrinting = true
+            setBusyPrinting(true)
             val bytes = ThermalPrinterManager.buildEscPosBytes(business, branch, sale)
-            val res = ThermalPrinterManager.printEscPos(context, targetId, bytes)
-            isPrinting = false
+            val res = sendEscPosBytes(targetId, bytes, fallbackToUsb = true)
+            setBusyPrinting(false)
             res.onSuccess { msg ->
                 statusMessage = msg
                 isErrorStatus = false
@@ -321,9 +453,15 @@ class SeamlessReceiptPrinterController internal constructor(
             return
         }
         scope.launch {
-            isPrinting = true
-            val res = ThermalPrinterManager.printTestPage(context, device, bizName, widthMm)
-            isPrinting = false
+            setBusyPrinting(true)
+            val bytes = ThermalPrinterManager.buildTestPageBytes(
+                businessName = bizName,
+                printerName = device.name,
+                transport = device.transport,
+                widthMm = widthMm
+            )
+            val res = sendEscPosBytes(device.id, bytes, fallbackToUsb = false)
+            setBusyPrinting(false)
             res.onSuccess {
                 statusMessage = "Test receipt sent to ${device.name}."
                 isErrorStatus = false
@@ -338,14 +476,23 @@ class SeamlessReceiptPrinterController internal constructor(
         val targetId = device?.id ?: preferredAddress.takeIf { it.isNotBlank() }
         val bizName = business?.name?.ifBlank { "Universal POS" } ?: "Universal POS"
         scope.launch {
-            isPrinting = true
-            val res = BluetoothEscPosPrinterManager.printBarcodeAndQrSample(
-                context = context,
-                businessName = bizName,
-                targetAddress = targetId,
-                fallbackToUsb = true
+            setBusyPrinting(true)
+            val payload = bluetoothPrinterManager.buildTextEscPos(
+                text = "${bizName.ifBlank { "Universal POS" }}\nBARCODE & QR TEST",
+                align = BluetoothPrinterManager.Align.CENTER,
+                bold = true,
+                feedLines = 1
+            ) + bluetoothPrinterManager.buildBarcodeEscPos(
+                data = "POS-2026-1001",
+                symbology = BluetoothPrinterManager.BarcodeSymbology.CODE128,
+                feedLines = 1
+            ) + bluetoothPrinterManager.buildQrCodeEscPos(
+                payload = "https://altavox.space/verify?ref=POS-2026-1001",
+                feedLines = 2,
+                cutPaper = true
             )
-            isPrinting = false
+            val res = sendEscPosBytes(targetId, payload, fallbackToUsb = true)
+            setBusyPrinting(false)
             res.onSuccess { msg ->
                 statusMessage = msg
                 isErrorStatus = false
@@ -367,9 +514,9 @@ class SeamlessReceiptPrinterController internal constructor(
             return
         }
         scope.launch {
-            isPrinting = true
-            val res = ThermalPrinterManager.kickCashDrawer(context, device.id)
-            isPrinting = false
+            setBusyPrinting(true)
+            val res = sendEscPosBytes(device.id, ThermalPrinterManager.buildCashDrawerKickBytes(), fallbackToUsb = true)
+            setBusyPrinting(false)
             res.onSuccess {
                 statusMessage = "Cash drawer pulse sent via ${device.name}."
                 isErrorStatus = false
@@ -432,6 +579,11 @@ fun rememberSeamlessReceiptPrinter(
         )
     }
 
+    DisposableEffect(controller) {
+        controller.startMonitoring()
+        onDispose { controller.stopMonitoring() }
+    }
+
     LaunchedEffect(preferredPrinterAddress, preferredPrinterName) {
         controller.preferredAddress = preferredPrinterAddress
         controller.preferredName = preferredPrinterName
@@ -449,32 +601,42 @@ fun ReceiptPrinterStatusPill(
 ) {
     val posColors = LocalPosColors.current
     val active = controller.activePrinterDevice
+    val liveStatus by controller.connectionStatus.collectAsStateWithLifecycle()
+    val effectiveStatus = if (controller.isPrinting) PrinterConnectionStatus.BUSY else liveStatus
     val hasConfigured = controller.preferredAddress.isNotBlank() || active != null
     val isUsb = active?.transport == "USB" || ThermalPrinterManager.isUsbDeviceId(controller.preferredAddress)
     val needsUsbAuth = active != null && active.transport == "USB" && !active.isUsbPermissionGranted
 
     val tint = when {
+        effectiveStatus == PrinterConnectionStatus.BUSY -> posColors.accentBlue
         needsUsbAuth -> posColors.warning
-        hasConfigured -> posColors.success
+        effectiveStatus == PrinterConnectionStatus.CONNECTED -> posColors.success
         else -> posColors.mutedText
     }
     val container = when {
+        effectiveStatus == PrinterConnectionStatus.BUSY -> posColors.accentBlueContainer
         needsUsbAuth -> posColors.warningContainer
-        hasConfigured -> posColors.successContainer.copy(alpha = 0.72f)
+        effectiveStatus == PrinterConnectionStatus.CONNECTED -> posColors.successContainer.copy(alpha = 0.72f)
         else -> MaterialTheme.colorScheme.surfaceVariant
     }
+    val deviceName = controller.preferredName.ifBlank { active?.name.orEmpty() }
     val label = when {
-        controller.isPrinting -> "Printing…"
-        controller.preferredName.isNotBlank() -> controller.preferredName
-        active != null -> active.name
-        else -> "Printer: Auto"
+        deviceName.isNotBlank() -> "$deviceName · ${effectiveStatus.label}"
+        else -> "Printer: ${effectiveStatus.label}"
     }
 
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(50),
         color = container,
-        border = BorderStroke(1.dp, if (hasConfigured) tint.copy(alpha = 0.45f) else posColors.border),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (effectiveStatus != PrinterConnectionStatus.DISCONNECTED || needsUsbAuth) {
+                tint.copy(alpha = 0.45f)
+            } else {
+                posColors.border
+            }
+        ),
         modifier = modifier
             .minimumInteractiveComponentSize()
             .testTag("pos_printer_utility_button")
@@ -484,7 +646,7 @@ fun ReceiptPrinterStatusPill(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            if (controller.isPrinting) {
+            if (effectiveStatus == PrinterConnectionStatus.BUSY) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(14.dp),
                     strokeWidth = 2.dp,
@@ -497,7 +659,7 @@ fun ReceiptPrinterStatusPill(
                         hasConfigured -> Icons.Filled.Bluetooth
                         else -> Icons.Filled.Print
                     },
-                    contentDescription = "Receipt printer settings",
+                    contentDescription = "Receipt printer settings (${effectiveStatus.label})",
                     tint = tint,
                     modifier = Modifier.size(15.dp)
                 )
@@ -512,7 +674,9 @@ fun ReceiptPrinterStatusPill(
             Surface(
                 shape = CircleShape,
                 color = tint,
-                modifier = Modifier.size(7.dp)
+                modifier = Modifier
+                    .size(7.dp)
+                    .testTag("printer_connection_status_dot")
             ) {}
         }
     }
@@ -533,6 +697,8 @@ fun ReceiptPrinterUtilityDialog(
     val hasBtPerm = ThermalPrinterManager.hasBluetoothPermission(context)
     val isBtScanning by BluetoothEscPosPrinterManager.isDiscovering.collectAsStateWithLifecycle()
     val nearbyBtDevices by BluetoothEscPosPrinterManager.discoveredDevices.collectAsStateWithLifecycle()
+    val liveStatus by controller.connectionStatus.collectAsStateWithLifecycle()
+    val effectiveStatus = if (controller.isPrinting) PrinterConnectionStatus.BUSY else liveStatus
 
     DisposableEffect(Unit) {
         onDispose { controller.stopBluetoothDiscovery() }
@@ -582,17 +748,55 @@ fun ReceiptPrinterUtilityDialog(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = posColors.mutedText
                             )
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = posColors.accentBlueContainer
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = "${widthMm}mm ESC/POS",
-                                    fontFamily = JetBrainsMonoFamily,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = posColors.accentBlue,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
+                                val statusColor = when (effectiveStatus) {
+                                    PrinterConnectionStatus.CONNECTED -> posColors.success
+                                    PrinterConnectionStatus.BUSY -> posColors.accentBlue
+                                    PrinterConnectionStatus.DISCONNECTED -> posColors.mutedText
+                                }
+                                val statusBg = when (effectiveStatus) {
+                                    PrinterConnectionStatus.CONNECTED -> posColors.successContainer
+                                    PrinterConnectionStatus.BUSY -> posColors.accentBlueContainer
+                                    PrinterConnectionStatus.DISCONNECTED -> MaterialTheme.colorScheme.surface
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = statusBg,
+                                    modifier = Modifier.testTag("printer_dialog_connection_status")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = statusColor,
+                                            modifier = Modifier.size(6.dp)
+                                        ) {}
+                                        Text(
+                                            text = effectiveStatus.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = statusColor
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = posColors.accentBlueContainer
+                                ) {
+                                    Text(
+                                        text = "${widthMm}mm ESC/POS",
+                                        fontFamily = JetBrainsMonoFamily,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = posColors.accentBlue,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
                         }
                         Text(
@@ -641,6 +845,23 @@ fun ReceiptPrinterUtilityDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    if (active != null && active.transport == "BLUETOOTH") {
+                        OutlinedButton(
+                            enabled = effectiveStatus != PrinterConnectionStatus.BUSY,
+                            onClick = {
+                                if (effectiveStatus == PrinterConnectionStatus.CONNECTED) {
+                                    controller.disconnectPrinter()
+                                } else {
+                                    controller.connectPrinter(active)
+                                }
+                            },
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("printer_connect_toggle_button")
+                        ) {
+                            Icon(Icons.Filled.Bluetooth, contentDescription = "Toggle Bluetooth printer connection", modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (effectiveStatus == PrinterConnectionStatus.CONNECTED) "Disconnect" else "Connect")
+                        }
+                    }
                     OutlinedButton(
                         onClick = { controller.refreshPrinters(requestBtIfMissing = true) },
                         modifier = Modifier.minimumInteractiveComponentSize().testTag("printer_scan_button")

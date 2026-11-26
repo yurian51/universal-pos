@@ -120,11 +120,23 @@ class BluetoothPrinterManagerAndUsbUtilityTest {
         val sendResult = usbUtility.sendRawCommands(byteArrayOf(0x1B, 0x40))
         assertTrue(sendResult.isFailure)
 
+        assertEquals(PrinterConnectionStatus.DISCONNECTED, usbUtility.getConnectionStatus())
+        assertEquals(PrinterConnectionStatus.DISCONNECTED, usbUtility.connectionStatus.value)
+        usbUtility.startMonitoring()
+        assertEquals(PrinterConnectionStatus.DISCONNECTED, usbUtility.connectionStatus.value)
+        usbUtility.stopMonitoring()
+
         val btManager = BluetoothPrinterManager(ctx, usbUtility)
         assertFalse(btManager.isConnected)
+        assertEquals(PrinterConnectionStatus.DISCONNECTED, btManager.getConnectionStatus())
+        assertEquals(PrinterConnectionStatus.DISCONNECTED, btManager.connectionStatus.value)
+        btManager.startMonitoring()
+        assertEquals(PrinterConnectionStatus.DISCONNECTED, btManager.connectionStatus.value)
+        btManager.stopMonitoring()
         assertTrue(btManager.getBondedPrinters().isEmpty())
         assertTrue(btManager.startScan().isFailure)
         assertTrue(btManager.bondDevice("AA:BB:CC:DD:EE:FF").isFailure)
         assertTrue(btManager.printText("Test receipt").isFailure)
+        btManager.close()
     }
 }

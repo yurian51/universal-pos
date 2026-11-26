@@ -14,11 +14,15 @@ import android.hardware.usb.UsbManager
 import android.os.Build
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.IOException
 import java.io.OutputStream
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Android USB Host API utility for Point of Sale thermal receipt printers.
@@ -110,7 +114,8 @@ class UsbPrinterUtility(private val context: Context) {
         private val endpoint: UsbEndpoint,
         private val usbInterface: UsbInterface,
         private val transferTimeoutMs: Int = DEFAULT_TRANSFER_TIMEOUT_MS,
-        chunkSizeBytes: Int = endpoint.maxPacketSize.coerceIn(64, 4096)
+        chunkSizeBytes: Int = endpoint.maxPacketSize.coerceIn(64, 4096),
+        private val onClosed: (() -> Unit)? = null
     ) : OutputStream() {
 
         private val chunkSize = chunkSizeBytes.coerceIn(64, 16384)
@@ -161,8 +166,10 @@ class UsbPrinterUtility(private val context: Context) {
         @Throws(IOException::class)
         override fun close() {
             var flushError: IOException? = null
+            var shouldInvokeCallback = false
             synchronized(lock) {
                 if (closed) return
+                shouldInvokeCallback = true
                 try {
                     if (buffer.size() > 0) {
                         flushLocked()
@@ -174,6 +181,9 @@ class UsbPrinterUtility(private val context: Context) {
                     runCatching { connection.releaseInterface(usbInterface) }
                     runCatching { connection.close() }
                 }
+            }
+            if (shouldInvokeCallback) {
+                onClosed?.invoke()
             }
             flushError?.let { throw it }
         }
@@ -205,8 +215,76 @@ class UsbPrinterUtility(private val context: Context) {
         }
     }
 
+    private val appContext: Context = context.applicationContext
+    private val activeSessionCount = AtomicInteger(0)
+    private var usbMonitorReceiver: BroadcastReceiver? = null
+
+    private val _connectionStatus = MutableStateFlow(PrinterConnectionStatus.DISCONNECTED)
+    val connectionStatus: StateFlow<PrinterConnectionStatus> = _connectionStatus.asStateFlow()
+
+    init {
+        _connectionStatus.value = computeConnectionStatus()
+    }
+
     private fun usbManager(): UsbManager? =
-        context.getSystemService(Context.USB_SERVICE) as? UsbManager
+        appContext.getSystemService(Context.USB_SERVICE) as? UsbManager
+
+    /**
+     * Evaluates and emits the real-time USB thermal printer connectivity status
+     * ([PrinterConnectionStatus.CONNECTED], [PrinterConnectionStatus.DISCONNECTED],
+     * or [PrinterConnectionStatus.BUSY]).
+     */
+    fun getConnectionStatus(): PrinterConnectionStatus {
+        val status = computeConnectionStatus()
+        _connectionStatus.value = status
+        return status
+    }
+
+    private fun computeConnectionStatus(): PrinterConnectionStatus {
+        if (activeSessionCount.get() > 0) return PrinterConnectionStatus.BUSY
+        val attachedPrinters = detectThermalPrinters()
+        val hasPermittedPrinter = attachedPrinters.any { hasPermission(it) }
+        return if (hasPermittedPrinter) {
+            PrinterConnectionStatus.CONNECTED
+        } else {
+            PrinterConnectionStatus.DISCONNECTED
+        }
+    }
+
+    /**
+     * Registers a system broadcast listener for USB printer attach, detach, and permission
+     * changes so [connectionStatus] updates automatically in real time.
+     */
+    fun startMonitoring() {
+        if (usbMonitorReceiver != null) {
+            getConnectionStatus()
+            return
+        }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    UsbManager.ACTION_USB_DEVICE_ATTACHED,
+                    UsbManager.ACTION_USB_DEVICE_DETACHED,
+                    ACTION_USB_PERMISSION -> getConnectionStatus()
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+            addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+            addAction(ACTION_USB_PERMISSION)
+        }
+        ContextCompat.registerReceiver(appContext, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+        usbMonitorReceiver = receiver
+        getConnectionStatus()
+    }
+
+    fun stopMonitoring() {
+        usbMonitorReceiver?.let { receiver ->
+            runCatching { appContext.unregisterReceiver(receiver) }
+        }
+        usbMonitorReceiver = null
+    }
 
     fun detectThermalPrinters(): List<UsbDevice> {
         val manager = usbManager() ?: return emptyList()
@@ -262,6 +340,7 @@ class UsbPrinterUtility(private val context: Context) {
                 if (intent?.action != ACTION_USB_PERMISSION) return
                 runCatching { appContext.unregisterReceiver(this) }
                 val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+                getConnectionStatus()
                 onResult(granted || manager.hasPermission(device))
             }
         }
@@ -299,38 +378,50 @@ class UsbPrinterUtility(private val context: Context) {
         device: UsbDevice? = null,
         timeoutMs: Int = DEFAULT_TRANSFER_TIMEOUT_MS
     ): Result<UsbPrinterSession> = runCatching {
-        val manager = usbManager() ?: error("USB Host manager unavailable on this device.")
-        val targetDevice = device ?: findThermalPrinter(null)
-            ?: error("No wired USB thermal printer attached.")
-        if (!manager.hasPermission(targetDevice)) {
-            error("USB permission not granted for ${targetDevice.productName ?: targetDevice.deviceName}.")
-        }
-        val printerInterface = findPrinterInterface(targetDevice)
-            ?: targetDevice.takeIf { it.interfaceCount > 0 }?.getInterface(0)
-            ?: error("No printable USB interface exposed by ${targetDevice.productName ?: targetDevice.deviceName}.")
-        val outEndpoint = findBulkOutEndpoint(printerInterface)
-            ?: error("No Bulk OUT endpoint available on USB printer ${targetDevice.productName ?: targetDevice.deviceName}.")
-        val connection = manager.openDevice(targetDevice)
-            ?: error("Unable to open UsbDeviceConnection for ${targetDevice.productName ?: targetDevice.deviceName}.")
+        activeSessionCount.incrementAndGet()
+        _connectionStatus.value = PrinterConnectionStatus.BUSY
+        try {
+            val manager = usbManager() ?: error("USB Host manager unavailable on this device.")
+            val targetDevice = device ?: findThermalPrinter(null)
+                ?: error("No wired USB thermal printer attached.")
+            if (!manager.hasPermission(targetDevice)) {
+                error("USB permission not granted for ${targetDevice.productName ?: targetDevice.deviceName}.")
+            }
+            val printerInterface = findPrinterInterface(targetDevice)
+                ?: targetDevice.takeIf { it.interfaceCount > 0 }?.getInterface(0)
+                ?: error("No printable USB interface exposed by ${targetDevice.productName ?: targetDevice.deviceName}.")
+            val outEndpoint = findBulkOutEndpoint(printerInterface)
+                ?: error("No Bulk OUT endpoint available on USB printer ${targetDevice.productName ?: targetDevice.deviceName}.")
+            val connection = manager.openDevice(targetDevice)
+                ?: error("Unable to open UsbDeviceConnection for ${targetDevice.productName ?: targetDevice.deviceName}.")
 
-        if (!connection.claimInterface(printerInterface, true)) {
-            runCatching { connection.close() }
-            error("Unable to claim USB printer interface on ${targetDevice.productName ?: targetDevice.deviceName}.")
-        }
+            if (!connection.claimInterface(printerInterface, true)) {
+                runCatching { connection.close() }
+                error("Unable to claim USB printer interface on ${targetDevice.productName ?: targetDevice.deviceName}.")
+            }
 
-        val stream = UsbPrinterOutputStream(
-            connection = connection,
-            endpoint = outEndpoint,
-            usbInterface = printerInterface,
-            transferTimeoutMs = timeoutMs
-        )
-        UsbPrinterSession(
-            device = targetDevice,
-            usbInterface = printerInterface,
-            bulkOutEndpoint = outEndpoint,
-            connection = connection,
-            outputStream = stream
-        )
+            val stream = UsbPrinterOutputStream(
+                connection = connection,
+                endpoint = outEndpoint,
+                usbInterface = printerInterface,
+                transferTimeoutMs = timeoutMs,
+                onClosed = {
+                    activeSessionCount.updateAndGet { count -> (count - 1).coerceAtLeast(0) }
+                    getConnectionStatus()
+                }
+            )
+            UsbPrinterSession(
+                device = targetDevice,
+                usbInterface = printerInterface,
+                bulkOutEndpoint = outEndpoint,
+                connection = connection,
+                outputStream = stream
+            )
+        } catch (err: Throwable) {
+            activeSessionCount.updateAndGet { count -> (count - 1).coerceAtLeast(0) }
+            getConnectionStatus()
+            throw err
+        }
     }
 
     /**

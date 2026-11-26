@@ -27,6 +27,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Manages Bluetooth discovery (scan), pairing (bond), and RFCOMM SPP socket connection
@@ -94,8 +95,10 @@ class BluetoothPrinterManager(
 
     private val appContext: Context = context.applicationContext
     private val socketMutex = Mutex()
+    private val activeOperations = AtomicInteger(0)
     private var activeSocket: BluetoothSocket? = null
     private var scanReceiver: BroadcastReceiver? = null
+    private var aclMonitorReceiver: BroadcastReceiver? = null
 
     private val _scannedDevices = MutableStateFlow<List<BluetoothPrinterInfo>>(emptyList())
     val scannedDevices: StateFlow<List<BluetoothPrinterInfo>> = _scannedDevices.asStateFlow()
@@ -106,6 +109,9 @@ class BluetoothPrinterManager(
     private val _connectionState = MutableStateFlow(ConnectionState.DISCONNECTED)
     val connectionState: StateFlow<ConnectionState> = _connectionState.asStateFlow()
 
+    private val _connectionStatus = MutableStateFlow(PrinterConnectionStatus.DISCONNECTED)
+    val connectionStatus: StateFlow<PrinterConnectionStatus> = _connectionStatus.asStateFlow()
+
     private val _connectedPrinter = MutableStateFlow<BluetoothPrinterInfo?>(null)
     val connectedPrinter: StateFlow<BluetoothPrinterInfo?> = _connectedPrinter.asStateFlow()
 
@@ -114,6 +120,95 @@ class BluetoothPrinterManager(
 
     val isConnected: Boolean
         get() = activeSocket?.isConnected == true
+
+    /**
+     * Evaluates and emits the real-time Bluetooth ESC/POS printer connectivity status
+     * ([PrinterConnectionStatus.CONNECTED], [PrinterConnectionStatus.DISCONNECTED],
+     * or [PrinterConnectionStatus.BUSY]).
+     */
+    fun getConnectionStatus(): PrinterConnectionStatus {
+        val status = computeConnectionStatus()
+        _connectionStatus.value = status
+        return status
+    }
+
+    private fun computeConnectionStatus(): PrinterConnectionStatus {
+        if (activeOperations.get() > 0 ||
+            _connectionState.value == ConnectionState.BONDING ||
+            _connectionState.value == ConnectionState.CONNECTING ||
+            _isScanning.value
+        ) {
+            return PrinterConnectionStatus.BUSY
+        }
+        return if (isConnected) {
+            PrinterConnectionStatus.CONNECTED
+        } else {
+            if (_connectionState.value == ConnectionState.CONNECTED) {
+                _connectionState.value = ConnectionState.DISCONNECTED
+                _connectedPrinter.value = null
+            }
+            PrinterConnectionStatus.DISCONNECTED
+        }
+    }
+
+    /**
+     * Registers a receiver for Bluetooth ACL disconnect and adapter state changes so
+     * [connectionStatus] reacts immediately if the printer powers off or drops out of range.
+     */
+    fun startMonitoring() {
+        if (aclMonitorReceiver != null) {
+            getConnectionStatus()
+            return
+        }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    BluetoothAdapter.ACTION_STATE_CHANGED -> {
+                        val state = intent.getIntExtra(
+                            BluetoothAdapter.EXTRA_STATE,
+                            BluetoothAdapter.ERROR
+                        )
+                        if (state == BluetoothAdapter.STATE_OFF ||
+                            state == BluetoothAdapter.STATE_TURNING_OFF
+                        ) {
+                            disconnectInternal()
+                        } else {
+                            getConnectionStatus()
+                        }
+                    }
+                    BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
+                        val dev = extractBluetoothDevice(intent)
+                        val activeAddr = _connectedPrinter.value?.address
+                        if (dev != null && activeAddr != null &&
+                            dev.address.equals(activeAddr, ignoreCase = true)
+                        ) {
+                            disconnectInternal()
+                        } else {
+                            getConnectionStatus()
+                        }
+                    }
+                    BluetoothDevice.ACTION_ACL_CONNECTED -> {
+                        getConnectionStatus()
+                    }
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+            addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+            addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+        }
+        ContextCompat.registerReceiver(appContext, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+        aclMonitorReceiver = receiver
+        getConnectionStatus()
+    }
+
+    fun stopMonitoring() {
+        aclMonitorReceiver?.let { receiver ->
+            runCatching { appContext.unregisterReceiver(receiver) }
+        }
+        aclMonitorReceiver = null
+    }
 
     private fun bluetoothAdapter(): BluetoothAdapter? =
         (appContext.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
@@ -190,9 +285,11 @@ class BluetoothPrinterManager(
                 when (intent?.action) {
                     BluetoothAdapter.ACTION_DISCOVERY_STARTED -> {
                         _isScanning.value = true
+                        getConnectionStatus()
                     }
                     BluetoothAdapter.ACTION_DISCOVERY_FINISHED -> {
                         _isScanning.value = false
+                        getConnectionStatus()
                     }
                     BluetoothDevice.ACTION_FOUND -> {
                         val device = extractBluetoothDevice(intent) ?: return
@@ -249,6 +346,7 @@ class BluetoothPrinterManager(
             return Result.failure(err)
         }
         _isScanning.value = started
+        getConnectionStatus()
         return if (started) Result.success(Unit)
         else Result.failure(IllegalStateException("BluetoothAdapter.startDiscovery() returned false."))
     }
@@ -266,6 +364,7 @@ class BluetoothPrinterManager(
             }
         }
         _isScanning.value = false
+        getConnectionStatus()
     }
 
     /**
@@ -294,6 +393,7 @@ class BluetoothPrinterManager(
             }
 
             _connectionState.value = ConnectionState.BONDING
+            getConnectionStatus()
             val outcome = CompletableDeferred<Boolean>()
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(ctx: Context?, intent: Intent?) {
@@ -343,7 +443,13 @@ class BluetoothPrinterManager(
                 bonded
             } finally {
                 runCatching { appContext.unregisterReceiver(receiver) }
+                getConnectionStatus()
             }
+        }.onFailure {
+            if (_connectionState.value == ConnectionState.BONDING) {
+                _connectionState.value = ConnectionState.ERROR
+            }
+            getConnectionStatus()
         }
     }
 
@@ -387,6 +493,7 @@ class BluetoothPrinterManager(
 
                 disconnectInternal()
                 _connectionState.value = ConnectionState.CONNECTING
+                _connectionStatus.value = PrinterConnectionStatus.BUSY
                 _lastError.value = null
 
                 if (hasScanPermission() && adapter.isDiscovering) {
@@ -406,11 +513,13 @@ class BluetoothPrinterManager(
                 )
                 _connectedPrinter.value = info
                 _connectionState.value = ConnectionState.CONNECTED
+                _connectionStatus.value = PrinterConnectionStatus.CONNECTED
                 info
             }.onFailure { err ->
                 disconnectInternal()
                 _connectionState.value = ConnectionState.ERROR
                 _lastError.value = err.message
+                _connectionStatus.value = PrinterConnectionStatus.DISCONNECTED
             }
         }
     }
@@ -426,10 +535,13 @@ class BluetoothPrinterManager(
         activeSocket = null
         _connectedPrinter.value = null
         _connectionState.value = ConnectionState.DISCONNECTED
+        getConnectionStatus()
     }
 
     override fun close() {
+        stopMonitoring()
         stopScan()
+        activeOperations.set(0)
         disconnectInternal()
     }
 
@@ -443,46 +555,52 @@ class BluetoothPrinterManager(
         fallbackToUsb: Boolean = true
     ): Result<Int> = withContext(Dispatchers.IO) {
         require(rawEscPosBytes.isNotEmpty()) { "ESC/POS command payload cannot be empty." }
-
-        if (!targetDeviceAddress.isNullOrBlank()) {
-            val connRes = connect(targetDeviceAddress)
-            if (connRes.isFailure) {
-                if (fallbackToUsb && usbPrinterUtility != null &&
-                    usbPrinterUtility.detectThermalPrinters().isNotEmpty()
-                ) {
-                    return@withContext usbPrinterUtility.sendRawCommands(rawEscPosBytes)
+        activeOperations.incrementAndGet()
+        _connectionStatus.value = PrinterConnectionStatus.BUSY
+        try {
+            if (!targetDeviceAddress.isNullOrBlank()) {
+                val connRes = connect(targetDeviceAddress)
+                if (connRes.isFailure) {
+                    if (fallbackToUsb && usbPrinterUtility != null &&
+                        usbPrinterUtility.detectThermalPrinters().isNotEmpty()
+                    ) {
+                        return@withContext usbPrinterUtility.sendRawCommands(rawEscPosBytes)
+                    }
+                    return@withContext Result.failure(
+                        connRes.exceptionOrNull() ?: IllegalStateException("Bluetooth connect failed.")
+                    )
                 }
-                return@withContext Result.failure(
-                    connRes.exceptionOrNull() ?: IllegalStateException("Bluetooth connect failed.")
-                )
             }
-        }
 
-        val btAttempt = socketMutex.withLock {
-            runCatching {
-                val socket = activeSocket
-                if (socket == null || !socket.isConnected) {
-                    error("No active Bluetooth ESC/POS printer connection.")
+            val btAttempt = socketMutex.withLock {
+                runCatching {
+                    val socket = activeSocket
+                    if (socket == null || !socket.isConnected) {
+                        error("No active Bluetooth ESC/POS printer connection.")
+                    }
+                    socket.outputStream.write(rawEscPosBytes)
+                    socket.outputStream.flush()
+                    rawEscPosBytes.size
+                }.onFailure { err ->
+                    disconnectInternal()
+                    _connectionState.value = ConnectionState.ERROR
+                    _lastError.value = err.message
                 }
-                socket.outputStream.write(rawEscPosBytes)
-                socket.outputStream.flush()
-                rawEscPosBytes.size
-            }.onFailure { err ->
-                disconnectInternal()
-                _connectionState.value = ConnectionState.ERROR
-                _lastError.value = err.message
             }
+
+            if (btAttempt.isSuccess) return@withContext btAttempt
+
+            if (fallbackToUsb && usbPrinterUtility != null &&
+                usbPrinterUtility.detectThermalPrinters().isNotEmpty()
+            ) {
+                return@withContext usbPrinterUtility.sendRawCommands(rawEscPosBytes)
+            }
+
+            btAttempt
+        } finally {
+            activeOperations.updateAndGet { count -> (count - 1).coerceAtLeast(0) }
+            getConnectionStatus()
         }
-
-        if (btAttempt.isSuccess) return@withContext btAttempt
-
-        if (fallbackToUsb && usbPrinterUtility != null &&
-            usbPrinterUtility.detectThermalPrinters().isNotEmpty()
-        ) {
-            return@withContext usbPrinterUtility.sendRawCommands(rawEscPosBytes)
-        }
-
-        btAttempt
     }
 
     // --- Pure ESC/POS Command Builders ---
