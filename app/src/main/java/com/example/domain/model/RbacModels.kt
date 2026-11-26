@@ -1,5 +1,14 @@
 package com.example.domain.model
 
+object PlatformAdminAccess {
+    private val allowedEmails = setOf(
+        "yurianarshad@gmail.com",
+        "altavoxtechnologies@gmail.com"
+    )
+
+    fun isAdminEmail(email: String?): Boolean = email?.trim()?.lowercase()?.let(allowedEmails::contains) == true
+}
+
 enum class PosRole(val label: String) {
     PLATFORM_SUPER_ADMIN("Platform Super Admin"),
     ORGANIZATION_OWNER("Organization Owner"),

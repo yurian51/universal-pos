@@ -55,6 +55,7 @@ import com.example.domain.model.PaymentRecord
 import com.example.domain.model.PosLocalization
 import com.example.domain.model.PosNotification
 import com.example.domain.model.PosPermission
+import com.example.domain.model.PlatformAdminAccess
 import com.example.domain.model.PosRole
 import com.example.domain.model.PosStrings
 import com.example.domain.model.Product
@@ -187,6 +188,7 @@ data class DashboardMetrics(
 
 data class PosLocalState(
     val isBootstrapping: Boolean = true,
+    val isPlatformAdmin: Boolean = false,
     val userProfile: UserProfile? = null,
     val activeBusinessId: String = "",
     val activeBranchId: String = "",
@@ -224,6 +226,7 @@ data class PosUiState(
     val errorMessage: String? = null,
     val snackbarMessage: String? = null,
     val userProfile: UserProfile? = null,
+    val isPlatformAdmin: Boolean = false,
     val businesses: List<Business> = emptyList(),
     val activeBusiness: Business? = null,
     val branches: List<Branch> = emptyList(),
@@ -283,6 +286,7 @@ data class PosUiState(
     val dashboard: DashboardMetrics = DashboardMetrics()
 ) {
     fun hasPermission(permission: PosPermission): Boolean {
+        if (isPlatformAdmin) return true
         if (activeMember != null) return RolePermissionMatrix.hasPermission(activeMember, permission)
         if (activeBusiness != null && activeBusiness.ownerId == userProfile?.userId) return true
         return false
@@ -516,7 +520,9 @@ class PosViewModel @AssistedInject constructor(
         viewModelScope.launch {
             val res = repository.ensureWorkspaceBootstrapped(userDisplayName, userEmail)
             res.onSuccess { profile ->
-                activeBizIdFlow.value = profile.activeBusinessId
+                val isPlatformAdmin = repository.isPlatformAdminUser()
+                val initialBusinessId = if (isPlatformAdmin) "" else profile.activeBusinessId
+                activeBizIdFlow.value = initialBusinessId
                 val deviceLanguage = runCatching {
                     PosPreferencesStore(appContext).preferencesFlow.first().preferredLanguage
                 }.getOrDefault("")
@@ -530,9 +536,10 @@ class PosViewModel @AssistedInject constructor(
                 localState.update {
                     it.copy(
                         isBootstrapping = false,
+                        isPlatformAdmin = isPlatformAdmin,
                         userProfile = profile,
-                        activeBusinessId = profile.activeBusinessId,
-                        activeBranchId = profile.activeBranchId,
+                        activeBusinessId = initialBusinessId,
+                        activeBranchId = if (isPlatformAdmin) "" else profile.activeBranchId,
                         language = preferredLanguage
                     )
                 }

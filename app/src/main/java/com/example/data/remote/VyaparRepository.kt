@@ -42,6 +42,9 @@ class VyaparRepository(
     private fun requireUid(): String =
         auth.currentUser?.uid ?: throw IllegalStateException("Authentication required.")
 
+    private val platformAdminAllowed: Boolean
+        get() = auth.isVerifiedPlatformAdmin()
+
     private fun requireUserId(): String = requireUid()
 
     private fun newDocId(prefix: String): String =
@@ -99,7 +102,7 @@ class VyaparRepository(
         val uid = requireUid()
         return safeFlow("businesses/$businessId/sale_documents") {
             db.collection("businesses").document(businessId).collection("sale_documents")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(SaleDocument::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -109,7 +112,7 @@ class VyaparRepository(
         val uid = requireUid()
         return safeFlow("businesses/$businessId/party_payments") {
             db.collection("businesses").document(businessId).collection("party_payments")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(PartyPayment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -119,7 +122,7 @@ class VyaparRepository(
         val uid = requireUid()
         return safeFlow("businesses/$businessId/purchase_returns") {
             db.collection("businesses").document(businessId).collection("purchase_returns")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(PurchaseReturn::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -129,7 +132,7 @@ class VyaparRepository(
         val uid = requireUid()
         return safeFlow("businesses/$businessId/bank_accounts") {
             db.collection("businesses").document(businessId).collection("bank_accounts")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(BankAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -139,7 +142,7 @@ class VyaparRepository(
         val uid = requireUid()
         return safeFlow("businesses/$businessId/cheque_entries") {
             db.collection("businesses").document(businessId).collection("cheque_entries")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(ChequeEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -149,7 +152,7 @@ class VyaparRepository(
         val uid = requireUid()
         return safeFlow("businesses/$businessId/other_incomes") {
             db.collection("businesses").document(businessId).collection("other_incomes")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(OtherIncome::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -159,7 +162,7 @@ class VyaparRepository(
         val uid = requireUid()
         return safeFlow("businesses/$businessId/store_orders") {
             db.collection("businesses").document(businessId).collection("store_orders")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(StoreOrder::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -169,7 +172,7 @@ class VyaparRepository(
         val uid = requireUid()
         return safeFlow("businesses/$businessId/loan_accounts") {
             db.collection("businesses").document(businessId).collection("loan_accounts")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(LoanAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }

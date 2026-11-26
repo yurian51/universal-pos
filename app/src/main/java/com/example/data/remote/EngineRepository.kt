@@ -48,6 +48,9 @@ class EngineRepository(
     private fun requireUid(): String =
         auth.currentUser?.uid ?: throw IllegalStateException("Authentication required.")
 
+    private val platformAdminAllowed: Boolean
+        get() = auth.isVerifiedPlatformAdmin()
+
     private fun newDocId(prefix: String): String =
         "${prefix}_${UUID.randomUUID().toString().replace("-", "").take(16)}"
 
@@ -79,7 +82,7 @@ class EngineRepository(
         val path = "businesses/$businessId/risk_alerts"
         return safeFlow(path) {
             db.collection("businesses").document(businessId).collection("risk_alerts")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(RiskAlert::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -90,7 +93,7 @@ class EngineRepository(
         val path = "businesses/$businessId/simulations"
         return safeFlow(path) {
             db.collection("businesses").document(businessId).collection("simulations")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(SimulationScenarioRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -101,7 +104,7 @@ class EngineRepository(
         val path = "businesses/$businessId/boms"
         return safeFlow(path) {
             db.collection("businesses").document(businessId).collection("boms")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(ProductionBom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -112,7 +115,7 @@ class EngineRepository(
         val path = "businesses/$businessId/production_orders"
         return safeFlow(path) {
             db.collection("businesses").document(businessId).collection("production_orders")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(ProductionOrder::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -123,7 +126,7 @@ class EngineRepository(
         val path = "businesses/$businessId/warranty_records"
         return safeFlow(path) {
             db.collection("businesses").document(businessId).collection("warranty_records")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(WarrantyRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -134,7 +137,7 @@ class EngineRepository(
         val path = "businesses/$businessId/conversations"
         return safeFlow(path) {
             db.collection("businesses").document(businessId).collection("conversations")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(ConversationChannel::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -145,7 +148,7 @@ class EngineRepository(
         val path = "businesses/$businessId/team_messages"
         return safeFlow(path) {
             db.collection("businesses").document(businessId).collection("team_messages")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(TeamMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -159,7 +162,7 @@ class EngineRepository(
         val path = "businesses/$businessId/health_snapshots"
         return safeFlow(path) {
             db.collection("businesses").document(businessId).collection("health_snapshots")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(BusinessHealthSnapshot::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -170,7 +173,7 @@ class EngineRepository(
         val path = "businesses/$businessId/integration_connections"
         return safeFlow(path) {
             db.collection("businesses").document(businessId).collection("integration_connections")
-                .whereArrayContains("memberUids", uid)
+                .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(IntegrationConnection::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -346,7 +349,7 @@ class EngineRepository(
         return try {
             requireUid()
             val col = db.collection("businesses").document(business.id).collection("risk_alerts")
-            val existingIds = col.whereArrayContains("memberUids", auth.currentUser?.uid ?: "")
+            val existingIds = col.memberScopedQuery(auth.currentUser?.uid.orEmpty(), platformAdminAllowed)
                 .get().await().documents.map { it.id }.toSet()
             val batch = db.batch()
             var createdCount = 0
@@ -588,7 +591,7 @@ class EngineRepository(
         return try {
             requireUid()
             val col = db.collection("businesses").document(business.id).collection("conversations")
-            val existing = col.whereArrayContains("memberUids", auth.currentUser?.uid ?: "").get().await()
+            val existing = col.memberScopedQuery(auth.currentUser?.uid.orEmpty(), platformAdminAllowed).get().await()
             if (!existing.isEmpty) return Result.success(Unit)
             val defaults = listOf(
                 Triple("ch_general", "General Operations", "GROUP"),
