@@ -7,6 +7,9 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
+/** Single source of truth for the Room schema version; backups validate against it. */
+const val APP_DATABASE_VERSION = 12
+
 @Database(
     entities = [
         Product::class,
@@ -18,9 +21,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         OutboxEventEntity::class,
         SimulationScenarioEntity::class,
         CsvDatasetEntity::class,
-        ServiceOrderEntity::class
+        ServiceOrderEntity::class,
+        DocumentSequenceEntity::class
     ],
-    version = 11,
+    version = APP_DATABASE_VERSION,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -35,6 +39,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun simulationScenarioDao(): SimulationScenarioDao
     abstract fun csvDatasetDao(): CsvDatasetDao
     abstract fun serviceOrderDao(): ServiceOrderDao
+    abstract fun documentSequenceDao(): DocumentSequenceDao
 
     companion object {
         @Volatile
@@ -173,17 +178,33 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS document_sequences (
+                        businessId TEXT NOT NULL, branchId TEXT NOT NULL, documentType TEXT NOT NULL,
+                        financialYear TEXT NOT NULL, prefix TEXT NOT NULL, nextNumber INTEGER NOT NULL,
+                        updatedEpochMs INTEGER NOT NULL,
+                        PRIMARY KEY(businessId, branchId, documentType, financialYear)
+                    )
+                """.trimIndent())
+            }
+        }
+
+        /** Ordered, contiguous chain of migrations; add new ones here when bumping [APP_DATABASE_VERSION]. */
+        val ALL_MIGRATIONS: Array<Migration> = arrayOf(
+            MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
+            MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10,
+            MIGRATION_10_11, MIGRATION_11_12
+        )
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     AppDatabase::class.java,
                     "universal_pos_offline.db"
-                ).addMigrations(
-                    MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
-                    MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10,
-                    MIGRATION_10_11
-                ).build().also { INSTANCE = it }
+                ).addMigrations(*ALL_MIGRATIONS).build().also { INSTANCE = it }
             }
         }
     }

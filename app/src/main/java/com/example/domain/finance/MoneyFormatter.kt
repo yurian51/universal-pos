@@ -8,49 +8,88 @@ import java.util.Locale
 import java.util.TimeZone
 
 /**
- * Formats integer minor currency units deterministically.
- * For zero-decimal currencies like TZS and KES, 1 minor unit = 1 whole currency unit.
- * For two-decimal currencies like USD, EUR, GBP, 100 minor units = 1.00 unit.
+ * Formats stored integer minor units using ISO currency precision.
+ * TZS and KES retain this app's legacy whole-unit storage scale for existing records.
  */
 object MoneyFormatter {
-    private val twoDecimalCurrencies = setOf("USD", "EUR", "GBP", "ZAR", "CAD", "AUD")
+    @Volatile
+    private var activeLocaleTag: String = "en-US"
+    private val legacyWholeUnitCurrencies = setOf("TZS", "KES")
 
-    fun isTwoDecimalCurrency(currency: String): Boolean =
-        twoDecimalCurrencies.contains(currency.uppercase(Locale.US))
+    fun setLocaleTag(localeTag: String) {
+        activeLocaleTag = localeFromTag(localeTag).toLanguageTag()
+    }
 
-    fun format(amountMinor: Long, currency: String = "TZS"): String {
+    fun currencyFractionDigits(currency: String): Int {
         val code = currency.uppercase(Locale.US)
-        val nf = NumberFormat.getNumberInstance(Locale.US)
-        return if (isTwoDecimalCurrency(code)) {
-            nf.minimumFractionDigits = 2
-            nf.maximumFractionDigits = 2
-            "$code ${nf.format(amountMinor / 100.0)}"
-        } else {
-            nf.minimumFractionDigits = 0
-            nf.maximumFractionDigits = 0
-            "$code ${nf.format(amountMinor)}"
-        }
+        if (code in legacyWholeUnitCurrencies) return 0
+        return runCatching { java.util.Currency.getInstance(code).defaultFractionDigits }
+            .getOrDefault(2)
+            .takeIf { it >= 0 }
+            ?.coerceAtMost(4) ?: 2
     }
 
-    fun parseInputToMinor(rawInput: String, currency: String = "TZS"): Long {
-        val cleaned = rawInput.trim().replace(",", "")
-        if (cleaned.isEmpty()) return 0L
-        val bd = cleaned.toBigDecimalOrNull() ?: return 0L
-        return if (isTwoDecimalCurrency(currency)) {
-            bd.multiply(java.math.BigDecimal(100L))
-                .setScale(0, java.math.RoundingMode.HALF_UP)
-                .toLong()
-        } else {
-            bd.setScale(0, java.math.RoundingMode.HALF_UP).toLong()
-        }
+    fun minorUnitScale(currency: String): Long = when (currencyFractionDigits(currency)) {
+        0 -> 1L
+        1 -> 10L
+        2 -> 100L
+        3 -> 1_000L
+        else -> 10_000L
     }
 
-    fun minorToPlainInput(amountMinor: Long, currency: String = "TZS"): String {
-        return if (isTwoDecimalCurrency(currency)) {
-            String.format(Locale.US, "%.2f", amountMinor / 100.0)
-        } else {
-            amountMinor.toString()
+    fun isTwoDecimalCurrency(currency: String): Boolean = currencyFractionDigits(currency) == 2
+
+    fun format(amountMinor: Long, currency: String = "TZS", localeTag: String = activeLocaleTag): String {
+        val code = currency.uppercase(Locale.US)
+        val fractionDigits = currencyFractionDigits(code)
+        val amount = java.math.BigDecimal.valueOf(amountMinor, fractionDigits)
+        val formatter = NumberFormat.getNumberInstance(localeFromTag(localeTag)).apply {
+            minimumFractionDigits = fractionDigits
+            maximumFractionDigits = fractionDigits
         }
+        return "$code ${formatter.format(amount)}"
+    }
+
+    fun parseInputToMinor(rawInput: String, currency: String = "TZS", localeTag: String = activeLocaleTag): Long {
+        val input = rawInput.trim()
+        if (input.isEmpty()) return 0L
+        val parser = NumberFormat.getNumberInstance(localeFromTag(localeTag)) as? java.text.DecimalFormat ?: return 0L
+        parser.isParseBigDecimal = true
+        val position = java.text.ParsePosition(0)
+        val amount = parser.parse(input, position) as? java.math.BigDecimal ?: return 0L
+        if (position.index != input.length) return 0L
+        val fractionDigits = currencyFractionDigits(currency)
+        return runCatching {
+            amount.setScale(fractionDigits, java.math.RoundingMode.HALF_UP)
+                .movePointRight(fractionDigits)
+                .longValueExact()
+        }.getOrDefault(0L)
+    }
+
+    fun minorToPlainInput(amountMinor: Long, currency: String = "TZS", localeTag: String = activeLocaleTag): String {
+        val fractionDigits = currencyFractionDigits(currency)
+        val amount = java.math.BigDecimal.valueOf(amountMinor, fractionDigits)
+        val formatter = NumberFormat.getNumberInstance(localeFromTag(localeTag)).apply {
+            isGroupingUsed = false
+            minimumFractionDigits = fractionDigits
+            maximumFractionDigits = fractionDigits
+        }
+        return formatter.format(amount)
+    }
+
+    fun formatLocalizedNumber(
+        value: java.math.BigDecimal,
+        localeTag: String,
+        minimumFractionDigits: Int = 0,
+        maximumFractionDigits: Int = 3
+    ): String {
+        require(minimumFractionDigits >= 0 && maximumFractionDigits >= minimumFractionDigits)
+        val formatter = NumberFormat.getNumberInstance(localeFromTag(localeTag)).apply {
+            this.minimumFractionDigits = minimumFractionDigits
+            this.maximumFractionDigits = maximumFractionDigits
+            roundingMode = java.math.RoundingMode.HALF_UP
+        }
+        return formatter.format(value)
     }
 
     fun formatQuantity(
@@ -78,22 +117,24 @@ object MoneyFormatter {
         timestamp: Timestamp?,
         timezoneId: String = "Africa/Dar_es_Salaam",
         dateFormat: String = "DD MMM YYYY",
-        timeFormat: String = "24H"
+        timeFormat: String = "24H",
+        localeTag: String = activeLocaleTag
     ): String {
         val date = timestamp?.toDate() ?: Date()
-        return formatDate(date, timezoneId, dateFormat, timeFormat)
+        return formatDate(date, timezoneId, dateFormat, timeFormat, localeFromTag(localeTag))
     }
 
     fun formatEpochMillis(
         epochMillis: Long,
         timezoneId: String = "Africa/Dar_es_Salaam",
         dateFormat: String = "DD MMM YYYY",
-        timeFormat: String = "24H"
+        timeFormat: String = "24H",
+        localeTag: String = activeLocaleTag
     ): String {
-        return formatDate(Date(epochMillis), timezoneId, dateFormat, timeFormat)
+        return formatDate(Date(epochMillis), timezoneId, dateFormat, timeFormat, localeFromTag(localeTag))
     }
 
-    private fun formatDate(date: Date, timezoneId: String, dateFormat: String, timeFormat: String): String {
+    private fun formatDate(date: Date, timezoneId: String, dateFormat: String, timeFormat: String, locale: Locale): String {
         val datePattern = when (dateFormat.uppercase(Locale.US)) {
             "DD/MM/YYYY" -> "dd/MM/yyyy"
             "MM/DD/YYYY" -> "MM/dd/yyyy"
@@ -101,8 +142,11 @@ object MoneyFormatter {
             else -> "dd MMM yyyy"
         }
         val timePattern = if (timeFormat == "12H") "hh:mm a" else "HH:mm"
-        val sdf = SimpleDateFormat("$datePattern, $timePattern", Locale.US)
+        val sdf = SimpleDateFormat("$datePattern, $timePattern", locale)
         sdf.timeZone = TimeZone.getTimeZone(timezoneId.ifBlank { "Africa/Dar_es_Salaam" })
         return sdf.format(date)
     }
+
+    private fun localeFromTag(localeTag: String): Locale =
+        Locale.forLanguageTag(localeTag.trim().replace('_', '-')).takeIf { it.language.isNotBlank() } ?: Locale.US
 }

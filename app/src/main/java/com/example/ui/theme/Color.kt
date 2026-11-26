@@ -2,18 +2,18 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Universal POS visual system: quiet enterprise neutrals with a confident blue identity.
-val SlateNavy900 = Color(0xFF101828)
-val SlateNavy800 = Color(0xFF1D2939)
-val SlateNavy700 = Color(0xFF344054)
-val SlateMuted500 = Color(0xFF667085)
-val SlateBorder200 = Color(0xFFE4E7EC)
-val SlateBorderDark = Color(0xFF344054)
+// Cool, airy POS palette with Telegram-blue accents and glass-like surface contrast.
+val SlateNavy900 = Color(0xFF17212B)
+val SlateNavy800 = Color(0xFF22303D)
+val SlateNavy700 = Color(0xFF405261)
+val SlateMuted500 = Color(0xFF70808E)
+val SlateBorder200 = Color(0xFFDCE5EC)
+val SlateBorderDark = Color(0xFF344653)
 
-val AzurePrimary600 = Color(0xFF126B9F)
-val AzurePrimary500 = Color(0xFF36A6E8)
-val AzureContainerLight = Color(0xFFEAF5FC)
-val AzureContainerDark = Color(0xFF123D59)
+val AzurePrimary600 = Color(0xFF1677A8)
+val AzurePrimary500 = Color(0xFF55B8E8)
+val AzureContainerLight = Color(0xFFE3F4FC)
+val AzureContainerDark = Color(0xFF174761)
 
 val Emerald600 = Color(0xFF08765F)
 val Emerald500 = Color(0xFF16A085)

@@ -1,0 +1,129 @@
+package com.example.domain.model
+
+/** A suggested, editable service item for a business industry profile. */
+data class BusinessServicePreset(
+    val name: String,
+    val category: String,
+    val unit: String,
+    val description: String
+)
+
+/** Default service offerings that businesses can tailor to their actual operation. */
+object BusinessServiceCatalog {
+    private val presetsByProfile: Map<IndustryProfile, List<BusinessServicePreset>> = mapOf(
+        IndustryProfile.RETAIL to listOf(
+            preset("Gift Wrapping", "Customer Services", "Item", "Wrap purchases for gifts and special occasions"),
+            preset("Retail Product Delivery", "Delivery", "Delivery", "Deliver purchased items to the customer"),
+            preset("Product Assembly", "Installation", "Item", "Assemble eligible products for the customer"),
+            preset("Product Setup", "Customer Services", "Session", "Help customers set up or use purchased products")
+        ),
+        IndustryProfile.SUPERMARKET to listOf(
+            preset("Grocery Delivery", "Delivery", "Delivery", "Deliver packed grocery orders to customers"),
+            preset("Meat Cutting & Packing", "Food Preparation", "Kg", "Cut and pack meat to customer specifications"),
+            preset("Bulk Grocery Packing", "Order Preparation", "Order", "Prepare and pack bulk household shopping orders"),
+            preset("Fresh Produce Preparation", "Food Preparation", "Kg", "Wash, trim, or pack fresh produce on request")
+        ),
+        IndustryProfile.WHOLESALE to listOf(
+            preset("Wholesale Order Picking", "Order Fulfilment", "Order", "Pick and consolidate goods for bulk orders"),
+            preset("Wholesale Delivery", "Delivery", "Delivery", "Deliver bulk orders to business customers"),
+            preset("Bulk Repacking", "Packaging", "Carton", "Repack goods into customer-requested quantities"),
+            preset("Sourcing & Procurement", "Procurement", "Job", "Source products requested by business customers")
+        ),
+        IndustryProfile.RESTAURANT to listOf(
+            preset("Restaurant Catering", "Catering", "Event", "Prepare and serve food for off-site events"),
+            preset("Takeaway Order Preparation", "Food Service", "Order", "Prepare customer orders for takeaway collection"),
+            preset("Restaurant Delivery", "Delivery", "Delivery", "Deliver prepared meals to customers"),
+            preset("Private Dining & Events", "Events", "Event", "Host private dining or small business events")
+        ),
+        IndustryProfile.HOSPITALITY to listOf(
+            preset("Room Service", "Guest Services", "Visit", "Deliver food or requested items to guest rooms"),
+            preset("Banquet & Event Hosting", "Events", "Event", "Provide venue and hospitality services for events"),
+            preset("Guest Laundry", "Laundry", "Load", "Wash and return guest laundry"),
+            preset("Airport Transfer", "Transport", "Trip", "Arrange scheduled guest transport")
+        ),
+        IndustryProfile.PHARMACY to listOf(
+            preset("Prescription Dispensing", "Pharmacy Services", "Prescription", "Prepare and dispense prescriptions under qualified pharmacy supervision"),
+            preset("Medicine Delivery", "Delivery", "Delivery", "Deliver eligible medicines to customers"),
+            preset("Blood Pressure Screening", "Wellness Screening", "Visit", "Record a basic blood pressure screening by qualified staff"),
+            preset("Medicine Refill Support", "Patient Support", "Visit", "Help customers manage and request repeat prescriptions")
+        ),
+        IndustryProfile.HEALTHCARE to listOf(
+            preset("Patient Consultation", "Clinical Services", "Visit", "Record a consultation delivered by a qualified clinician"),
+            preset("Appointment Booking", "Patient Services", "Appointment", "Schedule or manage a patient appointment"),
+            preset("Laboratory Test", "Laboratory Services", "Test", "Record an available laboratory test performed by qualified staff"),
+            preset("Patient Follow-up", "Patient Services", "Visit", "Schedule and record a clinical follow-up visit")
+        ),
+        IndustryProfile.HARDWARE to listOf(
+            preset("Timber Cutting to Size", "Cutting Services", "Cut", "Cut timber to customer-provided measurements"),
+            preset("Glass Cutting to Size", "Cutting Services", "Cut", "Cut glass to customer-provided measurements"),
+            preset("Paint Tinting", "Product Customisation", "Litre", "Tint paint to a selected colour"),
+            preset("Hardware Delivery", "Delivery", "Delivery", "Deliver building materials to the customer site"),
+            preset("Fixture Installation", "Installation", "Job", "Install eligible fixtures and hardware")
+        ),
+        IndustryProfile.FASHION to listOf(
+            preset("Clothing Alterations", "Tailoring", "Item", "Adjust garment fit, hems, or sizing"),
+            preset("Custom Tailoring", "Tailoring", "Garment", "Make a garment to customer measurements"),
+            preset("Garment Repairs", "Repairs", "Item", "Repair seams, zips, buttons, or other garment details"),
+            preset("Made-to-Measure Fitting", "Tailoring", "Session", "Take measurements and fit a custom garment")
+        ),
+        IndustryProfile.ELECTRONICS to listOf(
+            preset("Device Diagnostics", "Repair & Support", "Device", "Inspect a device and provide a repair estimate"),
+            preset("Device Repair", "Repair & Support", "Device", "Repair eligible electronic devices"),
+            preset("Device Setup & Data Transfer", "Installation", "Device", "Set up a device and transfer customer-approved data"),
+            preset("Electronics Installation", "Installation", "Job", "Install eligible electronics at the customer site"),
+            preset("Warranty Inspection", "Warranty", "Device", "Inspect a device for a warranty claim")
+        ),
+        IndustryProfile.MANUFACTURING to listOf(
+            preset("Custom Production Run", "Contract Manufacturing", "Batch", "Produce an agreed batch to customer specifications"),
+            preset("Product Finishing", "Production Services", "Batch", "Finish, label, or prepare customer goods"),
+            preset("Contract Packaging", "Packaging", "Batch", "Pack finished goods to customer requirements"),
+            preset("Production Consultation", "Technical Services", "Session", "Review production requirements and specifications")
+        ),
+        IndustryProfile.DISTRIBUTION to listOf(
+            preset("Scheduled Business Delivery", "Delivery", "Delivery", "Deliver customer orders on an agreed route and date"),
+            preset("Order Consolidation", "Order Fulfilment", "Order", "Combine products from multiple orders for dispatch"),
+            preset("Field Sales Visit", "Field Sales", "Visit", "Record an in-person customer sales or account visit"),
+            preset("Customer Stock Replenishment", "Replenishment", "Visit", "Review and replenish an agreed customer order")
+        ),
+        IndustryProfile.LOGISTICS to listOf(
+            preset("Short-term Warehousing", "Warehousing", "Pallet-Day", "Store customer goods for an agreed period"),
+            preset("Pick, Pack & Dispatch", "Fulfilment", "Order", "Pick, pack, and prepare an order for dispatch"),
+            preset("Freight Coordination", "Transport", "Shipment", "Coordinate a customer shipment with a carrier"),
+            preset("Last-mile Delivery", "Delivery", "Delivery", "Deliver consignments to their final destination")
+        ),
+        IndustryProfile.STATIONERY to listOf(
+            preset("Stationery Gift Wrapping", "Retail Services", "Item", "Wrap stationery or book purchases"),
+            preset("School Supply Bundling", "School Services", "Set", "Bundle school supplies from a requested list"),
+            preset("Book Covering", "Book Services", "Book", "Cover or label customer books"),
+            preset("Stationery Delivery", "Delivery", "Delivery", "Deliver stationery orders to schools or offices")
+        ),
+        IndustryProfile.STATIONERY_AND_SERVICES to listOf(
+            preset("Document Scanning", "Digital Services", "Page", "Scan customer documents into digital files"),
+            preset("Photocopying", "Copying & Printing", "Copy", "Make document photocopies to customer specifications"),
+            preset("Document Binding", "Finishing", "Book", "Bind reports, projects, or other documents"),
+            preset("Online Form Assistance", "Digital Services", "Form", "Help customers complete online forms")
+        ),
+        IndustryProfile.SERVICES to listOf(
+            preset("Professional Consultation", "Consulting", "Hour", "Provide a scheduled professional consultation"),
+            preset("Bookkeeping Service", "Business Support", "Month", "Record and organise customer business transactions"),
+            preset("Business Training", "Training", "Session", "Deliver training to an individual or team"),
+            preset("On-site Maintenance", "Maintenance", "Visit", "Provide scheduled maintenance at the customer site"),
+            preset("Project-based Service", "Professional Services", "Project", "Deliver an agreed professional project")
+        ),
+        IndustryProfile.ECOMMERCE to listOf(
+            preset("E-commerce Order Fulfilment", "Fulfilment", "Order", "Pick, pack, and prepare online orders for dispatch"),
+            preset("Online Store Setup", "Digital Services", "Store", "Set up product listings and basic store settings"),
+            preset("Product Photography", "Content Services", "Product", "Photograph products for online listings"),
+            preset("Returns Processing", "After-sales Services", "Return", "Inspect and process eligible customer returns"),
+            preset("E-commerce Delivery", "Delivery", "Delivery", "Deliver online orders to customers")
+        )
+    )
+
+    fun forProfiles(profiles: Set<IndustryProfile>): List<BusinessServicePreset> =
+        profiles.flatMap { presetsByProfile[it].orEmpty() }.distinctBy { it.name }
+
+    fun supportedProfiles(): Set<IndustryProfile> = presetsByProfile.keys
+
+    private fun preset(name: String, category: String, unit: String, description: String) =
+        BusinessServicePreset(name, category, unit, description)
+}

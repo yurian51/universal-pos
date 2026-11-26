@@ -1,0 +1,16 @@
+{
+  "name": "universal-pos-firestore-rules",
+  "private": true,
+  "description": "Firestore security rules test harness for Universal POS. Not part of the Android or Flutter build.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test:rules": "node --test firestore.test.js",
+    "test:rules:emulator": "firebase emulators:exec --only firestore --project demo-no-project \"node --test firestore.test.js\""
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^4.0.1",
+    "firebase": "^11.0.0"
+  }
+}

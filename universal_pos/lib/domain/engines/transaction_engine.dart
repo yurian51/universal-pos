@@ -3,6 +3,7 @@ import 'package:crypto/crypto.dart';
 import '../../core/security/rbac_guard.dart';
 import '../../integrations/pigeon_generated/universal_pos_bridges.g.dart';
 import '../models/pos_models.dart';
+import 'document_numbering.dart';
 
 class PosTransactionException implements Exception {
   PosTransactionException(this.code, this.message);
@@ -18,6 +19,12 @@ class PosTransactionException implements Exception {
 /// 5. PAYMENT_CONFIRMATION -> 6. RECEIPT_GENERATION -> 7. INVENTORY_UPDATE ->
 /// 8. ACCOUNTING_POSTING -> 9. RECONCILIATION
 class PosTransactionEngine {
+  PosTransactionEngine({this.documentNumbers});
+
+  /// When provided, receipts get sequential numbers; otherwise the legacy
+  /// transaction-id based receipt number is used.
+  final DocumentNumberService? documentNumbers;
+
   final Map<String, CompletedSaleResult> _idempotencyCache = {};
   final Map<String, String> _idempotencyFingerprints = {};
 
@@ -151,7 +158,14 @@ class PosTransactionEngine {
 
     // Stage 6: RECEIPT_GENERATION
     stage = TransactionLifecycleStage.receiptGeneration;
-    final receiptNumber = 'RCP-${transactionId.toUpperCase().substring(0, transactionId.length.clamp(0, 8))}';
+    final numbers = documentNumbers;
+    final receiptNumber = numbers != null
+        ? await numbers.next(
+            businessId: businessId,
+            branchId: branchId,
+            type: isOnline ? DocumentType.receipt : DocumentType.offlineSale,
+          )
+        : 'RCP-${transactionId.toUpperCase().substring(0, transactionId.length.clamp(0, 8))}';
     final sigInput = '$businessId|$receiptNumber|$totalMinor|$currency|$idempotencyKey';
     final sigShort = sha256.convert(utf8.encode(sigInput)).toString().substring(0, 12).toUpperCase();
     final qrPayload = 'UPOS|REC|$businessId|$receiptNumber|$totalMinor|$currency|$sigShort';

@@ -39,6 +39,8 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Factory
 import androidx.compose.material.icons.filled.Favorite
@@ -79,6 +81,7 @@ import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -94,6 +97,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -212,6 +218,15 @@ fun PosAppScaffold(
     prefsStore: PosPreferencesStore? = null,
     onSignOut: () -> Unit
 ) {
+    val useRtlLayout = remember(state.language) {
+        val currentLocale = java.util.Locale.forLanguageTag(state.language)
+        val rtlLanguages = setOf("ar", "fa", "he", "ur", "ps", "yi")
+        currentLocale.script.equals("Arab", ignoreCase = true) ||
+            currentLocale.script.equals("Hebr", ignoreCase = true) || currentLocale.language in rtlLanguages
+    }
+    CompositionLocalProvider(
+        LocalLayoutDirection provides if (useRtlLayout) LayoutDirection.Rtl else LayoutDirection.Ltr
+    ) {
     var activeDest by remember { mutableStateOf(PosNavDestination.HOME) }
     var requestedReportKey by remember { mutableStateOf<String?>(null) }
     var showWorkspaceMenu by remember { mutableStateOf(false) }
@@ -434,7 +449,8 @@ fun PosAppScaffold(
                 TopAppBar(
                     scrollBehavior = topAppBarScrollBehavior,
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
+                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                        scrolledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
                         titleContentColor = MaterialTheme.colorScheme.onSurface,
                         actionIconContentColor = MaterialTheme.colorScheme.onSurface
                     ),
@@ -705,13 +721,21 @@ fun PosAppScaffold(
             bottomBar = {
                 BoxWithConstraints {
                     if (maxWidth < 840.dp) {
-                        NavigationBar {
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                            tonalElevation = 10.dp
+                        ) {
                             primaryBottomTabs.forEach { dest ->
                                 NavigationBarItem(
                                     selected = activeDest == dest,
                                     onClick = { activeDest = dest },
                                     icon = { Icon(dest.icon, contentDescription = labelFor(dest)) },
                                     label = { Text(if (dest == PosNavDestination.DESKTOP_APP) "Desktop" else dest.shortTitle, maxLines = 1) },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                                    ),
                                     modifier = Modifier.testTag("bottom_tab_${dest.name.lowercase()}")
                                 )
                             }
@@ -1100,6 +1124,7 @@ fun PosAppScaffold(
             }
         )
     }
+    }
 }
 
 @Composable
@@ -1110,6 +1135,7 @@ private fun GroupedNavigationSidebar(
     modifier: Modifier = Modifier
 ) {
     val posColors = LocalPosColors.current
+    var expandedGroups by remember { mutableStateOf(NavGroup.entries.associateWith { true }) }
     Column(
         modifier = modifier
             .background(MaterialTheme.colorScheme.surface)
@@ -1138,13 +1164,30 @@ private fun GroupedNavigationSidebar(
         NavGroup.entries.forEach { group ->
             val items = PosNavDestination.entries.filter { it.group == group }
             if (items.isNotEmpty()) {
-                Text(
-                    text = group.title,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = posColors.mutedText,
-                    modifier = Modifier.padding(start = 8.dp, top = 8.dp, bottom = 2.dp)
-                )
-                items.forEach { dest ->
+                val isExpanded = expandedGroups[group] ?: true
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { expandedGroups = expandedGroups + (group to !isExpanded) }
+                        .testTag("nav_group_${group.name.lowercase()}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = group.title,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (items.any { it == activeDest }) MaterialTheme.colorScheme.primary else posColors.mutedText,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(start = 8.dp, top = 8.dp, bottom = 2.dp)
+                    )
+                    Icon(
+                        imageVector = if (isExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        contentDescription = if (isExpanded) "Collapse ${group.title}" else "Expand ${group.title}",
+                        tint = posColors.mutedText,
+                        modifier = Modifier.padding(end = 6.dp).size(18.dp)
+                    )
+                }
+                if (isExpanded) items.forEach { dest ->
                     val selected = activeDest == dest
                     Surface(
                         shape = RoundedCornerShape(8.dp),

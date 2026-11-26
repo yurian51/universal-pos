@@ -1,27 +1,51 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Business
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.example.data.security.PosLocalPreferences
 import com.example.data.security.PosPreferencesStore
+import com.example.domain.i18n.OnDeviceUiTranslator
+import com.example.domain.model.PosLocalization
 import com.example.ui.PosUiState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
@@ -32,7 +56,14 @@ internal fun GeneralPreferencesTab(
     onLanguageChange: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    val isSw = state.language == "sw"
+    val supportedLanguages = remember(state.language) { OnDeviceUiTranslator.supportedLanguages(state.language) }
+    var selectedLanguage by remember(state.language) { mutableStateOf(state.language) }
+    var languageMenuExpanded by remember { mutableStateOf(false) }
+    var isApplyingLanguage by remember { mutableStateOf(false) }
+    var languageMessage by remember { mutableStateOf<String?>(null) }
+    val selectedLanguageName = supportedLanguages.firstOrNull { it.languageTag.equals(selectedLanguage, true) }
+        ?.displayName ?: selectedLanguage
+
     Column(
         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -42,25 +73,88 @@ internal fun GeneralPreferencesTab(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(if (isSw) "Lugha ya programu" else "Application language", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                PreferenceSectionHeading(Icons.Filled.Language, state.strings.applicationLanguage)
                 Text(
-                    if (isSw) "Lugha hii huhifadhiwa kwenye wasifu wako na hutumika kwenye sehemu kuu za programu." else "Your language is saved to your user profile and used throughout the application.",
+                    state.strings.languageSelectionHelp,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = state.language == "en",
-                        onClick = { if (state.language != "en") onLanguageChange("en") },
-                        label = { Text("English") },
-                        modifier = Modifier.testTag("general_language_english")
-                    )
-                    FilterChip(
-                        selected = state.language == "sw",
-                        onClick = { if (state.language != "sw") onLanguageChange("sw") },
-                        label = { Text("Kiswahili") },
-                        modifier = Modifier.testTag("general_language_swahili")
-                    )
+                Text(
+                    state.strings.languageDownloadInfo,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box {
+                        OutlinedButton(
+                            enabled = !isApplyingLanguage,
+                            onClick = { languageMenuExpanded = true },
+                            modifier = Modifier.testTag("general_language_picker")
+                        ) { Text(selectedLanguageName) }
+                        DropdownMenu(
+                            expanded = languageMenuExpanded,
+                            onDismissRequest = { languageMenuExpanded = false },
+                            modifier = Modifier.heightIn(max = 360.dp)
+                        ) {
+                            Column(Modifier.verticalScroll(rememberScrollState())) {
+                                supportedLanguages.forEach { language ->
+                                    DropdownMenuItem(
+                                        text = { Text("${language.displayName} (${language.languageTag})") },
+                                        onClick = {
+                                            selectedLanguage = language.languageTag
+                                            languageMenuExpanded = false
+                                            languageMessage = null
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Button(
+                        enabled = !isApplyingLanguage,
+                        onClick = {
+                            if (selectedLanguage == "en" || selectedLanguage == "sw") {
+                                onLanguageChange(selectedLanguage)
+                                languageMessage = null
+                            } else {
+                                scope.launch {
+                                    isApplyingLanguage = true
+                                    languageMessage = null
+                                    try {
+                                        val cachedPack = prefsStore?.loadDeviceLocalizationPack(selectedLanguage).orEmpty()
+                                        val pack = cachedPack.ifEmpty {
+                                            OnDeviceUiTranslator.translateCatalog(
+                                                targetLocaleTag = selectedLanguage,
+                                                entries = PosLocalization.englishTranslationEntries
+                                            )
+                                        }
+                                        if (cachedPack.isEmpty()) {
+                                            prefsStore?.saveDeviceLocalizationPack(selectedLanguage, pack)
+                                        }
+                                        PosLocalization.registerDeviceTranslationPack(selectedLanguage, pack)
+                                        onLanguageChange(selectedLanguage)
+                                        languageMessage = state.strings.machineTranslationCaution
+                                    } catch (error: Exception) {
+                                        if (error is CancellationException) throw error
+                                        languageMessage = state.strings.translationUnavailable
+                                    } finally {
+                                        isApplyingLanguage = false
+                                    }
+                                }
+                            }
+                        },
+                        modifier = Modifier.testTag("general_language_apply")
+                    ) {
+                        if (isApplyingLanguage) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Text(state.strings.translationInProgress)
+                        } else {
+                            Text(state.strings.useLanguage)
+                        }
+                    }
+                }
+                languageMessage?.let { message ->
+                    Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -69,9 +163,9 @@ internal fun GeneralPreferencesTab(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(if (isSw) "Muonekano wa programu" else "Application appearance", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                PreferenceSectionHeading(Icons.Filled.Palette, state.strings.applicationAppearance)
                 Text(
-                    if (isSw) "Chagua mandhari ya kifaa hiki. Mfumo (System) hufuata mwanga au giza la kifaa." else "Choose the appearance for this device. System follows the device light or dark setting.",
+                    state.strings.applicationAppearanceHelp,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -79,19 +173,19 @@ internal fun GeneralPreferencesTab(
                     FilterChip(
                         selected = prefs.darkTheme == null,
                         onClick = { scope.launch { prefsStore?.useSystemTheme() } },
-                        label = { Text(if (isSw) "Mfumo" else "System") },
+                        label = { Text(state.strings.themeSystem) },
                         modifier = Modifier.testTag("general_theme_system")
                     )
                     FilterChip(
                         selected = prefs.darkTheme == false,
                         onClick = { scope.launch { prefsStore?.setDarkTheme(false) } },
-                        label = { Text(if (isSw) "Mwanga" else "Light") },
+                        label = { Text(state.strings.themeLight) },
                         modifier = Modifier.testTag("general_theme_light")
                     )
                     FilterChip(
                         selected = prefs.darkTheme == true,
                         onClick = { scope.launch { prefsStore?.setDarkTheme(true) } },
-                        label = { Text(if (isSw) "Giza" else "Dark") },
+                        label = { Text(state.strings.themeDark) },
                         modifier = Modifier.testTag("general_theme_dark")
                     )
                 }
@@ -102,9 +196,9 @@ internal fun GeneralPreferencesTab(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(if (isSw) "Mipangilio ya biashara" else "Business-specific settings", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                PreferenceSectionHeading(Icons.Filled.Business, state.strings.businessSettings)
                 Text(
-                    if (isSw) "Sarafu, saa za eneo, muundo wa tarehe, usahihi wa desimali, kodi na tabia ya stock husanidiwa kwa kila biashara kwenye kichupo cha Biashara. Hii huzuia mapendeleo ya biashara moja kuathiri nyingine." else "Currency, timezone, date format, decimal precision, tax and stock behaviour are configured per business in the Business OS tab. This keeps one business from changing another business's settings.",
+                    state.strings.businessSettingsHelp,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -115,13 +209,40 @@ internal fun GeneralPreferencesTab(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(if (isSw) "Hali ya data" else "Data protection", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                PreferenceSectionHeading(Icons.Filled.Security, state.strings.dataProtection)
                 Text(
-                    if (isSw) "Hifadhi ya ndani na foleni ya usawazishaji huendelea kufanya kazi bila intaneti. Tumia kichupo cha Usalama na Vifaa kusimamia nakala rudufu na urejeshaji." else "Local data and the synchronization outbox continue working without internet. Use Security & Devices to manage backups and restore.",
+                    state.strings.dataProtectionHelp,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun PreferenceSectionHeading(icon: ImageVector, title: String) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            modifier = Modifier.size(40.dp),
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.primaryContainer
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold
+        )
     }
 }

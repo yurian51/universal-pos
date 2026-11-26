@@ -16,6 +16,17 @@ A "dataset" may be a **single CSV** or **several related CSVs** (a relational da
 
 Your first step is to copy those files into `./workspace/data/`. After staging, the canonical location for every table is `./workspace/data/<name>.csv`. Do NOT ask the user to upload anything — the data is already present at `/.agents/data/`. If that directory has no CSVs, say so and stop.
 
+### Universal POS exports
+
+Most datasets come from Universal POS (Android or Flutter app) CSV exports. Recognise these tables by their columns and join them when several are present:
+
+- **Day book / sales** — `type`, `referenceNumber`, `partyName`, `paymentMode`, amount and date columns. `referenceNumber` is the document number (e.g. `INV-2026-000123`) and is unique per document type.
+- **Inventory / products** — SKU or barcode, name, category, stock quantity, cost and selling price.
+- **Customers / suppliers (CRM)** — party name, phone, balance.
+- **Expenses** — category, amount, date, payment mode.
+
+Amounts are usually in TZS unless a currency column says otherwise. Answer in the user's language: if the question is in Swahili, write the report in Swahili.
+
 ## Before You Do Anything
 
 1. Create the workspace directories, stage the data, and install the core libraries in one command. Stage data FIRST so it is present even if installation is slow. Do NOT assume matplotlib is pre-installed.

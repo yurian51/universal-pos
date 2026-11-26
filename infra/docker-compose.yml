@@ -48,6 +48,22 @@ services:
   #     redis:
   #       condition: service_healthy
 
+  # AI Data Analyst (services/ai-data-analyst). Start with: docker compose --profile analyst up -d
+  ai-data-analyst:
+    profiles: ["analyst"]
+    build:
+      context: ../services/ai-data-analyst
+    container_name: universal_pos_ai_data_analyst
+    restart: unless-stopped
+    environment:
+      GEMINI_API_KEY: ${GEMINI_API_KEY:?Set GEMINI_API_KEY}
+      PORT: 3000
+      PUBLIC_SERVER_URL: ${ANALYST_PUBLIC_URL:-}
+      GCS_ALLOWED_BUCKETS: ${GCS_ALLOWED_BUCKETS:-}
+      DAILY_QUOTA_LIMIT: ${DAILY_QUOTA_LIMIT:-}
+    ports:
+      - "3000:3000"
+
 volumes:
   postgres_data:
   redis_data:

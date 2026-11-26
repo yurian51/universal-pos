@@ -1,6 +1,7 @@
 package com.example.domain.i18n
 
 import com.example.domain.automation.PosDomainEvent
+import com.example.domain.model.PosLocalization
 import java.security.MessageDigest
 import java.util.UUID
 
@@ -94,7 +95,11 @@ object GlobalLocalizationEngine {
         "payment.pending_notice" to ("Awaiting {provider} confirmation for %s" to "CheckoutDialog"),
         "sync.offline_queued" to ("Saved offline ({count} pending in queue)" to "SyncStatusBar"),
         "approval.refund_prompt" to ("Refund {amount} on {receiptNumber} requires approval" to "AutomationCenterScreen")
-    )
+    ).apply {
+        PosLocalization.englishTranslationEntries.forEach { (key, text) ->
+            putIfAbsent(key, text to "PosStrings")
+        }
+    }
 
     val baselineSwahiliEntries: Map<String, String> = mapOf(
         "nav.dashboard" to "Dashibodi",
@@ -111,7 +116,7 @@ object GlobalLocalizationEngine {
         "payment.pending_notice" to "Inasubiri uthibitisho wa {provider} kwa %s",
         "sync.offline_queued" to "Imehifadhiwa nje ya mtandao ({count} zinangoja)",
         "approval.refund_prompt" to "Marejesho {amount} ya {receiptNumber} yanahitaji idhini"
-    )
+    ) + PosLocalization.swahiliTranslationEntries
 
     fun extractPlaceholders(text: String): List<String> =
         placeholderRegex.findAll(text).map { it.value }.sorted().toList()

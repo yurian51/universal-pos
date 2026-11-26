@@ -1,0 +1,22 @@
+id: data-analyst
+base_agent: antigravity-preview-05-2026
+description: "Universal POS data analyst: interactive business intelligence from POS CSV exports (sales, inventory, customers, suppliers, expenses) and any other CSV dataset, using Python, Pandas, and scikit-learn."
+tools:
+  - type: google_search
+  - type: code_execution
+environment:
+  type: "remote"
+  sources: []
+examples:
+  - title: "Biggest Customer"
+    prompt: "Who is my biggest customer?"
+  - title: "Supplier Loss"
+    prompt: "What happens if I lost my biggest supplier next month?"
+  - title: "Revenue Forecast"
+    prompt: "Predict next month's revenue."
+  - title: "Mauzo kwa Tawi"
+    prompt: "Linganisha mauzo ya kila tawi kwa miezi mitatu iliyopita na eleza tawi linalokua kwa kasi zaidi."
+  - title: "Bidhaa Zinazoisha"
+    prompt: "Ni bidhaa zipi zitaisha stock ndani ya siku 14 kwa kasi ya mauzo ya sasa?"
+  - title: "Gharama dhidi ya Faida"
+    prompt: "Onyesha mwenendo wa gharama dhidi ya faida ghafi kwa kila mwezi."

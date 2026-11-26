@@ -66,7 +66,7 @@ class DeviceBackupRestoreManagerTest {
         try {
             db.rawQuery("PRAGMA user_version", null).use { cursor ->
                 assertTrue(cursor.moveToFirst())
-                assertEquals(11, cursor.getInt(0))
+                assertEquals(DeviceBackupRestoreManager.EXPECTED_SCHEMA_VERSION, cursor.getInt(0))
             }
             db.rawQuery("SELECT value FROM restore_probe", null).use { cursor ->
                 assertTrue(cursor.moveToFirst())
@@ -147,7 +147,7 @@ class DeviceBackupRestoreManagerTest {
         val password = "Portable-Backup-2026!".toCharArray()
         val archive = PortableBackupArchive.seal(
             businessId = PortableBackupArchive.ownerScopeId("test-user-1"),
-            schemaVersion = 11,
+            schemaVersion = DeviceBackupRestoreManager.EXPECTED_SCHEMA_VERSION,
             payload = source.readBytes(),
             password = password
         )
