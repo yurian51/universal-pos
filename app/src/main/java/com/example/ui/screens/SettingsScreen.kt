@@ -151,8 +151,11 @@ import com.example.ui.components.PosStatusBadge
 import com.example.ui.export.ExcelWorkbookEngine
 import com.example.ui.export.INVOICE_ACCENT_PRESETS
 import com.example.ui.export.UniversalInvoiceTemplateStyle
+import com.example.ui.hardware.ReceiptPrinterStatusPill
+import com.example.ui.hardware.ReceiptPrinterUtilityDialog
 import com.example.ui.hardware.ThermalPrinterDevice
 import com.example.ui.hardware.ThermalPrinterManager
+import com.example.ui.hardware.rememberSeamlessReceiptPrinter
 import com.example.ui.screens.engines.QrMatrixCanvas
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalPosColors
@@ -3071,6 +3074,12 @@ private fun SecurityPrinterBackupTab(
     val posColors = LocalPosColors.current
     val credentialManager = remember(context) { CredentialManager.create(context) }
     var discoveredPrinters by remember { mutableStateOf(ThermalPrinterManager.listAvailablePrinters(context)) }
+    val printerController = rememberSeamlessReceiptPrinter(
+        preferredPrinterAddress = prefs.preferredPrinterAddress,
+        preferredPrinterName = prefs.preferredPrinterName,
+        prefsStore = prefsStore
+    )
+    var showPrinterUtilityDialog by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf<String?>(null) }
     var showDeleteAccountDialog by remember { mutableStateOf(false) }
     var backupRetentionCount by remember { mutableIntStateOf(7) }
@@ -3456,25 +3465,47 @@ private fun SecurityPrinterBackupTab(
             border = cardBorder
         ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Filled.Print, contentDescription = null, tint = posColors.accentBlue)
-                    Text("Thermal Printer (Bluetooth & USB ESC/POS)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Filled.Print, contentDescription = null, tint = posColors.accentBlue)
+                        Text("Thermal Printer (Bluetooth & USB ESC/POS)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    }
+                    ReceiptPrinterStatusPill(
+                        controller = printerController,
+                        onClick = { showPrinterUtilityDialog = true }
+                    )
                 }
                 Text(
                     text = "Active Printer: ${prefs.preferredPrinterName.ifBlank { "Auto-detect / System Print" }}",
                     style = MaterialTheme.typography.bodySmall
                 )
-                OutlinedButton(
-                    onClick = {
-                        if (!ThermalPrinterManager.hasBluetoothPermission(context) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            btLauncher.launch(android.Manifest.permission.BLUETOOTH_CONNECT)
-                        } else {
-                            discoveredPrinters = ThermalPrinterManager.listAvailablePrinters(context)
-                            statusText = "Found ${discoveredPrinters.size} paired Bluetooth/USB printer(s)."
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            if (!ThermalPrinterManager.hasBluetoothPermission(context) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                btLauncher.launch(android.Manifest.permission.BLUETOOTH_CONNECT)
+                            } else {
+                                discoveredPrinters = ThermalPrinterManager.listAvailablePrinters(context)
+                                printerController.refreshPrinters(requestBtIfMissing = false)
+                                statusText = "Found ${discoveredPrinters.size} paired Bluetooth/USB printer(s)."
+                            }
                         }
+                    ) {
+                        Text("Scan Printers")
                     }
-                ) {
-                    Text("Scan Paired Bluetooth & USB Printers")
+                    FilledTonalButton(
+                        onClick = { showPrinterUtilityDialog = true }
+                    ) {
+                        Text("Printer Utility")
+                    }
                 }
                 if (discoveredPrinters.isEmpty()) {
                     Text("No paired ESC/POS printers found yet. Pair in Android Bluetooth settings or connect USB printer.", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
@@ -3493,6 +3524,13 @@ private fun SecurityPrinterBackupTab(
                     }
                 }
             }
+        }
+        if (showPrinterUtilityDialog) {
+            ReceiptPrinterUtilityDialog(
+                controller = printerController,
+                business = state.activeBusiness,
+                onDismiss = { showPrinterUtilityDialog = false }
+            )
         }
 
         Card(
