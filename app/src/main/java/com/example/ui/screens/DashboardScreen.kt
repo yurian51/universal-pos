@@ -106,86 +106,115 @@ fun DashboardScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            Row(
+            Surface(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.primary,
+                tonalElevation = 2.dp
             ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    val bizLogo = state.activeBusiness?.logoBase64.orEmpty()
-                    if (bizLogo.isNotBlank()) {
-                        BusinessLogoBadge(
-                            logoBase64 = bizLogo,
-                            businessName = state.activeBusiness?.name ?: "Universal POS",
-                            sizeDp = 42.dp
-                        )
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = state.activeBusiness?.name ?: "Universal POS",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val bizLogo = state.activeBusiness?.logoBase64.orEmpty()
+                        if (bizLogo.isNotBlank()) {
+                            BusinessLogoBadge(
+                                logoBase64 = bizLogo,
+                                businessName = state.activeBusiness?.name ?: "Universal POS",
+                                sizeDp = 46.dp
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Text(
+                                text = state.activeBusiness?.name ?: "Universal POS",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
                                 text = "${state.activeBranch?.name ?: "Main Branch"} · $currency",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = posColors.mutedText,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.82f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
-                }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    FilledTonalIconButton(
-                        onClick = onRefreshDashboard,
-                        enabled = !state.isDashboardRefreshing,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("dashboard_refresh_firestore_button")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (state.isDashboardRefreshing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp
-                            )
-                        } else {
-                            Icon(
-                                Icons.Filled.Sync,
-                                contentDescription = "Refresh dashboard from Firestore",
-                                modifier = Modifier.size(20.dp)
-                            )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilledTonalIconButton(
+                                onClick = onRefreshDashboard,
+                                enabled = !state.isDashboardRefreshing,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("dashboard_refresh_firestore_button"),
+                                colors = androidx.compose.material3.IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.16f),
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    disabledContentColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.6f)
+                                )
+                            ) {
+                                if (state.isDashboardRefreshing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                } else {
+                                    Icon(
+                                        Icons.Filled.Sync,
+                                        contentDescription = "Refresh dashboard from Firestore",
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            FilledTonalIconButton(
+                                onClick = onOpenQrScanner,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("dashboard_scan_qr_button"),
+                                colors = androidx.compose.material3.IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.16f),
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                )
+                            ) {
+                                Icon(
+                                    Icons.Filled.QrCodeScanner,
+                                    contentDescription = "Scan QR or barcode",
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Button(
+                                onClick = onNavigateToPos,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("dashboard_open_pos_button"),
+                                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.onPrimary,
+                                    contentColor = MaterialTheme.colorScheme.primary
+                                )
+                            ) {
+                                Icon(Icons.Filled.PointOfSale, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(strings.pos)
+                            }
                         }
-                    }
-                    FilledTonalIconButton(
-                        onClick = onOpenQrScanner,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("dashboard_scan_qr_button")
-                    ) {
-                        Icon(Icons.Filled.QrCodeScanner, contentDescription = "Scan QR or barcode", modifier = Modifier.size(20.dp))
-                    }
-                    Button(
-                        onClick = onNavigateToPos,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("dashboard_open_pos_button")
-                    ) {
-                        Icon(Icons.Filled.PointOfSale, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(strings.pos)
                     }
                 }
             }
