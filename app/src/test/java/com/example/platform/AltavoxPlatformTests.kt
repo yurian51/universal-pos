@@ -1,10 +1,12 @@
 package com.example.platform
 
 import android.content.Context
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.security.AndroidKeystoreVault
@@ -152,6 +154,8 @@ class AltavoxPlatformTests {
         }
         composeRule.onNodeWithTag("about_developer_attribution").assertIsDisplayed()
         composeRule.onNodeWithTag("about_website_link").assertIsDisplayed()
+        composeRule.onNodeWithText("space.altavox.universalpos").assertDoesNotExist()
+        composeRule.onNodeWithTag("about_technical_details_toggle").performClick()
         composeRule.onNodeWithText("space.altavox.universalpos").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Android").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("open_altavox_website_button").performScrollTo().assertIsDisplayed()
