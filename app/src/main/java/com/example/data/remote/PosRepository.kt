@@ -1154,6 +1154,87 @@ class PosRepository(
         }
     }
 
+    suspend fun uploadUserProfilePhoto(bytes: ByteArray): Result<String> {
+        return try {
+            val uid = requireUserId()
+            require(bytes.isNotEmpty() && bytes.size <= 786_432) { "Profile photo must be smaller than 768 KB." }
+            val isPng = bytes.size >= 8 && bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() &&
+                bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte()
+            val isJpeg = bytes.size >= 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()
+            require(isPng || isJpeg) { "Only PNG and JPEG profile photos are supported." }
+
+            val profileRef = db.collection("users").document(uid)
+            val previousPath = profileRef.get().await().getString("photoPath").orEmpty()
+            val extension = if (isPng) "png" else "jpg"
+            val contentType = if (isPng) "image/png" else "image/jpeg"
+            val photoPath = "users/$uid/profile/avatar-${UUID.randomUUID()}.$extension"
+            val photoRef = imageStorage.reference.child(photoPath)
+            val metadata = StorageMetadata.Builder().setContentType(contentType).build()
+            photoRef.putBytes(bytes, metadata).await()
+
+            try {
+                profileRef.update(
+                    mapOf(
+                        "photoPath" to photoPath,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } catch (error: Exception) {
+                try {
+                    photoRef.delete().await()
+                } catch (cleanupError: Exception) {
+                    if (cleanupError is CancellationException) throw cleanupError
+                }
+                throw error
+            }
+
+            deleteManagedUserProfilePhoto(uid, previousPath)
+            Result.success(photoPath)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    suspend fun removeUserProfilePhoto(): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val profileRef = db.collection("users").document(uid)
+            val previousPath = profileRef.get().await().getString("photoPath").orEmpty()
+            if (previousPath.isNotBlank()) {
+                profileRef.update(
+                    mapOf(
+                        "photoPath" to "",
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                deleteManagedUserProfilePhoto(uid, previousPath)
+            }
+            Result.success(Unit)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    private suspend fun deleteManagedUserProfilePhoto(uid: String, photoPath: String) {
+        val prefix = "users/$uid/profile/"
+        val fileName = photoPath.removePrefix(prefix)
+        val isManagedPhoto = photoPath.startsWith(prefix) &&
+            fileName.matches(Regex("""avatar-[A-Za-z0-9_-]{1,80}\.(jpg|png)"""))
+        if (!isManagedPhoto) return
+
+        try {
+            imageStorage.reference.child(photoPath).delete().await()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Removing the profile reference takes priority; an unavailable cleanup can be retried later.
+        }
+    }
+
     private suspend fun resolveBusinessImageUrl(
         businessId: String,
         userId: String,
@@ -5502,7 +5583,16 @@ class PosRepository(
                 }
             }
 
-            // 4. Delete user profile document
+            // 4. Remove the private profile photo and profile document
+            try {
+                val profileRef = db.collection("users").document(uid)
+                val photoPath = profileRef.get().await().getString("photoPath").orEmpty()
+                deleteManagedUserProfilePhoto(uid, photoPath)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Account deletion continues if an orphaned profile image cannot be cleaned up.
+            }
             runCatching {
                 db.collection("users").document(uid).delete().await()
             }

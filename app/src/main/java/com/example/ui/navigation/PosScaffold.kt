@@ -130,6 +130,7 @@ import com.example.ui.PosViewModel
 import com.example.ui.components.BusinessLogoBadge
 import com.example.ui.components.SyncStatusBar
 import com.example.ui.components.SyncStatusKind
+import com.example.ui.components.UserProfileAvatar
 import com.example.ui.components.resolveSyncStatus
 import com.example.ui.hardware.BarcodeScannerDialog
 import com.example.ui.hardware.rememberCameraPermissionForScanner
@@ -230,6 +231,7 @@ fun PosAppScaffold(
         LocalLayoutDirection provides if (useRtlLayout) LayoutDirection.Rtl else LayoutDirection.Ltr
     ) {
     var activeDest by remember { mutableStateOf(PosNavDestination.HOME) }
+    var settingsInitialSection by remember { mutableIntStateOf(0) }
     var requestedReportKey by remember { mutableStateOf<String?>(null) }
     var showWorkspaceMenu by remember { mutableStateOf(false) }
     var showHeaderMoreMenu by remember { mutableStateOf(false) }
@@ -255,6 +257,9 @@ fun PosAppScaffold(
     // Let the global workspace bar collapse while a screen's scroll container moves.
     // This returns vertical space to inventory/settings lists without removing navigation.
     val topAppBarScrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
+    LaunchedEffect(activeDest) {
+        if (activeDest != PosNavDestination.SETTINGS) settingsInitialSection = 0
+    }
     val inventoryMonitorScheduler = remember(context) {
         com.example.nativebridge.services.InventoryMonitorScheduler(context.applicationContext)
     }
@@ -611,6 +616,21 @@ fun PosAppScaffold(
                                 }
                             }
                         }
+                        IconButton(
+                            onClick = {
+                                settingsInitialSection = 5
+                                activeDest = PosNavDestination.SETTINGS
+                            },
+                            modifier = Modifier.testTag("profile_photo_settings_button")
+                        ) {
+                            UserProfileAvatar(
+                                userId = state.userProfile?.userId.orEmpty(),
+                                photoPath = state.userProfile?.photoPath.orEmpty(),
+                                displayName = state.userProfile?.displayName.orEmpty(),
+                                sizeDp = 32.dp,
+                                contentDescription = if (state.language == "sw") "Fungua mipangilio ya picha ya akaunti" else "Open account profile settings"
+                            )
+                        }
                         Box {
                             IconButton(
                                 onClick = { showHeaderMoreMenu = true },
@@ -927,6 +947,7 @@ fun PosAppScaffold(
                                 state = state,
                                 viewModel = viewModel,
                                 suiteState = suiteState,
+                                initialSection = settingsInitialSection,
                                 prefs = prefs,
                                 prefsStore = prefsStore,
                                 onOpenAbout = { activeDest = PosNavDestination.ABOUT },

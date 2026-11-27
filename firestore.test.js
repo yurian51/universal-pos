@@ -134,6 +134,19 @@ test("User profile can only be read/written by owner and never listed", async ()
     })
   );
 
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      photoPath: `users/${ALICE_UID}/profile/avatar-test_123.jpg`,
+      updatedAt: nowTs(),
+    })
+  );
+
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).update({
+      photoPath: `users/${BOB_UID}/profile/avatar-test_123.jpg`,
+      updatedAt: nowTs(),
+    })
+  );
   await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
   await assertFails(bobDb.collection("users").get());
 });

@@ -16,6 +16,7 @@ data class UserProfile(
     val activeBusinessId: String = "",
     val activeBranchId: String = "",
     val language: String = "en",
+    val photoPath: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
