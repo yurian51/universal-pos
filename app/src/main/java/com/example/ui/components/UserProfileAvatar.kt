@@ -1,6 +1,8 @@
 package com.example.ui.components
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.util.LruCache
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -37,7 +39,32 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
 private const val MAX_PROFILE_PHOTO_BYTES = 786_432L
+private const val PROFILE_PHOTO_CACHE_KILOBYTES = 8 * 1024
+private const val MAX_PROFILE_PHOTO_DIMENSION_PX = 512
 private val PROFILE_PHOTO_FILE_NAME = Regex("""avatar-[A-Za-z0-9_-]{1,80}\.(jpg|png)""")
+private val profilePhotoCache = object : LruCache<String, Bitmap>(PROFILE_PHOTO_CACHE_KILOBYTES) {
+    override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
+}
+
+private fun decodeProfilePhoto(bytes: ByteArray): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+    var sampleSize = 1
+    while (maxOf(bounds.outWidth / sampleSize, bounds.outHeight / sampleSize) > MAX_PROFILE_PHOTO_DIMENSION_PX) {
+        sampleSize *= 2
+    }
+    return BitmapFactory.decodeByteArray(
+        bytes,
+        0,
+        bytes.size,
+        BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+    )
+}
 
 @Composable
 fun UserProfileAvatar(
@@ -62,13 +89,20 @@ fun UserProfileAvatar(
         photoBitmap = null
         if (safePhotoPath.isBlank()) return@LaunchedEffect
 
+        profilePhotoCache.get(safePhotoPath)?.let { cachedBitmap ->
+            photoBitmap = cachedBitmap.asImageBitmap()
+            return@LaunchedEffect
+        }
+
         try {
             val bytes = FirebaseStorage.getInstance().reference
                 .child(safePhotoPath)
                 .getBytes(MAX_PROFILE_PHOTO_BYTES)
                 .await()
-            photoBitmap = withContext(Dispatchers.IO) {
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+            val bitmap = withContext(Dispatchers.IO) { decodeProfilePhoto(bytes) }
+            if (bitmap != null) {
+                profilePhotoCache.put(safePhotoPath, bitmap)
+                photoBitmap = bitmap.asImageBitmap()
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
