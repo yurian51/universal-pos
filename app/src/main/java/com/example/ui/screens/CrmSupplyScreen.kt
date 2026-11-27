@@ -69,6 +69,7 @@ import com.example.domain.model.Supplier
 import com.example.domain.reports.UniversalReportBuilder
 import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
+import com.example.ui.components.PurchaseReceiptConfirmationDialog
 import com.example.ui.components.PosPageHeader
 import com.example.ui.components.PosStatusBadge
 import com.example.ui.export.ExcelWorkbookEngine
@@ -97,6 +98,7 @@ fun CrmSupplyScreen(
     var supplierStatementTarget by remember { mutableStateOf<Supplier?>(null) }
 
     var showPoDialog by remember { mutableStateOf(false) }
+    var receivePurchaseTarget by remember { mutableStateOf<PurchaseOrder?>(null) }
     var returnPurchaseTarget by remember { mutableStateOf<PurchaseOrder?>(null) }
     var showRemindersDialog by remember { mutableStateOf(false) }
     var showPartyTransferDialog by remember { mutableStateOf(false) }
@@ -480,8 +482,8 @@ fun CrmSupplyScreen(
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                         Text("Total: ${MoneyFormatter.format(po.totalCostMinor, currency)} • Paid: ${MoneyFormatter.format(po.paidAmountMinor, currency)}", style = MaterialTheme.typography.bodySmall)
                                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            if (po.status != "RECEIVED") {
-                                                Button(onClick = { viewModel.receivePendingPurchase(po) }) {
+                                            if (po.status != "RECEIVED" && po.status != "CANCELLED") {
+                                                Button(onClick = { receivePurchaseTarget = po }) {
                                                     Text("Receive GRN")
                                                 }
                                             } else {
@@ -704,6 +706,19 @@ fun CrmSupplyScreen(
             onCreate = { sup, lines, paid, inv, notes, receiveNow ->
                 viewModel.suite.createMultiItemPurchase(sup, lines, paid, inv, notes, receiveNow)
                 showPoDialog = false
+            }
+        )
+    }
+
+    receivePurchaseTarget?.let { po ->
+        PurchaseReceiptConfirmationDialog(
+            purchase = po,
+            currency = currency,
+            isSwahili = isSwahili,
+            onDismiss = { receivePurchaseTarget = null },
+            onConfirm = {
+                viewModel.receivePendingPurchase(po)
+                receivePurchaseTarget = null
             }
         )
     }
