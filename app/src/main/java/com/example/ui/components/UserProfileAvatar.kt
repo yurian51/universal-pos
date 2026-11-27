@@ -83,10 +83,11 @@ fun UserProfileAvatar(
                 it.removePrefix(prefix).matches(PROFILE_PHOTO_FILE_NAME)
         }.orEmpty()
     }
-    var photoBitmap by remember(safePhotoPath) { mutableStateOf<ImageBitmap?>(null) }
+    var photoBitmap by remember(safePhotoPath) {
+        mutableStateOf(profilePhotoCache.get(safePhotoPath)?.asImageBitmap())
+    }
 
     LaunchedEffect(safePhotoPath) {
-        photoBitmap = null
         if (safePhotoPath.isBlank()) return@LaunchedEffect
 
         profilePhotoCache.get(safePhotoPath)?.let { cachedBitmap ->
