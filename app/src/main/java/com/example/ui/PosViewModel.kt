@@ -3005,15 +3005,21 @@ class PosViewModel @AssistedInject constructor(
         }
     }
 
-    fun updateBusinessSettings(business: Business) {
+    fun updateBusinessSettings(
+        business: Business,
+        onResult: (Result<Unit>) -> Unit = {}
+    ) {
         if (!uiState.value.hasPermission(PosPermission.MANAGE_SETTINGS)) {
-            notify("Permission denied: MANAGE_SETTINGS required")
+            val result = Result.failure<Unit>(IllegalStateException("Permission denied: MANAGE_SETTINGS required"))
+            notify(result.exceptionOrNull()?.message ?: "Permission denied")
+            onResult(result)
             return
         }
         viewModelScope.launch {
-            repository.updateBusinessSettings(business)
-                .onSuccess { notify("Business settings updated") }
+            val result = repository.updateBusinessSettings(business)
+            result.onSuccess { notify("Business settings updated") }
                 .onFailure { notify(it.message ?: "Update failed") }
+            onResult(result)
         }
     }
 

@@ -122,10 +122,12 @@ fun DashboardScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         val bizLogo = state.activeBusiness?.logoBase64.orEmpty()
-                        if (bizLogo.isNotBlank()) {
+                        val bizLogoUrl = state.activeBusiness?.logoUrl.orEmpty()
+                        if (bizLogo.isNotBlank() || bizLogoUrl.isNotBlank()) {
                             BusinessLogoBadge(
                                 logoBase64 = bizLogo,
                                 businessName = state.activeBusiness?.name ?: "Universal POS",
+                                logoUrl = bizLogoUrl,
                                 sizeDp = 46.dp
                             )
                         }

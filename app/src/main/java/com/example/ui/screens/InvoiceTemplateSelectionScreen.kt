@@ -1062,6 +1062,7 @@ private fun LiveInvoicePaperPreview(
                                 BusinessLogoBadge(
                                     logoBase64 = business.logoBase64,
                                     businessName = business.name.ifBlank { "Universal POS" },
+                                    logoUrl = business.logoUrl,
                                     sizeDp = 32.dp,
                                     cornerRadius = 6.dp
                                 )
@@ -1312,6 +1313,7 @@ private fun PreviewHeaderRow(
                 BusinessLogoBadge(
                     logoBase64 = business.logoBase64,
                     businessName = business.name.ifBlank { "Universal POS" },
+                    logoUrl = business.logoUrl,
                     sizeDp = 32.dp,
                     cornerRadius = 6.dp
                 )

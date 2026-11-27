@@ -83,7 +83,9 @@ data class Business(
     val email: String = "",
     val description: String = "",
     val logoBase64: String = "",
+    val logoUrl: String = "",
     val signatureBase64: String = "",
+    val signatureUrl: String = "",
     val showSignatureOnInvoice: Boolean = true,
     val showBusinessTypeOnInvoice: Boolean = false,
     val showBusinessCategoryOnInvoice: Boolean = false,
@@ -147,8 +149,8 @@ data class Business(
             email.isNotBlank(),
             address.isNotBlank(),
             tinNumber.isNotBlank(),
-            logoBase64.isNotBlank(),
-            signatureBase64.isNotBlank(),
+            logoBase64.isNotBlank() || logoUrl.isNotBlank(),
+            signatureBase64.isNotBlank() || signatureUrl.isNotBlank(),
             description.isNotBlank()
         )
         return (checks.count { it } * 100) / checks.size

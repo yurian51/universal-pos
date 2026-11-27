@@ -1671,7 +1671,8 @@ private fun BusinessSettingsEditor(
     var vat by remember(biz.id) { mutableStateOf(biz.vatNumber) }
     var address by remember(biz.id) { mutableStateOf(biz.address) }
     var phone by remember(biz.id) { mutableStateOf(biz.phone) }
-    var logoBase64 by remember(biz.id) { mutableStateOf(biz.logoBase64) }
+    var logoBase64 by remember(biz.id, biz.logoBase64) { mutableStateOf(biz.logoBase64) }
+    var logoUrl by remember(biz.id, biz.logoUrl) { mutableStateOf(biz.logoUrl) }
     var logoError by remember(biz.id) { mutableStateOf<String?>(null) }
     var isProcessingLogo by remember(biz.id) { mutableStateOf(false) }
     var headerNote by remember(biz.id) { mutableStateOf(biz.receiptHeaderNote) }
@@ -1825,6 +1826,7 @@ private fun BusinessSettingsEditor(
                         BusinessLogoBadge(
                             logoBase64 = logoBase64,
                             businessName = name.ifBlank { biz.name },
+                            logoUrl = logoUrl,
                             sizeDp = 34.dp,
                             cornerRadius = 8.dp
                         )
@@ -1870,12 +1872,13 @@ private fun BusinessSettingsEditor(
                     BusinessLogoBadge(
                         logoBase64 = logoBase64,
                         businessName = name.ifBlank { biz.name },
+                        logoUrl = logoUrl,
                         sizeDp = 76.dp,
                         modifier = Modifier.testTag("settings_logo_preview")
                     )
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = if (logoBase64.isNotBlank()) "Circular logo ready (up to 1 MB, cropped to fit header & receipts)" else "Upload a business photo or logo (up to 1 MB, fitted in a circle)",
+                            text = if (logoBase64.isNotBlank() || logoUrl.isNotBlank()) "Circular logo ready (up to 1 MB, cropped to fit header & receipts)" else "Upload a business photo or logo (up to 1 MB, fitted in a circle)",
                             style = MaterialTheme.typography.bodySmall,
                             color = posColors.mutedText
                         )
@@ -1896,15 +1899,16 @@ private fun BusinessSettingsEditor(
                                 Text(
                                     when {
                                         isProcessingLogo -> "Processing logo..."
-                                        logoBase64.isBlank() -> "Upload Logo"
+                                        logoBase64.isBlank() && logoUrl.isBlank() -> "Upload Logo"
                                         else -> "Change Logo"
                                     }
                                 )
                             }
-                            if (logoBase64.isNotBlank() && canManageSettings) {
+                            if ((logoBase64.isNotBlank() || logoUrl.isNotBlank()) && canManageSettings) {
                                 TextButton(
                                     onClick = {
                                         logoBase64 = ""
+                                        logoUrl = ""
                                         logoError = null
                                     },
                                     modifier = Modifier.testTag("remove_business_logo_button")
@@ -2265,10 +2269,11 @@ private fun BusinessSettingsEditor(
                         Text("Live Receipt Proportion Preview", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             if (showLogoOnReceipt) {
-                                BusinessLogoBadge(
-                                    logoBase64 = logoBase64,
-                                    businessName = name.ifBlank { biz.name },
-                                    sizeDp = 34.dp,
+                BusinessLogoBadge(
+                    logoBase64 = logoBase64,
+                    businessName = name.ifBlank { biz.name },
+                    logoUrl = logoUrl,
+                    sizeDp = 34.dp,
                                     cornerRadius = 7.dp
                                 )
                             }
@@ -2782,6 +2787,7 @@ private fun BusinessSettingsEditor(
                         address = address.trim(),
                         phone = phone.trim(),
                         logoBase64 = logoBase64,
+                        logoUrl = logoUrl,
                         receiptHeaderNote = headerNote.trim(),
                         receiptFooter = footer.trim(),
                         showLogoOnReceipt = showLogoOnReceipt,

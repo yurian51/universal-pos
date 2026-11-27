@@ -1176,6 +1176,12 @@ object UniversalInvoiceTemplateEngine {
 
     fun buildSafeLogoImgHtml(business: Business, inlineStyle: String): String {
         if (!business.showLogoOnReceipt) return ""
+        val remoteUrl = business.logoUrl.trim().takeIf {
+            it.startsWith("https://firebasestorage.googleapis.com/") && !it.contains('"')
+        }
+        if (remoteUrl != null) {
+            return """<img src="${escapeHtml(remoteUrl)}" style="$inlineStyle" alt="Logo" />"""
+        }
         val clean = business.logoBase64.replace("\\s".toRegex(), "")
         if (!isValidBase64Payload(clean)) return ""
         val mime = if (clean.startsWith("iVBOR")) "image/png" else "image/jpeg"

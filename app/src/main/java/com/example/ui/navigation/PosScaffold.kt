@@ -478,10 +478,12 @@ fun PosAppScaffold(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     val bizLogo = state.activeBusiness?.logoBase64.orEmpty()
-                                    if (bizLogo.isNotBlank()) {
+                                    val bizLogoUrl = state.activeBusiness?.logoUrl.orEmpty()
+                                    if (bizLogo.isNotBlank() || bizLogoUrl.isNotBlank()) {
                                         BusinessLogoBadge(
                                             logoBase64 = bizLogo,
                                             businessName = state.activeBusiness?.name ?: "Business",
+                                            logoUrl = bizLogoUrl,
                                             sizeDp = 28.dp
                                         )
                                     } else {
@@ -806,7 +808,7 @@ fun PosAppScaffold(
                             )
                             PosNavDestination.BUSINESS_PROFILE -> BusinessProfileScreen(
                                 state = state,
-                                onSaveBusiness = { updated -> viewModel.updateBusinessSettings(updated) },
+                                onSaveBusiness = { updated, onResult -> viewModel.updateBusinessSettings(updated, onResult) },
                                 onBack = { activeDest = PosNavDestination.MENU }
                             )
                             PosNavDestination.POS -> PosTerminalScreen(
