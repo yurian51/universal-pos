@@ -6,6 +6,7 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -77,6 +78,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -149,7 +152,7 @@ fun InventoryScreen(
     var selectedCategory by remember(state.activeBusiness?.id, state.activeBranch?.id) { mutableStateOf("ALL") }
     var selectedUnit by remember(state.activeBusiness?.id) { mutableStateOf("ALL") }
     var selectedProductStatus by remember(state.activeBusiness?.id, state.activeBranch?.id) { mutableStateOf("ACTIVE") }
-    var showLowStockOnly by remember(state.activeBusiness?.id, state.activeBranch?.id) { mutableStateOf(false) }
+    var stockHealthFilter by remember(state.activeBusiness?.id, state.activeBranch?.id) { mutableStateOf("ALL") }
     var editingProduct by remember { mutableStateOf<Product?>(null) }
     var prefillDraft by remember { mutableStateOf<Product?>(null) }
     var showAddProduct by remember { mutableStateOf(false) }
@@ -356,12 +359,17 @@ fun InventoryScreen(
                 )
                 val overrideVal = customThresholdInput.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
                 val productStock = state.products.filterNot { it.isService }
-    val currentBreaches = remember(productStock, overrideVal) {
-        InventoryAlertEvaluator.findThresholdBreaches(productStock, overrideVal)
-    }
-    val lowStockOrder = remember(currentBreaches) {
-        currentBreaches.mapIndexed { index, breach -> breach.productId to index }.toMap()
-    }
+                val currentBreaches = remember(productStock, overrideVal) {
+                    InventoryAlertEvaluator.findThresholdBreaches(productStock, overrideVal)
+                }
+                val lowStockOrder = remember(currentBreaches) {
+                    currentBreaches.mapIndexed { index, breach -> breach.productId to index }.toMap()
+                }
+                val outOfStockIds = remember(currentBreaches) {
+                    currentBreaches.filter { it.isOutOfStock }.map { it.productId }.toSet()
+                }
+                val activeProductCount = remember(productStock) { productStock.count { it.isActive } }
+                val outOfStockCount = remember(currentBreaches) { currentBreaches.count { it.isOutOfStock } }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -569,6 +577,55 @@ fun InventoryScreen(
                 }
 
                 val pharmacyEnabled = state.activeBusiness?.enablePharmacyModule == true
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    InventoryHealthMetricCard(
+                        title = if (state.language == "sw") "BIDHAA HAI" else "ACTIVE ITEMS",
+                        value = activeProductCount.toString(),
+                        detail = if (state.language == "sw") "Zilizo kwenye orodha" else "In your catalog",
+                        accessibilityLabel = if (state.language == "sw") "Onyesha bidhaa hai" else "Show active products",
+                        accentColor = posColors.accentBlue,
+                        selected = selectedProductStatus == "ACTIVE" && stockHealthFilter == "ALL",
+                        enabled = true,
+                        testTag = "inventory_health_active_card",
+                        onClick = {
+                            selectedProductStatus = "ACTIVE"
+                            stockHealthFilter = "ALL"
+                        }
+                    )
+                    InventoryHealthMetricCard(
+                        title = if (state.language == "sw") "STOO CHINI" else "LOW STOCK",
+                        value = currentBreaches.size.toString(),
+                        detail = if (state.language == "sw") "Chini ya kiwango" else "At or below limit",
+                        accessibilityLabel = if (state.language == "sw") "Onyesha bidhaa zenye stoo chini" else "Show low stock products",
+                        accentColor = posColors.warning,
+                        selected = stockHealthFilter == "LOW",
+                        enabled = currentBreaches.isNotEmpty() || stockHealthFilter == "LOW",
+                        testTag = "inventory_low_stock_filter",
+                        onClick = {
+                            val nextFilter = if (stockHealthFilter == "LOW") "ALL" else "LOW"
+                            stockHealthFilter = nextFilter
+                            if (nextFilter != "ALL") selectedProductStatus = "ACTIVE"
+                        }
+                    )
+                    InventoryHealthMetricCard(
+                        title = if (state.language == "sw") "STOO IMEISHA" else "OUT OF STOCK",
+                        value = outOfStockCount.toString(),
+                        detail = if (state.language == "sw") "Inahitaji kujazwa" else "Restock needed",
+                        accessibilityLabel = if (state.language == "sw") "Onyesha bidhaa zilizoisha stoo" else "Show out of stock products",
+                        accentColor = MaterialTheme.colorScheme.error,
+                        selected = stockHealthFilter == "OUT",
+                        enabled = outOfStockCount > 0 || stockHealthFilter == "OUT",
+                        testTag = "inventory_health_out_of_stock_card",
+                        onClick = {
+                            val nextFilter = if (stockHealthFilter == "OUT") "ALL" else "OUT"
+                            stockHealthFilter = nextFilter
+                            if (nextFilter != "ALL") selectedProductStatus = "ACTIVE"
+                        }
+                    )
+                }
                 val categories = remember(state.products) {
                     state.products.filterNot { it.isService }.map { it.category.trim() }.filter { it.isNotBlank() }.distinct().sorted()
                 }
@@ -590,7 +647,7 @@ fun InventoryScreen(
                             selected = selectedProductStatus == status,
                             onClick = {
                                 selectedProductStatus = status
-                                if (status != "ACTIVE") showLowStockOnly = false
+                                if (status != "ACTIVE") stockHealthFilter = "ALL"
                             },
                             label = {
                                 Text(
@@ -603,25 +660,9 @@ fun InventoryScreen(
                             }
                         )
                     }
-                    FilterChip(
-                        selected = showLowStockOnly,
-                        enabled = currentBreaches.isNotEmpty() || showLowStockOnly,
-                        onClick = {
-                            val showLowStock = !showLowStockOnly
-                            showLowStockOnly = showLowStock
-                            if (showLowStock) selectedProductStatus = "ACTIVE"
-                        },
-                        label = {
-                            Text(
-                                if (state.language == "sw") "Stoo ya chini (${currentBreaches.size})"
-                                else "Low stock (${currentBreaches.size})"
-                            )
-                        },
-                        modifier = Modifier.testTag("inventory_low_stock_filter")
-                    )
                     if (
                         search.isNotBlank() || selectedCategory != "ALL" || selectedUnit != "ALL" ||
-                        selectedProductStatus != "ACTIVE" || showLowStockOnly
+                        selectedProductStatus != "ACTIVE" || stockHealthFilter != "ALL"
                     ) {
                         FilterChip(
                             selected = false,
@@ -630,7 +671,7 @@ fun InventoryScreen(
                                 selectedCategory = "ALL"
                                 selectedUnit = "ALL"
                                 selectedProductStatus = "ACTIVE"
-                                showLowStockOnly = false
+                                stockHealthFilter = "ALL"
                             },
                             label = { Text(if (state.language == "sw") "Safisha vichujio" else "Clear filters") },
                             modifier = Modifier.testTag("inventory_clear_filters_chip")
@@ -689,11 +730,15 @@ fun InventoryScreen(
                         "ARCHIVED" -> !product.isActive
                         else -> true
                     }
-                    val matchesLowStock = !showLowStockOnly || product.id in lowStockOrder
-                    matchesSearch && matchesCategory && matchesUnit && matchesStatus && matchesLowStock
+                    val matchesStockHealth = when (stockHealthFilter) {
+                        "LOW" -> product.id in lowStockOrder
+                        "OUT" -> product.id in outOfStockIds
+                        else -> true
+                    }
+                    matchesSearch && matchesCategory && matchesUnit && matchesStatus && matchesStockHealth
                 }.let { list ->
                     when {
-                        showLowStockOnly -> list.sortedBy { lowStockOrder[it.id] ?: Int.MAX_VALUE }
+                        stockHealthFilter != "ALL" -> list.sortedBy { lowStockOrder[it.id] ?: Int.MAX_VALUE }
                         pharmacyEnabled -> list.sortedBy { it.expiryDateIso.ifBlank { "9999-12-31" } }
                         else -> list
                     }
@@ -793,7 +838,7 @@ fun InventoryScreen(
                                                 selectedCategory = "ALL"
                                                 selectedUnit = "ALL"
                                                 selectedProductStatus = "ACTIVE"
-                                                showLowStockOnly = false
+                                                stockHealthFilter = "ALL"
                                             },
                                             modifier = Modifier.testTag("inventory_reset_filters_button")
                                         ) {
@@ -2525,4 +2570,68 @@ private fun ProductEditorDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
+}
+
+@Composable
+private fun InventoryHealthMetricCard(
+    title: String,
+    value: String,
+    detail: String,
+    accessibilityLabel: String,
+    accentColor: Color,
+    selected: Boolean,
+    enabled: Boolean,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    val posColors = LocalPosColors.current
+    Card(
+        modifier = Modifier
+            .width(116.dp)
+            .clickable(
+                enabled = enabled,
+                role = Role.Button,
+                onClickLabel = accessibilityLabel,
+                onClick = onClick
+            )
+            .testTag(testTag),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (selected) {
+                accentColor.copy(alpha = 0.12f)
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
+            }
+        ),
+        border = BorderStroke(
+            1.dp,
+            if (selected) accentColor.copy(alpha = 0.65f) else posColors.border
+        )
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                title,
+                style = MaterialTheme.typography.labelSmall,
+                color = posColors.mutedText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                value,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = accentColor
+            )
+            Text(
+                detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = posColors.mutedText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
 }
