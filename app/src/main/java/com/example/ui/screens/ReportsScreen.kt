@@ -3,8 +3,10 @@ package com.example.ui.screens
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -12,15 +14,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Assessment
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Groups
@@ -51,6 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.export.FirestoreExportSummary
@@ -117,6 +124,7 @@ fun ReportsScreen(
     var productFilterId by remember { mutableStateOf("ALL") }
     var itemCategoryFilter by remember { mutableStateOf("ALL") }
     var searchQuery by remember { mutableStateOf("") }
+    var reportCatalogQuery by remember { mutableStateOf("") }
     var balanceSheetTab by remember { mutableIntStateOf(0) } // 0=All, 1=Assets, 2=Liabilities & Equity
     var selectedCategory by remember { mutableStateOf("All") }
     var selectedReportType by remember { mutableStateOf(BusinessReportType.DAY_BOOK) }
@@ -367,6 +375,14 @@ fun ReportsScreen(
     val reportChoices = remember(selectedCategory) {
         BusinessReportType.entries.filter { selectedCategory == "All" || it.categoryEn == selectedCategory }
     }
+    val filteredReportChoices = remember(reportChoices, reportCatalogQuery) {
+        val query = reportCatalogQuery.trim()
+        if (query.isBlank()) reportChoices else reportChoices.filter { report ->
+            report.titleEn.contains(query, ignoreCase = true) ||
+                report.titleSw.contains(query, ignoreCase = true) ||
+                report.name.replace('_', ' ').contains(query, ignoreCase = true)
+        }
+    }
 
     val filteredExpenses = state.expenses.filter { branchFilter == "ALL" || it.branchId == branchFilter }
 
@@ -521,8 +537,10 @@ fun ReportsScreen(
                         }
                     }
                     FlowRow(
+                        modifier = Modifier.fillMaxWidth().selectableGroup(),
+                        maxItemsInEachRow = 2,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         categories.forEach { cat ->
                             val categoryLabel = when (cat) {
@@ -546,42 +564,184 @@ fun ReportsScreen(
                                 "Stock" -> Icons.Filled.Inventory2
                                 else -> Icons.Filled.AccountBalance
                             }
-                            FilterChip(
-                                selected = selectedCategory == cat,
-                                onClick = {
-                                    selectedCategory = cat
-                                    if (cat != "All" && selectedReportType.categoryEn != cat) {
-                                        selectedReportType = BusinessReportType.entries.firstOrNull { it.categoryEn == cat }
-                                            ?: selectedReportType
+                            val isSelected = selectedCategory == cat
+                            Card(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 72.dp)
+                                    .selectable(selected = isSelected, role = Role.RadioButton) {
+                                        selectedCategory = cat
+                                        if (cat != "All" && selectedReportType.categoryEn != cat) {
+                                            selectedReportType = BusinessReportType.entries.firstOrNull { it.categoryEn == cat }
+                                                ?: selectedReportType
+                                        }
                                     }
-                                },
-                                leadingIcon = {
-                                    Icon(categoryIcon, contentDescription = null, modifier = Modifier.size(18.dp))
-                                },
-                                label = {
-                                    Text(
-                                        "$categoryLabel · $categoryCount",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        maxLines = 1
-                                    )
-                                },
-                                modifier = Modifier.testTag("report_category_$cat")
-                            )
+                                    .testTag("report_category_$cat"),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surface
+                                ),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isSelected) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                elevation = CardDefaults.cardElevation(defaultElevation = if (isSelected) 1.dp else 0.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Surface(
+                                        modifier = Modifier.size(36.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (isSelected) MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
+                                        else MaterialTheme.colorScheme.surfaceVariant
+                                    ) {
+                                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                            Icon(categoryIcon, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            categoryLabel,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                                            else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 2
+                                        )
+                                        Text(
+                                            if (isSwahili) "$categoryCount ripoti" else "$categoryCount reports",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f)
+                                            else posColors.mutedText,
+                                            maxLines = 2
+                                        )
+                                    }
+                                    if (isSelected) {
+                                        Icon(
+                                            Icons.Filled.Check,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
-                    Text(
-                        if (isSwahili) "Ripoti zinazopatikana" else "Available reports",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold
+                    OutlinedTextField(
+                        value = reportCatalogQuery,
+                        onValueChange = { reportCatalogQuery = it },
+                        modifier = Modifier.fillMaxWidth().testTag("report_catalog_search"),
+                        label = { Text(if (isSwahili) "Tafuta ripoti" else "Search reports") },
+                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp)
                     )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        reportChoices.forEach { rt ->
-                            FilterChip(
-                                selected = selectedReportType == rt,
-                                onClick = { selectedReportType = rt },
-                                label = { Text(if (isSwahili) rt.titleSw else rt.titleEn, style = MaterialTheme.typography.labelSmall) },
-                                modifier = Modifier.testTag("report_type_${rt.name}")
-                            )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            if (isSwahili) "Ripoti zinazopatikana" else "Available reports",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            "${filteredReportChoices.size} ${if (isSwahili) "matokeo" else "shown"}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = posColors.mutedText
+                        )
+                    }
+                    if (filteredReportChoices.isEmpty()) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(18.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Filled.Search, contentDescription = null, tint = posColors.mutedText)
+                                Text(
+                                    if (isSwahili) "Hakuna ripoti iliyopatikana" else "No reports found",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    if (isSwahili) "Jaribu neno tofauti." else "Try a different search term.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = posColors.mutedText
+                                )
+                            }
+                        }
+                    } else {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth().selectableGroup(),
+                            maxItemsInEachRow = 2,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            filteredReportChoices.forEach { rt ->
+                                val isSelected = selectedReportType == rt
+                                Card(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 68.dp)
+                                        .selectable(selected = isSelected, role = Role.RadioButton) {
+                                            selectedReportType = rt
+                                        }
+                                        .testTag("report_type_${rt.name}"),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                                        else MaterialTheme.colorScheme.surface
+                                    ),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isSelected) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.outlineVariant
+                                    ),
+                                    elevation = CardDefaults.cardElevation(defaultElevation = if (isSelected) 1.dp else 0.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Description,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                            tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                                            else posColors.mutedText
+                                        )
+                                        Text(
+                                            if (isSwahili) rt.titleSw else rt.titleEn,
+                                            modifier = Modifier.weight(1f),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                                            else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 2
+                                        )
+                                        if (isSelected) {
+                                            Icon(
+                                                Icons.Filled.Check,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp),
+                                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
