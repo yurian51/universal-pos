@@ -149,6 +149,7 @@ fun InventoryScreen(
     var selectedCategory by remember(state.activeBusiness?.id, state.activeBranch?.id) { mutableStateOf("ALL") }
     var selectedUnit by remember(state.activeBusiness?.id) { mutableStateOf("ALL") }
     var selectedProductStatus by remember(state.activeBusiness?.id, state.activeBranch?.id) { mutableStateOf("ACTIVE") }
+    var showLowStockOnly by remember(state.activeBusiness?.id, state.activeBranch?.id) { mutableStateOf(false) }
     var editingProduct by remember { mutableStateOf<Product?>(null) }
     var prefillDraft by remember { mutableStateOf<Product?>(null) }
     var showAddProduct by remember { mutableStateOf(false) }
@@ -355,9 +356,13 @@ fun InventoryScreen(
                 )
                 val overrideVal = customThresholdInput.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
                 val productStock = state.products.filterNot { it.isService }
-                val currentBreaches = remember(productStock, overrideVal) {
-                    InventoryAlertEvaluator.findThresholdBreaches(productStock, overrideVal)
-                }
+    val currentBreaches = remember(productStock, overrideVal) {
+        InventoryAlertEvaluator.findThresholdBreaches(productStock, overrideVal)
+    }
+    val lowStockOrder = remember(currentBreaches) {
+        currentBreaches.mapIndexed { index, breach -> breach.productId to index }.toMap()
+    }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -583,7 +588,10 @@ fun InventoryScreen(
                         }
                         FilterChip(
                             selected = selectedProductStatus == status,
-                            onClick = { selectedProductStatus = status },
+                            onClick = {
+                                selectedProductStatus = status
+                                if (status != "ACTIVE") showLowStockOnly = false
+                            },
                             label = {
                                 Text(
                                     when (status) {
@@ -595,9 +603,25 @@ fun InventoryScreen(
                             }
                         )
                     }
+                    FilterChip(
+                        selected = showLowStockOnly,
+                        enabled = currentBreaches.isNotEmpty() || showLowStockOnly,
+                        onClick = {
+                            val showLowStock = !showLowStockOnly
+                            showLowStockOnly = showLowStock
+                            if (showLowStock) selectedProductStatus = "ACTIVE"
+                        },
+                        label = {
+                            Text(
+                                if (state.language == "sw") "Stoo ya chini (${currentBreaches.size})"
+                                else "Low stock (${currentBreaches.size})"
+                            )
+                        },
+                        modifier = Modifier.testTag("inventory_low_stock_filter")
+                    )
                     if (
                         search.isNotBlank() || selectedCategory != "ALL" || selectedUnit != "ALL" ||
-                        selectedProductStatus != "ACTIVE"
+                        selectedProductStatus != "ACTIVE" || showLowStockOnly
                     ) {
                         FilterChip(
                             selected = false,
@@ -606,6 +630,7 @@ fun InventoryScreen(
                                 selectedCategory = "ALL"
                                 selectedUnit = "ALL"
                                 selectedProductStatus = "ACTIVE"
+                                showLowStockOnly = false
                             },
                             label = { Text(if (state.language == "sw") "Safisha vichujio" else "Clear filters") },
                             modifier = Modifier.testTag("inventory_clear_filters_chip")
@@ -664,9 +689,14 @@ fun InventoryScreen(
                         "ARCHIVED" -> !product.isActive
                         else -> true
                     }
-                    matchesSearch && matchesCategory && matchesUnit && matchesStatus
+                    val matchesLowStock = !showLowStockOnly || product.id in lowStockOrder
+                    matchesSearch && matchesCategory && matchesUnit && matchesStatus && matchesLowStock
                 }.let { list ->
-                    if (pharmacyEnabled) list.sortedBy { it.expiryDateIso.ifBlank { "9999-12-31" } } else list
+                    when {
+                        showLowStockOnly -> list.sortedBy { lowStockOrder[it.id] ?: Int.MAX_VALUE }
+                        pharmacyEnabled -> list.sortedBy { it.expiryDateIso.ifBlank { "9999-12-31" } }
+                        else -> list
+                    }
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -762,7 +792,8 @@ fun InventoryScreen(
                                                 search = ""
                                                 selectedCategory = "ALL"
                                                 selectedUnit = "ALL"
-                                                selectedProductStatus = "ALL"
+                                                selectedProductStatus = "ACTIVE"
+                                                showLowStockOnly = false
                                             },
                                             modifier = Modifier.testTag("inventory_reset_filters_button")
                                         ) {
