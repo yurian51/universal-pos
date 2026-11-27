@@ -278,6 +278,10 @@ fun PosTerminalScreen(
                     categories = categories,
                     selectedCategory = selectedCategory,
                     onCategorySelect = { selectedCategory = it },
+                    onClearFilters = {
+                        searchQuery = ""
+                        selectedCategory = "All"
+                    },
                     products = filteredProducts,
                     currency = currency,
                     useWholesale = state.selectedCustomer?.priceTier == "WHOLESALE",
@@ -365,6 +369,10 @@ fun PosTerminalScreen(
                         categories = categories,
                         selectedCategory = selectedCategory,
                         onCategorySelect = { selectedCategory = it },
+                        onClearFilters = {
+                            searchQuery = ""
+                            selectedCategory = "All"
+                        },
                         products = filteredProducts,
                         currency = currency,
                         useWholesale = state.selectedCustomer?.priceTier == "WHOLESALE",
@@ -823,6 +831,7 @@ private fun CatalogPane(
     categories: List<String>,
     selectedCategory: String,
     onCategorySelect: (String) -> Unit,
+    onClearFilters: () -> Unit,
     products: List<Product>,
     currency: String,
     useWholesale: Boolean,
@@ -943,8 +952,20 @@ private fun CatalogPane(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
-                    Text("No matching items in this branch", style = MaterialTheme.typography.titleMedium)
-                    Text("Scan or search another SKU, or add stock in Inventory.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                    Text(
+                        when {
+                            searchQuery.isNotBlank() -> "No catalog items match ‘${searchQuery.trim()}’"
+                            selectedCategory != "All" -> "No items in $selectedCategory"
+                            else -> "No catalog items in this branch"
+                        },
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text("Try another search or category, or add stock in Inventory.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                    if (searchQuery.isNotBlank() || selectedCategory != "All") {
+                        TextButton(onClick = onClearFilters, modifier = Modifier.testTag("pos_clear_catalog_filters_button")) {
+                            Text("Clear search and filters")
+                        }
+                    }
                 }
             }
         } else {

@@ -233,6 +233,7 @@ fun PosAppScaffold(
     var activeDest by remember { mutableStateOf(PosNavDestination.HOME) }
     var settingsInitialSection by remember { mutableIntStateOf(0) }
     var requestedReportKey by remember { mutableStateOf<String?>(null) }
+    var requestedFinanceTab by remember { mutableIntStateOf(0) }
     var showWorkspaceMenu by remember { mutableStateOf(false) }
     var showHeaderMoreMenu by remember { mutableStateOf(false) }
     var showSyncQueueDialog by remember { mutableStateOf(false) }
@@ -336,6 +337,9 @@ fun PosAppScaffold(
         val base = parts.first().uppercase()
         val param = parts.getOrNull(1)
         if (base == "REPORTS") requestedReportKey = param
+        if (base == "FINANCE") {
+            requestedFinanceTab = if (param?.equals("EXPENSES", ignoreCase = true) == true) 1 else 0
+        }
         activeDest = when (base) {
             "HOME" -> PosNavDestination.HOME
             "DASHBOARD" -> PosNavDestination.DASHBOARD
@@ -881,6 +885,7 @@ fun PosAppScaffold(
                             PosNavDestination.FINANCE -> FinanceScreen(
                                 state = state,
                                 viewModel = viewModel,
+                                initialTab = requestedFinanceTab,
                                 onOpenExpenseTemplates = { activeDest = PosNavDestination.EXPENSE_TEMPLATES }
                             )
                             PosNavDestination.EXPENSE_TEMPLATES -> ExpenseTemplateStudioScreen(

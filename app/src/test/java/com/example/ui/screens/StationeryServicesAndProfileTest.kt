@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import com.example.data.local.ServiceOrderEntity
 import com.example.domain.engines.BusinessDnaEngine
 import com.example.domain.model.Business
 import com.example.domain.model.IndustryProfile
@@ -16,6 +17,7 @@ import com.example.domain.model.Product
 import com.example.ui.PosUiState
 import com.example.ui.theme.UniversalPosTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -141,4 +143,62 @@ class StationeryServicesAndProfileTest {
         assertEquals("Stationery & Services", saved?.businessType)
         assertTrue(saved?.industryProfiles?.contains(IndustryProfile.STATIONERY_AND_SERVICES.name) == true)
     }
+
+    @Test
+    fun serviceOrderQueue_filtersByStageAndCustomerDetails() {
+        val active = serviceOrder(id = "SO-1", customerName = "Amina M", status = "IN_PRODUCTION")
+        val ready = serviceOrder(id = "SO-2", customerName = "Juma K", phone = "+255700123456", status = "READY")
+        val orders = listOf(active, ready)
+
+        assertEquals(listOf(active), filterServiceOrders(orders, "amina", "ACTIVE"))
+        assertEquals(listOf(ready), filterServiceOrders(orders, "255700", "READY"))
+        assertEquals(emptyList<ServiceOrderEntity>(), filterServiceOrders(orders, "missing", "ALL"))
+    }
+
+    @Test
+    fun serviceOrderDraft_requiresPositiveQuantityAndQuote_andDepositWithinQuote() {
+        assertTrue(isValidServiceOrderDraft("Amina", 2L, 10_000L, 5_000L))
+        assertFalse(isValidServiceOrderDraft("Amina", 0L, 10_000L, 0L))
+        assertFalse(isValidServiceOrderDraft("Amina", 1L, 0L, 0L))
+        assertFalse(isValidServiceOrderDraft("Amina", 1L, 10_000L, 10_001L))
+        assertFalse(isValidServiceOrderDraft(" ", 1L, 10_000L, 0L))
+    }
+
+    private fun serviceOrder(
+        id: String,
+        customerName: String,
+        phone: String = "",
+        status: String
+    ) = ServiceOrderEntity(
+        id = id,
+        businessId = "biz-1",
+        branchId = "branch-1",
+        orderNumber = id,
+        customerId = "",
+        customerName = customerName,
+        customerPhone = phone,
+        serviceProductId = "service-1",
+        serviceName = "Colour Printing",
+        serviceCategory = "Printing",
+        quantity = 1L,
+        unit = "Page",
+        paperSize = "A4",
+        paperType = "80gsm",
+        printSides = "Single-sided",
+        colourMode = "Colour",
+        pageCount = 1L,
+        copyCount = 1L,
+        finishingJson = "",
+        eventDateIso = "",
+        dueDateIso = "",
+        designNotes = "",
+        customerInstructions = "",
+        quotedAmountMinor = 10_000L,
+        depositAmountMinor = 0L,
+        balanceAmountMinor = 10_000L,
+        status = status,
+        statusNote = "",
+        createdEpochMs = 0L,
+        updatedEpochMs = 0L
+    )
 }
