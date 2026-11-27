@@ -57,10 +57,10 @@ class EngineRepository(
     private fun sanitizeId(raw: String): String =
         raw.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120).ifBlank { UUID.randomUUID().toString() }
 
-    private fun <T> safeFlow(path: String, block: () -> Flow<List<T>>): Flow<List<T>> = flow {
+    private fun <T> safeFlow(path: String, block: (String) -> Flow<List<T>>): Flow<List<T>> = flow {
         val uid = requireUid()
         emitAll(
-            block().catch { error ->
+            block(uid).catch { error ->
                 val firestoreError = generateSequence(error) { it.cause }
                     .filterIsInstance<FirebaseFirestoreException>()
                     .firstOrNull()
@@ -78,9 +78,8 @@ class EngineRepository(
     // Observations
     // -------------------------------------------------------------------------
     fun observeRiskAlerts(businessId: String): Flow<List<RiskAlert>> {
-        val uid = requireUid()
         val path = "businesses/$businessId/risk_alerts"
-        return safeFlow(path) {
+        return safeFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("risk_alerts")
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
@@ -89,9 +88,8 @@ class EngineRepository(
     }
 
     fun observeSimulations(businessId: String): Flow<List<SimulationScenarioRecord>> {
-        val uid = requireUid()
         val path = "businesses/$businessId/simulations"
-        return safeFlow(path) {
+        return safeFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("simulations")
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
@@ -100,9 +98,8 @@ class EngineRepository(
     }
 
     fun observeBoms(businessId: String): Flow<List<ProductionBom>> {
-        val uid = requireUid()
         val path = "businesses/$businessId/boms"
-        return safeFlow(path) {
+        return safeFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("boms")
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
@@ -111,9 +108,8 @@ class EngineRepository(
     }
 
     fun observeProductionOrders(businessId: String): Flow<List<ProductionOrder>> {
-        val uid = requireUid()
         val path = "businesses/$businessId/production_orders"
-        return safeFlow(path) {
+        return safeFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("production_orders")
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
@@ -122,9 +118,8 @@ class EngineRepository(
     }
 
     fun observeWarranties(businessId: String): Flow<List<WarrantyRecord>> {
-        val uid = requireUid()
         val path = "businesses/$businessId/warranty_records"
-        return safeFlow(path) {
+        return safeFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("warranty_records")
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
@@ -133,9 +128,8 @@ class EngineRepository(
     }
 
     fun observeConversations(businessId: String): Flow<List<ConversationChannel>> {
-        val uid = requireUid()
         val path = "businesses/$businessId/conversations"
-        return safeFlow(path) {
+        return safeFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("conversations")
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
@@ -144,9 +138,8 @@ class EngineRepository(
     }
 
     fun observeTeamMessages(businessId: String): Flow<List<TeamMessage>> {
-        val uid = requireUid()
         val path = "businesses/$businessId/team_messages"
-        return safeFlow(path) {
+        return safeFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("team_messages")
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
@@ -158,9 +151,8 @@ class EngineRepository(
     }
 
     fun observeHealthSnapshots(businessId: String): Flow<List<BusinessHealthSnapshot>> {
-        val uid = requireUid()
         val path = "businesses/$businessId/health_snapshots"
-        return safeFlow(path) {
+        return safeFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("health_snapshots")
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
@@ -169,9 +161,8 @@ class EngineRepository(
     }
 
     fun observeIntegrationConnections(businessId: String): Flow<List<IntegrationConnection>> {
-        val uid = requireUid()
         val path = "businesses/$businessId/integration_connections"
-        return safeFlow(path) {
+        return safeFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("integration_connections")
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()

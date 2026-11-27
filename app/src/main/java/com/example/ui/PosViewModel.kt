@@ -554,7 +554,7 @@ class PosViewModel @AssistedInject constructor(
             } ?: Result.failure(IllegalStateException("Workspace initialization timed out. Check your internet connection and retry."))
             res.onSuccess { profile ->
                 val isPlatformAdmin = repository.isPlatformAdminUser()
-                val initialBusinessId = if (isPlatformAdmin) "" else profile.activeBusinessId
+                val initialBusinessId = profile.activeBusinessId
                 activeBizIdFlow.value = initialBusinessId
                 val deviceLanguage = runCatching {
                     PosPreferencesStore(appContext).preferencesFlow.first().preferredLanguage
@@ -572,7 +572,7 @@ class PosViewModel @AssistedInject constructor(
                         isPlatformAdmin = isPlatformAdmin,
                         userProfile = profile,
                         activeBusinessId = initialBusinessId,
-                        activeBranchId = if (isPlatformAdmin) "" else profile.activeBranchId,
+                        activeBranchId = profile.activeBranchId,
                         language = preferredLanguage,
                         errorMessage = null
                     )
@@ -688,7 +688,7 @@ class PosViewModel @AssistedInject constructor(
         platformUiDataFlow
     ) { local, core, ledger, platform ->
         val activeBiz = platform.businesses.firstOrNull { it.id == local.activeBusinessId }
-            ?: if (!local.isPlatformAdmin) platform.businesses.firstOrNull() else null
+            ?: platform.businesses.firstOrNull()
         val activeBranch = core.branches.firstOrNull { it.id == local.activeBranchId }
             ?: core.branches.firstOrNull { it.isMain }
             ?: core.branches.firstOrNull()

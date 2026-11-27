@@ -53,10 +53,10 @@ class VyaparRepository(
     private fun sanitizeId(raw: String): String =
         raw.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120).ifBlank { UUID.randomUUID().toString() }
 
-    private fun <T> safeFlow(path: String, block: () -> Flow<List<T>>): Flow<List<T>> = flow {
+    private fun <T> safeFlow(path: String, block: (String) -> Flow<List<T>>): Flow<List<T>> = flow {
         val uid = requireUid()
         emitAll(
-            block().catch { error ->
+            block(uid).catch { error ->
                 val fsErr = generateSequence(error) { it.cause }
                     .filterIsInstance<FirebaseFirestoreException>()
                     .firstOrNull()
@@ -99,8 +99,7 @@ class VyaparRepository(
     // Real-time Observation Streams
     // -------------------------------------------------------------------------
     fun observeSaleDocuments(businessId: String): Flow<List<SaleDocument>> {
-        val uid = requireUid()
-        return safeFlow("businesses/$businessId/sale_documents") {
+        return safeFlow("businesses/$businessId/sale_documents") { uid ->
             db.collection("businesses").document(businessId).collection("sale_documents")
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
@@ -109,8 +108,7 @@ class VyaparRepository(
     }
 
     fun observePartyPayments(businessId: String): Flow<List<PartyPayment>> {
-        val uid = requireUid()
-        return safeFlow("businesses/$businessId/party_payments") {
+        return safeFlow("businesses/$businessId/party_payments") { uid ->
             db.collection("businesses").document(businessId).collection("party_payments")
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
@@ -119,8 +117,7 @@ class VyaparRepository(
     }
 
     fun observePurchaseReturns(businessId: String): Flow<List<PurchaseReturn>> {
-        val uid = requireUid()
-        return safeFlow("businesses/$businessId/purchase_returns") {
+        return safeFlow("businesses/$businessId/purchase_returns") { uid ->
             db.collection("businesses").document(businessId).collection("purchase_returns")
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
@@ -129,8 +126,7 @@ class VyaparRepository(
     }
 
     fun observeBankAccounts(businessId: String): Flow<List<BankAccount>> {
-        val uid = requireUid()
-        return safeFlow("businesses/$businessId/bank_accounts") {
+        return safeFlow("businesses/$businessId/bank_accounts") { uid ->
             db.collection("businesses").document(businessId).collection("bank_accounts")
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
@@ -139,8 +135,7 @@ class VyaparRepository(
     }
 
     fun observeChequeEntries(businessId: String): Flow<List<ChequeEntry>> {
-        val uid = requireUid()
-        return safeFlow("businesses/$businessId/cheque_entries") {
+        return safeFlow("businesses/$businessId/cheque_entries") { uid ->
             db.collection("businesses").document(businessId).collection("cheque_entries")
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
@@ -149,8 +144,7 @@ class VyaparRepository(
     }
 
     fun observeOtherIncomes(businessId: String): Flow<List<OtherIncome>> {
-        val uid = requireUid()
-        return safeFlow("businesses/$businessId/other_incomes") {
+        return safeFlow("businesses/$businessId/other_incomes") { uid ->
             db.collection("businesses").document(businessId).collection("other_incomes")
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
@@ -159,8 +153,7 @@ class VyaparRepository(
     }
 
     fun observeStoreOrders(businessId: String): Flow<List<StoreOrder>> {
-        val uid = requireUid()
-        return safeFlow("businesses/$businessId/store_orders") {
+        return safeFlow("businesses/$businessId/store_orders") { uid ->
             db.collection("businesses").document(businessId).collection("store_orders")
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
@@ -169,8 +162,7 @@ class VyaparRepository(
     }
 
     fun observeLoanAccounts(businessId: String): Flow<List<LoanAccount>> {
-        val uid = requireUid()
-        return safeFlow("businesses/$businessId/loan_accounts") {
+        return safeFlow("businesses/$businessId/loan_accounts") { uid ->
             db.collection("businesses").document(businessId).collection("loan_accounts")
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()

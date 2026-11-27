@@ -1753,3 +1753,316 @@ test("Service orders are business-scoped, validated and cannot be deleted", asyn
   );
   await assertFails(orderRef.delete());
 });
+
+// 19. Code-to-rules parity: business timeFormat, product itemType/description, sale/purchase settlement & cancelled payment
+test("Business timeFormat, product itemType/description, party payment allocation, and cancelled payment follow rules", async () => {
+  await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const cashierDb = testEnv.authenticatedContext(CASHIER_UID).firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc("biz_1").update({
+      timeFormat: "12H",
+      parkedBillStaleHours: 48,
+      updatedAt: nowTs(),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("businesses").doc("biz_1").update({
+      timeFormat: "99H",
+      updatedAt: nowTs(),
+    })
+  );
+
+  const prodRef = aliceDb.collection("businesses").doc("biz_1").collection("products").doc("svc_print");
+  await assertSucceeds(prodRef.set({
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID, CASHIER_UID],
+    branchId: "br_1",
+    itemType: "SERVICE",
+    description: "A4 Colour Print",
+    name: "A4 Print",
+    sku: "PRT-A4",
+    category: "Stationery",
+    unit: "Page",
+    purchasePriceMinor: 50,
+    sellingPriceMinor: 500,
+    wholesalePriceMinor: 400,
+    taxRateBps: 1800,
+    stockQty: 0,
+    minStockLevel: 0,
+    isActive: true,
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+  await assertSucceeds(prodRef.update({
+    itemType: "SERVICE",
+    description: "A4 Laser Colour Print",
+    updatedAt: nowTs(),
+  }));
+
+  const saleRef = cashierDb.collection("businesses").doc("biz_1").collection("sales").doc("sale_credit_1");
+  await assertSucceeds(saleRef.set({
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID, CASHIER_UID],
+    receiptNumber: "INV-2026-099",
+    idempotencyKey: "idem_sale_credit_1",
+    branchId: "br_1",
+    cashierUid: CASHIER_UID,
+    cashierName: "Carol Cashier",
+    status: "COMPLETED",
+    subtotalMinor: 10000,
+    discountMinor: 0,
+    taxMinor: 0,
+    totalMinor: 10000,
+    paidMinor: 4000,
+    dueAmountMinor: 6000,
+    balanceMinor: 0,
+    refundedMinor: 0,
+    costOfGoodsMinor: 5000,
+    paymentSummary: "CASH 4000",
+    syncStatus: "SYNCHRONIZED",
+    items: [{ productId: "svc_print", name: "A4 Print", qty: 20, unitPriceMinor: 500 }],
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+
+  await assertSucceeds(saleRef.update({
+    dueAmountMinor: 2000,
+    paidMinor: 8000,
+    updatedAt: nowTs(),
+  }));
+
+  const payRef = cashierDb.collection("businesses").doc("biz_1").collection("payments").doc("pay_pending_1");
+  await assertSucceeds(payRef.set({
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID, CASHIER_UID],
+    saleId: "sale_credit_1",
+    receiptNumber: "INV-2026-099",
+    method: "MPESA",
+    amountMinor: 4000,
+    status: "PENDING_VERIFICATION",
+    providerRef: "MPESA-REF-1",
+    providerTxId: "",
+    gatewayConfigured: true,
+    isOfflineRecorded: false,
+    branchId: "br_1",
+    cashierUid: CASHIER_UID,
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc("biz_1").collection("payments").doc("pay_pending_1").update({
+      status: "CANCELLED",
+      providerTxId: "",
+      updatedAt: nowTs(),
+    })
+  );
+});
+
+// 20. Business Suite subcollections (bank_transactions, party_item_rates, party_transfers, tax_rates, tax_groups, notifications, bank/loan updates)
+test("Business suite subcollections enforce tenant isolation, schema validation, and RBAC", async () => {
+  await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const cashierDb = testEnv.authenticatedContext(CASHIER_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  // bank_accounts + openingBalanceMinor update + bank_transactions
+  const bankRef = aliceDb.collection("businesses").doc("biz_1").collection("bank_accounts").doc("bank_1");
+  await assertSucceeds(bankRef.set({
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID, CASHIER_UID],
+    bankName: "CRDB Bank",
+    accountName: "Operating",
+    accountNumber: "0150001234",
+    branchName: "Posta",
+    openingBalanceMinor: 100000,
+    balanceMinor: 100000,
+    isDefault: true,
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+  await assertSucceeds(bankRef.update({
+    bankName: "CRDB Bank",
+    accountName: "Operating Main",
+    accountNumber: "0150001234",
+    branchName: "Posta",
+    openingBalanceMinor: 100000,
+    balanceMinor: 150000,
+    isDefault: true,
+    updatedAt: nowTs(),
+  }));
+
+  const btxRef = aliceDb.collection("businesses").doc("biz_1").collection("bank_transactions").doc("btx_1");
+  await assertSucceeds(btxRef.set({
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID, CASHIER_UID],
+    bankAccountId: "bank_1",
+    bankName: "CRDB Bank",
+    type: "DEPOSIT",
+    amountMinor: 50000,
+    referenceNo: "DEP-01",
+    description: "Cash deposit",
+    reconciled: false,
+    recordedByUid: ALICE_UID,
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+  await assertSucceeds(btxRef.update({ reconciled: true, updatedAt: nowTs() }));
+  await assertFails(btxRef.delete());
+  await assertFails(
+    aliceDb.collection("businesses").doc("biz_1").collection("bank_transactions")
+      .where("memberUids", "array-contains", ALICE_UID).get()
+      .then(() => bobDb.collection("businesses").doc("biz_1").collection("bank_transactions").doc("btx_1").get())
+  );
+
+  // loan_accounts with direction, tenureMonths, installments
+  const loanRef = aliceDb.collection("businesses").doc("biz_1").collection("loan_accounts").doc("loan_1");
+  await assertSucceeds(loanRef.set({
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID, CASHIER_UID],
+    direction: "TAKEN",
+    lenderName: "NMB Bank",
+    accountName: "Working Capital",
+    principalMinor: 1000000,
+    outstandingMinor: 1000000,
+    interestRateBps: 1200,
+    tenureMonths: 12,
+    emiMinor: 90000,
+    startDateIso: "2026-11-01",
+    dueDateIso: "2027-11-01",
+    installments: [{ installmentNumber: 1, emiMinor: 90000, status: "PENDING" }],
+    status: "ACTIVE",
+    notes: "Initial",
+    recordedByUid: ALICE_UID,
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+  await assertSucceeds(loanRef.update({
+    direction: "TAKEN",
+    lenderName: "NMB Bank",
+    accountName: "Working Capital",
+    outstandingMinor: 910000,
+    interestRateBps: 1200,
+    tenureMonths: 12,
+    emiMinor: 90000,
+    dueDateIso: "2027-11-01",
+    installments: [{ installmentNumber: 1, emiMinor: 90000, status: "PAID" }],
+    status: "ACTIVE",
+    notes: "EMI 1 paid",
+    updatedAt: nowTs(),
+  }));
+
+  // party_item_rates & party_transfers
+  const rateRef = aliceDb.collection("businesses").doc("biz_1").collection("party_item_rates").doc("cust_1__prod_1");
+  await assertSucceeds(rateRef.set({
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID, CASHIER_UID],
+    partyId: "cust_1",
+    partyType: "CUSTOMER",
+    partyName: "Amina Corp",
+    productId: "prod_1",
+    productName: "A4 Ream",
+    customRateMinor: 14500,
+    discountBps: 500,
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+  await assertSucceeds(rateRef.update({
+    partyName: "Amina Corp",
+    productName: "A4 Ream",
+    customRateMinor: 14000,
+    discountBps: 750,
+    updatedAt: nowTs(),
+  }));
+
+  const ptrRef = aliceDb.collection("businesses").doc("biz_1").collection("party_transfers").doc("ptr_1");
+  await assertSucceeds(ptrRef.set({
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID, CASHIER_UID],
+    transferNumber: "PT-000001",
+    fromPartyType: "CUSTOMER",
+    fromPartyId: "cust_1",
+    fromPartyName: "Amina Corp",
+    toPartyType: "SUPPLIER",
+    toPartyId: "sup_1",
+    toPartyName: "Paper Mills",
+    amountMinor: 50000,
+    journalEntryId: "jrn_1",
+    notes: "Offset",
+    recordedByUid: ALICE_UID,
+    createdAt: nowTs(),
+  }));
+  await assertFails(ptrRef.delete());
+
+  // tax_rates & tax_groups (cashier lacks MANAGE_SETTINGS/MANAGE_ACCOUNTING/ACCESS_FINANCIALS)
+  const taxRef = aliceDb.collection("businesses").doc("biz_1").collection("tax_rates").doc("tax_vat");
+  await assertFails(cashierDb.collection("businesses").doc("biz_1").collection("tax_rates").doc("tax_c").set({
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID, CASHIER_UID],
+    name: "VAT 18%",
+    rateBps: 1800,
+    taxType: "PERCENTAGE",
+    isDefault: true,
+    isActive: true,
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+  await assertSucceeds(taxRef.set({
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID, CASHIER_UID],
+    name: "VAT 18%",
+    rateBps: 1800,
+    taxType: "PERCENTAGE",
+    isDefault: true,
+    isActive: true,
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+
+  const tgRef = aliceDb.collection("businesses").doc("biz_1").collection("tax_groups").doc("tg_std");
+  await assertSucceeds(tgRef.set({
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID, CASHIER_UID],
+    name: "Standard Group",
+    componentRateIds: ["tax_vat"],
+    combinedRateBps: 1800,
+    isDefault: true,
+    isActive: true,
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+
+  // notifications: active member can read/create/mark read; rival cannot
+  const notifRef = cashierDb.collection("businesses").doc("biz_1").collection("notifications").doc("ntf_1");
+  await assertSucceeds(notifRef.set({
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID, CASHIER_UID],
+    tabType: "APP",
+    severity: "INFO",
+    category: "System",
+    title: "Synced",
+    message: "Cloud sync active",
+    targetRoute: "DASHBOARD",
+    isRead: false,
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+  await assertSucceeds(notifRef.update({ isRead: true, updatedAt: nowTs() }));
+  await assertFails(
+    bobDb.collection("businesses").doc("biz_1").collection("notifications").doc("ntf_1").get()
+  );
+});
+

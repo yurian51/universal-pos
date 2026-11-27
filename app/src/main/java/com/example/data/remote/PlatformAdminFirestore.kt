@@ -12,5 +12,5 @@ internal fun FirebaseAuth.isVerifiedPlatformAdmin(): Boolean {
 
 internal fun CollectionReference.memberScopedQuery(
     uid: String,
-    platformAdmin: Boolean
-): Query = if (platformAdmin) this else whereArrayContains("memberUids", uid)
+    @Suppress("UNUSED_PARAMETER") platformAdmin: Boolean = false
+): Query = whereArrayContains("memberUids", uid)

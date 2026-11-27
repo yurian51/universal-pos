@@ -264,7 +264,7 @@ fun AppNavigation(
                         )
                     }
                 }
-            } else if (!uiState.isPlatformAdmin && uiState.activeBusiness == null && uiState.userProfile?.activeBusinessId.isNullOrBlank()) {
+            } else if (uiState.activeBusiness == null && uiState.userProfile?.activeBusinessId.isNullOrBlank()) {
                 BootstrapRecoveryScreen(
                     errorMessage = uiState.errorMessage ?: "Workspace setup did not finish. Check internet access and retry.",
                     onRetry = { viewModel.retryWorkspaceBootstrap() },
