@@ -18,6 +18,13 @@ const [emulatorHost, emulatorPortStr] = (
 ).split(":");
 const emulatorPort = parseInt(emulatorPortStr, 10);
 
+function verifiedAuthContext(uid) {
+  return testEnv.authenticatedContext(uid, {
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  });
+}
+
 before(async () => {
   const rules = fs.readFileSync("./firestore.rules", "utf8");
   testEnv = await initializeTestEnvironment({
@@ -95,10 +102,26 @@ test("Unauthenticated user cannot read or write businesses, products, or sales",
   );
 });
 
+test("Unverified email accounts cannot access Firestore", async () => {
+  await seedBusiness();
+  const unverifiedDb = testEnv.authenticatedContext(ALICE_UID, {
+    email_verified: false,
+    firebase: { sign_in_provider: "password" },
+  }).firestore();
+
+  await assertFails(unverifiedDb.collection("businesses").doc("biz_1").get());
+  await assertFails(
+    unverifiedDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      email: "alice@karibu.co.tz",
+    })
+  );
+});
+
 // 2. PII user profile isolation
 test("User profile can only be read/written by owner and never listed", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const aliceDb = verifiedAuthContext(ALICE_UID).firestore();
+  const bobDb = verifiedAuthContext(BOB_UID).firestore();
 
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).set({
@@ -117,8 +140,8 @@ test("User profile can only be read/written by owner and never listed", async ()
 
 // 3. Business creation & ownership spoofing defense
 test("Business owner can create business; spoofing another ownerId fails", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const aliceDb = verifiedAuthContext(ALICE_UID).firestore();
+  const bobDb = verifiedAuthContext(BOB_UID).firestore();
 
   await assertSucceeds(
     aliceDb.collection("businesses").doc("biz_alice").set({
@@ -183,8 +206,8 @@ test("Rival user cannot query or read another business's products or sales", asy
       });
   });
 
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const aliceDb = verifiedAuthContext(ALICE_UID).firestore();
+  const bobDb = verifiedAuthContext(BOB_UID).firestore();
 
   // Aligned query succeeds for Alice
   await assertSucceeds(
@@ -230,7 +253,7 @@ test("Rival user cannot query or read another business's products or sales", asy
 // 5. Product tax, HSN and MRP configuration validation
 test("Owner can create and update a product with fixed tax, HSN code and MRP", async () => {
   await seedBusiness();
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const aliceDb = verifiedAuthContext(ALICE_UID).firestore();
   const productRef = aliceDb
     .collection("businesses")
     .doc("biz_1")
@@ -290,7 +313,7 @@ test("Owner can create and update a product with fixed tax, HSN code and MRP", a
 // 6. Privilege escalation guard on members
 test("Non-owner staff cannot self-assign or escalate role in members collection", async () => {
   await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
-  const cashierDb = testEnv.authenticatedContext(CASHIER_UID).firestore();
+  const cashierDb = verifiedAuthContext(CASHIER_UID).firestore();
 
   await assertFails(
     cashierDb
@@ -316,8 +339,8 @@ test("Non-owner staff cannot self-assign or escalate role in members collection"
 // 7. Financial Integrity: Completed sales cannot be deleted or tampered with, only refunded by authorized role
 test("Completed sale cannot be deleted or edited arbitrarily, and refund requires PROCESS_REFUNDS permission", async () => {
   await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const cashierDb = testEnv.authenticatedContext(CASHIER_UID).firestore();
+  const aliceDb = verifiedAuthContext(ALICE_UID).firestore();
+  const cashierDb = verifiedAuthContext(CASHIER_UID).firestore();
 
   const cashierSaleRef = cashierDb
     .collection("businesses")
@@ -400,7 +423,7 @@ test("Completed sale cannot be deleted or edited arbitrarily, and refund require
 // 8. Immutable ledger collections (audit_logs, stock_movements, refunds)
 test("Audit logs and stock movements are append-only and reject updates/deletes", async () => {
   await seedBusiness("biz_1", [ALICE_UID]);
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const aliceDb = verifiedAuthContext(ALICE_UID).firestore();
   const logRef = aliceDb
     .collection("businesses")
     .doc("biz_1")
@@ -430,7 +453,7 @@ test("Audit logs and stock movements are append-only and reject updates/deletes"
 // 9. Negative stock & ID poisoning guards
 test("Negative stock and oversized invalid document IDs are rejected", async () => {
   await seedBusiness("biz_1", [ALICE_UID]);
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const aliceDb = verifiedAuthContext(ALICE_UID).firestore();
 
   await assertFails(
     aliceDb
@@ -482,7 +505,7 @@ test("Negative stock and oversized invalid document IDs are rejected", async () 
 
 // 10. Workspace bootstrap (business created first, then branch + warehouse + member + audit_log)
 test("Workspace owner can bootstrap business, branch, warehouse, member, and audit_log", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const aliceDb = verifiedAuthContext(ALICE_UID).firestore();
   const bizRef = aliceDb.collection("businesses").doc("biz_boot_1");
   await assertSucceeds(bizRef.set({
     name: "Alice Enterprise",
@@ -525,7 +548,7 @@ test("Workspace owner can bootstrap business, branch, warehouse, member, and aud
 // 11. Double-Entry General Ledger invariants & immutability
 test("Balanced journal entries succeed and are immutable; unbalanced journal entries fail", async () => {
   await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const aliceDb = verifiedAuthContext(ALICE_UID).firestore();
   const journalRef = aliceDb
     .collection("businesses")
     .doc("biz_1")
@@ -589,8 +612,8 @@ test("Balanced journal entries succeed and are immutable; unbalanced journal ent
 // 12. Enterprise roles, restaurant dining tables, and quotation -> completed sale workflow
 test("Enterprise RBAC roles, dining tables, and quotation conversion pass rules", async () => {
   await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const cashierDb = testEnv.authenticatedContext(CASHIER_UID).firestore();
+  const aliceDb = verifiedAuthContext(ALICE_UID).firestore();
+  const cashierDb = verifiedAuthContext(CASHIER_UID).firestore();
 
   await assertSucceeds(
     aliceDb
@@ -682,8 +705,8 @@ test("Enterprise RBAC roles, dining tables, and quotation conversion pass rules"
 // 13. Server-side RBAC enforcement & expense immutability
 test("Cashier cannot create chart accounts, record unauthorized expenses, or mutate posted expenses", async () => {
   await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const cashierDb = testEnv.authenticatedContext(CASHIER_UID).firestore();
+  const aliceDb = verifiedAuthContext(ALICE_UID).firestore();
+  const cashierDb = verifiedAuthContext(CASHIER_UID).firestore();
 
   // Cashier lacks MANAGE_ACCOUNTING -> cannot add ledger accounts
   await assertFails(
@@ -823,7 +846,7 @@ test("Cashier cannot create chart accounts, record unauthorized expenses, or mut
       updatedAt: nowTs(),
     });
   });
-  const managerDb = testEnv.authenticatedContext(MANAGER_UID).firestore();
+  const managerDb = verifiedAuthContext(MANAGER_UID).firestore();
   await assertSucceeds(
     managerDb.collection("businesses").doc("biz_1").collection("sales").doc("sale_mgr_1").update({
       status: "REFUNDED",
@@ -836,9 +859,9 @@ test("Cashier cannot create chart accounts, record unauthorized expenses, or mut
 // 14. Innovation Engine collections: tenant isolation, RBAC gating & immutability
 test("Engine collections enforce tenant isolation, RBAC permissions, and immutable audit logs", async () => {
   await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
-  const cashierDb = testEnv.authenticatedContext(CASHIER_UID).firestore();
+  const aliceDb = verifiedAuthContext(ALICE_UID).firestore();
+  const bobDb = verifiedAuthContext(BOB_UID).firestore();
+  const cashierDb = verifiedAuthContext(CASHIER_UID).firestore();
 
   // Digital Twin simulation (cashier lacks RUN_SIMULATIONS -> fails; owner succeeds and cannot update/delete)
   const simData = {
@@ -1008,8 +1031,8 @@ test("Engine collections enforce tenant isolation, RBAC permissions, and immutab
 
 test("Business suite collections enforce tenant isolation and role/schema invariants", async () => {
   await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const aliceDb = verifiedAuthContext(ALICE_UID).firestore();
+  const bobDb = verifiedAuthContext(BOB_UID).firestore();
 
   await assertSucceeds(
     aliceDb.collection("businesses").doc("biz_1").collection("sale_documents").doc("doc_so_1").set({
@@ -1139,9 +1162,9 @@ test("Business suite collections enforce tenant isolation and role/schema invari
 // 15. Invoice template settings & Loan accounts
 test("Owner can update invoice template settings and manage loan_accounts with strict guards", async () => {
   await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const cashierDb = testEnv.authenticatedContext(CASHIER_UID).firestore();
-  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const aliceDb = verifiedAuthContext(ALICE_UID).firestore();
+  const cashierDb = verifiedAuthContext(CASHIER_UID).firestore();
+  const bobDb = verifiedAuthContext(BOB_UID).firestore();
 
   // Valid invoice template update by owner succeeds
   await assertSucceeds(
@@ -1270,14 +1293,14 @@ test("Owner can update invoice template settings and manage loan_accounts with s
 // 15. Full RBAC System: Admin, Manager, Cashier roles, user_directory lookup, anti-escalation, deactivation
 test("RBAC system supports Admin/Manager/Cashier assignment, user_directory lookup, deactivation, and blocks privilege escalation", async () => {
   await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const cashierDb = testEnv.authenticatedContext(CASHIER_UID).firestore();
+  const aliceDb = verifiedAuthContext(ALICE_UID).firestore();
+  const cashierDb = verifiedAuthContext(CASHIER_UID).firestore();
   const ADMIN_UID = "admin_user_001";
   const MGR_UID = "mgr_user_002";
 
   // Privacy-safe user_directory exact-match get vs list ban
   const fakeSha256 = "a".repeat(64);
-  const mgrDb = testEnv.authenticatedContext(MGR_UID).firestore();
+  const mgrDb = verifiedAuthContext(MGR_UID).firestore();
   await assertSucceeds(
     mgrDb.collection("user_directory").doc(fakeSha256).set({
       userId: MGR_UID,
@@ -1323,7 +1346,7 @@ test("RBAC system supports Admin/Manager/Cashier assignment, user_directory look
     })
   );
 
-  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const adminDb = verifiedAuthContext(ADMIN_UID).firestore();
   // Admin can assign MANAGER role to a staff member
   await assertSucceeds(
     adminDb.collection("businesses").doc("biz_1").collection("members").doc(MGR_UID).set({
@@ -1410,7 +1433,7 @@ test("RBAC system supports Admin/Manager/Cashier assignment, user_directory look
 // 16. Business logo supports up to 1MB Base64 and Stationery & Services industry profiles
 test("Business accepts ~900KB logoBase64 and Stationery & Services profile while rejecting >1MB logoBase64", async () => {
   await seedBusiness("biz_1", [ALICE_UID]);
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const aliceDb = verifiedAuthContext(ALICE_UID).firestore();
   const nearOneMbLogo = "A".repeat(900000);
   const overLimitLogo = "A".repeat(1000001);
 
@@ -1434,8 +1457,8 @@ test("Business accepts ~900KB logoBase64 and Stationery & Services profile while
 // 17. POS Billing Terminal Policy, VOID_SALE, APPLY_CREDIT, and ACCEPT_NEGATIVE offline conflict rule
 test("POS Terminal policy fields, VOID_SALE, APPLY_CREDIT, and ACCEPT_NEGATIVE rules enforce RBAC and validation", async () => {
   await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const cashierDb = testEnv.authenticatedContext(CASHIER_UID).firestore();
+  const aliceDb = verifiedAuthContext(ALICE_UID).firestore();
+  const cashierDb = verifiedAuthContext(CASHIER_UID).firestore();
   const MGR_UID = "mgr_pos_policy";
 
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
@@ -1478,7 +1501,7 @@ test("POS Terminal policy fields, VOID_SALE, APPLY_CREDIT, and ACCEPT_NEGATIVE r
     });
   });
 
-  const mgrDb = testEnv.authenticatedContext(MGR_UID).firestore();
+  const mgrDb = verifiedAuthContext(MGR_UID).firestore();
 
   // Owner updates POS Terminal Policy fields successfully
   await assertSucceeds(
@@ -1659,8 +1682,8 @@ test("POS Terminal policy fields, VOID_SALE, APPLY_CREDIT, and ACCEPT_NEGATIVE r
 // 18. Service-order tenant isolation, production status controls and immutable history
 test("Service orders are business-scoped, validated and cannot be deleted", async () => {
   await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const aliceDb = verifiedAuthContext(ALICE_UID).firestore();
+  const bobDb = verifiedAuthContext(BOB_UID).firestore();
   const orderRef = aliceDb.collection("businesses").doc("biz_1")
     .collection("service_orders").doc("job_001");
 

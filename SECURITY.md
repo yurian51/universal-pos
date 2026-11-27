@@ -11,11 +11,12 @@ Do not open a public issue for security problems. Email the maintainers (ALTAVOX
 - Copy `.env.example` to `.env` for local values. Keep `.env.example` free of real values.
 - CI runs a gitleaks secret scan on every push and pull request (`.github/workflows/quality.yml`). A finding blocks the merge.
 
-### Google Sign-In support
+### Firebase Authentication support
 
-- The no-commit rule for Firebase configuration does not disable Google Sign-In. Supply the Firebase client config to the build through `GOOGLE_SERVICES_JSON_BASE64`; never commit the JSON or service-account credentials.
-- Enable Google as a sign-in provider in Firebase Authentication, register the Android application ID, configure its OAuth clients, and add the SHA-1/SHA-256 fingerprints for each debug and release signing certificate. The `default_web_client_id` must be present in the generated Google Services resources.
-- Google Credential Manager requires a compatible device or emulator with Google Play services and an active Google account. A missing/incompatible Play Services installation cannot be fixed by weakening repository security rules.
+- The no-commit rule for Firebase configuration does not disable authentication. Supply the Firebase client config to the build through `GOOGLE_SERVICES_JSON_BASE64`; never commit the JSON or service-account credentials.
+- Google Sign-In requires Google to be enabled in Firebase Authentication, the registered Android application ID, configured OAuth clients, and SHA-1/SHA-256 fingerprints for each debug and release signing certificate. The `default_web_client_id` must be present in the generated Google Services resources. Google Credential Manager also requires a compatible device or emulator with Google Play services and an active Google account.
+- Email/password is the Play Services-independent alternative. Enable the Email/Password provider in Firebase Authentication. The app requires passwords of at least 8 characters and verifies email ownership before granting access.
+- Missing or incompatible Google Play services cannot be fixed by weakening repository security rules; users can use email/password instead.
 
 ### Known historical exposure
 
