@@ -78,6 +78,7 @@ import com.example.domain.model.Supplier
 import com.example.ui.BusinessSuiteUiState
 import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
+import com.example.ui.components.PurchaseReceiptConfirmationDialog
 import com.example.ui.export.ReceiptAndExportHelper
 import com.example.ui.export.UniversalInvoiceTemplateStyle
 import com.example.ui.hardware.rememberSeamlessReceiptPrinter
@@ -345,6 +346,7 @@ fun HomeTransactionsScreen(
                                     po = row.po,
                                     isOverdue = row.isOverdue,
                                     currency = currency,
+                                    isSwahili = state.language == "sw",
                                     timezone = tz,
                                     dateFormat = dateFormat,
                                     timeFormat = timeFormat,
@@ -681,6 +683,7 @@ private fun PurchaseTransactionCard(
     po: PurchaseOrder,
     isOverdue: Boolean,
     currency: String,
+    isSwahili: Boolean,
     timezone: String,
     dateFormat: String,
     timeFormat: String,
@@ -690,6 +693,7 @@ private fun PurchaseTransactionCard(
 ) {
     val posColors = LocalPosColors.current
     var showMore by remember { mutableStateOf(false) }
+    var showReceiveConfirmation by remember(po.id) { mutableStateOf(false) }
 
     Card(
         modifier = Modifier.fillMaxWidth().testTag("home_po_card_${po.id}"),
@@ -735,8 +739,11 @@ private fun PurchaseTransactionCard(
                     Box {
                         IconButton(onClick = { showMore = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "More purchase actions") }
                         DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
-                            if (po.status == "ORDERED") {
-                                DropdownMenuItem(text = { Text("Receive Goods (GRN)") }, onClick = { showMore = false; onReceiveStock() })
+                            if (po.status != "RECEIVED" && po.status != "CANCELLED") {
+                                DropdownMenuItem(
+                                    text = { Text("Receive Goods (GRN)") },
+                                    onClick = { showMore = false; showReceiveConfirmation = true }
+                                )
                             }
                             if (po.balanceMinor > 0L) {
                                 DropdownMenuItem(text = { Text("Record Payment-Out") }, onClick = { showMore = false; onRecordPaymentOut() })
@@ -746,6 +753,19 @@ private fun PurchaseTransactionCard(
                 }
             }
         }
+    }
+
+    if (showReceiveConfirmation) {
+        PurchaseReceiptConfirmationDialog(
+            purchase = po,
+            currency = currency,
+            isSwahili = isSwahili,
+            onDismiss = { showReceiveConfirmation = false },
+            onConfirm = {
+                showReceiveConfirmation = false
+                onReceiveStock()
+            }
+        )
     }
 }
 

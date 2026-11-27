@@ -70,6 +70,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImagePainter
+import coil.compose.rememberAsyncImagePainter
 import com.example.domain.engines.BusinessDnaEngine
 import com.example.domain.model.Business
 import com.example.ui.PosUiState
@@ -85,7 +87,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun BusinessProfileScreen(
     state: PosUiState,
-    onSaveBusiness: (Business) -> Unit,
+    onSaveBusiness: (Business, (Result<Unit>) -> Unit) -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -104,12 +106,15 @@ fun BusinessProfileScreen(
     var address by remember(biz.id) { mutableStateOf(biz.address) }
     var pincode by remember(biz.id) { mutableStateOf(biz.pincode) }
     var description by remember(biz.id) { mutableStateOf(biz.description) }
-    var logoBase64 by remember(biz.id) { mutableStateOf(biz.logoBase64) }
-    var signatureBase64 by remember(biz.id) { mutableStateOf(biz.signatureBase64) }
+    var logoBase64 by remember(biz.id, biz.logoBase64) { mutableStateOf(biz.logoBase64) }
+    var logoUrl by remember(biz.id, biz.logoUrl) { mutableStateOf(biz.logoUrl) }
+    var signatureBase64 by remember(biz.id, biz.signatureBase64) { mutableStateOf(biz.signatureBase64) }
+    var signatureUrl by remember(biz.id, biz.signatureUrl) { mutableStateOf(biz.signatureUrl) }
     var showSignatureOnInvoice by remember(biz.id) { mutableStateOf(biz.showSignatureOnInvoice) }
     var showTypeOnInvoice by remember(biz.id) { mutableStateOf(biz.showBusinessTypeOnInvoice) }
     var showCategoryOnInvoice by remember(biz.id) { mutableStateOf(biz.showBusinessCategoryOnInvoice) }
     var showDrawSignaturePad by remember { mutableStateOf(false) }
+    var isSaving by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
     val matchedProfile = BusinessDnaEngine.findMatchingProfile(businessType)
@@ -132,7 +137,9 @@ fun BusinessProfileScreen(
         pincode = pincode.trim(),
         description = description.trim(),
         logoBase64 = logoBase64,
+        logoUrl = logoUrl,
         signatureBase64 = signatureBase64,
+        signatureUrl = signatureUrl,
         showSignatureOnInvoice = showSignatureOnInvoice,
         showBusinessTypeOnInvoice = showTypeOnInvoice,
         showBusinessCategoryOnInvoice = showCategoryOnInvoice
@@ -248,20 +255,21 @@ fun BusinessProfileScreen(
         item {
             Card(shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, posColors.border), modifier = Modifier.fillMaxWidth()) {
                 Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    BusinessLogoBadge(logoBase64 = logoBase64, businessName = name.ifBlank { "Universal POS" }, sizeDp = 56.dp, cornerRadius = 12.dp)
+                    BusinessLogoBadge(logoBase64 = logoBase64, businessName = name.ifBlank { "Universal POS" }, sizeDp = 56.dp, cornerRadius = 12.dp, logoUrl = logoUrl)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Business Logo", fontWeight = FontWeight.SemiBold)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
+                                enabled = !isSaving,
                                 onClick = { logoPicker.launch(arrayOf("image/*")) },
                                 modifier = Modifier.testTag("profile_pick_logo_button")
                             ) {
                                 Icon(Icons.Filled.PhotoLibrary, contentDescription = null)
                                 Spacer(Modifier.width(4.dp))
-                                Text(if (logoBase64.isBlank()) "Upload" else "Change")
+                                Text(if (logoBase64.isBlank() && logoUrl.isBlank()) "Upload" else "Change")
                             }
-                            if (logoBase64.isNotBlank()) {
-                                OutlinedButton(onClick = { logoBase64 = "" }) { Text("Remove") }
+                            if (logoBase64.isNotBlank() || logoUrl.isNotBlank()) {
+                                OutlinedButton(enabled = !isSaving, onClick = { logoBase64 = ""; logoUrl = "" }) { Text("Remove") }
                             }
                         }
                     }
@@ -317,6 +325,12 @@ fun BusinessProfileScreen(
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Digital Signature & Invoice Visibility", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     val sigBitmap = remember(signatureBase64) { BusinessLogoUtils.decodeImageBitmap(signatureBase64) }
+                    val trustedSignatureUrl = remember(signatureUrl) {
+                        BusinessLogoUtils.trustedStorageImageUrl(signatureUrl)
+                    }
+                    val signaturePainter = rememberAsyncImagePainter(model = trustedSignatureUrl)
+                    val remoteSignatureReady = trustedSignatureUrl.isNotBlank() &&
+                        signaturePainter.state is AsyncImagePainter.State.Success
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = Color.White,
@@ -326,18 +340,25 @@ fun BusinessProfileScreen(
                         Box(contentAlignment = Alignment.Center) {
                             if (sigBitmap != null) {
                                 Image(bitmap = sigBitmap, contentDescription = "Digital signature", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(8.dp))
+                            } else if (remoteSignatureReady) {
+                                Image(painter = signaturePainter, contentDescription = "Digital signature", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(8.dp))
                             } else {
-                                Text("No digital signature configured", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                                Text(
+                                    if (signatureBase64.isBlank() && signatureUrl.isBlank()) "No digital signature configured" else "Signature image unavailable",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.Gray
+                                )
                             }
                         }
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedButton(onClick = { showDrawSignaturePad = true }, modifier = Modifier.testTag("profile_draw_signature_button")) {
+                        OutlinedButton(enabled = !isSaving, onClick = { showDrawSignaturePad = true }, modifier = Modifier.testTag("profile_draw_signature_button")) {
                             Icon(Icons.Filled.Brush, contentDescription = null)
                             Spacer(Modifier.width(4.dp))
-                            Text(if (signatureBase64.isBlank()) "Draw Signature" else "Redraw")
+                            Text(if (signatureBase64.isBlank() && signatureUrl.isBlank()) "Draw Signature" else "Redraw")
                         }
                         OutlinedButton(
+                            enabled = !isSaving,
                             onClick = { signaturePicker.launch(arrayOf("image/*")) },
                             modifier = Modifier.testTag("profile_upload_signature_button")
                         ) {
@@ -345,8 +366,8 @@ fun BusinessProfileScreen(
                             Spacer(Modifier.width(4.dp))
                             Text("Upload Image")
                         }
-                        if (signatureBase64.isNotBlank()) {
-                            OutlinedButton(onClick = { signatureBase64 = "" }, modifier = Modifier.testTag("profile_remove_signature_button")) {
+                        if (signatureBase64.isNotBlank() || signatureUrl.isNotBlank()) {
+                            OutlinedButton(enabled = !isSaving, onClick = { signatureBase64 = ""; signatureUrl = "" }, modifier = Modifier.testTag("profile_remove_signature_button")) {
                                 Icon(Icons.Filled.Delete, contentDescription = null)
                                 Spacer(Modifier.width(4.dp))
                                 Text("Remove")
@@ -371,14 +392,21 @@ fun BusinessProfileScreen(
 
         item {
             Button(
-                enabled = name.trim().isNotBlank(),
+                enabled = name.trim().isNotBlank() && !isSaving,
                 onClick = {
-                    onSaveBusiness(draftBiz)
-                    statusMessage = "Business profile saved ($completionPct% complete)"
+                    isSaving = true
+                    statusMessage = "Saving business profile..."
+                    onSaveBusiness(draftBiz) { result ->
+                        isSaving = false
+                        statusMessage = result.fold(
+                            onSuccess = { "Business profile saved ($completionPct% complete)" },
+                            onFailure = { it.localizedMessage ?: "Failed to save business profile" }
+                        )
+                    }
                 },
                 modifier = Modifier.fillMaxWidth().testTag("save_business_profile_button")
             ) {
-                Text("Save Business Profile")
+                Text(if (isSaving) "Saving..." else "Save Business Profile")
             }
         }
     }

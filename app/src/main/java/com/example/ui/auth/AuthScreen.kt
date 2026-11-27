@@ -110,9 +110,9 @@ fun AuthScreen(
 
     LaunchedEffect(Unit) {
         withFrameNanos { }
-        val manager = CredentialManager.create(context)
+        val manager = runCatching { CredentialManager.create(context) }.getOrNull()
         credentialManager = manager
-        authViewModel.attemptAutoSignIn(context, manager)
+        manager?.let { authViewModel.attemptAutoSignIn(context, it) }
     }
 
     LaunchedEffect(authState.currentUser?.uid) {
@@ -124,9 +124,19 @@ fun AuthScreen(
     AuthScreenContent(
         authState = authState,
         onGoogleSignIn = {
-            val manager = credentialManager ?: CredentialManager.create(context).also { credentialManager = it }
-            authViewModel.signInWithGoogle(context, manager)
+            val manager = credentialManager
+                ?: runCatching { CredentialManager.create(context) }.getOrNull()
+            if (manager == null) {
+                authViewModel.showGoogleSignInUnavailable()
+            } else {
+                credentialManager = manager
+                authViewModel.signInWithGoogle(context, manager)
+            }
         },
+        onEmailSignIn = authViewModel::signInWithEmail,
+        onEmailSignUp = authViewModel::signUpWithEmail,
+        onPasswordReset = authViewModel::sendPasswordReset,
+        onResendVerification = authViewModel::resendEmailVerification,
         onClearError = { authViewModel.clearError() }
     )
 }
@@ -176,6 +186,10 @@ private val AUTH_PILLARS = listOf(
 fun AuthScreenContent(
     authState: AuthUiState,
     onGoogleSignIn: () -> Unit,
+    onEmailSignIn: (String, String) -> Unit = { _, _ -> },
+    onEmailSignUp: (String, String, String) -> Unit = { _, _, _ -> },
+    onPasswordReset: (String) -> Unit = {},
+    onResendVerification: (String, String) -> Unit = { _, _ -> },
     onClearError: () -> Unit = {}
 ) {
     var selectedAuthTab by remember { mutableIntStateOf(0) }
@@ -267,6 +281,10 @@ fun AuthScreenContent(
                             onClearError()
                         },
                         onGoogleSignIn = onGoogleSignIn,
+                        onEmailSignIn = onEmailSignIn,
+                        onEmailSignUp = onEmailSignUp,
+                        onPasswordReset = onPasswordReset,
+                        onResendVerification = onResendVerification,
                         onOpenWebsite = { uriHandler.openUri(AppBrand.OFFICIAL_WEBSITE) },
                         modifier = Modifier
                             .weight(0.88f)
@@ -303,6 +321,10 @@ fun AuthScreenContent(
                                 onClearError()
                             },
                             onGoogleSignIn = onGoogleSignIn,
+                            onEmailSignIn = onEmailSignIn,
+                            onEmailSignUp = onEmailSignUp,
+                            onPasswordReset = onPasswordReset,
+                            onResendVerification = onResendVerification,
                             onOpenWebsite = { uriHandler.openUri(AppBrand.OFFICIAL_WEBSITE) },
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -749,6 +771,10 @@ private fun AuthPortalCard(
     isSwahili: Boolean,
     onSelectTab: (Int) -> Unit,
     onGoogleSignIn: () -> Unit,
+    onEmailSignIn: (String, String) -> Unit,
+    onEmailSignUp: (String, String, String) -> Unit,
+    onPasswordReset: (String) -> Unit,
+    onResendVerification: (String, String) -> Unit,
     onOpenWebsite: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -783,9 +809,9 @@ private fun AuthPortalCard(
                     )
                     Text(
                         text = if (isSwahili) {
-                            "Utambulisho wa Google Credential Manager"
+                            "Google na barua pepe zilizothibitishwa"
                         } else {
-                            "Verified Google Identity • Zero-Trust POS"
+                            "Google + verified email identity • Zero-Trust POS"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = posColors.mutedText
@@ -839,42 +865,47 @@ private fun AuthPortalCard(
                 }
             }
 
-            AnimatedVisibility(visible = !authState.errorMessage.isNullOrBlank()) {
-                Surface(
-                    color = posColors.dangerContainer,
-                    border = BorderStroke(1.dp, posColors.danger.copy(alpha = 0.35f)),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("auth_error_banner")
-                ) {
-                    Text(
-                        text = authState.errorMessage.orEmpty(),
-                        color = posColors.danger,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(12.dp)
-                    )
-                }
-            }
-
             Text(
                 text = if (selectedAuthTab == 0) {
                     if (isSwahili) {
-                        "Ingia kwa akaunti yako ya Google kufungua tawi lako, keshia na leja ya biashara."
+                        "Tumia barua pepe na nenosiri au akaunti ya Google kuingia kwenye biashara yako."
                     } else {
-                        "Sign in with your Google account to unlock your assigned POS role, branch register, and financial ledger."
+                        "Sign in with email and password or use Google to access your business workspace."
                     }
                 } else {
                     if (isSwahili) {
-                        "Anzisha mfumo mpya wa Universal POS kama mmiliki wa biashara papo hapo kupitia Google."
+                        "Fungua akaunti kwa barua pepe na uthibitishe anwani yako, au jisajili kwa Google."
                     } else {
-                        "Provision a new Universal POS store owner workspace instantly with zero-trust rules and audit logging."
+                        "Create an account with email and verify your address, or sign up with Google."
                     }
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+
+            AuthEmailForm(
+                authState = authState,
+                isSignUp = selectedAuthTab == 1,
+                isSwahili = isSwahili,
+                onSignIn = onEmailSignIn,
+                onSignUp = onEmailSignUp,
+                onPasswordReset = onPasswordReset,
+                onResendVerification = onResendVerification
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                HorizontalDivider(modifier = Modifier.weight(1f), color = posColors.border)
+                Text(
+                    text = if (isSwahili) "AU" else "OR",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = posColors.mutedText
+                )
+                HorizontalDivider(modifier = Modifier.weight(1f), color = posColors.border)
+            }
 
             Button(
                 onClick = onGoogleSignIn,
@@ -892,7 +923,7 @@ private fun AuthPortalCard(
                 ),
                 elevation = ButtonDefaults.buttonElevation(defaultElevation = 3.dp)
             ) {
-                if (authState.isLoading) {
+                if (authState.loadingMethod == AuthLoadingMethod.GOOGLE) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(20.dp),
                         color = Color.White,
@@ -958,9 +989,9 @@ private fun AuthPortalCard(
 
             Text(
                 text = if (isSwahili) {
-                    "Inalindwa na Firebase Google Auth na mfumo wa ruhusa wa majukumu 14."
+                    "Inalindwa na Firebase Auth (Google na barua pepe iliyothibitishwa) pamoja na ruhusa za majukumu 14."
                 } else {
-                    "Secured by Firebase Authentication (Google Sign-In) & 14-Role Zero-Trust Access Control."
+                    "Secured by Firebase Authentication (Google + verified email) & 14-Role Zero-Trust Access Control."
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = posColors.mutedText

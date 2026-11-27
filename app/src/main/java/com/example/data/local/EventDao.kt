@@ -46,6 +46,9 @@ interface EventDao {
     @Query("UPDATE outbox_events SET status = 'UPLOADING' WHERE id = :eventId")
     suspend fun markUploading(eventId: String)
 
+    @Query("UPDATE outbox_events SET status = 'QUEUED', lastError = '' WHERE businessId = :businessId AND status = 'UPLOADING'")
+    suspend fun recoverInterruptedUploads(businessId: String): Int
+
     @Query("UPDATE outbox_events SET status = 'ACKED', lastError = '' WHERE id = :eventId")
     suspend fun markAcked(eventId: String)
 

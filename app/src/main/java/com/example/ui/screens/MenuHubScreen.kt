@@ -147,6 +147,7 @@ fun MenuHubScreen(
                         BusinessLogoBadge(
                             logoBase64 = biz?.logoBase64.orEmpty(),
                             businessName = biz?.name ?: "Universal POS",
+                            logoUrl = biz?.logoUrl.orEmpty(),
                             sizeDp = 44.dp,
                             cornerRadius = 10.dp
                         )

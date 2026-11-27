@@ -349,6 +349,7 @@ fun ExpenseTemplateStudioScreen(
                             BusinessLogoBadge(
                                 logoBase64 = biz.logoBase64,
                                 businessName = biz.name,
+                                logoUrl = biz.logoUrl,
                                 sizeDp = 42.dp
                             )
                             Column(modifier = Modifier.weight(1f)) {

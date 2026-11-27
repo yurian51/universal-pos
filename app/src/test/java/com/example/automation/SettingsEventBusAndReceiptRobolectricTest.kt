@@ -197,6 +197,42 @@ class SettingsEventBusAndReceiptRobolectricTest {
     }
 
     @Test
+    fun `local event bus recovers interrupted uploads before retrying`() = runTest {
+        val bus = LocalEventBus(
+            eventDao = db.eventDao(),
+            backgroundSyncService = BackgroundSyncService(context),
+            clientManager = N8nClientManager(testOkHttpClient())
+        )
+        val event = PosDomainEvent(
+            eventType = AutomationEventTypes.SALE_COMPLETED,
+            organizationId = "org_recovery",
+            branchId = "br_1",
+            correlationId = "corr_recovery_1",
+            idempotencyKey = "idem_recovery_1",
+            entityType = "SALE",
+            entityId = "sale_recovery_1",
+            minimalPayload = mapOf("receiptNumber" to "RCP-RECOVERY-1")
+        )
+        assertTrue(bus.publish(event, webhookSlug = "upos-sale-completed", triggerWorkManager = false).isSuccess)
+        db.eventDao().markUploading(event.eventId)
+        assertEquals("UPLOADING", db.eventDao().findById(event.eventId, "org_recovery")?.status)
+
+        val result = bus.drainPendingToN8n(
+            orgId = "org_recovery",
+            config = N8nConnectionConfig(
+                organizationId = "org_recovery",
+                baseUrl = "https://n8n.altavox.example",
+                allowInsecureLocalHttp = false,
+                webhookEnvironment = N8nWebhookEnvironment.PRODUCTION
+            ),
+            webhookSecret = "whsec_recovery"
+        )
+
+        assertEquals(1, result.deliveredCount)
+        assertEquals("ACKED", db.eventDao().findById(event.eventId, "org_recovery")?.status)
+    }
+
+    @Test
     fun `business logo scales compactly within firestore cap and receipt respects compact qr layout`() {
         val oversized = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888)
         val encoded = BusinessLogoUtils.encodeScaledBitmap(oversized)

@@ -1,0 +1,34 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isVerifiedOwner(uid) {
+      return request.auth != null &&
+        request.auth.uid == uid &&
+        request.auth.token.email_verified == true;
+    }
+
+    match /users/{uid}/businesses/{businessId}/branding/{imageFile} {
+      allow read: if isVerifiedOwner(uid);
+      allow write: if isVerifiedOwner(uid) &&
+        request.resource != null &&
+        request.resource.size < 1048576 &&
+        request.resource.contentType.matches('image/(jpeg|png)');
+      allow delete: if isVerifiedOwner(uid);
+    }
+
+    match /users/{uid}/profile/{imageFile} {
+      function isProfileAvatarFile() {
+        return imageFile.matches('^avatar-[A-Za-z0-9_-]{1,80}\\.(jpg|png)$');
+      }
+
+      allow read: if isVerifiedOwner(uid);
+      allow write: if isVerifiedOwner(uid) &&
+        isProfileAvatarFile() &&
+        request.resource != null &&
+        request.resource.size <= 786432 &&
+        request.resource.contentType.matches('image/(jpeg|png)');
+      allow delete: if isVerifiedOwner(uid) && isProfileAvatarFile();
+    }
+  }
+}

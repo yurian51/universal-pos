@@ -669,6 +669,22 @@ fun InventoryScreen(
                                         container = if (prod.stockQty <= 0) posColors.dangerContainer else if (prod.stockQty <= prod.minStockLevel) posColors.warningContainer else posColors.successContainer
                                     )
                                 }
+                                if (canManage && prod.stockQty <= prod.minStockLevel) {
+                                    FilledTonalButton(
+                                        onClick = { adjustTarget = prod },
+                                        modifier = Modifier.fillMaxWidth().testTag("inventory_restock_${prod.sku}")
+                                    ) {
+                                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            if (state.language == "sw") {
+                                                if (prod.stockQty <= 0) "Stoo imeisha — ongeza sasa" else "Ongeza stoo"
+                                            } else {
+                                                if (prod.stockQty <= 0) "Out of stock — restock now" else "Restock item"
+                                            }
+                                        )
+                                    }
+                                }
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Text(
                                         text = if (prod.sellingPriceMinor <= 0L) "Buy: ${MoneyFormatter.format(prod.purchasePriceMinor, currency)} | Sell: NOT SET" else "Buy: ${MoneyFormatter.format(prod.purchasePriceMinor, currency)} | Sell: ${MoneyFormatter.format(prod.sellingPriceMinor, currency)}",
@@ -1121,18 +1137,48 @@ fun InventoryScreen(
         var reason by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { adjustTarget = null },
-            title = { Text("Adjust Stock: ${prod.name}") },
+            title = {
+                Text(
+                    if (state.language == "sw") "Ongeza au rekebisha stoo: ${prod.name}"
+                    else "Add or adjust stock: ${prod.name}"
+                )
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
                         listOf("ADJUSTMENT", "STOCK_COUNT", "DAMAGED", "EXPIRED").forEach { t ->
-                            FilterChip(selected = type == t, onClick = { type = t }, label = { Text(t, style = MaterialTheme.typography.labelSmall) })
+                            val label = when (t) {
+                                "ADJUSTMENT" -> if (state.language == "sw") "Ongeza/Punguza" else "Adjust"
+                                "STOCK_COUNT" -> if (state.language == "sw") "Hesabu stoo" else "Stock count"
+                                "DAMAGED" -> if (state.language == "sw") "Iliharibika" else "Damaged"
+                                else -> if (state.language == "sw") "Muda umeisha" else "Expired"
+                            }
+                            FilterChip(selected = type == t, onClick = { type = t }, label = { Text(label, style = MaterialTheme.typography.labelSmall) })
                         }
+                    }
+                    if (type == "ADJUSTMENT") {
+                        Text(
+                            if (state.language == "sw") "Kuongeza stoo, andika idadi uliyopokea kama namba chanya. Sababu ya marekebisho inahitajika."
+                            else "To restock, enter the quantity received as a positive number. A reason is required.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = posColors.mutedText
+                        )
                     }
                     OutlinedTextField(
                         value = qtyStr,
                         onValueChange = { qtyStr = it },
-                        label = { Text(if (type == "DAMAGED" || type == "EXPIRED") "Quantity lost (e.g. 2)" else "Delta (+5 or -2)") },
+                        label = {
+                            Text(
+                                if (type == "DAMAGED" || type == "EXPIRED") {
+                                    if (state.language == "sw") "Idadi iliyopotea (mf. 2)" else "Quantity lost (e.g. 2)"
+                                } else {
+                                    if (state.language == "sw") "Mabadiliko: ongeza au punguza" else "Change: add or subtract"
+                                }
+                            )
+                        },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
@@ -1140,7 +1186,7 @@ fun InventoryScreen(
                     OutlinedTextField(
                         value = reason,
                         onValueChange = { reason = it },
-                        label = { Text("Audit Reason (required)") },
+                        label = { Text(if (state.language == "sw") "Sababu ya marekebisho (inahitajika)" else "Reason (required)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1155,9 +1201,9 @@ fun InventoryScreen(
                         viewModel.adjustStock(prod.id, type, delta, reason.trim())
                         adjustTarget = null
                     }
-                ) { Text("Save") }
+                ) { Text(if (state.language == "sw") "Hifadhi" else "Save") }
             },
-            dismissButton = { TextButton(onClick = { adjustTarget = null }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { adjustTarget = null }) { Text(if (state.language == "sw") "Ghairi" else "Cancel") } }
         )
     }
 

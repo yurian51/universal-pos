@@ -1004,10 +1004,11 @@ fun ReceiptPreviewDialog(
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (biz.showLogoOnReceipt && biz.logoBase64.isNotBlank()) {
+                            if (biz.showLogoOnReceipt && (biz.logoBase64.isNotBlank() || biz.logoUrl.isNotBlank())) {
                                 BusinessLogoBadge(
                                     logoBase64 = biz.logoBase64,
                                     businessName = biz.name,
+                                    logoUrl = biz.logoUrl,
                                     sizeDp = 36.dp,
                                     cornerRadius = 8.dp,
                                     modifier = Modifier.testTag("receipt_logo_badge")

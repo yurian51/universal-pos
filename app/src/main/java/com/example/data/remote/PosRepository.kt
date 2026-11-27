@@ -66,6 +66,8 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
+import com.google.firebase.storage.FirebaseStorage
+import com.google.firebase.storage.StorageMetadata
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -126,6 +128,8 @@ class PosRepository(
     private fun requireUserId(): String =
         auth.currentUser?.uid
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
+
+    private val imageStorage by lazy { FirebaseStorage.getInstance() }
 
     private val platformAdminAllowed: Boolean
         get() = auth.isVerifiedPlatformAdmin()
@@ -1051,12 +1055,34 @@ class PosRepository(
     // -------------------------------------------------------------------------
     suspend fun updateBusinessSettings(business: Business): Result<Unit> {
         return try {
-            requireUserId()
+            val userId = requireUserId()
             val ref = db.collection("businesses").document(business.id)
+            val existing = if (business.logoBase64.isNotBlank() || business.signatureBase64.isNotBlank()) {
+                ref.get().await()
+            } else null
+            val logoUrl = if (business.logoBase64.isBlank()) business.logoUrl else resolveBusinessImageUrl(
+                businessId = business.id,
+                userId = userId,
+                imageName = "logo",
+                base64 = business.logoBase64,
+                requestedUrl = business.logoUrl,
+                savedBase64 = existing?.getString("logoBase64").orEmpty(),
+                savedUrl = existing?.getString("logoUrl").orEmpty()
+            )
+            val signatureUrl = if (business.signatureBase64.isBlank()) business.signatureUrl else resolveBusinessImageUrl(
+                businessId = business.id,
+                userId = userId,
+                imageName = "signature",
+                base64 = business.signatureBase64,
+                requestedUrl = business.signatureUrl,
+                savedBase64 = existing?.getString("signatureBase64").orEmpty(),
+                savedUrl = existing?.getString("signatureUrl").orEmpty()
+            )
             ref.update(
                 mapOf(
                     "name" to business.name.take(120),
                     "businessType" to business.businessType.take(60),
+                    "businessCategory" to business.businessCategory.take(80),
                     "industryProfiles" to business.industryProfiles.take(24),
                     "country" to business.country.take(80),
                     "currency" to business.currency.take(10),
@@ -1073,8 +1099,18 @@ class PosRepository(
                     "tinNumber" to business.tinNumber.take(60),
                     "vatNumber" to business.vatNumber.take(60),
                     "address" to business.address.take(240),
+                    "pincode" to business.pincode.take(40),
                     "phone" to business.phone.take(40),
-                    "logoBase64" to business.logoBase64.take(980_000),
+                    "secondaryPhone" to business.secondaryPhone.take(40),
+                    "email" to business.email.take(160),
+                    "description" to business.description.take(500),
+                    "logoBase64" to "",
+                    "logoUrl" to logoUrl.take(2048),
+                    "signatureBase64" to "",
+                    "signatureUrl" to signatureUrl.take(2048),
+                    "showSignatureOnInvoice" to business.showSignatureOnInvoice,
+                    "showBusinessTypeOnInvoice" to business.showBusinessTypeOnInvoice,
+                    "showBusinessCategoryOnInvoice" to business.showBusinessCategoryOnInvoice,
                     "receiptHeaderNote" to business.receiptHeaderNote.take(180),
                     "receiptFooter" to business.receiptFooter.take(240),
                     "showLogoOnReceipt" to business.showLogoOnReceipt,
@@ -1116,6 +1152,124 @@ class PosRepository(
             handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}")
             Result.failure(e)
         }
+    }
+
+    suspend fun uploadUserProfilePhoto(bytes: ByteArray): Result<String> {
+        return try {
+            val uid = requireUserId()
+            require(bytes.isNotEmpty() && bytes.size <= 786_432) { "Profile photo must be smaller than 768 KB." }
+            val isPng = bytes.size >= 8 && bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() &&
+                bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte()
+            val isJpeg = bytes.size >= 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()
+            require(isPng || isJpeg) { "Only PNG and JPEG profile photos are supported." }
+
+            val profileRef = db.collection("users").document(uid)
+            val previousPath = profileRef.get().await().getString("photoPath").orEmpty()
+            val extension = if (isPng) "png" else "jpg"
+            val contentType = if (isPng) "image/png" else "image/jpeg"
+            val photoPath = "users/$uid/profile/avatar-${UUID.randomUUID()}.$extension"
+            val photoRef = imageStorage.reference.child(photoPath)
+            val metadata = StorageMetadata.Builder().setContentType(contentType).build()
+            photoRef.putBytes(bytes, metadata).await()
+
+            try {
+                profileRef.update(
+                    mapOf(
+                        "photoPath" to photoPath,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } catch (error: Exception) {
+                try {
+                    photoRef.delete().await()
+                } catch (cleanupError: Exception) {
+                    if (cleanupError is CancellationException) throw cleanupError
+                }
+                throw error
+            }
+
+            deleteManagedUserProfilePhoto(uid, previousPath)
+            Result.success(photoPath)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    suspend fun removeUserProfilePhoto(): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val profileRef = db.collection("users").document(uid)
+            val previousPath = profileRef.get().await().getString("photoPath").orEmpty()
+            if (previousPath.isNotBlank()) {
+                profileRef.update(
+                    mapOf(
+                        "photoPath" to "",
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                deleteManagedUserProfilePhoto(uid, previousPath)
+            }
+            Result.success(Unit)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    private suspend fun deleteManagedUserProfilePhoto(uid: String, photoPath: String) {
+        val prefix = "users/$uid/profile/"
+        val fileName = photoPath.removePrefix(prefix)
+        val isManagedPhoto = photoPath.startsWith(prefix) &&
+            fileName.matches(Regex("""avatar-[A-Za-z0-9_-]{1,80}\.(jpg|png)"""))
+        if (!isManagedPhoto) return
+
+        try {
+            imageStorage.reference.child(photoPath).delete().await()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Removing the profile reference takes priority; an unavailable cleanup can be retried later.
+        }
+    }
+
+    private suspend fun resolveBusinessImageUrl(
+        businessId: String,
+        userId: String,
+        imageName: String,
+        base64: String,
+        requestedUrl: String,
+        savedBase64: String,
+        savedUrl: String
+    ): String {
+        val encoded = base64.trim()
+        val url = requestedUrl.trim()
+        if (encoded.isBlank()) return url
+        if (encoded.startsWith("https://firebasestorage.googleapis.com/")) return encoded
+        if (encoded == savedBase64 && (savedUrl.isNotBlank() || url.isNotBlank())) {
+            return savedUrl.ifBlank { url }
+        }
+
+        require(encoded.length <= 1_000_000) { "Image exceeds the upload limit" }
+        val safeBusinessId = businessId.takeIf { it.matches(Regex("^[a-zA-Z0-9_-]{1,128}$")) }
+            ?: throw IllegalArgumentException("Invalid business ID for image upload")
+        val bytes = java.util.Base64.getDecoder().decode(encoded)
+        require(bytes.isNotEmpty() && bytes.size <= 786_432) { "Image is empty or exceeds the upload limit" }
+        val isPng = bytes.size >= 8 && bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() &&
+            bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte()
+        val isJpeg = bytes.size >= 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()
+        require(isPng || isJpeg) { "Only PNG and JPEG images are supported" }
+
+        val contentType = if (isPng) "image/png" else "image/jpeg"
+        val extension = if (isPng) "png" else "jpg"
+        val imageRef = imageStorage.reference.child(
+            "users/$userId/businesses/$safeBusinessId/branding/$imageName.$extension"
+        )
+        val metadata = StorageMetadata.Builder().setContentType(contentType).build()
+        imageRef.putBytes(bytes, metadata).await()
+        return imageRef.downloadUrl.await().toString()
     }
 
     suspend fun addExpenseCategory(business: Business, categoryName: String): Result<List<String>> {
@@ -5429,7 +5583,16 @@ class PosRepository(
                 }
             }
 
-            // 4. Delete user profile document
+            // 4. Remove the private profile photo and profile document
+            try {
+                val profileRef = db.collection("users").document(uid)
+                val photoPath = profileRef.get().await().getString("photoPath").orEmpty()
+                deleteManagedUserProfilePhoto(uid, photoPath)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Account deletion continues if an orphaned profile image cannot be cleaned up.
+            }
             runCatching {
                 db.collection("users").document(uid).delete().await()
             }

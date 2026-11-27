@@ -70,6 +70,7 @@ import com.example.domain.finance.ExpenseImportCandidate
 import com.example.domain.finance.ExpenseImportValidationEngine
 import com.example.domain.finance.ExpenseImportValidationResult
 import com.example.domain.finance.MoneyFormatter
+import com.example.domain.model.Expense
 import com.example.domain.model.PaymentRecord
 import com.example.domain.model.PosPermission
 import com.example.domain.reports.UniversalReportBuilder
@@ -86,11 +87,28 @@ import com.example.ui.export.ExportReportSelection
 import com.example.ui.export.ReceiptAndExportHelper
 import com.example.ui.theme.LocalPosColors
 
+internal fun filterExpenseRecords(expenses: List<Expense>, query: String): List<Expense> {
+    val normalizedQuery = query.trim()
+    if (normalizedQuery.isBlank()) return expenses
+    return expenses.filter { expense ->
+        sequenceOf(
+            expense.expenseNumber,
+            expense.title,
+            expense.firmName,
+            expense.category,
+            expense.paymentMethod,
+            expense.expenseDateIso,
+            expense.notes
+        ).any { it.contains(normalizedQuery, ignoreCase = true) }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FinanceScreen(
     state: PosUiState,
     viewModel: PosViewModel,
+    initialTab: Int = 0,
     onOpenExpenseTemplates: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -104,11 +122,12 @@ fun FinanceScreen(
         return
     }
 
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 9)) }
     var showOpenDrawer by remember { mutableStateOf(false) }
     var showCloseDrawer by remember { mutableStateOf(false) }
     var cashInOutMode by remember { mutableStateOf<Boolean?>(null) }
     var showExpenseDialog by remember { mutableStateOf(false) }
+    var expenseSearchQuery by remember { mutableStateOf("") }
     var reconcileTarget by remember { mutableStateOf<PaymentRecord?>(null) }
     var selectedLedgerAccountCode by remember { mutableStateOf("ALL") }
     var isExportingPacket by remember { mutableStateOf(false) }
@@ -555,17 +574,30 @@ fun FinanceScreen(
                 }
             }
             1 -> {
-                val categoryTotals = remember(state.expenses) {
-                    state.expenses.groupBy { it.category.ifBlank { "Operations" } }
+                val filteredExpenses = remember(state.expenses, expenseSearchQuery) {
+                    filterExpenseRecords(state.expenses, expenseSearchQuery)
+                }
+                val categoryTotals = remember(filteredExpenses) {
+                    filteredExpenses.groupBy { it.category.ifBlank { "Operations" } }
                         .mapValues { (_, list) -> list.sumOf { it.amountMinor } }
                         .entries
                         .sortedByDescending { it.value }
                 }
+                val displayedExpenseTotal = if (expenseSearchQuery.isBlank()) {
+                    state.dashboard.totalExpensesMinor
+                } else {
+                    filteredExpenses.sumOf { it.amountMinor }
+                }
                 val stamp = remember { SimpleDateFormat("yyyyMMdd", Locale.US).format(Date()) }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = if (isSw) "Jumla ya Matumizi: ${MoneyFormatter.format(state.dashboard.totalExpensesMinor, currency)}"
-                        else "Total Expenses: ${MoneyFormatter.format(state.dashboard.totalExpensesMinor, currency)}",
+                        text = if (expenseSearchQuery.isBlank()) {
+                            if (isSw) "Jumla ya Matumizi: ${MoneyFormatter.format(displayedExpenseTotal, currency)}"
+                            else "Total Expenses: ${MoneyFormatter.format(displayedExpenseTotal, currency)}"
+                        } else {
+                            if (isSw) "Matumizi Yanayolingana: ${MoneyFormatter.format(displayedExpenseTotal, currency)}"
+                            else "Matching Expenses: ${MoneyFormatter.format(displayedExpenseTotal, currency)}"
+                        },
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.weight(1f)
@@ -576,6 +608,26 @@ fun FinanceScreen(
                         Text(if (isSw) "Rekodi" else "Record Expense")
                     }
                 }
+                OutlinedTextField(
+                    value = expenseSearchQuery,
+                    onValueChange = { expenseSearchQuery = it },
+                    label = { Text(if (isSw) "Tafuta gharama" else "Search expenses") },
+                    placeholder = { Text(if (isSw) "Namba, jina, muuzaji, kundi..." else "Number, description, vendor, category...") },
+                    singleLine = true,
+                    trailingIcon = {
+                        if (expenseSearchQuery.isNotBlank()) {
+                            TextButton(onClick = { expenseSearchQuery = "" }, modifier = Modifier.testTag("expense_search_clear")) {
+                                Text(if (isSw) "Futa" else "Clear")
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("expense_search_input")
+                )
+                Text(
+                    text = if (isSw) "Inaonyesha ${filteredExpenses.size} kati ya ${state.expenses.size}" else "Showing ${filteredExpenses.size} of ${state.expenses.size} expenses",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = posColors.mutedText
+                )
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
@@ -687,7 +739,32 @@ fun FinanceScreen(
                             }
                         }
                     }
-                    items(state.expenses, key = { it.id }) { exp ->
+                    if (filteredExpenses.isEmpty()) {
+                        item {
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                            ) {
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        if (state.expenses.isEmpty()) {
+                                            if (isSw) "Bado hakuna gharama zilizorekodiwa" else "No expenses recorded yet"
+                                        } else {
+                                            if (isSw) "Hakuna gharama zinazolingana na utafutaji" else "No expenses match this search"
+                                        },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    if (expenseSearchQuery.isNotBlank()) {
+                                        TextButton(onClick = { expenseSearchQuery = "" }, modifier = Modifier.testTag("expense_search_empty_clear")) {
+                                            Text(if (isSw) "Futa utafutaji" else "Clear search")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    items(filteredExpenses, key = { it.id }) { exp ->
                         Card(shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                             Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {

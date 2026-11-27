@@ -130,6 +130,7 @@ import com.example.ui.PosViewModel
 import com.example.ui.components.BusinessLogoBadge
 import com.example.ui.components.SyncStatusBar
 import com.example.ui.components.SyncStatusKind
+import com.example.ui.components.UserProfileAvatar
 import com.example.ui.components.resolveSyncStatus
 import com.example.ui.hardware.BarcodeScannerDialog
 import com.example.ui.hardware.rememberCameraPermissionForScanner
@@ -230,7 +231,9 @@ fun PosAppScaffold(
         LocalLayoutDirection provides if (useRtlLayout) LayoutDirection.Rtl else LayoutDirection.Ltr
     ) {
     var activeDest by remember { mutableStateOf(PosNavDestination.HOME) }
+    var settingsInitialSection by remember { mutableIntStateOf(0) }
     var requestedReportKey by remember { mutableStateOf<String?>(null) }
+    var requestedFinanceTab by remember { mutableIntStateOf(0) }
     var showWorkspaceMenu by remember { mutableStateOf(false) }
     var showHeaderMoreMenu by remember { mutableStateOf(false) }
     var showSyncQueueDialog by remember { mutableStateOf(false) }
@@ -255,6 +258,9 @@ fun PosAppScaffold(
     // Let the global workspace bar collapse while a screen's scroll container moves.
     // This returns vertical space to inventory/settings lists without removing navigation.
     val topAppBarScrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
+    LaunchedEffect(activeDest) {
+        if (activeDest != PosNavDestination.SETTINGS) settingsInitialSection = 0
+    }
     val inventoryMonitorScheduler = remember(context) {
         com.example.nativebridge.services.InventoryMonitorScheduler(context.applicationContext)
     }
@@ -331,6 +337,9 @@ fun PosAppScaffold(
         val base = parts.first().uppercase()
         val param = parts.getOrNull(1)
         if (base == "REPORTS") requestedReportKey = param
+        if (base == "FINANCE") {
+            requestedFinanceTab = if (param?.equals("EXPENSES", ignoreCase = true) == true) 1 else 0
+        }
         activeDest = when (base) {
             "HOME" -> PosNavDestination.HOME
             "DASHBOARD" -> PosNavDestination.DASHBOARD
@@ -478,10 +487,12 @@ fun PosAppScaffold(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     val bizLogo = state.activeBusiness?.logoBase64.orEmpty()
-                                    if (bizLogo.isNotBlank()) {
+                                    val bizLogoUrl = state.activeBusiness?.logoUrl.orEmpty()
+                                    if (bizLogo.isNotBlank() || bizLogoUrl.isNotBlank()) {
                                         BusinessLogoBadge(
                                             logoBase64 = bizLogo,
                                             businessName = state.activeBusiness?.name ?: "Business",
+                                            logoUrl = bizLogoUrl,
                                             sizeDp = 28.dp
                                         )
                                     } else {
@@ -608,6 +619,21 @@ fun PosAppScaffold(
                                     )
                                 }
                             }
+                        }
+                        IconButton(
+                            onClick = {
+                                settingsInitialSection = 5
+                                activeDest = PosNavDestination.SETTINGS
+                            },
+                            modifier = Modifier.testTag("profile_photo_settings_button")
+                        ) {
+                            UserProfileAvatar(
+                                userId = state.userProfile?.userId.orEmpty(),
+                                photoPath = state.userProfile?.photoPath.orEmpty(),
+                                displayName = state.userProfile?.displayName.orEmpty(),
+                                sizeDp = 32.dp,
+                                contentDescription = if (state.language == "sw") "Fungua mipangilio ya picha ya akaunti" else "Open account profile settings"
+                            )
                         }
                         Box {
                             IconButton(
@@ -806,7 +832,7 @@ fun PosAppScaffold(
                             )
                             PosNavDestination.BUSINESS_PROFILE -> BusinessProfileScreen(
                                 state = state,
-                                onSaveBusiness = { updated -> viewModel.updateBusinessSettings(updated) },
+                                onSaveBusiness = { updated, onResult -> viewModel.updateBusinessSettings(updated, onResult) },
                                 onBack = { activeDest = PosNavDestination.MENU }
                             )
                             PosNavDestination.POS -> PosTerminalScreen(
@@ -859,6 +885,7 @@ fun PosAppScaffold(
                             PosNavDestination.FINANCE -> FinanceScreen(
                                 state = state,
                                 viewModel = viewModel,
+                                initialTab = requestedFinanceTab,
                                 onOpenExpenseTemplates = { activeDest = PosNavDestination.EXPENSE_TEMPLATES }
                             )
                             PosNavDestination.EXPENSE_TEMPLATES -> ExpenseTemplateStudioScreen(
@@ -925,6 +952,7 @@ fun PosAppScaffold(
                                 state = state,
                                 viewModel = viewModel,
                                 suiteState = suiteState,
+                                initialSection = settingsInitialSection,
                                 prefs = prefs,
                                 prefsStore = prefsStore,
                                 onOpenAbout = { activeDest = PosNavDestination.ABOUT },

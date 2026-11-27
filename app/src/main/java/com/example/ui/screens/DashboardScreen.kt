@@ -122,10 +122,12 @@ fun DashboardScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         val bizLogo = state.activeBusiness?.logoBase64.orEmpty()
-                        if (bizLogo.isNotBlank()) {
+                        val bizLogoUrl = state.activeBusiness?.logoUrl.orEmpty()
+                        if (bizLogo.isNotBlank() || bizLogoUrl.isNotBlank()) {
                             BusinessLogoBadge(
                                 logoBase64 = bizLogo,
                                 businessName = state.activeBusiness?.name ?: "Universal POS",
+                                logoUrl = bizLogoUrl,
                                 sizeDp = 46.dp
                             )
                         }
@@ -403,6 +405,12 @@ fun DashboardScreen(
                             }
                         }
                     }
+                    TextButton(
+                        onClick = { onNavigateRoute("FINANCE:EXPENSES") },
+                        modifier = Modifier.testTag("dashboard_open_expenses_button")
+                    ) {
+                        Text(if (isSw) "Fungua matumizi" else "Manage expenses")
+                    }
                 }
             }
         }
@@ -479,6 +487,18 @@ fun DashboardScreen(
                             modifier = Modifier.testTag("dashboard_quick_templates")
                         ) {
                             Text(if (isSw) "Muundo wa Ankara" else "Invoice Themes")
+                        }
+                        FilledTonalButton(
+                            onClick = { onNavigateRoute("SERVICE_ORDERS") },
+                            modifier = Modifier.testTag("dashboard_quick_service_orders")
+                        ) {
+                            Text(if (isSw) "Oda za huduma" else "Service Orders")
+                        }
+                        FilledTonalButton(
+                            onClick = { onNavigateToPos() },
+                            modifier = Modifier.testTag("dashboard_quick_new_sale")
+                        ) {
+                            Text(if (isSw) "Mauzo mapya" else "New sale")
                         }
                     }
                 }

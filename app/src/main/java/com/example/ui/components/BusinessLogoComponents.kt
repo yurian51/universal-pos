@@ -30,6 +30,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImagePainter
+import coil.compose.rememberAsyncImagePainter
 import java.io.ByteArrayOutputStream
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -156,6 +158,14 @@ object BusinessLogoUtils {
         }.getOrNull()
     }
 
+    fun trustedStorageImageUrl(rawUrl: String): String = runCatching {
+        val uri = Uri.parse(rawUrl.trim())
+        rawUrl.trim().takeIf {
+            uri.scheme.equals("https", ignoreCase = true) &&
+                uri.host.equals("firebasestorage.googleapis.com", ignoreCase = true)
+        }.orEmpty()
+    }.getOrDefault("")
+
     fun resolveReceiptQrSizeDp(setting: String): Dp = when (setting.uppercase()) {
         "SMALL" -> 56.dp
         "STANDARD" -> 84.dp
@@ -169,12 +179,17 @@ fun BusinessLogoBadge(
     businessName: String,
     sizeDp: Dp = 36.dp,
     @Suppress("UNUSED_PARAMETER") cornerRadius: Dp = 8.dp,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    logoUrl: String = ""
 ) {
     val imageBitmap = remember(logoBase64) {
         BusinessLogoUtils.decodeImageBitmap(logoBase64)
     }
-    if (imageBitmap != null) {
+    val trustedUrl = remember(logoUrl) { BusinessLogoUtils.trustedStorageImageUrl(logoUrl) }
+    val remotePainter = rememberAsyncImagePainter(model = trustedUrl)
+    val remoteImageReady = trustedUrl.isNotBlank() && remotePainter.state is AsyncImagePainter.State.Success
+
+    if (imageBitmap != null || remoteImageReady) {
         Surface(
             modifier = modifier
                 .size(sizeDp)
@@ -183,14 +198,21 @@ fun BusinessLogoBadge(
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
         ) {
-            Image(
-                bitmap = imageBitmap,
-                contentDescription = "$businessName logo",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(CircleShape)
-            )
+            if (imageBitmap != null) {
+                Image(
+                    bitmap = imageBitmap,
+                    contentDescription = "$businessName logo",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().clip(CircleShape)
+                )
+            } else {
+                Image(
+                    painter = remotePainter,
+                    contentDescription = "$businessName logo",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().clip(CircleShape)
+                )
+            }
         }
     } else {
         val initials = businessName

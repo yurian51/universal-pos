@@ -3005,15 +3005,54 @@ class PosViewModel @AssistedInject constructor(
         }
     }
 
-    fun updateBusinessSettings(business: Business) {
+    fun uploadUserProfilePhoto(
+        bytes: ByteArray,
+        onResult: (Result<String>) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { repository.uploadUserProfilePhoto(bytes) }
+            result.onSuccess { photoPath ->
+                localState.update { current ->
+                    current.copy(userProfile = current.userProfile?.copy(photoPath = photoPath))
+                }
+                notify(if (uiState.value.language == "sw") "Picha ya wasifu imesasishwa." else "Profile photo updated.")
+            }.onFailure { error ->
+                notify(error.message ?: if (uiState.value.language == "sw") "Picha haikupakiwa." else "Profile photo upload failed.")
+            }
+            onResult(result)
+        }
+    }
+
+    fun removeUserProfilePhoto(onResult: (Result<Unit>) -> Unit = {}) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { repository.removeUserProfilePhoto() }
+            result.onSuccess {
+                localState.update { current ->
+                    current.copy(userProfile = current.userProfile?.copy(photoPath = ""))
+                }
+                notify(if (uiState.value.language == "sw") "Picha ya wasifu imeondolewa." else "Profile photo removed.")
+            }.onFailure { error ->
+                notify(error.message ?: if (uiState.value.language == "sw") "Picha haikuondolewa." else "Profile photo could not be removed.")
+            }
+            onResult(result)
+        }
+    }
+
+    fun updateBusinessSettings(
+        business: Business,
+        onResult: (Result<Unit>) -> Unit = {}
+    ) {
         if (!uiState.value.hasPermission(PosPermission.MANAGE_SETTINGS)) {
-            notify("Permission denied: MANAGE_SETTINGS required")
+            val result = Result.failure<Unit>(IllegalStateException("Permission denied: MANAGE_SETTINGS required"))
+            notify(result.exceptionOrNull()?.message ?: "Permission denied")
+            onResult(result)
             return
         }
         viewModelScope.launch {
-            repository.updateBusinessSettings(business)
-                .onSuccess { notify("Business settings updated") }
+            val result = repository.updateBusinessSettings(business)
+            result.onSuccess { notify("Business settings updated") }
                 .onFailure { notify(it.message ?: "Update failed") }
+            onResult(result)
         }
     }
 

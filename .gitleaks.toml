@@ -1,0 +1,12 @@
+[extend]
+useDefault = true
+
+[[rules]]
+id = "gcp-api-key"
+
+    [[rules.allowlists]]
+    description = "Firebase Android client API key is intentionally distributed with the app"
+    condition = "AND"
+    regexTarget = "secret"
+    regexes = [ '''^AIza[0-9A-Za-z_-]{35}$''' ]
+    paths = [ '''^app/google-services\.json$''' ]

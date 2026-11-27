@@ -2,6 +2,8 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,12 +12,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -29,12 +33,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.local.ServiceOrderEntity
 import com.example.domain.finance.MoneyFormatter
 import com.example.domain.model.Product
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun ServiceOrdersScreen(
     services: List<Product>,
@@ -67,7 +72,28 @@ fun ServiceOrdersScreen(
     var instructions by remember { mutableStateOf("") }
     var quote by remember { mutableStateOf("") }
     var deposit by remember { mutableStateOf("0") }
+    var orderSearchQuery by remember { mutableStateOf("") }
+    var orderStatusFilter by remember { mutableStateOf("ALL") }
     val showPrintSpecifications = selectedService?.let { requiresPrintSpecifications(it.category) } == true
+    val parsedQuantity = quantity.toLongOrNull()
+    val quotedAmountMinor = MoneyFormatter.parseInputToMinor(quote, currency)
+    val depositAmountMinor = MoneyFormatter.parseInputToMinor(deposit, currency)
+    val canSaveOrder = selectedService != null && isValidServiceOrderDraft(
+        customerName = customer,
+        quantity = parsedQuantity,
+        quoteMinor = quotedAmountMinor,
+        depositMinor = depositAmountMinor
+    )
+    val visibleOrders = remember(orders, orderSearchQuery, orderStatusFilter) {
+        filterServiceOrders(orders, orderSearchQuery, orderStatusFilter)
+    }
+    val orderStatusOptions = listOf(
+        "ALL" to "All",
+        "ACTIVE" to "Active",
+        "READY" to "Ready",
+        "DELIVERED" to "Delivered",
+        "CANCELLED" to "Cancelled"
+    )
     val unitOptions = remember(selectedService) {
         (listOfNotNull(selectedService?.unit?.takeIf { it.isNotBlank() }) +
             listOf("Job", "Page", "Copy", "Sheet", "Ream", "Book", "Poster", "Binding", "Hour", "Piece"))
@@ -174,30 +200,94 @@ fun ServiceOrdersScreen(
                 OutlinedTextField(designNotes, { designNotes = it }, label = { Text("Work details / specifications") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(instructions, { instructions = it }, label = { Text("Customer instructions") }, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(quote, { quote = it }, label = { Text("Quoted amount ($currency)") }, modifier = Modifier.weight(1f))
-                    OutlinedTextField(deposit, { deposit = it }, label = { Text("Deposit ($currency)") }, modifier = Modifier.weight(1f))
+                    OutlinedTextField(
+                        quote,
+                        { quote = it },
+                        label = { Text("Quoted amount ($currency)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        deposit,
+                        { deposit = it },
+                        label = { Text("Deposit ($currency)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (quote.isNotBlank() && quotedAmountMinor <= 0L) {
+                    Text("Enter a quote greater than zero.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+                if (depositAmountMinor > quotedAmountMinor) {
+                    Text("Deposit cannot be greater than the quote.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
                 Button(
-                    enabled = selectedService != null && quote.isNotBlank() && customer.isNotBlank(),
+                    enabled = canSaveOrder,
                     onClick = {
                         val service = selectedService ?: return@Button
                         onCreateOrder(
-                            service.id, service.name, service.category, customer, phone,
-                            quantity.toLongOrNull() ?: 1L, unit, paperSize, paperType, sides, colour,
-                            pages.toLongOrNull() ?: 0L, copies.toLongOrNull() ?: 1L, finishing,
-                            dueDate, eventDate, designNotes, instructions,
-                            MoneyFormatter.parseInputToMinor(quote, currency),
-                            MoneyFormatter.parseInputToMinor(deposit, currency)
+                            service.id, service.name, service.category, customer.trim(), phone.trim(),
+                            parsedQuantity ?: return@Button, unit, paperSize, paperType, sides, colour,
+                            pages.toLongOrNull() ?: 0L, copies.toLongOrNull() ?: 1L, finishing.trim(),
+                            dueDate.trim(), eventDate.trim(), designNotes.trim(), instructions.trim(),
+                            quotedAmountMinor,
+                            depositAmountMinor
                         )
-                        customer = ""; phone = ""; quote = ""; deposit = "0"; designNotes = ""; instructions = ""
+                        customer = ""
+                        phone = ""
+                        quantity = "1"
+                        unit = service.unit.ifBlank { "Job" }
+                        paperSize = "A4"
+                        paperType = "80gsm"
+                        sides = "Single-sided"
+                        colour = "Black & White"
+                        pages = "1"
+                        copies = "1"
+                        finishing = ""
+                        dueDate = ""
+                        eventDate = ""
+                        designNotes = ""
+                        instructions = ""
+                        quote = ""
+                        deposit = "0"
                     },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().testTag("service_order_save_button")
                 ) { Text("Save service order offline") }
             }
         }
-        Text("Service queue (${orders.size})", style = MaterialTheme.typography.titleLarge)
-        if (orders.isEmpty()) Text("No service orders yet.")
-        orders.forEach { order ->
+        Text("Service queue (${visibleOrders.size} of ${orders.size})", style = MaterialTheme.typography.titleLarge)
+        OutlinedTextField(
+            value = orderSearchQuery,
+            onValueChange = { orderSearchQuery = it },
+            label = { Text("Search order, service, customer or phone") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("service_order_search_input")
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            orderStatusOptions.forEach { (key, label) ->
+                FilterChip(
+                    selected = orderStatusFilter == key,
+                    onClick = { orderStatusFilter = key },
+                    label = { Text(label) },
+                    modifier = Modifier.testTag("service_order_filter_$key")
+                )
+            }
+        }
+        if (orders.isEmpty()) {
+            Text("No service orders yet.")
+        } else if (visibleOrders.isEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("No service orders match these filters.", style = MaterialTheme.typography.bodyMedium)
+                TextButton(
+                    onClick = {
+                        orderSearchQuery = ""
+                        orderStatusFilter = "ALL"
+                    },
+                    modifier = Modifier.testTag("service_order_clear_filters_button")
+                ) { Text("Clear search and filters") }
+            }
+        }
+        visibleOrders.forEach { order ->
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text("${order.orderNumber} • ${order.serviceName}", style = MaterialTheme.typography.titleMedium)
@@ -250,4 +340,40 @@ private fun serviceStatusLabel(status: String, printRelated: Boolean): String = 
     "DELIVERED" -> if (printRelated) "Delivered" else "Completed"
     "CANCELLED" -> "Cancelled"
     else -> status.replace('_', ' ')
+}
+
+internal fun isValidServiceOrderDraft(
+    customerName: String,
+    quantity: Long?,
+    quoteMinor: Long,
+    depositMinor: Long
+): Boolean = customerName.isNotBlank() &&
+    (quantity ?: 0L) > 0L &&
+    quoteMinor > 0L &&
+    depositMinor >= 0L &&
+    depositMinor <= quoteMinor
+
+internal fun filterServiceOrders(
+    orders: List<ServiceOrderEntity>,
+    query: String,
+    statusFilter: String
+): List<ServiceOrderEntity> {
+    val normalizedQuery = query.trim()
+    return orders.filter { order ->
+        val status = order.status.uppercase()
+        val matchesStatus = when (statusFilter.uppercase()) {
+            "ACTIVE" -> status !in setOf("READY", "DELIVERED", "CANCELLED")
+            "READY" -> status == "READY"
+            "DELIVERED" -> status == "DELIVERED"
+            "CANCELLED" -> status == "CANCELLED"
+            else -> true
+        }
+        val matchesQuery = normalizedQuery.isBlank() || sequenceOf(
+            order.orderNumber,
+            order.serviceName,
+            order.customerName,
+            order.customerPhone
+        ).any { it.contains(normalizedQuery, ignoreCase = true) }
+        matchesStatus && matchesQuery
+    }
 }

@@ -28,7 +28,13 @@ Store `my-upload-key.jks` outside version control (for example, in an encrypted 
 
 ---
 
-## 2. Automated Release Build Commands
+## 2. Firebase Build Configuration
+
+The Android Firebase client configuration is tracked at `app/google-services.json`, so local and CI builds use the same Firebase project without a separate `GOOGLE_SERVICES_JSON_BASE64` secret. It contains client-side identifiers and an API key intended for distribution with the app; it is not a service-account credential. Restrict the API key in Google Cloud Console to the Android package/signing fingerprints and the Firebase APIs the app uses.
+
+Do not restore the historical AI Studio dump or commit Firebase service-account credentials.
+
+## 3. Automated Release Build Commands
 
 ### Linux / macOS
 ```bash
@@ -61,7 +67,7 @@ Configure these three repository secrets for `.github/workflows/android-release.
 
 ---
 
-## 3. Direct APK Installation Guide (Android Devices)
+## 4. Direct APK Installation Guide (Android Devices)
 
 1. Verify the downloaded APK SHA-256 checksum matches `src/releases/SHA256SUMS.txt`:
    ```bash
@@ -80,7 +86,7 @@ Configure these three repository secrets for `.github/workflows/android-release.
 
 ---
 
-## 4. Google Play Console App Bundle (`.aab`) Upload Guide
+## 5. Google Play Console App Bundle (`.aab`) Upload Guide
 
 1. Sign in to **Google Play Console** (`https://play.google.com/console`) and select **Universal POS** (`space.altavox.universalpos`).
 2. Enroll in **Play App Signing** (recommended default; Google manages the production App Signing Key while you sign uploads with `my-upload-key.jks`).
@@ -90,7 +96,7 @@ Configure these three repository secrets for `.github/workflows/android-release.
 
 ---
 
-## 5. Key Storage, Rotation & Recovery Plan
+## 6. Key Storage, Rotation & Recovery Plan
 
 - **Primary & Secondary Backup:** Store `my-upload-key.jks` and credentials in an organization password manager plus an offline encrypted backup.
 - **If an Upload Key Is Lost or Compromised:**

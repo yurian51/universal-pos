@@ -6,12 +6,17 @@ import com.example.data.local.OutboxEventEntity
 import com.example.domain.automation.N8nConnectionConfig
 import com.example.domain.automation.PosDomainEvent
 import com.example.nativebridge.services.BackgroundSyncService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import javax.inject.Inject
 import javax.inject.Singleton
+
+private val outboxDrainMutex = Mutex()
 
 /**
  * Local Event Bus implementing the Transactional Outbox pattern with Room ([EventDao])
@@ -81,56 +86,66 @@ class LocalEventBus @Inject constructor(
             val pending = eventDao.getRetryableAndQueued(orgId)
             return OutboxFlushResult(0, 0, 0, pending.size)
         }
-        val pending = eventDao.getRetryableAndQueued(orgId)
-        var delivered = 0
-        var retried = 0
-        var deadLettered = 0
 
-        for (item in pending) {
-            eventDao.markUploading(item.id)
-            val parsed = runCatching { JSONObject(item.payloadJson) }.getOrNull()
-            val slug = parsed?.optString("webhookSlug").orEmpty().ifBlank { "upos-sale-completed" }
-            val envObj = parsed?.optJSONObject("envelope")
-            val payloadObj = envObj?.optJSONObject("payload")
-            val payloadMap = linkedMapOf<String, String>()
-            payloadObj?.keys()?.forEach { k -> payloadMap[k] = payloadObj.optString(k) }
+        return outboxDrainMutex.withLock {
+            eventDao.recoverInterruptedUploads(orgId)
+            val pending = eventDao.getRetryableAndQueued(orgId)
+            var delivered = 0
+            var retried = 0
+            var deadLettered = 0
 
-            val event = PosDomainEvent(
-                eventId = envObj?.optString("eventId", item.id) ?: item.id,
-                eventType = item.eventType,
-                organizationId = item.businessId,
-                branchId = item.branchId,
-                timestampIso = envObj?.optString("timestamp").orEmpty().ifBlank { PosDomainEvent.utcNowIso(item.createdEpochMs) },
-                epochMs = item.createdEpochMs,
-                schemaVersion = envObj?.optString("schemaVersion", "1.0.0") ?: "1.0.0",
-                correlationId = item.correlationId,
-                idempotencyKey = envObj?.optString("idempotencyKey", item.correlationId) ?: item.correlationId,
-                entityType = envObj?.optString("entityType", "POS_ENTITY") ?: "POS_ENTITY",
-                entityId = envObj?.optString("entityId", item.id) ?: item.id,
-                minimalPayload = payloadMap
-            )
+            for (item in pending) {
+                eventDao.markUploading(item.id)
+                val parsed = runCatching { JSONObject(item.payloadJson) }.getOrNull()
+                val slug = parsed?.optString("webhookSlug").orEmpty().ifBlank { "upos-sale-completed" }
+                val envObj = parsed?.optJSONObject("envelope")
+                val payloadObj = envObj?.optJSONObject("payload")
+                val payloadMap = linkedMapOf<String, String>()
+                payloadObj?.keys()?.forEach { k -> payloadMap[k] = payloadObj.optString(k) }
 
-            val res = clientManager.triggerSignedWebhook(
-                config = config,
-                webhookSecret = webhookSecret,
-                webhookSlug = slug,
-                event = event
-            )
-            if (res.isSuccess) {
-                eventDao.markAcked(item.id)
-                delivered++
-            } else {
-                val nextRetries = item.retryCount + 1
-                val err = res.exceptionOrNull()?.message ?: "n8n delivery failed"
-                if (nextRetries >= config.maxRetries) {
-                    eventDao.recordAttemptFailure(item.id, "DEAD_LETTER", nextRetries, err)
-                    deadLettered++
+                val event = PosDomainEvent(
+                    eventId = envObj?.optString("eventId", item.id) ?: item.id,
+                    eventType = item.eventType,
+                    organizationId = item.businessId,
+                    branchId = item.branchId,
+                    timestampIso = envObj?.optString("timestamp").orEmpty().ifBlank { PosDomainEvent.utcNowIso(item.createdEpochMs) },
+                    epochMs = item.createdEpochMs,
+                    schemaVersion = envObj?.optString("schemaVersion", "1.0.0") ?: "1.0.0",
+                    correlationId = item.correlationId,
+                    idempotencyKey = envObj?.optString("idempotencyKey", item.correlationId) ?: item.correlationId,
+                    entityType = envObj?.optString("entityType", "POS_ENTITY") ?: "POS_ENTITY",
+                    entityId = envObj?.optString("entityId", item.id) ?: item.id,
+                    minimalPayload = payloadMap
+                )
+
+                val res = try {
+                    clientManager.triggerSignedWebhook(
+                        config = config,
+                        webhookSecret = webhookSecret,
+                        webhookSlug = slug,
+                        event = event
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Result.failure(error)
+                }
+                if (res.isSuccess) {
+                    eventDao.markAcked(item.id)
+                    delivered++
                 } else {
-                    eventDao.recordAttemptFailure(item.id, OfflineSyncStates.FAILED_RETRYABLE, nextRetries, err)
-                    retried++
+                    val nextRetries = item.retryCount + 1
+                    val err = res.exceptionOrNull()?.message ?: "n8n delivery failed"
+                    if (nextRetries >= config.maxRetries) {
+                        eventDao.recordAttemptFailure(item.id, "DEAD_LETTER", nextRetries, err)
+                        deadLettered++
+                    } else {
+                        eventDao.recordAttemptFailure(item.id, OfflineSyncStates.FAILED_RETRYABLE, nextRetries, err)
+                        retried++
+                    }
                 }
             }
+            OutboxFlushResult(delivered, retried, deadLettered, 0)
         }
-        return OutboxFlushResult(delivered, retried, deadLettered, 0)
     }
 }

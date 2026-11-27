@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import com.example.domain.model.Branch
 import com.example.domain.model.Business
 import com.example.domain.model.Product
@@ -118,6 +119,7 @@ class SyncStatusAndDashboardTest {
     @Test
     fun `DashboardScreen always shows Daily Sales Total Transactions Low Stock Alerts and Firestore refresh`() {
         var refreshTapped = false
+        var navigatedRoute = ""
         val lowProd = Product(id = "p1", name = "Paper Ream", stockQty = 2L, minStockLevel = 5L, isActive = true)
         val outProd = Product(id = "p2", name = "Toner", stockQty = 0L, minStockLevel = 3L, isActive = true)
         val state = PosUiState(
@@ -143,6 +145,7 @@ class SyncStatusAndDashboardTest {
                     onNavigateToPos = {},
                     onNavigateToInventory = {},
                     onViewReceipt = {},
+                    onNavigateRoute = { navigatedRoute = it },
                     onRefreshDashboard = { refreshTapped = true }
                 )
             }
@@ -155,6 +158,10 @@ class SyncStatusAndDashboardTest {
         composeRule.onNodeWithTag("dashboard_kpi_low_stock_alerts").assertIsDisplayed()
         composeRule.onNodeWithTag("dashboard_refresh_firestore_button").assertIsDisplayed().performClick()
         assertTrue(refreshTapped)
+        composeRule.onNodeWithTag("dashboard_open_expenses_button").performScrollTo().performClick()
+        assertEquals("FINANCE:EXPENSES", navigatedRoute)
+        composeRule.onNodeWithTag("dashboard_quick_service_orders").performScrollTo().performClick()
+        assertEquals("SERVICE_ORDERS", navigatedRoute)
     }
 
     @Test

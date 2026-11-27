@@ -127,9 +127,15 @@ object ReceiptAndExportHelper {
         val qrSvg = if (business.showQrOnReceipt) {
             CommerceIdentityEngine.encodeQrSvg(qrPayload, modulePx = qrModulePx, quietZoneModules = 1)
         } else ""
-        val logoHtml = if (business.showLogoOnReceipt && business.logoBase64.isNotBlank()) {
-            val mime = if (business.logoBase64.trimStart().startsWith("iVBOR")) "image/png" else "image/jpeg"
-            """<img src="data:$mime;base64,${business.logoBase64}" style="width:42px;height:42px;object-fit:cover;border-radius:50%;display:block;margin:0 auto 6px;border:1px solid #CBD5E1;background:#FFFFFF;" alt="Logo" />"""
+        val logoHtml = if (business.showLogoOnReceipt && (business.logoBase64.isNotBlank() || business.logoUrl.isNotBlank())) {
+            val remoteUrl = business.logoUrl.trim().takeIf {
+                it.startsWith("https://firebasestorage.googleapis.com/") && !it.contains('"')
+            }
+            val imageSource = remoteUrl ?: run {
+                val mime = if (business.logoBase64.trimStart().startsWith("iVBOR")) "image/png" else "image/jpeg"
+                "data:$mime;base64,${business.logoBase64}"
+            }
+            """<img src="${escapeHtml(imageSource)}" style="width:42px;height:42px;object-fit:cover;border-radius:50%;display:block;margin:0 auto 6px;border:1px solid #CBD5E1;background:#FFFFFF;" alt="Logo" />"""
         } else ""
         val headerNoteHtml = if (business.receiptHeaderNote.isNotBlank()) {
             """<p style="font-size:10px;color:#475569;font-style:italic;">${escapeHtml(business.receiptHeaderNote)}</p>"""
