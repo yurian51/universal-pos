@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -290,11 +291,45 @@ fun InventoryScreen(
                     subtitle = if (state.language == "sw") "${state.products.count { !it.isService }} bidhaa • ${state.products.count { it.isService }} huduma • ${state.stockMovements.size} miamala ya stoo" else "${state.products.count { !it.isService }} products • ${state.products.count { it.isService }} services • ${state.stockMovements.size} stock movements"
                 )
             }
-            ScrollableTabRow(selectedTabIndex = selectedTab) {
-                Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Products (${state.products.count { !it.isService }})") })
-                Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Services (${state.products.count { it.isService }})") })
-                Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Movements (${state.stockMovements.size})") })
-                Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("Offline Quick Catalog") })
+            ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
+                Tab(
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    text = {
+                        Text(
+                            if (state.language == "sw") "Bidhaa ${state.products.count { !it.isService }}" else "Products ${state.products.count { !it.isService }}",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                )
+                Tab(
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    text = {
+                        Text(
+                            if (state.language == "sw") "Huduma ${state.products.count { it.isService }}" else "Services ${state.products.count { it.isService }}",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                )
+                Tab(
+                    selected = selectedTab == 2,
+                    onClick = { selectedTab = 2 },
+                    text = {
+                        Text(
+                            if (state.language == "sw") "Miamala ${state.stockMovements.size}" else "Moves ${state.stockMovements.size}",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                )
+                Tab(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
+                    text = { Text(if (state.language == "sw") "Katalogi" else "Catalog", maxLines = 1) }
+                )
             }
 
             if (selectedTab == 0) {
@@ -561,41 +596,41 @@ fun InventoryScreen(
                         )
                     }
                 }
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     FilterChip(
                         selected = selectedCategory == "ALL",
                         onClick = { selectedCategory = "ALL" },
-                        label = { Text("All categories (${categories.size})") }
+                        label = { Text("All categories (${categories.size})", maxLines = 1) }
                     )
                     categories.forEach { categoryName ->
                         val count = state.products.count { !it.isService && it.category.equals(categoryName, ignoreCase = true) }
                         FilterChip(
                             selected = selectedCategory.equals(categoryName, ignoreCase = true),
                             onClick = { selectedCategory = if (selectedCategory.equals(categoryName, true)) "ALL" else categoryName },
-                            label = { Text("$categoryName ($count)") }
+                            label = { Text("$categoryName ($count)", maxLines = 1) }
                         )
                     }
                 }
                 if (units.size > 1) {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         FilterChip(
                             selected = selectedUnit == "ALL",
                             onClick = { selectedUnit = "ALL" },
-                            label = { Text("All units") }
+                            label = { Text("All units", maxLines = 1) }
                         )
                         units.forEach { unitName ->
                             FilterChip(
                                 selected = selectedUnit.equals(unitName, ignoreCase = true),
                                 onClick = { selectedUnit = if (selectedUnit.equals(unitName, true)) "ALL" else unitName },
-                                label = { Text(unitName) }
+                                label = { Text(unitName, maxLines = 1) }
                             )
                         }
                     }
@@ -651,8 +686,79 @@ fun InventoryScreen(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(filtered, key = { it.id }) { prod ->
-                        Card(
+                    if (filtered.isEmpty()) {
+                        item(key = "inventory_products_empty_state") {
+                            val noProductsYet = productStock.isEmpty()
+                            Card(
+                                shape = RoundedCornerShape(18.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                border = BorderStroke(1.dp, posColors.border),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(24.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (noProductsYet) Icons.Filled.QrCode2 else Icons.Filled.Search,
+                                        contentDescription = null,
+                                        tint = posColors.accentBlue,
+                                        modifier = Modifier.size(32.dp)
+                                    )
+                                    Text(
+                                        text = when {
+                                            noProductsYet && state.language == "sw" -> "Bado hakuna bidhaa"
+                                            noProductsYet -> "No products yet"
+                                            state.language == "sw" -> "Hakuna bidhaa zinazolingana na vichujio"
+                                            else -> "No products match these filters"
+                                        },
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Text(
+                                        text = when {
+                                            noProductsYet && state.language == "sw" -> "Ongeza bidhaa ili uanze kufuatilia stoo."
+                                            noProductsYet -> "Add products to start tracking stock."
+                                            state.language == "sw" -> "Jaribu utafutaji tofauti au safisha vichujio."
+                                            else -> "Try a different search or reset your filters."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = posColors.mutedText,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    if (noProductsYet && canManage) {
+                                        FilledTonalButton(
+                                            onClick = {
+                                                addingItemType = "PRODUCT"
+                                                showAddProduct = true
+                                            },
+                                            modifier = Modifier.testTag("inventory_empty_add_product_button")
+                                        ) {
+                                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(if (state.language == "sw") "Ongeza bidhaa" else "Add a product")
+                                        }
+                                    } else if (!noProductsYet) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                search = ""
+                                                selectedCategory = "ALL"
+                                                selectedUnit = "ALL"
+                                                selectedProductStatus = "ALL"
+                                            },
+                                            modifier = Modifier.testTag("inventory_reset_filters_button")
+                                        ) {
+                                            Text(if (state.language == "sw") "Safisha vichujio" else "Reset filters")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        items(filtered, key = { it.id }) { prod ->
+                            Card(
                             shape = RoundedCornerShape(18.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                             border = BorderStroke(1.dp, posColors.border)
@@ -660,8 +766,20 @@ fun InventoryScreen(
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
-                                        Text(prod.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                        Text("SKU: ${prod.sku} • ${prod.category} • ${prod.brand.ifBlank { "Standard" }}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                        Text(
+                                            prod.name,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            "SKU: ${prod.sku} • ${prod.category} • ${prod.brand.ifBlank { "Standard" }}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = posColors.mutedText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                     PosStatusBadge(
                                         label = "${formatQuantity(prod.stockQty)} ${prod.unit}",
@@ -688,8 +806,11 @@ fun InventoryScreen(
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Text(
                                         text = if (prod.sellingPriceMinor <= 0L) "Buy: ${MoneyFormatter.format(prod.purchasePriceMinor, currency)} | Sell: NOT SET" else "Buy: ${MoneyFormatter.format(prod.purchasePriceMinor, currency)} | Sell: ${MoneyFormatter.format(prod.sellingPriceMinor, currency)}",
+                                        modifier = Modifier.weight(1f),
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = if (prod.sellingPriceMinor <= 0L) posColors.danger else MaterialTheme.colorScheme.onSurface
+                                        color = if (prod.sellingPriceMinor <= 0L) posColors.danger else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     if (prod.sellingPriceMinor <= 0L && canManage) {
                                         TextButton(
@@ -799,6 +920,7 @@ fun InventoryScreen(
                                 }
                             }
                         }
+                    }
                     }
                 }
             } else if (selectedTab == 1) {
