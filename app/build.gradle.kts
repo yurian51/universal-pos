@@ -1,5 +1,8 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import com.google.gms.googleservices.GoogleServicesTask
 import java.time.Duration
+import java.util.Base64
+import org.gradle.api.GradleException
 
 plugins {
   alias(libs.plugins.android.application)
@@ -73,6 +76,66 @@ secrets {
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
   ignoreList.add("GCS_DATA_DIR")
   ignoreList.add("GCS_MANIFEST_PATH")
+}
+
+val firebaseConfigBase64 = providers.environmentVariable("GOOGLE_SERVICES_JSON_BASE64")
+val googleServicesJson = layout.projectDirectory.file("google-services.json")
+val generatedFirebaseConfigMarker = layout.buildDirectory.file("tmp/google-services-config/generated")
+
+val prepareGoogleServicesConfig = tasks.register("prepareGoogleServicesConfig") {
+  outputs.file(generatedFirebaseConfigMarker)
+  outputs.upToDateWhen { false }
+
+  doLast {
+    val configFile = googleServicesJson.asFile
+    val markerFile = generatedFirebaseConfigMarker.get().asFile
+    val encodedConfig = firebaseConfigBase64.orNull?.takeIf { it.isNotBlank() }
+
+    if (encodedConfig == null) {
+      if (markerFile.exists()) {
+        if (configFile.exists() && !configFile.delete()) {
+          throw GradleException("Could not remove the generated Firebase configuration file.")
+        }
+        markerFile.delete()
+      }
+      return@doLast
+    }
+
+    if (configFile.exists() && !markerFile.exists()) {
+      throw GradleException(
+        "GOOGLE_SERVICES_JSON_BASE64 is set, but app/google-services.json already exists. " +
+          "Remove the local file so the build can use the environment-provided configuration."
+      )
+    }
+
+    val decodedConfig = try {
+      Base64.getDecoder().decode(encodedConfig)
+    } catch (error: IllegalArgumentException) {
+      throw GradleException("GOOGLE_SERVICES_JSON_BASE64 must be base64-encoded google-services.json.", error)
+    }
+
+    markerFile.parentFile.mkdirs()
+    markerFile.writeText("generated")
+    configFile.writeBytes(decodedConfig)
+  }
+}
+
+val cleanupGeneratedGoogleServicesConfig = tasks.register("cleanupGeneratedGoogleServicesConfig") {
+  doLast {
+    val markerFile = generatedFirebaseConfigMarker.get().asFile
+    val configFile = googleServicesJson.asFile
+    if (markerFile.exists()) {
+      if (configFile.exists() && !configFile.delete()) {
+        throw GradleException("Could not remove the generated Firebase configuration file.")
+      }
+      markerFile.delete()
+    }
+  }
+}
+
+tasks.withType<GoogleServicesTask>().configureEach {
+  dependsOn(prepareGoogleServicesConfig)
+  finalizedBy(cleanupGeneratedGoogleServicesConfig)
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }

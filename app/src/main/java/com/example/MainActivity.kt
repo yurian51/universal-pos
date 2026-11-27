@@ -372,7 +372,7 @@ private fun MissingFirebaseConfigScreen() {
                 fontWeight = FontWeight.SemiBold
             )
             Text(
-                text = "Add app/google-services.json or provision Firebase in AI Studio to enable Google Sign-In, Firestore cloud sync, and AI features.",
+                text = "Firebase configuration is missing from this build. Provide GOOGLE_SERVICES_JSON_BASE64 in the local or CI build environment and rebuild to enable Google Sign-In, cloud sync, and AI features.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = posColors.mutedText
             )

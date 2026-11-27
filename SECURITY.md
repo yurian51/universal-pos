@@ -7,7 +7,7 @@ Do not open a public issue for security problems. Email the maintainers (ALTAVOX
 ## Secrets and configuration
 
 - Never commit `google-services.json`, `GoogleService-Info.plist`, keystores (`*.jks`, `*.keystore`), `keystore.properties`, `local.properties`, or `.env` files. They are listed in `.gitignore`.
-- Firebase client configuration is provisioned per environment (see `docs/SIGNING_AND_RELEASE.md`). Release signing material is supplied to CI through GitHub encrypted secrets only.
+- Firebase client configuration is supplied to local/CI builds through `GOOGLE_SERVICES_JSON_BASE64`; Gradle materializes it temporarily for Google Services processing and removes the generated file afterward. Configure it as a GitHub Actions encrypted secret for CI (see `docs/SIGNING_AND_RELEASE.md`). Release signing material is supplied to CI through GitHub encrypted secrets only.
 - Copy `.env.example` to `.env` for local values. Keep `.env.example` free of real values.
 - CI runs a gitleaks secret scan on every push and pull request (`.github/workflows/quality.yml`). A finding blocks the merge.
 

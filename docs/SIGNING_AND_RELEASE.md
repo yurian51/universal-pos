@@ -28,7 +28,18 @@ Store `my-upload-key.jks` outside version control (for example, in an encrypted 
 
 ---
 
-## 2. Automated Release Build Commands
+## 2. Firebase Build Configuration
+
+Never add `google-services.json` or the historical AI Studio dump to the repository. For Firebase-enabled local builds, source the JSON from a secure location outside the repository and export it as base64 before running Gradle:
+
+```bash
+export GOOGLE_SERVICES_JSON_BASE64="$(base64 < /secure/path/google-services.json | tr -d '\n')"
+gradle :app:assembleDebug
+```
+
+For CI, add the same base64-encoded JSON as the encrypted GitHub Actions secret `GOOGLE_SERVICES_JSON_BASE64`. The Android workflows pass it to Gradle, which creates the ignored `app/google-services.json` only while Google Services is processed, then removes the generated file. If the variable is not set, builds retain the existing missing-config warning behavior.
+
+## 3. Automated Release Build Commands
 
 ### Linux / macOS
 ```bash
@@ -61,7 +72,7 @@ Configure these three repository secrets for `.github/workflows/android-release.
 
 ---
 
-## 3. Direct APK Installation Guide (Android Devices)
+## 4. Direct APK Installation Guide (Android Devices)
 
 1. Verify the downloaded APK SHA-256 checksum matches `src/releases/SHA256SUMS.txt`:
    ```bash
@@ -80,7 +91,7 @@ Configure these three repository secrets for `.github/workflows/android-release.
 
 ---
 
-## 4. Google Play Console App Bundle (`.aab`) Upload Guide
+## 5. Google Play Console App Bundle (`.aab`) Upload Guide
 
 1. Sign in to **Google Play Console** (`https://play.google.com/console`) and select **Universal POS** (`space.altavox.universalpos`).
 2. Enroll in **Play App Signing** (recommended default; Google manages the production App Signing Key while you sign uploads with `my-upload-key.jks`).
@@ -90,7 +101,7 @@ Configure these three repository secrets for `.github/workflows/android-release.
 
 ---
 
-## 5. Key Storage, Rotation & Recovery Plan
+## 6. Key Storage, Rotation & Recovery Plan
 
 - **Primary & Secondary Backup:** Store `my-upload-key.jks` and credentials in an organization password manager plus an offline encrypted backup.
 - **If an Upload Key Is Lost or Compromised:**
