@@ -30,14 +30,9 @@ Store `my-upload-key.jks` outside version control (for example, in an encrypted 
 
 ## 2. Firebase Build Configuration
 
-Never add `google-services.json` or the historical AI Studio dump to the repository. For Firebase-enabled local builds, source the JSON from a secure location outside the repository and export it as base64 before running Gradle:
+The Android Firebase client configuration is tracked at `app/google-services.json`, so local and CI builds use the same Firebase project without a separate `GOOGLE_SERVICES_JSON_BASE64` secret. It contains client-side identifiers and an API key intended for distribution with the app; it is not a service-account credential. Restrict the API key in Google Cloud Console to the Android package/signing fingerprints and the Firebase APIs the app uses.
 
-```bash
-export GOOGLE_SERVICES_JSON_BASE64="$(base64 < /secure/path/google-services.json | tr -d '\n')"
-gradle :app:assembleDebug
-```
-
-For CI, add the same base64-encoded JSON as the encrypted GitHub Actions secret `GOOGLE_SERVICES_JSON_BASE64`. The Android workflows pass it to Gradle, which creates the ignored `app/google-services.json` only while Google Services is processed, then removes the generated file. If the variable is not set, builds retain the existing missing-config warning behavior.
+Do not restore the historical AI Studio dump or commit Firebase service-account credentials.
 
 ## 3. Automated Release Build Commands
 
