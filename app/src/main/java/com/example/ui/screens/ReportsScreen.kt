@@ -39,6 +39,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -82,7 +83,6 @@ import com.example.ui.export.ReceiptAndExportHelper
 import com.example.ui.export.StoredTransactionsSnapshot
 import com.example.ui.theme.LocalPosColors
 import java.util.Calendar
-import java.util.Date
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -150,26 +150,62 @@ fun ReportsScreen(
     var statusBanner by remember { mutableStateOf<String?>(null) }
     var showReportFilters by remember { mutableStateOf(false) }
 
-    val now = System.currentTimeMillis()
-    val filteredSales = remember(state.sales, dateRange, branchFilter, methodFilter) {
-        val cutoffMillis = when (dateRange) {
+    val reportStartMillis = remember(dateRange) {
+        when (dateRange) {
             "TODAY" -> Calendar.getInstance().apply {
-                set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0)
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
             }.timeInMillis
-            "7D" -> now - 7L * 24 * 60 * 60 * 1000
+            "7D" -> System.currentTimeMillis() - 7L * 24 * 60 * 60 * 1000
             "MONTH" -> Calendar.getInstance().apply {
-                set(Calendar.DAY_OF_MONTH, 1); set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
+                set(Calendar.DAY_OF_MONTH, 1)
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
             }.timeInMillis
             else -> 0L
         }
-        state.sales.filter { s ->
-            val ts = (s.createdAt?.toDate() ?: Date()).time
-            val matchDate = ts >= cutoffMillis
-            val matchBranch = branchFilter == "ALL" || s.branchId == branchFilter
-            val matchMethod = methodFilter == "ALL" || s.paymentSummary.contains(methodFilter, ignoreCase = true)
-            matchDate && matchBranch && matchMethod
+    }
+    val reportEndMillis = remember(dateRange) { System.currentTimeMillis() }
+    val filteredSales = remember(state.sales, reportStartMillis, reportEndMillis, branchFilter, methodFilter) {
+        state.sales.filter { sale ->
+            val timestamp = sale.createdAt?.toDate()?.time
+            val matchesDate = timestamp?.let { it >= reportStartMillis && it <= reportEndMillis }
+                ?: (reportStartMillis == 0L)
+            val matchesBranch = branchFilter == "ALL" || sale.branchId == branchFilter
+            val matchesMethod = methodFilter == "ALL" || sale.paymentSummary.contains(methodFilter, ignoreCase = true)
+            matchesDate && matchesBranch && matchesMethod
         }
     }
+    val reportPeriodLabel = when (dateRange) {
+        "TODAY" -> if (isSwahili) "Leo" else "Today"
+        "7D" -> if (isSwahili) "Siku 7 zilizopita" else "Last 7 days"
+        "MONTH" -> if (isSwahili) "Mwezi huu" else "This month"
+        else -> if (isSwahili) "Muda wote" else "All time"
+    }
+    val reportBranchLabel = if (branchFilter == "ALL") {
+        if (isSwahili) "Matawi yote" else "All branches"
+    } else {
+        state.branches.firstOrNull { it.id == branchFilter }?.name ?: branchFilter
+    }
+    val reportMethodLabel = if (methodFilter == "ALL") {
+        if (isSwahili) "Njia zote" else "All methods"
+    } else {
+        methodFilter
+    }
+    val reportScopeSummary = if (isSwahili) {
+        "Tawi: $reportBranchLabel • Njia ya malipo: $reportMethodLabel"
+    } else {
+        "Branch: $reportBranchLabel • Payment method: $reportMethodLabel"
+    }
+    val reportBusinessDetails = listOfNotNull(
+        if (isSwahili) "Sarafu: $currency" else "Currency: $currency",
+        state.activeBusiness?.tinNumber?.takeIf { it.isNotBlank() }?.let { "TIN: $it" },
+        state.activeBusiness?.vatNumber?.takeIf { it.isNotBlank() }?.let { "VAT: $it" }
+    ).joinToString(" • ")
 
     val rawActiveReport = remember(
         selectedReportType, state, suiteState, filteredSales, selectedCustomer, selectedSupplier,
@@ -225,7 +261,9 @@ fun ReportsScreen(
                     ExcelSheetData(
                         sheetName = activeReport.title,
                         title = activeReport.title,
-                        subtitle = "${activeReport.subtitle} | Filter: $dateRange / $branchFilter / $methodFilter",
+                        subtitle = listOf(activeReport.subtitle, reportPeriodLabel, reportScopeSummary, reportBusinessDetails)
+                            .filter { it.isNotBlank() }
+                            .joinToString(" | "),
                         kpis = activeReport.kpis,
                         headers = activeReport.headers,
                         rows = activeReport.rows,
@@ -235,7 +273,9 @@ fun ReportsScreen(
                     ExcelSheetData(
                         sheetName = "KPI Summary",
                         title = "${activeReport.title} — Summary Metrics",
-                        subtitle = bizMeta,
+                        subtitle = listOf(bizMeta, reportPeriodLabel, reportScopeSummary, reportBusinessDetails)
+                            .filter { it.isNotBlank() }
+                            .joinToString(" | "),
                         headers = listOf("Metric", "Value"),
                         rows = activeReport.kpis.map { listOf(it.first, it.second) },
                         rightAlignedColumns = setOf(1)
@@ -262,7 +302,8 @@ fun ReportsScreen(
                 title = activeReport.title,
                 headers = activeReport.headers,
                 rows = activeReport.rows,
-                totalsRow = activeReport.totalsRow
+                totalsRow = activeReport.totalsRow,
+                metadata = listOf(bizName, reportPeriodLabel, reportScopeSummary, reportBusinessDetails)
             )
             context.contentResolver.openOutputStream(uri)?.use { it.write(csv.toByteArray()) }
             statusBanner = "${activeReport.title} exported to CSV"
@@ -277,7 +318,9 @@ fun ReportsScreen(
                 businessName = bizName,
                 businessMeta = bizMeta,
                 title = activeReport.title,
-                subtitle = "${activeReport.subtitle} | $dateRange",
+                subtitle = listOf(activeReport.subtitle, reportPeriodLabel, reportScopeSummary, reportBusinessDetails)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" | "),
                 kpis = activeReport.kpis,
                 headers = activeReport.headers,
                 rows = activeReport.rows,
@@ -384,7 +427,15 @@ fun ReportsScreen(
         }
     }
 
-    val filteredExpenses = state.expenses.filter { branchFilter == "ALL" || it.branchId == branchFilter }
+    val filteredExpenses = remember(state.expenses, reportStartMillis, reportEndMillis, branchFilter) {
+        state.expenses.filter { expense ->
+            val timestamp = expense.createdAt?.toDate()?.time
+            val matchesDate = timestamp?.let { it >= reportStartMillis && it <= reportEndMillis }
+                ?: (reportStartMillis == 0L)
+            val matchesBranch = branchFilter == "ALL" || expense.branchId == branchFilter
+            matchesDate && matchesBranch
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -406,7 +457,9 @@ fun ReportsScreen(
                         businessName = bizName,
                         businessMeta = bizMeta,
                         title = activeReport.title,
-                        subtitle = activeReport.subtitle,
+                        subtitle = listOf(activeReport.subtitle, reportPeriodLabel, reportScopeSummary, reportBusinessDetails)
+                            .filter { it.isNotBlank() }
+                            .joinToString(" | "),
                         kpis = activeReport.kpis,
                         headers = activeReport.headers,
                         rows = activeReport.rows,
@@ -419,6 +472,8 @@ fun ReportsScreen(
                 onShare = {
                     val summary = buildString {
                         appendLine("$bizName — ${activeReport.title}")
+                        appendLine("$reportPeriodLabel • $reportScopeSummary")
+                        appendLine(reportBusinessDetails)
                         activeReport.kpis.forEach { (k, v) -> appendLine("$k: $v") }
                         appendLine("----------------")
                         activeReport.printableLines.take(25).forEach { appendLine(it) }
@@ -878,23 +933,124 @@ fun ReportsScreen(
         }
 
         item {
-            Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(activeReport.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text(activeReport.subtitle, style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
-                    if (selectedReportType == BusinessReportType.BALANCE_SHEET) {
-                        TabRow(selectedTabIndex = balanceSheetTab, modifier = Modifier.testTag("balance_sheet_tabs")) {
-                            Tab(selected = balanceSheetTab == 0, onClick = { balanceSheetTab = 0 }, text = { Text("All") })
-                            Tab(selected = balanceSheetTab == 1, onClick = { balanceSheetTab = 1 }, text = { Text("Assets") })
-                            Tab(selected = balanceSheetTab == 2, onClick = { balanceSheetTab = 2 }, text = { Text("Liabilities & Equity") })
+            Card(
+                modifier = Modifier.fillMaxWidth().testTag("active_report_panel"),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            modifier = Modifier.size(46.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Filled.Assessment,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(23.dp),
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                if (isSwahili) "RIPOTI YA BIASHARA" else "BUSINESS REPORT",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                activeReport.title,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2
+                            )
+                            Text(activeReport.subtitle, style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
                         }
                     }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        activeReport.kpis.forEach { (label, valStr) ->
-                            Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-                                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        maxItemsInEachRow = 2,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            (if (isSwahili) "Biashara" else "Business") to bizName,
+                            (if (isSwahili) "Kipindi cha ripoti" else "Reporting period") to reportPeriodLabel
+                        ).forEach { (label, value) ->
+                            Surface(
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                            ) {
+                                Column(
+                                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
                                     Text(label, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
-                                    Text(valStr, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    Text(value, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, maxLines = 2)
+                                }
+                            }
+                        }
+                    }
+                    Text(reportScopeSummary, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                    if (reportBusinessDetails.isNotBlank()) {
+                        Text(reportBusinessDetails, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    if (selectedReportType == BusinessReportType.BALANCE_SHEET) {
+                        TabRow(selectedTabIndex = balanceSheetTab, modifier = Modifier.testTag("balance_sheet_tabs")) {
+                            Tab(
+                                selected = balanceSheetTab == 0,
+                                onClick = { balanceSheetTab = 0 },
+                                text = { Text(if (isSwahili) "Zote" else "All") }
+                            )
+                            Tab(
+                                selected = balanceSheetTab == 1,
+                                onClick = { balanceSheetTab = 1 },
+                                text = { Text(if (isSwahili) "Mali" else "Assets") }
+                            )
+                            Tab(
+                                selected = balanceSheetTab == 2,
+                                onClick = { balanceSheetTab = 2 },
+                                text = { Text(if (isSwahili) "Madeni na Mtaji" else "Liabilities & Equity") }
+                            )
+                        }
+                    }
+                    if (activeReport.kpis.isNotEmpty()) {
+                        Text(
+                            if (isSwahili) "Vipimo muhimu" else "Key metrics",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            maxItemsInEachRow = 2,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            activeReport.kpis.forEach { (label, value) ->
+                                Surface(
+                                    modifier = Modifier.weight(1f).heightIn(min = 76.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                                ) {
+                                    Column(
+                                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Text(label, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText, maxLines = 2)
+                                        Text(value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 2)
+                                    }
                                 }
                             }
                         }
@@ -911,6 +1067,21 @@ fun ReportsScreen(
         }
 
         item {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    if (isSwahili) "Muhtasari wa ziada" else "Supplementary insights",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    if (isSwahili) "Muhtasari huu unatumia kipindi na tawi lililochaguliwa." else "These summaries follow the selected period and branch.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = posColors.mutedText
+                )
+            }
+        }
+
+        item {
             val grossSales = filteredSales.sumOf { it.totalMinor }
             val refunds = filteredSales.sumOf { it.refundedMinor }
             val cogs = filteredSales.sumOf { it.costOfGoodsMinor }
@@ -922,50 +1093,73 @@ fun ReportsScreen(
             Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Filtered Financial Summary (${filteredSales.size} sales)",
+                        if (isSwahili) "Muhtasari wa mauzo na matumizi (${filteredSales.size} mauzo)"
+                        else "Sales & expense overview (${filteredSales.size} sales)",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
                     ProfessionalLedgerTable(
-                        headers = listOf("Line Item", "Classification", "Debit / Outflow", "Credit / Inflow"),
+                        headers = if (isSwahili) {
+                            listOf("Kipengee", "Uainishaji", "Kiasi")
+                        } else {
+                            listOf("Line Item", "Classification", "Amount")
+                        },
                         rows = listOf(
-                            listOf("Gross Sales", "Revenue", "-", MoneyFormatter.format(grossSales, currency)),
-                            listOf("Refunds & Credit Notes", "Contra-Revenue", MoneyFormatter.format(refunds, currency), "-"),
-                            listOf("Cost of Goods Sold", "Direct Cost", MoneyFormatter.format(cogs, currency), "-"),
-                            listOf("Gross Profit", "Subtotal", "-", MoneyFormatter.format(grossProfit, currency)),
-                            listOf("Operating Expenses", "Expense", MoneyFormatter.format(expenseTotal, currency), "-"),
-                            listOf("VAT / Tax Collected", "Tax Liability", "-", MoneyFormatter.format(taxTotal, currency)),
-                            listOf("Inventory Valuation", "Asset", MoneyFormatter.format(state.dashboard.inventoryValuationMinor, currency), "-")
+                            listOf(if (isSwahili) "Mauzo ghafi" else "Gross Sales", if (isSwahili) "Mapato" else "Revenue", MoneyFormatter.format(grossSales, currency)),
+                            listOf(if (isSwahili) "Marejesho na noti za mkopo" else "Refunds & Credit Notes", if (isSwahili) "Mapato yaliyopunguzwa" else "Contra-Revenue", if (refunds > 0) "-${MoneyFormatter.format(refunds, currency)}" else MoneyFormatter.format(refunds, currency)),
+                            listOf(if (isSwahili) "Gharama ya bidhaa zilizouzwa" else "Cost of Goods Sold", if (isSwahili) "Gharama ya moja kwa moja" else "Direct Cost", if (cogs > 0) "-${MoneyFormatter.format(cogs, currency)}" else MoneyFormatter.format(cogs, currency)),
+                            listOf(if (isSwahili) "Faida ghafi" else "Gross Profit", if (isSwahili) "Jumla ndogo" else "Subtotal", MoneyFormatter.format(grossProfit, currency)),
+                            listOf(if (isSwahili) "Matumizi ya uendeshaji" else "Operating Expenses", if (isSwahili) "Matumizi" else "Expense", if (expenseTotal > 0) "-${MoneyFormatter.format(expenseTotal, currency)}" else MoneyFormatter.format(expenseTotal, currency)),
+                            listOf(if (isSwahili) "VAT / Kodi iliyokusanywa" else "VAT / Tax Collected", if (isSwahili) "Dhima ya kodi" else "Tax Liability", MoneyFormatter.format(taxTotal, currency)),
+                            listOf(if (isSwahili) "Thamani ya stoo yote" else "Inventory Valuation (all stock)", if (isSwahili) "Mali" else "Asset", MoneyFormatter.format(state.dashboard.inventoryValuationMinor, currency))
                         ),
-                        totalsRow = listOf("NET PROFIT", if (netProfit >= 0) "PROFIT" else "LOSS", MoneyFormatter.format(cogs + refunds + expenseTotal, currency), MoneyFormatter.format(netProfit, currency)),
-                        rightAlignedColumns = setOf(2, 3)
+                        totalsRow = listOf(
+                            if (isSwahili) "FAIDA HALISI" else "NET PROFIT",
+                            if (netProfit >= 0) {
+                                if (isSwahili) "FAIDA" else "PROFIT"
+                            } else {
+                                if (isSwahili) "HASARA" else "LOSS"
+                            },
+                            MoneyFormatter.format(netProfit, currency)
+                        ),
+                        rightAlignedColumns = setOf(2)
                     )
                 }
             }
         }
 
         item {
-            val byCashier = filteredSales.groupBy { it.cashierName.ifBlank { "Unknown" } }
+            val byCashier = filteredSales.groupBy {
+                it.cashierName.ifBlank { if (isSwahili) "Haijulikani" else "Unknown" }
+            }
             Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Cashier Performance", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (isSwahili) "Utendaji wa wahudumu" else "Cashier performance",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
                     val cashierRows = byCashier.entries.map { (cashier, list) ->
                         val gross = list.sumOf { it.totalMinor }
                         val ref = list.sumOf { it.refundedMinor }
                         listOf(cashier, "${list.size}", MoneyFormatter.format(gross, currency), MoneyFormatter.format(ref, currency), MoneyFormatter.format(gross - ref, currency))
                     }
                     ProfessionalLedgerTable(
-                        headers = listOf("Cashier", "Receipts", "Gross Sales", "Refunds", "Net Sales"),
+                        headers = if (isSwahili) {
+                            listOf("Mhudumu", "Risiti", "Mauzo ghafi", "Marejesho", "Mauzo halisi")
+                        } else {
+                            listOf("Cashier", "Receipts", "Gross Sales", "Refunds", "Net Sales")
+                        },
                         rows = cashierRows,
                         totalsRow = listOf(
-                            "TOTAL",
+                            if (isSwahili) "JUMLA" else "TOTAL",
                             "${filteredSales.size}",
                             MoneyFormatter.format(filteredSales.sumOf { it.totalMinor }, currency),
                             MoneyFormatter.format(filteredSales.sumOf { it.refundedMinor }, currency),
                             MoneyFormatter.format(filteredSales.sumOf { it.totalMinor - it.refundedMinor }, currency)
                         ),
                         rightAlignedColumns = setOf(1, 2, 3, 4),
-                        emptyMessage = "No transactions in selected filter."
+                        emptyMessage = if (isSwahili) "Hakuna miamala kwenye kichujio hiki." else "No transactions in selected filter."
                     )
                 }
             }

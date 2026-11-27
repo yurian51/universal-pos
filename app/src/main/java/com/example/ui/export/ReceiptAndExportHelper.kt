@@ -1159,10 +1159,14 @@ object ReceiptAndExportHelper {
         title: String,
         headers: List<String>,
         rows: List<List<String>>,
-        totalsRow: List<String> = emptyList()
+        totalsRow: List<String> = emptyList(),
+        metadata: List<String> = emptyList()
     ): String {
         val sb = StringBuilder()
         sb.appendLine("# ${AppBrand.APP_NAME} - $title | ${AppBrand.FOOTER_LINE}")
+        metadata.filter { it.isNotBlank() }.forEach { value ->
+            sb.appendLine("# ${value.replace("\r", " ").replace("\n", " ")}")
+        }
         sb.appendLine(headers.joinToString(",") { csvCell(it) })
         rows.forEach { row ->
             sb.appendLine(row.joinToString(",") { csvCell(it) })
