@@ -4748,25 +4748,56 @@ private fun requestCurrentBusinessLocation(
         context,
         Manifest.permission.ACCESS_FINE_LOCATION
     ) == PackageManager.PERMISSION_GRANTED
-    val providers = if (hasFineLocation) {
+    val providers = (if (hasFineLocation) {
         listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
     } else {
         listOf(LocationManager.NETWORK_PROVIDER)
+    }).filter { provider ->
+        runCatching { manager.isProviderEnabled(provider) }.getOrDefault(false)
     }
-    val provider = providers.firstOrNull { name ->
-        runCatching { manager.isProviderEnabled(name) }.getOrDefault(false)
-    }
-    if (provider == null) {
+    if (providers.isEmpty()) {
         onResult(null)
         return
     }
 
+    val now = System.currentTimeMillis()
+    val recentLastKnownLocation = providers
+        .mapNotNull { provider -> runCatching { manager.getLastKnownLocation(provider) }.getOrNull() }
+        .filter { location -> now - location.time in 0L..120_000L }
+        .maxByOrNull { it.time }
+    if (recentLastKnownLocation != null) {
+        onResult(recentLastKnownLocation)
+        return
+    }
+
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        runCatching {
-            manager.getCurrentLocation(provider, null, context.mainExecutor) { location ->
-                onResult(location)
+        val handler = Handler(Looper.getMainLooper())
+        var completed = false
+        var remainingProviders = providers.size
+        lateinit var timeout: Runnable
+        fun complete(location: Location?) {
+            if (completed) return
+            completed = true
+            handler.removeCallbacks(timeout)
+            onResult(location)
+        }
+        timeout = Runnable { complete(null) }
+        handler.postDelayed(timeout, 25_000L)
+        providers.forEach { provider ->
+            runCatching {
+                manager.getCurrentLocation(provider, null, context.mainExecutor) { location ->
+                    if (location != null) {
+                        complete(location)
+                    } else {
+                        remainingProviders -= 1
+                        if (remainingProviders == 0) complete(null)
+                    }
+                }
+            }.onFailure {
+                remainingProviders -= 1
+                if (remainingProviders == 0) complete(null)
             }
-        }.onFailure { onResult(null) }
+        }
         return
     }
 
@@ -4786,9 +4817,15 @@ private fun requestCurrentBusinessLocation(
     }
     timeout = Runnable { complete(null) }
     handler.postDelayed(timeout, 25_000L)
-    runCatching {
-        manager.requestSingleUpdate(provider, listener, Looper.getMainLooper())
-    }.onFailure { complete(null) }
+    var remainingProviders = providers.size
+    providers.forEach { provider ->
+        runCatching {
+            manager.requestSingleUpdate(provider, listener, Looper.getMainLooper())
+        }.onFailure {
+            remainingProviders -= 1
+            if (remainingProviders == 0) complete(null)
+        }
+    }
 }
 
 @Suppress("DEPRECATION")
