@@ -595,6 +595,22 @@ fun InventoryScreen(
                             }
                         )
                     }
+                    if (
+                        search.isNotBlank() || selectedCategory != "ALL" || selectedUnit != "ALL" ||
+                        selectedProductStatus != "ACTIVE"
+                    ) {
+                        FilterChip(
+                            selected = false,
+                            onClick = {
+                                search = ""
+                                selectedCategory = "ALL"
+                                selectedUnit = "ALL"
+                                selectedProductStatus = "ACTIVE"
+                            },
+                            label = { Text(if (state.language == "sw") "Safisha vichujio" else "Clear filters") },
+                            modifier = Modifier.testTag("inventory_clear_filters_chip")
+                        )
+                    }
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -803,25 +819,71 @@ fun InventoryScreen(
                                         )
                                     }
                                 }
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = if (prod.sellingPriceMinor <= 0L) "Buy: ${MoneyFormatter.format(prod.purchasePriceMinor, currency)} | Sell: NOT SET" else "Buy: ${MoneyFormatter.format(prod.purchasePriceMinor, currency)} | Sell: ${MoneyFormatter.format(prod.sellingPriceMinor, currency)}",
-                                        modifier = Modifier.weight(1f),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (prod.sellingPriceMinor <= 0L) posColors.danger else MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    if (prod.sellingPriceMinor <= 0L && canManage) {
-                                        TextButton(
-                                            onClick = { editingProduct = prod },
-                                            modifier = Modifier.testTag("inventory_set_price_${prod.sku}")
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(3.dp)
                                         ) {
-                                            Text("Set Price", color = posColors.danger, fontWeight = FontWeight.Bold)
+                                            Text(
+                                                if (state.language == "sw") "GHARAMA" else "COST",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = posColors.mutedText
+                                            )
+                                            Text(
+                                                MoneyFormatter.format(prod.purchasePriceMinor, currency),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
                                         }
-                                    } else if (prod.expiryDateIso.isNotBlank() || prod.batchNumber.isNotBlank()) {
-                                        Text("Batch ${prod.batchNumber} Exp ${prod.expiryDateIso}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Text(
+                                                if (state.language == "sw") "BEI YA KUUZA" else "SELLING PRICE",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = posColors.mutedText
+                                            )
+                                            if (prod.sellingPriceMinor <= 0L && canManage) {
+                                                TextButton(
+                                                    onClick = { editingProduct = prod },
+                                                    modifier = Modifier.testTag("inventory_set_price_${prod.sku}")
+                                                ) {
+                                                    Text(
+                                                        if (state.language == "sw") "Weka bei" else "Set price",
+                                                        color = posColors.danger,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                            } else {
+                                                Text(
+                                                    if (prod.sellingPriceMinor <= 0L) {
+                                                        if (state.language == "sw") "HAIJAWEKWA" else "NOT SET"
+                                                    } else {
+                                                        MoneyFormatter.format(prod.sellingPriceMinor, currency)
+                                                    },
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (prod.sellingPriceMinor <= 0L) posColors.danger else MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
+                                        }
                                     }
+                                }
+                                if (prod.expiryDateIso.isNotBlank() || prod.batchNumber.isNotBlank()) {
+                                    Text(
+                                        "Batch ${prod.batchNumber.ifBlank { "—" }} • Exp ${prod.expiryDateIso.ifBlank { "—" }}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = posColors.mutedText
+                                    )
                                 }
                                 if (PurchaseCostCalculator.isSuspiciousBatchTotalCost(prod.purchasePriceMinor, prod.sellingPriceMinor, prod.stockQty)) {
                                     Surface(
