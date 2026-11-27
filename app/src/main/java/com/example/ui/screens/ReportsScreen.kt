@@ -19,8 +19,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.Receipt
+import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -475,29 +481,108 @@ fun ReportsScreen(
         }
 
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    if (isSwahili) "Kundi la Ripoti" else "Report Category",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    categories.forEach { cat ->
-                        FilterChip(
-                            selected = selectedCategory == cat,
-                            onClick = { selectedCategory = cat },
-                            label = { Text(cat) }
-                        )
+            Card(
+                modifier = Modifier.fillMaxWidth().testTag("report_category_panel"),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f)
+                ),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                if (isSwahili) "Chagua ripoti" else "Choose a report",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                if (isSwahili) "Chagua kundi, kisha ripoti unayotaka." else "Browse by category, then choose a report.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = posColors.mutedText
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Text(
+                                "${reportChoices.size} ${if (isSwahili) "ripoti" else "reports"}",
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
-                }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    reportChoices.forEach { rt ->
-                        FilterChip(
-                            selected = selectedReportType == rt,
-                            onClick = { selectedReportType = rt },
-                            label = { Text(if (isSwahili) rt.titleSw else rt.titleEn, style = MaterialTheme.typography.labelSmall) },
-                            modifier = Modifier.testTag("report_type_${rt.name}")
-                        )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        categories.forEach { cat ->
+                            val categoryLabel = when (cat) {
+                                "All" -> if (isSwahili) "Zote" else "All"
+                                "Transaction" -> if (isSwahili) "Miamala" else "Transactions"
+                                "Party" -> if (isSwahili) "Washirika" else "Parties"
+                                "Tax" -> if (isSwahili) "Kodi" else "Tax"
+                                "Stock" -> if (isSwahili) "Stoo" else "Stock"
+                                else -> if (isSwahili) "Fedha" else "Finance"
+                            }
+                            val categoryCount = if (cat == "All") {
+                                BusinessReportType.entries.size
+                            } else {
+                                BusinessReportType.entries.count { it.categoryEn == cat }
+                            }
+                            val categoryIcon = when (cat) {
+                                "All" -> Icons.Filled.Assessment
+                                "Transaction" -> Icons.Filled.ReceiptLong
+                                "Party" -> Icons.Filled.Groups
+                                "Tax" -> Icons.Filled.Receipt
+                                "Stock" -> Icons.Filled.Inventory2
+                                else -> Icons.Filled.AccountBalance
+                            }
+                            FilterChip(
+                                selected = selectedCategory == cat,
+                                onClick = {
+                                    selectedCategory = cat
+                                    if (cat != "All" && selectedReportType.categoryEn != cat) {
+                                        selectedReportType = BusinessReportType.entries.firstOrNull { it.categoryEn == cat }
+                                            ?: selectedReportType
+                                    }
+                                },
+                                leadingIcon = {
+                                    Icon(categoryIcon, contentDescription = null, modifier = Modifier.size(18.dp))
+                                },
+                                label = {
+                                    Text(
+                                        "$categoryLabel · $categoryCount",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1
+                                    )
+                                },
+                                modifier = Modifier.testTag("report_category_$cat")
+                            )
+                        }
+                    }
+                    Text(
+                        if (isSwahili) "Ripoti zinazopatikana" else "Available reports",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        reportChoices.forEach { rt ->
+                            FilterChip(
+                                selected = selectedReportType == rt,
+                                onClick = { selectedReportType = rt },
+                                label = { Text(if (isSwahili) rt.titleSw else rt.titleEn, style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.testTag("report_type_${rt.name}")
+                            )
+                        }
                     }
                 }
             }
