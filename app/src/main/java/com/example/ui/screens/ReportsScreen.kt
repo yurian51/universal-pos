@@ -239,8 +239,45 @@ fun ReportsScreen(
         if (q.isBlank()) tabFiltered
         else tabFiltered.filter { row -> row.any { cell -> cell.contains(q, ignoreCase = true) } }
     }
-    val activeReport = remember(rawActiveReport, displayedRows) {
-        rawActiveReport.copy(rows = displayedRows)
+    val tableScopeDetails = buildList {
+        searchQuery.trim().takeIf { it.isNotBlank() }?.let { query ->
+            add(if (isSwahili) "Tafuta: $query" else "Search: $query")
+        }
+        if (selectedReportType == BusinessReportType.BALANCE_SHEET && balanceSheetTab != 0) {
+            add(
+                when (balanceSheetTab) {
+                    1 -> if (isSwahili) "Mali pekee" else "Assets only"
+                    else -> if (isSwahili) "Madeni na mtaji pekee" else "Liabilities & equity only"
+                }
+            )
+        }
+    }.joinToString(" • ")
+    val hasScopedRows = displayedRows != rawActiveReport.rows
+    val rowScopeNote = if (isSwahili) {
+        if (rawActiveReport.totalsRow.isNotEmpty()) {
+            "Jedwali limechujwa; vipimo ni vya ripoti nzima na jumla imefichwa."
+        } else {
+            "Jedwali limechujwa; vipimo vinaonyesha ripoti nzima."
+        }
+    } else {
+        if (rawActiveReport.totalsRow.isNotEmpty()) {
+            "Table rows are filtered; KPIs cover the full report and totals are hidden."
+        } else {
+            "Table rows are filtered; KPIs cover the full report."
+        }
+    }
+    val activeReport = remember(rawActiveReport, displayedRows, hasScopedRows, tableScopeDetails, rowScopeNote) {
+        rawActiveReport.copy(
+            rows = displayedRows,
+            totalsRow = if (hasScopedRows) emptyList() else rawActiveReport.totalsRow,
+            subtitle = if (hasScopedRows) {
+                listOf(rawActiveReport.subtitle, tableScopeDetails, rowScopeNote)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" • ")
+            } else {
+                rawActiveReport.subtitle
+            }
+        )
     }
 
     val plTable = remember(state, suiteState, currency) {
@@ -273,7 +310,7 @@ fun ReportsScreen(
                     ExcelSheetData(
                         sheetName = "KPI Summary",
                         title = "${activeReport.title} — Summary Metrics",
-                        subtitle = listOf(bizMeta, reportPeriodLabel, reportScopeSummary, reportBusinessDetails)
+                        subtitle = listOf(activeReport.subtitle, bizMeta, reportPeriodLabel, reportScopeSummary, reportBusinessDetails)
                             .filter { it.isNotBlank() }
                             .joinToString(" | "),
                         headers = listOf("Metric", "Value"),
@@ -303,7 +340,7 @@ fun ReportsScreen(
                 headers = activeReport.headers,
                 rows = activeReport.rows,
                 totalsRow = activeReport.totalsRow,
-                metadata = listOf(bizName, reportPeriodLabel, reportScopeSummary, reportBusinessDetails)
+                metadata = listOf(bizName, activeReport.subtitle, reportPeriodLabel, reportScopeSummary, reportBusinessDetails)
             )
             context.contentResolver.openOutputStream(uri)?.use { it.write(csv.toByteArray()) }
             statusBanner = "${activeReport.title} exported to CSV"
@@ -474,9 +511,22 @@ fun ReportsScreen(
                         appendLine("$bizName — ${activeReport.title}")
                         appendLine("$reportPeriodLabel • $reportScopeSummary")
                         appendLine(reportBusinessDetails)
+                        appendLine(activeReport.subtitle)
                         activeReport.kpis.forEach { (k, v) -> appendLine("$k: $v") }
-                        appendLine("----------------")
-                        activeReport.printableLines.take(25).forEach { appendLine(it) }
+                        if (activeReport.headers.isNotEmpty()) {
+                            appendLine(activeReport.headers.joinToString(" | "))
+                        }
+                        if (activeReport.rows.isEmpty()) {
+                            appendLine(if (isSwahili) "Hakuna rekodi zinazolingana na kichujio." else "No rows match the current filter.")
+                        } else {
+                            activeReport.rows.take(25).forEach { row -> appendLine(row.joinToString(" | ")) }
+                        }
+                        if (activeReport.rows.size > 25) {
+                            appendLine(if (isSwahili) "Inaonyesha 25 kati ya ${activeReport.rows.size} safu." else "Showing 25 of ${activeReport.rows.size} rows.")
+                        }
+                        if (activeReport.totalsRow.isNotEmpty()) {
+                            appendLine(activeReport.totalsRow.joinToString(" | "))
+                        }
                     }
                     ReceiptAndExportHelper.shareTextViaIntent(context, activeReport.title, summary)
                 }
