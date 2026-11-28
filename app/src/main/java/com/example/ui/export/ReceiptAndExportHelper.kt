@@ -1,14 +1,20 @@
 package com.example.ui.export
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.print.PrintAttributes
 import android.print.PrintManager
+import android.view.View
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.core.content.FileProvider
 import com.example.domain.engines.CommerceIdentityEngine
 import com.example.domain.finance.MoneyFormatter
 import com.example.domain.model.AppBrand
@@ -20,7 +26,180 @@ import com.example.domain.model.Product
 import com.example.domain.model.Sale
 import com.example.domain.model.SaleDocument
 
+enum class InvoiceShareFormat(val extension: String, val mimeType: String) {
+    PNG("png", "image/png"),
+    JPG("jpg", "image/jpeg"),
+    PDF("pdf", "application/pdf")
+}
+
 object ReceiptAndExportHelper {
+
+    private const val MAX_SHARED_IMAGE_PIXELS = 12_000_000
+
+    fun shareInvoiceFile(
+        context: Context,
+        business: Business,
+        branch: Branch?,
+        sale: Sale,
+        format: InvoiceShareFormat,
+        customer: Customer? = null,
+        bankAccounts: List<BankAccount> = emptyList(),
+        onResult: (Result<Unit>) -> Unit = {}
+    ) {
+        runCatching {
+            val outputDirectory = java.io.File(context.cacheDir, "shared_invoices")
+            if (!outputDirectory.exists() && !outputDirectory.mkdirs()) {
+                error("Unable to prepare invoice sharing")
+            }
+            val expiry = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+            outputDirectory.listFiles()?.filter { it.lastModified() < expiry }?.forEach { it.delete() }
+            val baseName = sale.receiptNumber
+                .ifBlank { "invoice" }
+                .replace(Regex("[^A-Za-z0-9._-]+"), "_")
+                .trim('_', '.', '-')
+                .take(48)
+                .ifBlank { "invoice" }
+            val outputFile = java.io.File(
+                outputDirectory,
+                "${baseName}_${System.currentTimeMillis()}.${format.extension}"
+            )
+
+            if (format == InvoiceShareFormat.PDF) {
+                val result = writeInvoicePdfToUri(
+                    context = context,
+                    uri = Uri.fromFile(outputFile),
+                    business = business,
+                    branch = branch,
+                    sale = sale,
+                    customer = customer,
+                    bankAccounts = bankAccounts
+                )
+                result.fold(
+                    onSuccess = { shareGeneratedInvoice(context, outputFile, format, onResult) },
+                    onFailure = { outputFile.delete(); onResult(Result.failure(it)) }
+                )
+            } else {
+                val payload = UniversalInvoiceTemplateEngine.fromSale(business, sale, customer)
+                val html = UniversalInvoiceTemplateEngine.buildStyledHtml(
+                    business = business,
+                    branch = branch,
+                    payload = payload,
+                    bankAccounts = bankAccounts
+                ).replaceFirst(
+                    "<head>",
+                    "<head><meta name=\"viewport\" content=\"width=900, initial-scale=1\">"
+                )
+                renderInvoiceImage(context, html, outputFile, format) { result ->
+                    result.fold(
+                        onSuccess = { shareGeneratedInvoice(context, outputFile, format, onResult) },
+                        onFailure = { outputFile.delete(); onResult(Result.failure(it)) }
+                    )
+                }
+            }
+        }.onFailure { onResult(Result.failure(it)) }
+    }
+
+    private fun shareGeneratedInvoice(
+        context: Context,
+        file: java.io.File,
+        format: InvoiceShareFormat,
+        onResult: (Result<Unit>) -> Unit
+    ) {
+        runCatching {
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file
+            )
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = format.mimeType
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, file.nameWithoutExtension)
+                clipData = ClipData.newUri(context.contentResolver, file.name, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(
+                Intent.createChooser(shareIntent, "Share invoice as ${format.name}").apply {
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            )
+        }.fold(
+            onSuccess = { onResult(Result.success(Unit)) },
+            onFailure = { file.delete(); onResult(Result.failure(it)) }
+        )
+    }
+
+    private fun renderInvoiceImage(
+        context: Context,
+        html: String,
+        outputFile: java.io.File,
+        format: InvoiceShareFormat,
+        onResult: (Result<Unit>) -> Unit
+    ) {
+        val webView = WebView(context)
+        var completed = false
+        fun finish(result: Result<Unit>) {
+            if (completed) return
+            completed = true
+            webView.stopLoading()
+            webView.destroy()
+            onResult(result)
+        }
+
+        webView.settings.apply {
+            javaScriptEnabled = false
+            domStorageEnabled = false
+            loadsImagesAutomatically = true
+            useWideViewPort = true
+            loadWithOverviewMode = false
+        }
+        webView.setBackgroundColor(Color.WHITE)
+        webView.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+        webView.isVerticalScrollBarEnabled = false
+        webView.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView, url: String) {
+                view.postVisualStateCallback(1L, object : WebView.VisualStateCallback() {
+                    override fun onComplete(requestId: Long) {
+                        runCatching {
+                            val density = context.resources.displayMetrics.density.coerceIn(1f, 2.25f)
+                            val width = (900f * density).toInt().coerceAtLeast(1)
+                            val widthSpec = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY)
+                            val heightSpec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                            view.measure(widthSpec, heightSpec)
+                            val measuredContentHeight = (view.contentHeight * view.scale).toInt()
+                                .coerceAtLeast(view.measuredHeight)
+                                .coerceAtLeast(1)
+                            val maxHeight = (MAX_SHARED_IMAGE_PIXELS / width).coerceAtLeast(1)
+                            val height = measuredContentHeight.coerceAtMost(maxHeight)
+                            view.layout(0, 0, width, height)
+                            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                            try {
+                                val canvas = Canvas(bitmap)
+                                canvas.drawColor(Color.WHITE)
+                                view.draw(canvas)
+                                outputFile.outputStream().use { stream ->
+                                    val imageFormat = if (format == InvoiceShareFormat.PNG) {
+                                        Bitmap.CompressFormat.PNG
+                                    } else {
+                                        Bitmap.CompressFormat.JPEG
+                                    }
+                                    check(bitmap.compress(imageFormat, 94, stream)) {
+                                        "Unable to encode invoice image"
+                                    }
+                                }
+                            } finally {
+                                bitmap.recycle()
+                            }
+                        }.fold(
+                            onSuccess = { finish(Result.success(Unit)) },
+                            onFailure = { finish(Result.failure(it)) }
+                        )
+                    }
+                })
+            }
+        }
+        webView.loadDataWithBaseURL("https://invoice.local/", html, "text/html", "UTF-8", null)
+    }
 
     private fun taxBreakdownLines(business: Business, sale: Sale, currency: String): List<String> {
         if (!sale.taxEnabled) return listOf("Tax/VAT (off): ${MoneyFormatter.format(0L, currency)}")
