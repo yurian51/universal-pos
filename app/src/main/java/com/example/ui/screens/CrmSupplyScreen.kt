@@ -4,6 +4,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -64,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.finance.MoneyFormatter
 import com.example.domain.model.Customer
+import com.example.domain.model.PosPermission
 import com.example.domain.model.PurchaseOrder
 import com.example.domain.model.Supplier
 import com.example.domain.reports.UniversalReportBuilder
@@ -76,6 +79,7 @@ import com.example.ui.export.ExcelWorkbookEngine
 import com.example.ui.export.ReceiptAndExportHelper
 import com.example.ui.theme.LocalPosColors
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CrmSupplyScreen(
     state: PosUiState,
@@ -98,6 +102,7 @@ fun CrmSupplyScreen(
     var supplierStatementTarget by remember { mutableStateOf<Supplier?>(null) }
 
     var showPoDialog by remember { mutableStateOf(false) }
+    var purchaseSupplierTarget by remember { mutableStateOf<Supplier?>(null) }
     var receivePurchaseTarget by remember { mutableStateOf<PurchaseOrder?>(null) }
     var returnPurchaseTarget by remember { mutableStateOf<PurchaseOrder?>(null) }
     var showRemindersDialog by remember { mutableStateOf(false) }
@@ -226,7 +231,7 @@ fun CrmSupplyScreen(
                     when (selectedTab) {
                         0 -> { editingCustomer = null; showCustomerDialog = true }
                         1 -> { editingSupplier = null; showSupplierDialog = true }
-                        else -> showPoDialog = true
+                        else -> { purchaseSupplierTarget = null; showPoDialog = true }
                     }
                 },
                 modifier = Modifier.testTag("crm_supply_fab")
@@ -401,6 +406,17 @@ fun CrmSupplyScreen(
                     }
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(filtered, key = { it.id }) { sup ->
+                            val supplierOrders = remember(sup.id, state.purchases) {
+                                state.purchases.filter { it.supplierId == sup.id }
+                                    .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                            }
+                            val suppliedProducts = remember(supplierOrders) {
+                                supplierOrders.flatMap { order ->
+                                    order.items.mapNotNull { item ->
+                                        (item["productName"] as? String)?.takeIf { it.isNotBlank() }
+                                    }
+                                }.distinct().take(4)
+                            }
                             val ageing = remember(sup, state.purchases) {
                                 UniversalReportBuilder.computeSupplierAgeing(sup, state.purchases)
                             }
@@ -428,6 +444,20 @@ fun CrmSupplyScreen(
                                             color = if (sup.outstandingBalanceMinor > 0) posColors.danger else posColors.mutedText
                                         )
                                     }
+                                    Text(
+                                        if (isSwahili) "Oda ${supplierOrders.size} • Oda ya mwisho ${supplierOrders.firstOrNull()?.poNumber ?: "—"}"
+                                        else "${supplierOrders.size} purchase orders • Latest ${supplierOrders.firstOrNull()?.poNumber ?: "—"}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = posColors.mutedText
+                                    )
+                                    if (suppliedProducts.isNotEmpty()) {
+                                        Text(
+                                            (if (isSwahili) "Bidhaa zilizowahi kununuliwa: " else "Previously supplied: ") + suppliedProducts.joinToString(" • "),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = posColors.accentBlue,
+                                            maxLines = 2
+                                        )
+                                    }
                                     if (sup.outstandingBalanceMinor > 0L) {
                                         Text(
                                             text = "Ageing: 0-30d ${MoneyFormatter.format(ageing.days0To30Minor, currency)} | 31+d ${MoneyFormatter.format(ageing.days31To60Minor + ageing.days61To90Minor + ageing.days90PlusMinor, currency)}",
@@ -435,7 +465,17 @@ fun CrmSupplyScreen(
                                             color = posColors.warning
                                         )
                                     }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
+                                            OutlinedButton(
+                                                onClick = { purchaseSupplierTarget = sup; selectedTab = 2; showPoDialog = true },
+                                                modifier = Modifier.testTag("create_supplier_purchase_${sup.id}")
+                                            ) {
+                                                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(if (isSwahili) "Oda mpya" else "New PO")
+                                            }
+                                        }
                                         OutlinedButton(
                                             onClick = { supplierStatementTarget = sup },
                                             modifier = Modifier.testTag("supplier_statement_${sup.id}")
@@ -701,11 +741,14 @@ fun CrmSupplyScreen(
             suppliers = state.suppliers,
             products = state.products,
             currency = currency,
-            isSwahili = isSwahili,
-            onDismiss = { showPoDialog = false },
-            onCreate = { sup, lines, paid, inv, notes, receiveNow ->
-                viewModel.suite.createMultiItemPurchase(sup, lines, paid, inv, notes, receiveNow)
-                showPoDialog = false
+                    isSwahili = isSwahili,
+                    initialSupplier = purchaseSupplierTarget,
+                    onDismiss = { showPoDialog = false; purchaseSupplierTarget = null },
+                    onCreate = { sup, lines, paid, inv, notes, receiveNow ->
+                        viewModel.suite.createMultiItemPurchase(sup, lines, paid, inv, notes, receiveNow)
+                        showPoDialog = false
+                        purchaseSupplierTarget = null
+
             }
         )
     }

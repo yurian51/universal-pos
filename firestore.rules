@@ -259,12 +259,26 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
-    function isValidStockMovement(data) {
+    function isValidStocktake(data) {
+    return isValidId(data.branchId) &&
+           optStr(data, 'warehouseId', 128) &&
+           data.scheduledDateIso is string && data.scheduledDateIso.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+           data.status in ['PENDING_APPROVAL', 'APPROVED'] &&
+           data.reason is string && data.reason.size() >= 2 && data.reason.size() <= 240 &&
+           data.lines is list && data.lines.size() >= 1 && data.lines.size() <= 200 &&
+           isValidId(data.createdByUid) && optStr(data, 'createdByName', 100) &&
+           optStr(data, 'approvedByUid', 128) && optStr(data, 'approvedByName', 100) &&
+           isValidTimestamp(data.createdAt) && isValidTimestamp(data.updatedAt) &&
+           (!('approvedAt' in data) || data.approvedAt == null || isValidTimestamp(data.approvedAt));
+  }
+
+  function isValidStockMovement(data) {
       return isValidId(data.productId) &&
              data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 160 &&
              isValidId(data.branchId) &&
              optStr(data, 'warehouseId', 128) &&
              optStr(data, 'targetBranchId', 128) &&
+             optStr(data, 'targetWarehouseId', 128) &&
              data.type in ['SALE', 'REFUND', 'PURCHASE_RECEIVE', 'ADJUSTMENT', 'TRANSFER_OUT', 'TRANSFER_IN', 'DAMAGED', 'EXPIRED', 'STOCK_COUNT'] &&
              data.quantityDelta is int &&
              data.previousQty is int &&
@@ -951,8 +965,29 @@ service cloud.firestore {
         allow delete: if false;
       }
 
-      // Stock Movements (Immutable Audit Ledger)
-      match /stock_movements/{movementId} {
+  // Stocktake sessions are immutable after submission except for one approval transition.
+  match /stocktakes/{stocktakeId} {
+    allow get: if isValidId(businessId) && isValidId(stocktakeId) && canGetBusinessSubdoc(businessId);
+    allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+    allow create: if isSignedIn() &&
+      isValidId(businessId) && isValidId(stocktakeId) &&
+      isValidStocktake(incoming()) && incoming().status == 'PENDING_APPROVAL' &&
+      incoming().createdByUid == request.auth.uid &&
+      hasPermission(businessId, 'MANAGE_INVENTORY') &&
+      hasBusinessTenantFields(incoming(), businessId);
+    allow update: if isSignedIn() &&
+      isValidId(businessId) && isValidId(stocktakeId) &&
+      isValidStocktake(incoming()) && isMemberOfDoc(existing()) &&
+      immutableTenantFields() && existing().status == 'PENDING_APPROVAL' &&
+      incoming().status == 'APPROVED' && incoming().approvedByUid == request.auth.uid &&
+      hasPermission(businessId, 'MANAGE_INVENTORY') &&
+      incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approvedByUid', 'approvedByName', 'approvedAt', 'updatedAt']);
+    allow delete: if false;
+  }
+
+  // Stock Movements (Immutable Audit Ledger)
+  match /stock_movements/{movementId} {
+
         allow get: if isValidId(businessId) && isValidId(movementId) && canGetBusinessSubdoc(businessId);
         allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
         allow create: if isSignedIn() &&

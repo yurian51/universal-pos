@@ -89,6 +89,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.security.PosLocalPreferences
 import com.example.data.security.PosPreferencesStore
 import com.example.nativebridge.services.InventoryAlertEvaluator
@@ -111,6 +112,7 @@ import com.example.domain.model.IndustryProfile
 import com.example.domain.model.PosPermission
 import com.example.domain.model.Product
 import com.example.domain.model.StockCountLineInput
+import com.example.domain.model.Warehouse
 import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
 import com.example.ui.export.ExcelWorkbookEngine
@@ -134,6 +136,7 @@ fun InventoryScreen(
     onOpenPurchaseOrders: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val suiteState by viewModel.suite.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val monitorScheduler = remember(context) { InventoryMonitorScheduler(context.applicationContext) }
     var alertsEnabled by remember(prefs.lowStockNotificationsEnabled) {
@@ -171,6 +174,9 @@ fun InventoryScreen(
     var showSearchScanner by remember { mutableStateOf(false) }
     var showScanAndLoadScanner by remember { mutableStateOf(false) }
     var showStockCountDialog by remember { mutableStateOf(false) }
+    var showWarehouseManagementDialog by remember { mutableStateOf(false) }
+    var warehouseTransferTarget by remember { mutableStateOf<Product?>(null) }
+    var selectedWarehouseId by remember(state.activeBranch?.id) { mutableStateOf("ALL") }
     var pendingImportProducts by remember(state.activeBusiness?.id) { mutableStateOf<List<Product>>(emptyList()) }
     var importPreview by remember(state.activeBusiness?.id) { mutableStateOf<ProductImportValidationResult?>(null) }
     var showBarcodeBatchDialog by remember { mutableStateOf(false) }
@@ -196,6 +202,11 @@ fun InventoryScreen(
     val quantityPrecision = (state.activeBusiness?.quantityDecimalPlaces ?: 0L).toInt().coerceIn(0, 4)
     val quantityDecimalSeparator = state.activeBusiness?.decimalSeparator?.firstOrNull() ?: '.'
     val quantityGroupingSeparator = state.activeBusiness?.groupingSeparator?.firstOrNull() ?: ','
+    val branchWarehouses = remember(state.warehouses, state.activeBranch?.id) {
+        state.warehouses.filter { it.branchId == state.activeBranch?.id }
+    }
+    val warehouseNameById = remember(state.warehouses) { state.warehouses.associate { it.id to it.name } }
+    val defaultWarehouseId = remember(branchWarehouses) { (branchWarehouses.firstOrNull { it.isDefault } ?: branchWarehouses.firstOrNull())?.id.orEmpty() }
     val formatQuantity: (Long) -> String = { value ->
         MoneyFormatter.formatQuantity(
             java.math.BigDecimal.valueOf(value),
@@ -282,15 +293,23 @@ fun InventoryScreen(
 
     Scaffold(
         floatingActionButton = {
-            if (canManage && selectedTab in 0..1) {
+            if (canManage && (selectedTab in 0..1 || selectedTab == 5)) {
                 FloatingActionButton(
                     onClick = {
-                        addingItemType = if (selectedTab == 1) "SERVICE" else "PRODUCT"
-                        showAddProduct = true
+                        if (selectedTab == 5) {
+                            showStockCountDialog = true
+                        } else {
+                            addingItemType = if (selectedTab == 1) "SERVICE" else "PRODUCT"
+                            showAddProduct = true
+                        }
                     },
-                    modifier = Modifier.testTag(if (selectedTab == 1) "add_service_fab" else "add_product_fab")
+                    modifier = Modifier.testTag(if (selectedTab == 5) "schedule_stocktake_fab" else if (selectedTab == 1) "add_service_fab" else "add_product_fab")
                 ) {
-                    Icon(Icons.Filled.Add, contentDescription = if (selectedTab == 1) "Add service" else state.strings.addProduct)
+                    if (selectedTab == 5) {
+                        Icon(Icons.Filled.FactCheck, contentDescription = if (state.language == "sw") "Panga hesabu ya stoo" else "Schedule stocktake")
+                    } else {
+                        Icon(Icons.Filled.Add, contentDescription = if (selectedTab == 1) "Add service" else state.strings.addProduct)
+                    }
                 }
             }
         }
@@ -341,6 +360,16 @@ fun InventoryScreen(
                     selected = selectedTab == 3,
                     onClick = { selectedTab = 3 },
                     text = { Text(if (state.language == "sw") "Katalogi" else "Catalog", maxLines = 1) }
+                )
+                Tab(
+                    selected = selectedTab == 4,
+                    onClick = { selectedTab = 4 },
+                    text = { Text(if (state.language == "sw") "Thamani" else "Value", maxLines = 1) }
+                )
+                Tab(
+                    selected = selectedTab == 5,
+                    onClick = { selectedTab = 5 },
+                    text = { Text(if (state.language == "sw") "Hesabu" else "Stocktakes", maxLines = 1) }
                 )
             }
 
@@ -474,6 +503,14 @@ fun InventoryScreen(
                                     leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null) },
                                     onClick = { inventoryToolsExpanded = false; onOpenPurchaseOrders() },
                                     modifier = Modifier.testTag("inventory_open_purchase_orders_button")
+                                )
+                            }
+                            if (state.hasPermission(PosPermission.MANAGE_SETTINGS)) {
+                                DropdownMenuItem(
+                                    text = { Text(if (state.language == "sw") "Simamia maghala" else "Manage warehouses") },
+                                    leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
+                                    onClick = { inventoryToolsExpanded = false; showWarehouseManagementDialog = true },
+                                    modifier = Modifier.testTag("inventory_manage_warehouses_button")
                                 )
                             }
                             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
@@ -720,7 +757,7 @@ fun InventoryScreen(
                         )
                     }
                     if (
-                        search.isNotBlank() || selectedCategory != "ALL" || selectedUnit != "ALL" ||
+                        search.isNotBlank() || selectedCategory != "ALL" || selectedUnit != "ALL" || selectedWarehouseId != "ALL" ||
                         selectedProductStatus != "ACTIVE" || stockHealthFilter != "ALL" || expiryFilter != "ALL"
                     ) {
                         FilterChip(
@@ -729,6 +766,7 @@ fun InventoryScreen(
                                 search = ""
                                 selectedCategory = "ALL"
                                 selectedUnit = "ALL"
+                                selectedWarehouseId = "ALL"
                                 selectedProductStatus = "ACTIVE"
                                 stockHealthFilter = "ALL"
                                 expiryFilter = "ALL"
@@ -736,6 +774,26 @@ fun InventoryScreen(
                             label = { Text(if (state.language == "sw") "Safisha vichujio" else "Clear filters") },
                             modifier = Modifier.testTag("inventory_clear_filters_chip")
                         )
+                    }
+                }
+                if (branchWarehouses.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilterChip(
+                            selected = selectedWarehouseId == "ALL",
+                            onClick = { selectedWarehouseId = "ALL" },
+                            label = { Text(if (state.language == "sw") "Maghala yote" else "All warehouses", maxLines = 1) }
+                        )
+                        branchWarehouses.forEach { warehouse ->
+                            FilterChip(
+                                selected = selectedWarehouseId == warehouse.id,
+                                onClick = { selectedWarehouseId = if (selectedWarehouseId == warehouse.id) "ALL" else warehouse.id },
+                                label = { Text(warehouse.name, maxLines = 1) }
+                            )
+                        }
                     }
                 }
                 Row(
@@ -785,6 +843,9 @@ fun InventoryScreen(
                         product.category.equals(selectedCategory, ignoreCase = true)
                     val matchesUnit = selectedUnit == "ALL" ||
                         product.unit.equals(selectedUnit, ignoreCase = true)
+                    val matchesWarehouse = selectedWarehouseId == "ALL" ||
+                        product.warehouseId == selectedWarehouseId ||
+                        (product.warehouseId.isBlank() && defaultWarehouseId == selectedWarehouseId)
                     val matchesStatus = when (selectedProductStatus) {
                         "ACTIVE" -> product.isActive
                         "ARCHIVED" -> !product.isActive
@@ -800,7 +861,7 @@ fun InventoryScreen(
                         "EXPIRED" -> product.id in expiredProductIds
                         else -> true
                     }
-                    matchesSearch && matchesCategory && matchesUnit && matchesStatus && matchesStockHealth && matchesExpiry
+                    matchesSearch && matchesCategory && matchesUnit && matchesWarehouse && matchesStatus && matchesStockHealth && matchesExpiry
                 }.let { list ->
                     when {
                         expiryFilter != "ALL" -> list.sortedBy { it.expiryDateIso.ifBlank { "9999-12-31" } }
@@ -939,6 +1000,11 @@ fun InventoryScreen(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                        val productWarehouseName = warehouseNameById[prod.warehouseId]
+                                            ?: if (prod.warehouseId.isBlank()) warehouseNameById[defaultWarehouseId] else null
+                                        if (!productWarehouseName.isNullOrBlank()) {
+                                            Text("Warehouse: $productWarehouseName", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue)
+                                        }
                                     }
                                     PosStatusBadge(
                                         label = "${formatQuantity(prod.stockQty)} ${prod.unit}",
@@ -1145,9 +1211,17 @@ fun InventoryScreen(
                                         IconButton(onClick = { adjustTarget = prod }) {
                                             Icon(Icons.Filled.Tune, contentDescription = "Adjust stock")
                                         }
+                                        if (state.warehouses.count { it.branchId == prod.branchId } > 1) {
+                                            IconButton(
+                                                onClick = { warehouseTransferTarget = prod },
+                                                modifier = Modifier.testTag("transfer_warehouse_${prod.sku}")
+                                            ) {
+                                                Icon(Icons.Filled.SwapHoriz, contentDescription = if (state.language == "sw") "Hamisha stoku kati ya maghala" else "Transfer stock between warehouses")
+                                            }
+                                        }
                                         if (state.branches.size > 1) {
                                             IconButton(onClick = { transferTarget = prod }) {
-                                                Icon(Icons.Filled.SwapHoriz, contentDescription = "Transfer stock")
+                                                Icon(Icons.Filled.SwapHoriz, contentDescription = "Transfer stock to another branch")
                                             }
                                         }
                                         if (pharmacyEnabled) {
@@ -1309,6 +1383,23 @@ fun InventoryScreen(
                         }
                     }
                 }
+            } else if (selectedTab == 4) {
+                InventoryValuationPanel(
+                    products = state.products.filterNot { it.isService },
+                    warehouses = state.warehouses,
+                    branches = state.branches,
+                    currency = currency,
+                    isSwahili = state.language == "sw"
+                )
+            } else if (selectedTab == 5) {
+                InventoryStocktakeQueue(
+                    stocktakes = suiteState.inventoryStocktakes,
+                    warehouses = state.warehouses,
+                    isSwahili = state.language == "sw",
+                    canManage = canManage,
+                    onSchedule = { showStockCountDialog = true },
+                    onApprove = viewModel.suite::approveInventoryStocktake
+                )
             } else {
                 ProductListScreen(modifier = Modifier.fillMaxSize())
             }
@@ -1329,6 +1420,7 @@ fun InventoryScreen(
             categoryOptions = state.products.map { it.category.trim() }.filter { it.isNotBlank() }.distinct().sorted(),
             unitOptions = state.products.map { it.unit.trim() }.filter { it.isNotBlank() }.distinct().sorted(),
             existingProducts = state.products,
+            warehouses = state.warehouses.filter { it.branchId == (editingProduct?.branchId ?: state.activeBranch?.id) },
             onDismiss = {
                 showAddProduct = false
                 editingProduct = null
@@ -1840,13 +1932,49 @@ fun InventoryScreen(
     }
 
     if (showStockCountDialog) {
-        StockCountDialog(
-            products = state.products.filterNot { it.isService },
+        InventoryStocktakeDialog(
+            products = state.products.filter { !it.isService && it.branchId == state.activeBranch?.id },
+            warehouses = branchWarehouses,
+            branchId = state.activeBranch?.id.orEmpty(),
             isSwahili = state.language == "sw",
             onDismiss = { showStockCountDialog = false },
-            onSubmit = { lines, reason ->
-                viewModel.suite.performStockCount(lines, reason)
+            onSubmit = { scheduledDateIso, warehouseId, reason, lines ->
+                viewModel.suite.scheduleInventoryStocktake(
+                    branchId = state.activeBranch?.id.orEmpty(),
+                    warehouseId = warehouseId,
+                    scheduledDateIso = scheduledDateIso,
+                    reason = reason,
+                    lines = lines
+                )
                 showStockCountDialog = false
+            }
+        )
+    }
+
+    if (showWarehouseManagementDialog && state.activeBranch != null) {
+        WarehouseManagementDialog(
+            warehouses = branchWarehouses,
+            branchId = state.activeBranch.id,
+            isSwahili = state.language == "sw",
+            onDismiss = { showWarehouseManagementDialog = false },
+            onSave = { warehouseId, name, location, makeDefault ->
+                val branchId = state.activeBranch.id
+                if (warehouseId == null) viewModel.createWarehouse(branchId, name, location, makeDefault)
+                else viewModel.updateWarehouse(warehouseId, branchId, name, location, makeDefault)
+                showWarehouseManagementDialog = false
+            }
+        )
+    }
+
+    warehouseTransferTarget?.let { product ->
+        WarehouseTransferDialog(
+            product = product,
+            warehouses = state.warehouses,
+            isSwahili = state.language == "sw",
+            onDismiss = { warehouseTransferTarget = null },
+            onTransfer = { targetWarehouseId, quantity, reason ->
+                viewModel.transferWarehouseStock(product, targetWarehouseId, quantity, reason)
+                warehouseTransferTarget = null
             }
         )
     }
@@ -2022,6 +2150,7 @@ private fun ProductEditorDialog(
     categoryOptions: List<String>,
     unitOptions: List<String>,
     existingProducts: List<Product>,
+    warehouses: List<Warehouse>,
     onDismiss: () -> Unit,
     onSave: (Product) -> Unit
 ) {
@@ -2056,6 +2185,10 @@ private fun ProductEditorDialog(
     var fixedTaxText by remember { mutableStateOf(minorToInputOrBlank(seed?.fixedTaxMinorPerUnit)) }
     var wholesalePrice by remember { mutableStateOf(minorToInputOrBlank(seed?.wholesalePriceMinor)) }
     var stockQty by remember { mutableStateOf(seed?.stockQty?.toString() ?: "0") }
+    val defaultWarehouseId = remember(warehouses) { warehouses.firstOrNull { it.isDefault }?.id ?: warehouses.firstOrNull()?.id.orEmpty() }
+    var selectedWarehouseId by remember(seed?.id, warehouses) {
+        mutableStateOf(seed?.warehouseId?.takeIf { id -> warehouses.any { it.id == id } } ?: defaultWarehouseId)
+    }
     var minStock by remember { mutableStateOf(seed?.minStockLevel?.takeIf { it > 0L }?.toString() ?: "5") }
     var batch by remember { mutableStateOf(seed?.batchNumber ?: "") }
     var expiry by remember { mutableStateOf(seed?.expiryDateIso ?: "") }
@@ -2078,10 +2211,12 @@ private fun ProductEditorDialog(
     val normalizedSku = sku.trim()
     val normalizedBarcode = barcode.trim()
     val duplicateSku = normalizedSku.isNotBlank() && existingProducts.any {
-        it.id != seed?.id && it.sku.trim().equals(normalizedSku, ignoreCase = true)
+        it.id != seed?.id && it.branchId == branchId && it.sku.trim().equals(normalizedSku, ignoreCase = true) &&
+            (warehouses.isEmpty() || it.warehouseId == selectedWarehouseId || (it.warehouseId.isBlank() && selectedWarehouseId == defaultWarehouseId))
     }
     val duplicateBarcode = normalizedBarcode.isNotBlank() && existingProducts.any {
-        it.id != seed?.id && it.barcode.trim().equals(normalizedBarcode, ignoreCase = true)
+        it.id != seed?.id && it.branchId == branchId && it.barcode.trim().equals(normalizedBarcode, ignoreCase = true) &&
+            (warehouses.isEmpty() || it.warehouseId == selectedWarehouseId || (it.warehouseId.isBlank() && selectedWarehouseId == defaultWarehouseId))
     }
     var showBarcodeScanner by remember { mutableStateOf(false) }
     val launchProductBarcodeScanner = rememberCameraPermissionForScanner(
@@ -2138,6 +2273,18 @@ private fun ProductEditorDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = itemType == "PRODUCT", enabled = existing == null, onClick = { itemType = "PRODUCT" }, label = { Text("Product") }, modifier = Modifier.testTag("item_type_product"))
                     FilterChip(selected = itemType == "SERVICE", enabled = existing == null, onClick = { itemType = "SERVICE" }, label = { Text("Service") }, modifier = Modifier.testTag("item_type_service"))
+                }
+                if (itemType == "PRODUCT" && warehouses.isNotEmpty()) {
+                    Text(if (isSwahili) "Mahali pa stoku" else "Stock location", style = MaterialTheme.typography.labelMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        warehouses.forEach { warehouse ->
+                            FilterChip(
+                                selected = selectedWarehouseId == warehouse.id,
+                                onClick = { selectedWarehouseId = warehouse.id },
+                                label = { Text(warehouse.name) }
+                            )
+                        }
+                    }
                 }
                 if (itemType == "SERVICE") {
                     Text(if (isSwahili) "Huduma zinazolingana na biashara yako" else "Services for your business profiles", style = MaterialTheme.typography.labelSmall)
@@ -2711,6 +2858,7 @@ private fun ProductEditorDialog(
                             itemType = itemType,
                             description = description.trim(),
                             branchId = existing?.branchId?.ifBlank { branchId } ?: branchId,
+                            warehouseId = if (itemType == "SERVICE") "" else selectedWarehouseId,
                             name = name.trim(),
                             sku = sku.trim(),
                             barcode = barcode.trim(),

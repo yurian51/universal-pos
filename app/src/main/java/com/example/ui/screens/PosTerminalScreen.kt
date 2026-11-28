@@ -180,6 +180,11 @@ fun PosTerminalScreen(
     val branchProducts = remember(state.products, branchId) {
         state.products.filter { branchId == null || it.branchId == branchId || it.branchId.isBlank() }
     }
+    val branchWarehouses = remember(state.warehouses, branchId) {
+        state.warehouses.filter { branchId == null || it.branchId == branchId }
+    }
+    val warehouseNames = remember(branchWarehouses) { branchWarehouses.associate { it.id to it.name } }
+    val defaultWarehouseName = remember(branchWarehouses) { (branchWarehouses.firstOrNull { it.isDefault } ?: branchWarehouses.firstOrNull())?.name }
     val categories = remember(branchProducts) {
         listOf("All") + branchProducts.map { it.category }.distinct().sorted()
     }
@@ -988,6 +993,13 @@ private fun CatalogPane(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (prod.isService) posColors.success else posColors.mutedText
                             )
+                            if (!prod.isService) {
+                                val warehouseName = warehouseNames[prod.warehouseId]
+                                    ?: if (prod.warehouseId.isBlank()) defaultWarehouseName else null
+                                if (!warehouseName.isNullOrBlank()) {
+                                    Text("Warehouse: $warehouseName", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
                             if (prod.isService && prod.description.isNotBlank()) {
                                 Text(prod.description, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }

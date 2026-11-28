@@ -4,6 +4,8 @@ import com.example.data.remote.PosRepository
 import com.example.domain.model.AppNotificationRecord
 import com.example.domain.model.BankAccount
 import com.example.domain.model.BankTransaction
+import com.example.domain.model.InventoryStocktake
+import com.example.domain.model.InventoryStocktakeLine
 import com.example.domain.model.ChequeEntry
 import com.example.domain.model.LoanAccount
 import com.example.domain.model.OtherIncome
@@ -46,7 +48,8 @@ data class BusinessSuiteUiState(
     val partyTransfers: List<PartyTransfer> = emptyList(),
     val taxRates: List<TaxRate> = emptyList(),
     val taxGroups: List<TaxGroup> = emptyList(),
-    val appNotifications: List<AppNotificationRecord> = emptyList()
+    val appNotifications: List<AppNotificationRecord> = emptyList(),
+    val inventoryStocktakes: List<InventoryStocktake> = emptyList()
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -92,9 +95,10 @@ class BusinessSuiteViewModelDelegate(
             }
             val partD = combine(
                 safeStream(emptyList()) { suiteRepo.observeTaxGroups(bizId) },
-                safeStream(emptyList()) { suiteRepo.observeAppNotifications(bizId) }
-            ) { groups, notifs ->
-                groups to notifs
+                safeStream(emptyList()) { suiteRepo.observeAppNotifications(bizId) },
+                safeStream(emptyList()) { suiteRepo.observeInventoryStocktakes(bizId) }
+            ) { groups, notifs, stocktakes ->
+                Triple(groups, notifs, stocktakes)
             }
             combine(partA, partB, partC, partD) { a, b, c, d ->
                 @Suppress("UNCHECKED_CAST")
@@ -112,7 +116,8 @@ class BusinessSuiteViewModelDelegate(
                     partyTransfers = (c[2] as List<PartyTransfer>).sortedByDescending { it.createdAt?.seconds ?: 0L },
                     taxRates = (c[3] as List<TaxRate>).sortedBy { it.name },
                     taxGroups = d.first.sortedBy { it.name },
-                    appNotifications = d.second.sortedByDescending { it.createdAt?.seconds ?: 0L }
+                    appNotifications = d.second.sortedByDescending { it.createdAt?.seconds ?: 0L },
+                    inventoryStocktakes = d.third.sortedByDescending { it.scheduledDateIso }
                 )
             }
         }
@@ -420,6 +425,53 @@ class BusinessSuiteViewModelDelegate(
                 actorRole = actorRole
             ).onSuccess { notifyFn("Other income '${income.title}' posted") }
                 .onFailure { notifyFn(it.message ?: "Failed to record other income") }
+        }
+    }
+
+    fun scheduleInventoryStocktake(
+        branchId: String,
+        warehouseId: String,
+        scheduledDateIso: String,
+        reason: String,
+        lines: List<InventoryStocktakeLine>
+    ) {
+        val base = baseStateFlow.value
+        val business = base.activeBusiness ?: return
+        if (!base.hasPermission(PosPermission.MANAGE_INVENTORY)) {
+            notifyFn("Permission denied: MANAGE_INVENTORY required")
+            return
+        }
+        val (actorName, _) = actorInfo()
+        scope.launch {
+            suiteRepo.createInventoryStocktake(
+                business = business,
+                branchId = branchId,
+                warehouseId = warehouseId,
+                scheduledDateIso = scheduledDateIso,
+                reason = reason,
+                lines = lines,
+                actorName = actorName
+            ).onSuccess { notifyFn("Stocktake submitted for approval") }
+                .onFailure { notifyFn(it.message ?: "Could not submit stocktake") }
+        }
+    }
+
+    fun approveInventoryStocktake(stocktakeId: String) {
+        val base = baseStateFlow.value
+        val business = base.activeBusiness ?: return
+        if (!base.hasPermission(PosPermission.MANAGE_INVENTORY)) {
+            notifyFn("Permission denied: MANAGE_INVENTORY required")
+            return
+        }
+        val (actorName, actorRole) = actorInfo()
+        scope.launch {
+            suiteRepo.approveInventoryStocktake(
+                business = business,
+                stocktakeId = stocktakeId,
+                actorName = actorName,
+                actorRole = actorRole
+            ).onSuccess { count -> notifyFn("Stocktake approved ($count stock adjustments)") }
+                .onFailure { notifyFn(it.message ?: "Stocktake approval failed") }
         }
     }
 

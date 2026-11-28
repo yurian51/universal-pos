@@ -723,10 +723,13 @@ fun MultiItemPurchaseOrderDialog(
     products: List<Product>,
     currency: String,
     isSwahili: Boolean,
+    initialSupplier: Supplier? = null,
     onDismiss: () -> Unit,
     onCreate: (supplier: Supplier, lines: List<PurchaseLineInput>, paidMinor: Long, invoice: String, notes: String, receiveNow: Boolean) -> Unit
 ) {
-    var selectedSupplier by remember { mutableStateOf(suppliers.firstOrNull()) }
+    var selectedSupplier by remember(suppliers, initialSupplier?.id) {
+        mutableStateOf(suppliers.firstOrNull { it.id == initialSupplier?.id } ?: suppliers.firstOrNull())
+    }
     var pickingProduct by remember { mutableStateOf(products.firstOrNull()) }
     var addQtyStr by remember { mutableStateOf("10") }
     var addCostMode by remember { mutableStateOf(CostEntryMode.UNIT_COST) }

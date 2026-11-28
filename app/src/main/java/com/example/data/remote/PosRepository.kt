@@ -2322,6 +2322,186 @@ class PosRepository(
         }
     }
 
+    suspend fun transferWarehouseStockAtomic(
+        business: Business,
+        sourceProduct: Product,
+        targetWarehouseId: String,
+        quantity: Long,
+        reason: String,
+        actorName: String,
+        actorRole: String
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            require(quantity > 0L) { "Transfer quantity must be positive." }
+            require(reason.trim().length in 2..240) { "Enter a transfer reason between 2 and 240 characters." }
+            require(targetWarehouseId.isNotBlank()) { "Choose a destination warehouse." }
+            val bizRef = db.collection("businesses").document(business.id)
+            val warehouseDocs = bizRef.collection("warehouses")
+                .memberScopedQuery(uid, platformAdminAllowed).get().await().documents
+            val sourceWarehouseId = sourceProduct.warehouseId.ifBlank {
+                warehouseDocs.firstOrNull {
+                    it.getString("branchId") == sourceProduct.branchId && it.getBoolean("isDefault") == true
+                }?.id.orEmpty()
+            }
+            require(sourceWarehouseId.isNotBlank() && sourceWarehouseId != targetWarehouseId) {
+                "Choose a different destination warehouse."
+            }
+            val sourceWarehouse = warehouseDocs.firstOrNull { it.id == sourceWarehouseId }
+            val targetWarehouse = warehouseDocs.firstOrNull { it.id == targetWarehouseId }
+            require(sourceWarehouse?.getString("branchId") == sourceProduct.branchId) {
+                "The source warehouse does not belong to this branch."
+            }
+            require(targetWarehouse?.getString("branchId") == sourceProduct.branchId) {
+                "Transfers are limited to warehouses in the same branch."
+            }
+            val productsRef = bizRef.collection("products")
+            val productDocs = productsRef.memberScopedQuery(uid, platformAdminAllowed).get().await().documents
+            val existingDestination = productDocs.firstOrNull {
+                it.getString("branchId") == sourceProduct.branchId &&
+                    it.getString("warehouseId") == targetWarehouseId &&
+                    it.getString("sku").equals(sourceProduct.sku, ignoreCase = true)
+            }
+            val deterministicSuffix = MessageDigest.getInstance("SHA-256")
+                .digest("${sourceProduct.branchId}|$targetWarehouseId|${sourceProduct.sku.lowercase()}".toByteArray())
+                .take(12).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            val destinationId = existingDestination?.id ?: "prdwh_$deterministicSuffix"
+            val sourceRef = productsRef.document(sourceProduct.id)
+            val destinationRef = productsRef.document(destinationId)
+            val sourceWarehouseRef = bizRef.collection("warehouses").document(sourceWarehouseId)
+            val targetWarehouseRef = bizRef.collection("warehouses").document(targetWarehouseId)
+            val transferRefId = newDocId("wtr")
+
+            db.runTransaction { tx ->
+                val sourceSnap = tx.get(sourceRef)
+                val sourceWarehouseSnap = tx.get(sourceWarehouseRef)
+                val targetWarehouseSnap = tx.get(targetWarehouseRef)
+                val destinationSnap = tx.get(destinationRef)
+                require(sourceSnap.exists() && sourceSnap.getString("businessId") == business.id) {
+                    "The source product is no longer available."
+                }
+                require(sourceWarehouseSnap.exists() && sourceWarehouseSnap.getString("branchId") == sourceProduct.branchId) {
+                    "The source warehouse changed. Refresh and try again."
+                }
+                require(targetWarehouseSnap.exists() && targetWarehouseSnap.getString("branchId") == sourceProduct.branchId) {
+                    "The destination warehouse changed. Refresh and try again."
+                }
+                val currentSourceQty = sourceSnap.getLong("stockQty") ?: 0L
+                require(currentSourceQty >= quantity) { "Only $currentSourceQty units are available to transfer." }
+                if (destinationSnap.exists()) {
+                    require(destinationSnap.getString("sku").equals(sourceProduct.sku, ignoreCase = true) &&
+                        destinationSnap.getString("warehouseId") == targetWarehouseId &&
+                        destinationSnap.getString("branchId") == sourceProduct.branchId
+                    ) { "The destination product record conflicts with this transfer." }
+                }
+                val currentDestinationQty = if (destinationSnap.exists()) destinationSnap.getLong("stockQty") ?: 0L else 0L
+                val nextDestinationQty = Math.addExact(currentDestinationQty, quantity)
+                val productName = sourceSnap.getString("name") ?: sourceProduct.name
+                val sourceWarehouseForRecord = sourceSnap.getString("warehouseId").orEmpty().ifBlank { sourceWarehouseId }
+
+                tx.update(
+                    sourceRef,
+                    mapOf(
+                        "stockQty" to (currentSourceQty - quantity),
+                        "warehouseId" to sourceWarehouseForRecord,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                if (destinationSnap.exists()) {
+                    tx.update(
+                        destinationRef,
+                        mapOf(
+                            "stockQty" to nextDestinationQty,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                } else {
+                    tx.set(
+                        destinationRef,
+                        sourceProduct.copy(
+                            id = destinationId,
+                            ownerId = business.ownerId,
+                            memberUids = business.memberUids,
+                            branchId = sourceProduct.branchId,
+                            warehouseId = targetWarehouseId,
+                            stockQty = quantity,
+                            openingStockQty = quantity,
+                            damagedQty = 0L,
+                            expiredQty = 0L,
+                            createdAt = null,
+                            updatedAt = null
+                        )
+                    )
+                }
+                val sourcePrevious = currentSourceQty
+                val destPrevious = currentDestinationQty
+                tx.set(
+                    bizRef.collection("stock_movements").document(newDocId("mov")),
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "productId" to sourceProduct.id,
+                        "productName" to productName.take(160),
+                        "branchId" to sourceProduct.branchId,
+                        "warehouseId" to sourceWarehouseForRecord,
+                        "targetBranchId" to "",
+                        "targetWarehouseId" to targetWarehouseId,
+                        "type" to "TRANSFER_OUT",
+                        "quantityDelta" to -quantity,
+                        "previousQty" to sourcePrevious,
+                        "newQty" to (sourcePrevious - quantity),
+                        "reason" to reason.trim(),
+                        "referenceId" to transferRefId,
+                        "batchNumber" to (sourceSnap.getString("batchNumber") ?: ""),
+                        "performedByUid" to uid,
+                        "performedByName" to actorName.take(100),
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    bizRef.collection("stock_movements").document(newDocId("mov")),
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "productId" to destinationId,
+                        "productName" to productName.take(160),
+                        "branchId" to sourceProduct.branchId,
+                        "warehouseId" to targetWarehouseId,
+                        "targetBranchId" to "",
+                        "targetWarehouseId" to sourceWarehouseForRecord,
+                        "type" to "TRANSFER_IN",
+                        "quantityDelta" to quantity,
+                        "previousQty" to destPrevious,
+                        "newQty" to (destPrevious + quantity),
+                        "reason" to reason.trim(),
+                        "referenceId" to transferRefId,
+                        "batchNumber" to (sourceSnap.getString("batchNumber") ?: ""),
+                        "performedByUid" to uid,
+                        "performedByName" to actorName.take(100),
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    bizRef.collection("audit_logs").document(newDocId("aud")),
+                    auditMap(
+                        business, uid, actorName, actorRole,
+                        "WAREHOUSE_STOCK_TRANSFER", "PRODUCT", sourceProduct.id,
+                        "Transferred $quantity x $productName from ${sourceWarehouseSnap.getString("name")} to ${targetWarehouseSnap.getString("name")}",
+                        sourceProduct.branchId
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/stock_movements")
+            Result.failure(e)
+        }
+    }
+
     suspend fun transferStockAtomic(
         business: Business,
         sourceProduct: Product,
