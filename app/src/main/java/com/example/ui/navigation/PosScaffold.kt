@@ -873,7 +873,8 @@ fun PosAppScaffold(
                                 state = state,
                                 viewModel = viewModel,
                                 prefs = prefs,
-                                prefsStore = prefsStore
+                                prefsStore = prefsStore,
+                                onOpenPurchaseOrders = { activeDest = PosNavDestination.CRM_SUPPLY }
                             )
                             PosNavDestination.OPERATIONS_HUB -> OperationsHubScreen(
                                 posState = state,
