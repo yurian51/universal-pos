@@ -1154,6 +1154,65 @@ class PosRepository(
         }
     }
 
+    suspend fun updateBusinessProfile(business: Business): Result<Unit> {
+        return try {
+            val userId = requireUserId()
+            val ref = db.collection("businesses").document(business.id)
+            val existing = if (business.logoBase64.isNotBlank() || business.signatureBase64.isNotBlank()) {
+                ref.get().await()
+            } else null
+            val logoUrl = if (business.logoBase64.isBlank()) business.logoUrl else resolveBusinessImageUrl(
+                businessId = business.id,
+                userId = userId,
+                imageName = "logo",
+                base64 = business.logoBase64,
+                requestedUrl = business.logoUrl,
+                savedBase64 = existing?.getString("logoBase64").orEmpty(),
+                savedUrl = existing?.getString("logoUrl").orEmpty()
+            )
+            val signatureUrl = if (business.signatureBase64.isBlank()) business.signatureUrl else resolveBusinessImageUrl(
+                businessId = business.id,
+                userId = userId,
+                imageName = "signature",
+                base64 = business.signatureBase64,
+                requestedUrl = business.signatureUrl,
+                savedBase64 = existing?.getString("signatureBase64").orEmpty(),
+                savedUrl = existing?.getString("signatureUrl").orEmpty()
+            )
+
+            ref.update(
+                mapOf(
+                    "name" to business.name.trim().take(120),
+                    "businessType" to business.businessType.trim().take(60),
+                    "businessCategory" to business.businessCategory.trim().take(80),
+                    "industryProfiles" to business.industryProfiles.distinct().take(24),
+                    "tinNumber" to business.tinNumber.trim().take(60),
+                    "vatNumber" to business.vatNumber.trim().take(60),
+                    "address" to business.address.trim().take(240),
+                    "pincode" to business.pincode.trim().take(40),
+                    "phone" to business.phone.trim().take(40),
+                    "secondaryPhone" to business.secondaryPhone.trim().take(40),
+                    "email" to business.email.trim().take(160),
+                    "description" to business.description.trim().take(500),
+                    "logoBase64" to "",
+                    "logoUrl" to logoUrl.trim().take(2048),
+                    "signatureBase64" to "",
+                    "signatureUrl" to signatureUrl.trim().take(2048),
+                    "showSignatureOnInvoice" to business.showSignatureOnInvoice,
+                    "showBusinessTypeOnInvoice" to business.showBusinessTypeOnInvoice,
+                    "showBusinessCategoryOnInvoice" to business.showBusinessCategoryOnInvoice,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}")
+            Result.failure(e)
+        }
+    }
+
     suspend fun uploadUserProfilePhoto(bytes: ByteArray): Result<String> {
         return try {
             val uid = requireUserId()

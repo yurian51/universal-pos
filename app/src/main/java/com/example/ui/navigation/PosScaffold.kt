@@ -832,7 +832,7 @@ fun PosAppScaffold(
                             )
                             PosNavDestination.BUSINESS_PROFILE -> BusinessProfileScreen(
                                 state = state,
-                                onSaveBusiness = { updated, onResult -> viewModel.updateBusinessSettings(updated, onResult) },
+                                onSaveBusiness = { updated, onResult -> viewModel.updateBusinessProfile(updated, onResult) },
                                 onBack = { activeDest = PosNavDestination.MENU }
                             )
                             PosNavDestination.POS -> PosTerminalScreen(

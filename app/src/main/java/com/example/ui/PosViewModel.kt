@@ -3056,6 +3056,24 @@ class PosViewModel @AssistedInject constructor(
         }
     }
 
+    fun updateBusinessProfile(
+        business: Business,
+        onResult: (Result<Unit>) -> Unit = {}
+    ) {
+        if (!uiState.value.hasPermission(PosPermission.MANAGE_SETTINGS)) {
+            val result = Result.failure<Unit>(IllegalStateException("Permission denied: MANAGE_SETTINGS required"))
+            notify(result.exceptionOrNull()?.message ?: "Permission denied")
+            onResult(result)
+            return
+        }
+        viewModelScope.launch {
+            val result = repository.updateBusinessProfile(business)
+            result.onSuccess { notify("Business profile saved") }
+                .onFailure { notify(it.message ?: "Failed to save business profile") }
+            onResult(result)
+        }
+    }
+
     fun ensureWorkspaceSyncCode(onResult: (Result<String>) -> Unit = {}) {
         val state = uiState.value
         val biz = state.activeBusiness ?: run {

@@ -115,14 +115,29 @@ class StationeryServicesAndProfileTest {
             activeBusiness = Business(
                 id = "biz_stn",
                 name = "Mlimani Stationery",
-                businessType = "Trading"
+                businessType = "Trading",
+                businessCategory = "Office supplies",
+                tinNumber = "TIN-123",
+                vatNumber = "VAT-456",
+                phone = "+255700000001",
+                secondaryPhone = "+255700000002",
+                email = "hello@example.com",
+                address = "Mbezi, Dar es Salaam",
+                pincode = "14112",
+                description = "Stationery and printing",
+                showBusinessTypeOnInvoice = true,
+                showBusinessCategoryOnInvoice = true,
+                showSignatureOnInvoice = false
             )
         )
         composeRule.setContent {
             UniversalPosTheme {
                 BusinessProfileScreen(
                     state = state,
-                    onSaveBusiness = { saved = it },
+                    onSaveBusiness = { business, onResult ->
+                        saved = business
+                        onResult(Result.success(Unit))
+                    },
                     onBack = {}
                 )
             }
@@ -140,8 +155,22 @@ class StationeryServicesAndProfileTest {
             .assertIsDisplayed()
             .performClick()
         composeRule.waitForIdle()
+        assertEquals("Mlimani Stationery", saved?.name)
         assertEquals("Stationery & Services", saved?.businessType)
+        assertEquals("Office supplies", saved?.businessCategory)
+        assertEquals("TIN-123", saved?.tinNumber)
+        assertEquals("VAT-456", saved?.vatNumber)
+        assertEquals("+255700000001", saved?.phone)
+        assertEquals("+255700000002", saved?.secondaryPhone)
+        assertEquals("hello@example.com", saved?.email)
+        assertEquals("Mbezi, Dar es Salaam", saved?.address)
+        assertEquals("14112", saved?.pincode)
+        assertEquals("Stationery and printing", saved?.description)
+        assertFalse(saved?.showSignatureOnInvoice ?: true)
+        assertTrue(saved?.showBusinessTypeOnInvoice == true)
+        assertTrue(saved?.showBusinessCategoryOnInvoice == true)
         assertTrue(saved?.industryProfiles?.contains(IndustryProfile.STATIONERY_AND_SERVICES.name) == true)
+        composeRule.onNodeWithText("Save Business Profile").assertIsDisplayed()
     }
 
     @Test
