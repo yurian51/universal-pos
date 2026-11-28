@@ -77,6 +77,13 @@ secrets {
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
 
+// The Firebase config is injected only for each build invocation, so always regenerate its resources.
+tasks.configureEach {
+  if (name.endsWith("GoogleServices")) {
+    outputs.upToDateWhen { false }
+  }
+}
+
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
 dependencies {

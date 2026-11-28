@@ -3,8 +3,8 @@ set -euo pipefail
 
 # Universal POS (Altavox Tech) — Android Release Build & Packaging Automation
 # Usage:
-#   KEYSTORE_PATH=/path/to/my-upload-key.jks STORE_PASSWORD=... KEY_PASSWORD=... ./scripts/build-release.sh
-#   ./scripts/build-release.sh --debug-only   # Builds and packages debug APK/AAB for testing only
+#   GOOGLE_SERVICES_JSON_BASE64=... KEYSTORE_PATH=/path/to/my-upload-key.jks STORE_PASSWORD=... KEY_PASSWORD=... ./scripts/build-release.sh
+#   GOOGLE_SERVICES_JSON_BASE64=... ./scripts/build-release.sh --debug-only   # Debug APK/AAB for testing only
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
@@ -48,9 +48,9 @@ if [[ "$DEBUG_ONLY" == true ]]; then
   echo "==> Building DEBUG APK and AAB (testing only — NOT a production release)..."
   $GRADLE_CMD clean
   if [[ "$SKIP_TESTS" == false ]]; then
-    $GRADLE_CMD :app:testDebugUnitTest --stacktrace
+    ./scripts/with-firebase-config.sh "$GRADLE_CMD" :app:testDebugUnitTest --stacktrace
   fi
-  $GRADLE_CMD :app:assembleDebug :app:bundleDebug --stacktrace
+  ./scripts/with-firebase-config.sh "$GRADLE_CMD" :app:assembleDebug :app:bundleDebug --stacktrace
 
   APK_SRC="app/build/outputs/apk/debug/app-debug.apk"
   AAB_SRC="app/build/outputs/bundle/debug/app-debug.aab"
@@ -87,12 +87,17 @@ if [[ -z "${STORE_PASSWORD:-}" || -z "${KEY_PASSWORD:-}" ]]; then
   exit 1
 fi
 
+if [[ -z "${GOOGLE_SERVICES_JSON_BASE64:-}" ]]; then
+  echo "ERROR: GOOGLE_SERVICES_JSON_BASE64 must be set for production release builds." >&2
+  exit 1
+fi
+
 echo "==> Running clean build, unit tests, assembleRelease, and bundleRelease..."
 $GRADLE_CMD clean
 if [[ "$SKIP_TESTS" == false ]]; then
-  $GRADLE_CMD :app:testDebugUnitTest --stacktrace
+  ./scripts/with-firebase-config.sh "$GRADLE_CMD" :app:testDebugUnitTest --stacktrace
 fi
-$GRADLE_CMD :app:assembleRelease :app:bundleRelease --stacktrace
+REQUIRE_GOOGLE_SERVICES_CONFIG=true ./scripts/with-firebase-config.sh "$GRADLE_CMD" :app:assembleRelease :app:bundleRelease --stacktrace
 
 APK_SRC="app/build/outputs/apk/release/app-release.apk"
 AAB_SRC="app/build/outputs/bundle/release/app-release.aab"

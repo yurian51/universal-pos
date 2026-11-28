@@ -30,6 +30,7 @@ jobs:
     permissions:
       contents: write
     env:
+      GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
       KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
       STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
       KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
@@ -121,13 +122,13 @@ jobs:
           echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
 
       - name: Run Android Lint static analysis
-        run: gradle :app:lintDebug --stacktrace
+        run: ./scripts/with-firebase-config.sh gradle :app:lintDebug --stacktrace
 
       - name: Run all debug unit and Robolectric tests
-        run: gradle :app:testDebugUnitTest --stacktrace
+        run: ./scripts/with-firebase-config.sh gradle :app:testDebugUnitTest --stacktrace
 
       - name: Build Debug APK and AAB
-        run: gradle :app:assembleDebug :app:bundleDebug --stacktrace
+        run: ./scripts/with-firebase-config.sh gradle :app:assembleDebug :app:bundleDebug --stacktrace
 
       - name: Verify Debug artifacts and calculate SHA-256
         shell: bash
@@ -147,9 +148,11 @@ jobs:
       - name: Build signed Release APK and AAB
         if: ${{ env.RELEASE_SIGNING_CONFIGURED == 'true' }}
         env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          REQUIRE_GOOGLE_SERVICES_CONFIG: "true"
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: gradle :app:assembleRelease :app:bundleRelease --stacktrace
+        run: ./scripts/with-firebase-config.sh gradle :app:assembleRelease :app:bundleRelease --stacktrace
 
       - name: Verify Release APK/AAB, stage src/releases/, and calculate SHA-256
         if: ${{ env.RELEASE_SIGNING_CONFIGURED == 'true' }}

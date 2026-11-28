@@ -3,6 +3,7 @@ setlocal enabledelayedexpansion
 
 REM Universal POS (Altavox Tech) — Windows Android Release Build & Packaging Automation
 REM Required env vars for signed release:
+REM   GOOGLE_SERVICES_JSON_BASE64 (Firebase Android client config)
 REM   KEYSTORE_PATH (defaults to my-upload-key.jks in repo root)
 REM   STORE_PASSWORD
 REM   KEY_PASSWORD
@@ -32,7 +33,7 @@ if not exist "src\releases" mkdir "src\releases"
 if "%DEBUG_ONLY%"=="true" (
   echo Building DEBUG APK and AAB ^(testing only - NOT a production release^)...
   call %GRADLE_CMD% clean || goto :fail
-  call %GRADLE_CMD% :app:assembleDebug :app:bundleDebug --stacktrace || goto :fail
+  call scripts\with-firebase-config.bat %GRADLE_CMD% :app:assembleDebug :app:bundleDebug --stacktrace || goto :fail
 
   if not exist "app\build\outputs\apk\debug\app-debug.apk" goto :fail
   if not exist "app\build\outputs\bundle\debug\app-debug.aab" goto :fail
@@ -66,11 +67,18 @@ if "%KEY_PASSWORD%"=="" (
   popd
   exit /b 1
 )
+if not defined GOOGLE_SERVICES_JSON_BASE64 (
+  echo ERROR: GOOGLE_SERVICES_JSON_BASE64 must be set for production release builds.
+  popd
+  exit /b 1
+)
 
 echo Running clean, unit tests, assembleRelease, and bundleRelease...
 call %GRADLE_CMD% clean || goto :fail
-call %GRADLE_CMD% :app:testDebugUnitTest --stacktrace || goto :fail
-call %GRADLE_CMD% :app:assembleRelease :app:bundleRelease --stacktrace || goto :fail
+call scripts\with-firebase-config.bat %GRADLE_CMD% :app:testDebugUnitTest --stacktrace || goto :fail
+set "REQUIRE_GOOGLE_SERVICES_CONFIG=true"
+call scripts\with-firebase-config.bat %GRADLE_CMD% :app:assembleRelease :app:bundleRelease --stacktrace || goto :fail
+set "REQUIRE_GOOGLE_SERVICES_CONFIG="
 
 set "APK_SRC=app\build\outputs\apk\release\app-release.apk"
 set "AAB_SRC=app\build\outputs\bundle\release\app-release.aab"

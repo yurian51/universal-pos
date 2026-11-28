@@ -372,7 +372,7 @@ private fun MissingFirebaseConfigScreen() {
                 fontWeight = FontWeight.SemiBold
             )
             Text(
-                text = "Firebase configuration is missing from this build. Provide GOOGLE_SERVICES_JSON_BASE64 in the local or CI build environment and rebuild to enable Google Sign-In, cloud sync, and AI features.",
+                text = "Firebase configuration is missing from this build. Set GOOGLE_SERVICES_JSON_BASE64 in the local or CI environment and rebuild with the Firebase config build helper to enable Google Sign-In, cloud sync, and AI features.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = posColors.mutedText
             )
