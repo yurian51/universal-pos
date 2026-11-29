@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -9,9 +10,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -19,16 +20,30 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.LocalPharmacy
+import androidx.compose.material.icons.outlined.PrecisionManufacturing
+import androidx.compose.material.icons.outlined.Restaurant
+import androidx.compose.material.icons.outlined.ShoppingCart
+import androidx.compose.material.icons.outlined.Store
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -42,8 +57,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -54,17 +72,18 @@ import com.example.ui.theme.LocalPosColors
 private data class BusinessTypeChoice(
     val value: String,
     val swahiliLabel: String,
-    val englishLabel: String
+    val englishLabel: String,
+    val icon: ImageVector
 )
 
 private val businessTypeChoices = listOf(
-    BusinessTypeChoice("Retail", "Rejareja", "Retail"),
-    BusinessTypeChoice("Wholesale", "Uuzaji wa jumla", "Wholesale"),
-    BusinessTypeChoice("Service", "Huduma", "Services"),
-    BusinessTypeChoice("Stationery & Services", "Vifaa vya ofisi na huduma", "Stationery & services"),
-    BusinessTypeChoice("Manufacturing", "Uzalishaji", "Manufacturing"),
-    BusinessTypeChoice("Restaurant", "Mgahawa", "Restaurant"),
-    BusinessTypeChoice("Pharmacy", "Duka la dawa", "Pharmacy")
+    BusinessTypeChoice("Retail", "Rejareja", "Retail", Icons.Outlined.Store),
+    BusinessTypeChoice("Wholesale", "Uuzaji wa jumla", "Wholesale", Icons.Outlined.ShoppingCart),
+    BusinessTypeChoice("Service", "Huduma", "Services", Icons.Outlined.Build),
+    BusinessTypeChoice("Stationery & Services", "Vifaa vya ofisi na huduma", "Stationery & services", Icons.Outlined.Description),
+    BusinessTypeChoice("Manufacturing", "Uzalishaji", "Manufacturing", Icons.Outlined.PrecisionManufacturing),
+    BusinessTypeChoice("Restaurant", "Mgahawa", "Restaurant", Icons.Outlined.Restaurant),
+    BusinessTypeChoice("Pharmacy", "Duka la dawa", "Pharmacy", Icons.Outlined.LocalPharmacy)
 )
 
 private data class SetupMarket(
@@ -90,10 +109,19 @@ fun WorkspaceLoadingScreen(
     val colors = MaterialTheme.colorScheme
     val transition = rememberInfiniteTransition(label = "workspace_loading")
     val pulse by transition.animateFloat(
-        initialValue = 0.94f,
-        targetValue = 1.04f,
-        animationSpec = infiniteRepeatable(tween(900), repeatMode = RepeatMode.Reverse),
+        initialValue = 0.98f,
+        targetValue = 1.02f,
+        animationSpec = infiniteRepeatable(tween(1200), repeatMode = RepeatMode.Reverse),
         label = "workspace_loading_pulse"
+    )
+    val orbitRotation by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1800, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "workspace_loading_orbit"
     )
     val title = when {
         isSwahili && isSavingSetup -> "Tunatunza mipangilio yako"
@@ -123,19 +151,38 @@ fun WorkspaceLoadingScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            Surface(
-                modifier = Modifier.size(96.dp),
-                shape = CircleShape,
-                color = colors.primaryContainer,
-                border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.16f))
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(
-                        text = "UP",
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Black,
-                        color = colors.onPrimaryContainer
-                    )
+            Box(modifier = Modifier.size(112.dp), contentAlignment = Alignment.Center) {
+                Surface(
+                    modifier = Modifier.size(104.dp),
+                    shape = CircleShape,
+                    color = colors.surface.copy(alpha = 0.35f),
+                    border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.18f))
+                ) {}
+                Box(
+                    modifier = Modifier.size(104.dp).rotate(orbitRotation),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    Surface(
+                        modifier = Modifier.offset(y = (-2).dp).size(13.dp),
+                        shape = CircleShape,
+                        color = colors.secondary,
+                        border = BorderStroke(2.dp, colors.surface)
+                    ) {}
+                }
+                Surface(
+                    modifier = Modifier.size(76.dp),
+                    shape = CircleShape,
+                    color = colors.primaryContainer,
+                    border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.2f))
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "UP",
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Black,
+                            color = colors.onPrimaryContainer
+                        )
+                    }
                 }
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -255,11 +302,12 @@ fun BusinessSetupScreen(
     val canSave = businessName.isNotBlank() && selectedBusinessType.isNotBlank() && (!taxEnabled || validTaxRate != null)
     val posColors = LocalPosColors.current
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().testTag("business_setup_screen"),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth().testTag("business_setup_screen"),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Surface(
@@ -298,14 +346,23 @@ fun BusinessSetupScreen(
                     title = if (isSwahili) "Aina ya biashara" else "Business type",
                     subtitle = if (isSwahili) "Hii husaidia kupanga menyu na huduma zinazokufaa." else "This tailors the tools and workflows you see."
                 )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    businessTypeChoices.forEach { choice ->
-                        FilterChip(
-                            selected = selectedBusinessType == choice.value,
-                            onClick = { selectedBusinessType = choice.value },
-                            label = { Text(if (isSwahili) choice.swahiliLabel else choice.englishLabel) },
-                            modifier = Modifier.testTag("business_type_${choice.value.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')}")
-                        )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    businessTypeChoices.chunked(2).forEach { rowChoices ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            rowChoices.forEach { choice ->
+                                BusinessTypeCard(
+                                    choice = choice,
+                                    selected = selectedBusinessType == choice.value,
+                                    isSwahili = isSwahili,
+                                    onClick = { selectedBusinessType = choice.value },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (rowChoices.size == 1) Spacer(Modifier.weight(1f))
+                        }
                     }
                 }
             }
@@ -433,73 +490,148 @@ fun BusinessSetupScreen(
             }
         }
 
-        errorMessage?.let { message ->
-            item {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.errorContainer
+        }
+        Surface(
+            modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
+            color = MaterialTheme.colorScheme.surface,
+            shadowElevation = 8.dp
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                errorMessage?.let { message ->
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.errorContainer
+                    ) {
+                        Text(
+                            text = message,
+                            modifier = Modifier.padding(12.dp),
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+                Button(
+                    onClick = {
+                        val profile = BusinessDnaEngine.findMatchingProfile(selectedBusinessType)
+                        val rateBps = if (taxEnabled) ((validTaxRate ?: 0.0) * 100.0).toLong() else 0L
+                        val updatedBusiness = business.copy(
+                            name = businessName.trim(),
+                            businessType = selectedBusinessType,
+                            businessCategory = selectedBusinessType,
+                            industryProfiles = (business.industryProfiles + listOfNotNull(profile?.name)).distinct(),
+                            country = selectedMarket.country,
+                            currency = selectedMarket.currency,
+                            baseCurrency = selectedMarket.currency,
+                            timezone = selectedMarket.timezone,
+                            taxRateBps = rateBps,
+                            phone = phone.trim(),
+                            tinNumber = tinNumber.trim(),
+                            taxInclusivePricing = taxInclusivePricing,
+                            enableItemModule = true,
+                            enableStockMaintenance = stockTrackingEnabled,
+                            allowNegativeStock = stockTrackingEnabled && allowNegativeStock,
+                            enableRestaurantModule = selectedBusinessType == "Restaurant",
+                            enablePharmacyModule = selectedBusinessType == "Pharmacy",
+                            enableManufacturingBom = selectedBusinessType == "Manufacturing",
+                            initialSetupComplete = true
+                        )
+                        errorMessage = null
+                        isSaving = true
+                        onSaveBusiness(updatedBusiness) { result ->
+                            result.exceptionOrNull()?.let { error ->
+                                isSaving = false
+                                errorMessage = error.localizedMessage
+                                    ?: if (isSwahili) "Mipangilio haikuhifadhiwa. Jaribu tena." else "Setup could not be saved. Please try again."
+                            }
+                        }
+                    },
+                    enabled = canSave,
+                    modifier = Modifier.fillMaxWidth().height(54.dp).testTag("setup_continue_button"),
+                    shape = RoundedCornerShape(16.dp)
                 ) {
                     Text(
-                        text = message,
-                        modifier = Modifier.padding(14.dp),
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        style = MaterialTheme.typography.bodyMedium
+                        if (isSwahili) "Hifadhi mipangilio na uendelee" else "Save setup and continue",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Text(
+                    if (isSwahili) "Unaweza kubadilisha mipangilio hii baadaye kwenye Settings." else "You can update these settings later from Settings.",
+                    modifier = Modifier.fillMaxWidth(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = posColors.mutedText
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BusinessTypeCard(
+    choice: BusinessTypeChoice,
+    selected: Boolean,
+    isSwahili: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = MaterialTheme.colorScheme
+    val label = if (isSwahili) choice.swahiliLabel else choice.englishLabel
+    val selectionTag = choice.value.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
+
+    Card(
+        modifier = modifier
+            .heightIn(min = 92.dp)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .testTag("business_type_$selectionTag"),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (selected) colors.primaryContainer.copy(alpha = 0.7f) else colors.surface
+        ),
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) colors.primary else colors.outlineVariant
+        )
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    modifier = Modifier.size(36.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (selected) colors.primary.copy(alpha = 0.12f) else colors.surfaceVariant
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = choice.icon,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                            tint = if (selected) colors.primary else colors.onSurfaceVariant
+                        )
+                    }
+                }
+                if (selected) {
+                    Icon(
+                        imageVector = Icons.Outlined.CheckCircle,
+                        contentDescription = if (isSwahili) "Imechaguliwa" else "Selected",
+                        modifier = Modifier.size(19.dp),
+                        tint = colors.primary
                     )
                 }
             }
-        }
-
-        item {
-            Button(
-                onClick = {
-                    val profile = BusinessDnaEngine.findMatchingProfile(selectedBusinessType)
-                    val rateBps = if (taxEnabled) ((validTaxRate ?: 0.0) * 100.0).toLong() else 0L
-                    val updatedBusiness = business.copy(
-                        name = businessName.trim(),
-                        businessType = selectedBusinessType,
-                        businessCategory = selectedBusinessType,
-                        industryProfiles = (business.industryProfiles + listOfNotNull(profile?.name)).distinct(),
-                        country = selectedMarket.country,
-                        currency = selectedMarket.currency,
-                        baseCurrency = selectedMarket.currency,
-                        timezone = selectedMarket.timezone,
-                        taxRateBps = rateBps,
-                        phone = phone.trim(),
-                        tinNumber = tinNumber.trim(),
-                        taxInclusivePricing = taxInclusivePricing,
-                        enableItemModule = true,
-                        enableStockMaintenance = stockTrackingEnabled,
-                        allowNegativeStock = stockTrackingEnabled && allowNegativeStock,
-                        enableRestaurantModule = selectedBusinessType == "Restaurant",
-                        enablePharmacyModule = selectedBusinessType == "Pharmacy",
-                        enableManufacturingBom = selectedBusinessType == "Manufacturing",
-                        initialSetupComplete = true
-                    )
-                    errorMessage = null
-                    isSaving = true
-                    onSaveBusiness(updatedBusiness) { result ->
-                        result.exceptionOrNull()?.let { error ->
-                            isSaving = false
-                            errorMessage = error.localizedMessage
-                                ?: if (isSwahili) "Mipangilio haikuhifadhiwa. Jaribu tena." else "Setup could not be saved. Please try again."
-                        }
-                    }
-                },
-                enabled = canSave,
-                modifier = Modifier.fillMaxWidth().height(54.dp).testTag("setup_continue_button"),
-                shape = RoundedCornerShape(16.dp)
-            ) {
-                Text(
-                    if (isSwahili) "Hifadhi mipangilio na uendelee" else "Save setup and continue",
-                    fontWeight = FontWeight.Bold
-                )
-            }
             Text(
-                if (isSwahili) "Unaweza kubadilisha mipangilio hii baadaye kwenye Settings." else "You can update these settings later from Settings.",
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = posColors.mutedText
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                color = colors.onSurface
             )
         }
     }

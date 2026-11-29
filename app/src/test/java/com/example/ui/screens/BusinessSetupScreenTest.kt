@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -51,13 +52,13 @@ class BusinessSetupScreenTest {
             }
         }
 
-        composeRule.onNodeWithTag("business_setup_screen")
-            .performScrollToNode(hasTestTag("setup_continue_button"))
         composeRule.onNodeWithTag("setup_continue_button").assertIsNotEnabled()
 
         composeRule.onNodeWithTag("business_setup_screen")
             .performScrollToNode(hasTestTag("business_type_restaurant"))
-        composeRule.onNodeWithTag("business_type_restaurant").performClick()
+        composeRule.onNodeWithTag("business_type_restaurant")
+            .performClick()
+            .assertIsSelected()
 
         composeRule.onNodeWithTag("business_setup_screen")
             .performScrollToNode(hasTestTag("setup_market_kes"))
@@ -67,8 +68,6 @@ class BusinessSetupScreenTest {
             .performScrollToNode(hasTestTag("setup_tax_inclusive"))
         composeRule.onNodeWithTag("setup_tax_inclusive").performClick()
 
-        composeRule.onNodeWithTag("business_setup_screen")
-            .performScrollToNode(hasTestTag("setup_continue_button"))
         composeRule.onNodeWithTag("setup_continue_button")
             .assertIsEnabled()
             .performClick()
