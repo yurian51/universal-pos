@@ -352,6 +352,7 @@ class PosRepository(
                     mapOf(
                         "name" to bizName,
                         "businessType" to "Retail",
+                        "initialSetupComplete" to false,
                         "country" to "Tanzania",
                         "currency" to "TZS",
                         "timezone" to java.util.TimeZone.getDefault().id,
@@ -1083,6 +1084,10 @@ class PosRepository(
                     "name" to business.name.take(120),
                     "businessType" to business.businessType.take(60),
                     "businessCategory" to business.businessCategory.take(80),
+                    "initialSetupComplete" to business.initialSetupComplete,
+                    "enableItemModule" to business.enableItemModule,
+                    "enableStockMaintenance" to business.enableStockMaintenance,
+                    "enableManufacturingBom" to business.enableManufacturingBom,
                     "industryProfiles" to business.industryProfiles.take(24),
                     "country" to business.country.take(80),
                     "currency" to business.currency.take(10),

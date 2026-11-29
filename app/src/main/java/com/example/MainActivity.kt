@@ -56,6 +56,8 @@ import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.AuthViewModel
 import com.example.ui.auth.configureAppCheck
 import com.example.ui.navigation.PosAppScaffold
+import com.example.ui.screens.BusinessSetupScreen
+import com.example.ui.screens.WorkspaceLoadingScreen
 import com.example.ui.theme.LocalPosColors
 import com.example.ui.theme.UniversalPosTheme
 import com.google.firebase.Firebase
@@ -209,43 +211,47 @@ fun AppNavigation(
                 )
             }
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-            if (uiState.isBootstrapping) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                        modifier = Modifier.padding(24.dp)
-                    ) {
-                        CircularProgressIndicator()
-                        Spacer(Modifier.height(12.dp))
-                        Text(
-                            text = "Initializing Universal POS Workspace...",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        Spacer(Modifier.height(6.dp))
-                    }
+            val activeBusiness = uiState.activeBusiness
+            val hasActiveBusinessId = !uiState.userProfile?.activeBusinessId.isNullOrBlank()
+            when {
+                uiState.isBootstrapping -> {
+                    WorkspaceLoadingScreen(isSwahili = uiState.language == "sw")
                 }
-            } else if (uiState.activeBusiness == null && uiState.userProfile?.activeBusinessId.isNullOrBlank()) {
-                BootstrapRecoveryScreen(
-                    errorMessage = uiState.errorMessage ?: "Workspace setup did not finish. Check internet access and retry.",
-                    onRetry = { viewModel.retryWorkspaceBootstrap() },
-                    onSignOut = {
-                        authViewModel.signOut(credentialManager = CredentialManager.create(context))
-                    }
-                )
-            } else {
-                PosAppScaffold(
-                    state = uiState,
-                    viewModel = viewModel,
-                    isDarkTheme = isDarkTheme,
-                    hasInternet = hasInternet,
-                    onToggleDarkTheme = onToggleDarkTheme,
-                    prefs = prefs,
-                    prefsStore = prefsStore,
-                    onSignOut = {
-                        authViewModel.signOut(credentialManager = CredentialManager.create(context))
-                    }
-                )
+                activeBusiness == null && (uiState.errorMessage != null || !hasActiveBusinessId) -> {
+                    BootstrapRecoveryScreen(
+                        errorMessage = uiState.errorMessage ?: "Workspace setup did not finish. Check internet access and retry.",
+                        onRetry = { viewModel.retryWorkspaceBootstrap() },
+                        onSignOut = {
+                            authViewModel.signOut(credentialManager = CredentialManager.create(context))
+                        }
+                    )
+                }
+                activeBusiness == null -> {
+                    WorkspaceLoadingScreen(isSwahili = uiState.language == "sw")
+                }
+                !activeBusiness.initialSetupComplete -> {
+                    BusinessSetupScreen(
+                        business = activeBusiness,
+                        isSwahili = uiState.language == "sw",
+                        onSaveBusiness = { business, onResult ->
+                            viewModel.updateBusinessSettings(business, onResult)
+                        }
+                    )
+                }
+                else -> {
+                    PosAppScaffold(
+                        state = uiState,
+                        viewModel = viewModel,
+                        isDarkTheme = isDarkTheme,
+                        hasInternet = hasInternet,
+                        onToggleDarkTheme = onToggleDarkTheme,
+                        prefs = prefs,
+                        prefsStore = prefsStore,
+                        onSignOut = {
+                            authViewModel.signOut(credentialManager = CredentialManager.create(context))
+                        }
+                    )
+                }
             }
         }
     }

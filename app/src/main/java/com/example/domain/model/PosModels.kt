@@ -133,6 +133,7 @@ data class Business(
     val profitAlertCashVarianceMinor: Long = 500000L,
     val ownerId: String = "",
     val memberUids: List<String> = emptyList(),
+    val initialSetupComplete: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
