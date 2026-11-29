@@ -20,7 +20,6 @@ import com.example.domain.model.Branch
 import com.example.domain.model.Business
 import com.example.domain.model.Sale
 import com.example.ui.auth.AuthScreenContent
-import com.example.ui.auth.AuthLoadingMethod
 import com.example.ui.auth.AuthUiState
 import com.example.ui.auth.AuthUiStatus
 import com.example.ui.screens.DashboardScreen
@@ -204,8 +203,7 @@ class StartupAndAppDatabaseTest {
                 AuthScreenContent(
                     authState = AuthUiState(
                         status = AuthUiStatus.SigningIn,
-                        isLoading = true,
-                        loadingMethod = AuthLoadingMethod.GOOGLE
+                        isLoading = true
                     ),
                     onGoogleSignIn = {}
                 )

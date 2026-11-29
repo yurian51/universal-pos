@@ -289,6 +289,8 @@ fun PosTerminalScreen(
                         selectedCategory = "All"
                     },
                     products = filteredProducts,
+                    warehouseNames = warehouseNames,
+                    defaultWarehouseName = defaultWarehouseName,
                     currency = currency,
                     useWholesale = state.selectedCustomer?.priceTier == "WHOLESALE",
                     pharmacyEnabled = pharmacyEnabled,
@@ -380,6 +382,8 @@ fun PosTerminalScreen(
                             selectedCategory = "All"
                         },
                         products = filteredProducts,
+                        warehouseNames = warehouseNames,
+                        defaultWarehouseName = defaultWarehouseName,
                         currency = currency,
                         useWholesale = state.selectedCustomer?.priceTier == "WHOLESALE",
                         pharmacyEnabled = pharmacyEnabled,
@@ -839,6 +843,8 @@ private fun CatalogPane(
     onCategorySelect: (String) -> Unit,
     onClearFilters: () -> Unit,
     products: List<Product>,
+    warehouseNames: Map<String, String>,
+    defaultWarehouseName: String?,
     currency: String,
     useWholesale: Boolean,
     pharmacyEnabled: Boolean,

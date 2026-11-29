@@ -1078,6 +1078,7 @@ private fun AnalysisChartCard(chart: AnalysisChartSpec) {
                     }
                 }
             }
+            }
         }
     }
 }

@@ -72,7 +72,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import android.graphics.BitmapFactory
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.ImageBitmap
@@ -88,6 +92,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.domain.model.AppBrand
+import com.example.ui.theme.AzureContainerDark
 import com.example.ui.theme.AzurePrimary500
 import com.example.ui.theme.AzurePrimary600
 import com.example.ui.theme.Emerald500
@@ -130,10 +135,6 @@ fun AuthScreen(
                 authViewModel.signInWithGoogle(context, manager)
             }
         },
-        onEmailSignIn = authViewModel::signInWithEmail,
-        onEmailSignUp = authViewModel::signUpWithEmail,
-        onPasswordReset = authViewModel::sendPasswordReset,
-        onResendVerification = authViewModel::resendEmailVerification,
         onClearError = { authViewModel.clearError() }
     )
 }
@@ -183,10 +184,6 @@ private val AUTH_PILLARS = listOf(
 fun AuthScreenContent(
     authState: AuthUiState,
     onGoogleSignIn: () -> Unit,
-    onEmailSignIn: (String, String) -> Unit = { _, _ -> },
-    onEmailSignUp: (String, String, String) -> Unit = { _, _, _ -> },
-    onPasswordReset: (String) -> Unit = {},
-    onResendVerification: (String, String) -> Unit = { _, _ -> },
     onClearError: () -> Unit = {}
 ) {
     var selectedAuthTab by remember { mutableIntStateOf(0) }
@@ -255,10 +252,6 @@ fun AuthScreenContent(
                             onClearError()
                         },
                         onGoogleSignIn = onGoogleSignIn,
-                        onEmailSignIn = onEmailSignIn,
-                        onEmailSignUp = onEmailSignUp,
-                        onPasswordReset = onPasswordReset,
-                        onResendVerification = onResendVerification,
                         modifier = Modifier
                             .weight(0.88f)
                             .widthIn(max = 470.dp)
@@ -294,10 +287,6 @@ fun AuthScreenContent(
                                 onClearError()
                             },
                             onGoogleSignIn = onGoogleSignIn,
-                            onEmailSignIn = onEmailSignIn,
-                            onEmailSignUp = onEmailSignUp,
-                            onPasswordReset = onPasswordReset,
-                            onResendVerification = onResendVerification,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -716,10 +705,6 @@ private fun AuthPortalCard(
     isSwahili: Boolean,
     onSelectTab: (Int) -> Unit,
     onGoogleSignIn: () -> Unit,
-    onEmailSignIn: (String, String) -> Unit,
-    onEmailSignUp: (String, String, String) -> Unit,
-    onPasswordReset: (String) -> Unit,
-    onResendVerification: (String, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val posColors = LocalPosColors.current
@@ -804,9 +789,9 @@ private fun AuthPortalCard(
                     )
                     Text(
                         text = if (isSwahili) {
-                            "Google na barua pepe zilizothibitishwa"
+                            "Ingia kwa akaunti ya Google iliyothibitishwa"
                         } else {
-                            "Google + verified email identity • Zero-Trust POS"
+                            "Verified Google Identity • Zero-Trust POS"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = posColors.mutedText
@@ -871,43 +856,39 @@ private fun AuthPortalCard(
             Text(
                 text = if (selectedAuthTab == 0) {
                     if (isSwahili) {
-                        "Tumia barua pepe na nenosiri au akaunti ya Google kuingia kwenye biashara yako."
+                        "Tumia akaunti yako ya Google kuingia moja kwa moja kwenye biashara, stoo na leja zako."
                     } else {
-                        "Sign in with email and password or use Google to access your business workspace."
+                        "Continue with your Google account to access your business workspace, inventory, and ledgers."
                     }
                 } else {
                     if (isSwahili) {
-                        "Fungua akaunti kwa barua pepe na uthibitishe anwani yako, au jisajili kwa Google."
+                        "Fungua nafasi mpya ya biashara moja kwa moja kwa akaunti yako ya Google."
                     } else {
-                        "Create an account with email and verify your address, or sign up with Google."
+                        "Create a new business workspace in seconds using your verified Google account."
                     }
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            AuthEmailForm(
-                authState = authState,
-                isSignUp = selectedAuthTab == 1,
-                isSwahili = isSwahili,
-                onSignIn = onEmailSignIn,
-                onSignUp = onEmailSignUp,
-                onPasswordReset = onPasswordReset,
-                onResendVerification = onResendVerification
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                HorizontalDivider(modifier = Modifier.weight(1f), color = posColors.border)
-                Text(
-                    text = if (isSwahili) "AU" else "OR",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = posColors.mutedText
-                )
-                HorizontalDivider(modifier = Modifier.weight(1f), color = posColors.border)
+            AnimatedVisibility(visible = !authState.errorMessage.isNullOrBlank()) {
+                Surface(
+                    color = posColors.dangerContainer,
+                    border = BorderStroke(1.dp, posColors.danger.copy(alpha = 0.35f)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("auth_error_banner")
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                ) {
+                    Text(
+                        text = authState.errorMessage.orEmpty(),
+                        color = posColors.danger,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
             }
 
             Button(
@@ -926,7 +907,7 @@ private fun AuthPortalCard(
                 ),
                 elevation = ButtonDefaults.buttonElevation(defaultElevation = 3.dp)
             ) {
-                if (authState.loadingMethod == AuthLoadingMethod.GOOGLE) {
+                if (authState.isLoading) {
                     AuthProgressIndicator(
                         modifier = Modifier
                             .size(20.dp)
