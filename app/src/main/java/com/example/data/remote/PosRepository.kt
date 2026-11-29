@@ -250,11 +250,11 @@ class PosRepository(
 
     private fun <T> safeCollectionFlow(
         path: String,
-        flowFactory: () -> Flow<List<T>>
+        flowFactory: (String) -> Flow<List<T>>
     ): Flow<List<T>> = flow {
         val uid = requireUserId()
         emitAll(
-            flowFactory().catch { error ->
+            flowFactory(uid).catch { error ->
                 val firestoreError = generateSequence(error) { it.cause }
                     .filterIsInstance<FirebaseFirestoreException>()
                     .firstOrNull()
@@ -283,38 +283,6 @@ class PosRepository(
                 UserProfile::class.java,
                 DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
             )
-            if (platformAdminAllowed) {
-                val adminDisplayName = existingUser?.displayName?.ifBlank { displayName }
-                    ?.takeIf { it.isNotBlank() } ?: "Platform Admin"
-                if (existingUser != null) {
-                    upsertUserDirectoryEntry(uid, adminDisplayName, email)
-                    return Result.success(existingUser)
-                }
-                userRef.set(
-                    mapOf(
-                        "userId" to uid,
-                        "displayName" to adminDisplayName.take(100),
-                        "email" to email.trim().lowercase().take(150),
-                        "activeBusinessId" to "",
-                        "activeBranchId" to "",
-                        "language" to (existingUser?.language ?: "en"),
-                        "createdAt" to (existingUser?.createdAt ?: FieldValue.serverTimestamp()),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-                upsertUserDirectoryEntry(uid, adminDisplayName, email)
-                val adminProfile = userRef.get().await().toObject(
-                    UserProfile::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                ) ?: UserProfile(
-                    id = uid,
-                    userId = uid,
-                    displayName = adminDisplayName,
-                    email = email.trim().lowercase(),
-                    language = existingUser?.language ?: "en"
-                )
-                return Result.success(adminProfile)
-            }
             if (existingUser != null && existingUser.activeBusinessId.isNotBlank()) {
                 upsertUserDirectoryEntry(uid, existingUser.displayName.ifBlank { displayName }, email.ifBlank { existingUser.email })
                 return Result.success(existingUser)
@@ -481,7 +449,7 @@ class PosRepository(
                         "email" to email.ifBlank { existingUser.email }.take(150),
                         "activeBusinessId" to businessId,
                         "activeBranchId" to branchId,
-                        "language" to existingUser.language.ifBlank { "en" },
+                        "language" to (if (existingUser.language == "sw") "sw" else "en"),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
@@ -572,11 +540,12 @@ class PosRepository(
         return try {
             val uid = requireUserId()
             val ref = db.collection("users").document(uid)
+            val normalizedLanguage = if (language == "sw") "sw" else "en"
             ref.update(
                 mapOf(
                     "activeBusinessId" to businessId,
                     "activeBranchId" to branchId,
-                    "language" to language,
+                    "language" to normalizedLanguage,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -593,8 +562,7 @@ class PosRepository(
     // Real-Time Firestore Observations (Scoped with memberUids)
     // -------------------------------------------------------------------------
     fun observeBusinesses(): Flow<List<Business>> {
-        val uid = requireUserId()
-        return safeCollectionFlow("businesses") {
+        return safeCollectionFlow("businesses") { uid ->
             db.collection("businesses")
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
@@ -611,9 +579,8 @@ class PosRepository(
     }
 
     fun observeBranches(businessId: String): Flow<List<Branch>> {
-        val uid = requireUserId()
         val path = "businesses/$businessId/branches"
-        return safeCollectionFlow(path) {
+        return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("branches")
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
@@ -622,9 +589,8 @@ class PosRepository(
     }
 
     fun observeWarehouses(businessId: String): Flow<List<Warehouse>> {
-        val uid = requireUserId()
         val path = "businesses/$businessId/warehouses"
-        return safeCollectionFlow(path) {
+        return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("warehouses")
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
@@ -633,9 +599,8 @@ class PosRepository(
     }
 
     fun observeInvoiceTemplates(businessId: String): Flow<List<InvoiceTemplateDefinition>> {
-        val uid = requireUserId()
         val path = "businesses/$businessId/invoice_templates"
-        return safeCollectionFlow(path) {
+        return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("invoice_templates")
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
@@ -659,9 +624,8 @@ class PosRepository(
     }
 
     fun observeIntegrationConnections(businessId: String): Flow<List<IntegrationConnection>> {
-        val uid = requireUserId()
         val path = "businesses/$businessId/integration_connections"
-        return safeCollectionFlow(path) {
+        return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("integration_connections")
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
@@ -685,9 +649,8 @@ class PosRepository(
     }
 
     fun observeMembers(businessId: String): Flow<List<BusinessMember>> {
-        val uid = requireUserId()
         val path = "businesses/$businessId/members"
-        return safeCollectionFlow(path) {
+        return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("members")
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
@@ -700,9 +663,8 @@ class PosRepository(
      * callers merge snapshots into Room so the production queue works offline.
      */
     fun observeServiceOrders(businessId: String): Flow<List<ServiceOrderEntity>> {
-        val uid = requireUserId()
         val path = "businesses/$businessId/service_orders"
-        return safeCollectionFlow(path) {
+        return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId)
                 .collection("service_orders")
                 .memberScopedQuery(uid, platformAdminAllowed)
@@ -754,9 +716,8 @@ class PosRepository(
     }
 
     fun observeProducts(businessId: String): Flow<List<Product>> {
-        val uid = requireUserId()
         val path = "businesses/$businessId/products"
-        return safeCollectionFlow(path) {
+        return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("products")
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
@@ -891,9 +852,8 @@ class PosRepository(
         localDb?.parkedCartDao()?.observeParkedCarts(businessId) ?: flow { emit(emptyList()) }
 
     fun observeStockMovements(businessId: String): Flow<List<StockMovement>> {
-        val uid = requireUserId()
         val path = "businesses/$businessId/stock_movements"
-        return safeCollectionFlow(path) {
+        return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("stock_movements")
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
@@ -902,9 +862,8 @@ class PosRepository(
     }
 
     fun observeCustomers(businessId: String): Flow<List<Customer>> {
-        val uid = requireUserId()
         val path = "businesses/$businessId/customers"
-        return safeCollectionFlow(path) {
+        return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("customers")
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
@@ -931,9 +890,8 @@ class PosRepository(
     }
 
     fun observeSuppliers(businessId: String): Flow<List<Supplier>> {
-        val uid = requireUserId()
         val path = "businesses/$businessId/suppliers"
-        return safeCollectionFlow(path) {
+        return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("suppliers")
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
@@ -942,9 +900,8 @@ class PosRepository(
     }
 
     fun observePurchases(businessId: String): Flow<List<PurchaseOrder>> {
-        val uid = requireUserId()
         val path = "businesses/$businessId/purchases"
-        return safeCollectionFlow(path) {
+        return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("purchases")
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
@@ -953,9 +910,8 @@ class PosRepository(
     }
 
     fun observeSales(businessId: String): Flow<List<Sale>> {
-        val uid = requireUserId()
         val path = "businesses/$businessId/sales"
-        return safeCollectionFlow(path) {
+        return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("sales")
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
@@ -964,9 +920,8 @@ class PosRepository(
     }
 
     fun observePayments(businessId: String): Flow<List<PaymentRecord>> {
-        val uid = requireUserId()
         val path = "businesses/$businessId/payments"
-        return safeCollectionFlow(path) {
+        return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("payments")
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
@@ -975,9 +930,8 @@ class PosRepository(
     }
 
     fun observeRefunds(businessId: String): Flow<List<RefundRecord>> {
-        val uid = requireUserId()
         val path = "businesses/$businessId/refunds"
-        return safeCollectionFlow(path) {
+        return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("refunds")
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
@@ -986,9 +940,8 @@ class PosRepository(
     }
 
     fun observeExpenses(businessId: String): Flow<List<Expense>> {
-        val uid = requireUserId()
         val path = "businesses/$businessId/expenses"
-        return safeCollectionFlow(path) {
+        return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("expenses")
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
@@ -997,9 +950,8 @@ class PosRepository(
     }
 
     fun observeCashSessions(businessId: String): Flow<List<CashSession>> {
-        val uid = requireUserId()
         val path = "businesses/$businessId/cash_sessions"
-        return safeCollectionFlow(path) {
+        return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("cash_sessions")
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
@@ -1008,9 +960,8 @@ class PosRepository(
     }
 
     fun observeAuditLogs(businessId: String): Flow<List<AuditLog>> {
-        val uid = requireUserId()
         val path = "businesses/$businessId/audit_logs"
-        return safeCollectionFlow(path) {
+        return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("audit_logs")
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
@@ -1019,9 +970,8 @@ class PosRepository(
     }
 
     fun observeLedgerAccounts(businessId: String): Flow<List<LedgerAccount>> {
-        val uid = requireUserId()
         val path = "businesses/$businessId/accounts"
-        return safeCollectionFlow(path) {
+        return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("accounts")
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
@@ -1030,9 +980,8 @@ class PosRepository(
     }
 
     fun observeJournalEntries(businessId: String): Flow<List<JournalEntry>> {
-        val uid = requireUserId()
         val path = "businesses/$businessId/journal_entries"
-        return safeCollectionFlow(path) {
+        return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("journal_entries")
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
@@ -1041,9 +990,8 @@ class PosRepository(
     }
 
     fun observeDiningTables(businessId: String): Flow<List<DiningTable>> {
-        val uid = requireUserId()
         val path = "businesses/$businessId/tables"
-        return safeCollectionFlow(path) {
+        return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("tables")
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
@@ -1141,7 +1089,7 @@ class PosRepository(
                     "syncShareCode" to business.syncShareCode.take(32),
                     "roundOffStepMinor" to business.roundOffStepMinor.coerceIn(0L, 1000L),
                     "requireMobileMoneyRef" to business.requireMobileMoneyRef,
-                    "parkedBillStaleHours" to business.parkedBillStaleHours.coerceIn(1L, 168L),
+                    "parkedBillStaleHours" to business.parkedBillStaleHours.coerceIn(1L, 72L),
                     "reserveStockForParkedBills" to business.reserveStockForParkedBills,
                     "managerOverridePin" to business.managerOverridePin.ifBlank { "1234" }.take(12),
                     "cashierMaxDiscountPct" to business.cashierMaxDiscountPct.coerceIn(0L, 100L),
@@ -3131,7 +3079,7 @@ class PosRepository(
                         "taxEnabled" to taxEnabled,
                         "subtotalMinor" to totals.subtotalMinor,
                         "discountMinor" to totals.totalDiscountMinor,
-                        "discountAppliedBy" to resolvedDiscountAuthor.take(120),
+                        "discountAppliedBy" to resolvedDiscountAuthor.take(100),
                         "taxMinor" to totals.taxMinor,
                         "additionalChargeLabel" to totals.additionalChargeLabel.take(100),
                         "additionalChargeMinor" to totals.additionalChargeMinor,
@@ -5689,10 +5637,10 @@ class PosRepository(
                     mapOf(
                         "name" to table.name.take(60),
                         "seats" to table.seats.coerceIn(1L, 40L),
-                        "status" to table.status,
+                        "status" to table.status.ifBlank { "AVAILABLE" },
                         "activeOrderSummary" to table.activeOrderSummary.take(300),
                         "waiterName" to table.waiterName.take(100),
-                        "kitchenStatus" to table.kitchenStatus,
+                        "kitchenStatus" to table.kitchenStatus.ifBlank { "SERVED" },
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()

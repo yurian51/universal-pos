@@ -97,10 +97,19 @@ service cloud.firestore {
       );
     }
 
+    function subdocHasAnyPerm(businessId, prev, perms) {
+      return prev.ownerId == request.auth.uid || (
+        request.auth.uid in prev.memberUids &&
+        exists(memberPath(businessId)) &&
+        memberAllows(memberData(businessId), perms)
+      );
+    }
+
     function hasAnyPermission(businessId, perms) {
+      let biz = businessDoc(businessId).data;
       return isSignedIn() && (
-        businessDoc(businessId).data.ownerId == request.auth.uid || (
-          request.auth.uid in businessDoc(businessId).data.memberUids &&
+        biz.ownerId == request.auth.uid || (
+          request.auth.uid in biz.memberUids &&
           exists(memberPath(businessId)) &&
           memberAllows(memberData(businessId), perms)
         )
@@ -126,7 +135,13 @@ service cloud.firestore {
     }
 
     function optStr(data, key, maxLen) {
-      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
+      let v = data.get(key, '');
+      return v == null || (v is string && v.size() <= maxLen);
+    }
+
+    function optIntGe0(data, key) {
+      let v = data.get(key, 0);
+      return v is int && v >= 0;
     }
 
     // -------------------------------------------------------------------------
@@ -163,6 +178,7 @@ service cloud.firestore {
              data.get('printerWidthMm', 80) in [58, 80] &&
              data.get('receiptQrSize', 'COMPACT') in ['SMALL', 'COMPACT', 'STANDARD'] &&
              data.get('dateFormat', 'DD/MM/YYYY') in ['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD'] &&
+              data.get('timeFormat', '24H') in ['12H', '24H'] &&
              data.get('decimalSeparator', '.') in ['.', ','] &&
              data.get('groupingSeparator', ',') in ['.', ',', ' ', "'"] &&
              data.get('quantityDecimalPlaces', 0) is int && data.get('quantityDecimalPlaces', 0) >= 0 && data.get('quantityDecimalPlaces', 0) <= 4 &&
@@ -224,36 +240,38 @@ service cloud.firestore {
     function isValidProduct(data) {
       return isValidId(data.branchId) &&
              optStr(data, 'warehouseId', 128) &&
-             data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
-             data.sku is string && data.sku.size() >= 1 && data.sku.size() <= 64 &&
+             sMax(data.name, 160) && data.name.size() >= 1 &&
+             sMax(data.sku, 64) && data.sku.size() >= 1 &&
              optStr(data, 'barcode', 64) &&
              optStr(data, 'hsnCode', 40) &&
-             (!('mrpMinor' in data) || (data.mrpMinor is int && data.mrpMinor >= 0)) &&
-             data.category is string && data.category.size() >= 1 && data.category.size() <= 80 &&
+             data.get('mrpMinor', 0) is int && data.get('mrpMinor', 0) >= 0 &&
+             sMax(data.category, 80) && data.category.size() >= 1 &&
              optStr(data, 'brand', 80) &&
              optStr(data, 'variantName', 80) &&
              optStr(data, 'size', 40) &&
              optStr(data, 'color', 40) &&
              optStr(data, 'weightOrMeasure', 60) &&
-             data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 30 &&
+             data.get('itemType', 'PRODUCT') in ['PRODUCT', 'SERVICE'] &&
+             optStr(data, 'description', 500) &&
+             sMax(data.unit, 30) && data.unit.size() >= 1 &&
              data.purchasePriceMinor is int && data.purchasePriceMinor >= 0 &&
              data.sellingPriceMinor is int && data.sellingPriceMinor >= 0 &&
              data.wholesalePriceMinor is int && data.wholesalePriceMinor >= 0 &&
              data.taxRateBps is int && data.taxRateBps >= 0 && data.taxRateBps <= 5000 &&
-             (!('taxCalculationType' in data) || data.taxCalculationType in ['PERCENTAGE', 'FIXED_AMOUNT']) &&
-             (!('fixedTaxMinorPerUnit' in data) || (data.fixedTaxMinorPerUnit is int && data.fixedTaxMinorPerUnit >= 0)) &&
+             data.get('taxCalculationType', 'PERCENTAGE') in ['PERCENTAGE', 'FIXED_AMOUNT'] &&
+             data.get('fixedTaxMinorPerUnit', 0) is int && data.get('fixedTaxMinorPerUnit', 0) >= 0 &&
              data.stockQty is int && (data.stockQty >= 0 || businessDoc(data.businessId).data.get('allowNegativeStock', false) == true) &&
              data.minStockLevel is int && data.minStockLevel >= 0 &&
-             (!('damagedQty' in data) || (data.damagedQty is int && data.damagedQty >= 0)) &&
-             (!('expiredQty' in data) || (data.expiredQty is int && data.expiredQty >= 0)) &&
-             (!('warrantyMonths' in data) || (data.warrantyMonths is int && data.warrantyMonths >= 0 && data.warrantyMonths <= 240)) &&
+             data.get('damagedQty', 0) is int && data.get('damagedQty', 0) >= 0 &&
+             data.get('expiredQty', 0) is int && data.get('expiredQty', 0) >= 0 &&
+             data.get('warrantyMonths', 0) is int && data.get('warrantyMonths', 0) >= 0 && data.get('warrantyMonths', 0) <= 240 &&
              optStr(data, 'batchNumber', 64) &&
              optStr(data, 'serialNumber', 80) &&
              optStr(data, 'expiryDateIso', 32) &&
-             (!('requiresPrescription' in data) || data.requiresPrescription is bool) &&
+             data.get('requiresPrescription', false) is bool &&
              optStr(data, 'manufacturer', 120) &&
              optStr(data, 'registrationRef', 80) &&
-             (!('isQuarantined' in data) || data.isQuarantined is bool) &&
+             data.get('isQuarantined', false) is bool &&
              data.isActive is bool &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
@@ -326,6 +344,7 @@ service cloud.firestore {
              data.status in ['ORDERED', 'PARTIAL', 'RECEIVED', 'RETURNED', 'CANCELLED'] &&
              data.totalCostMinor is int && data.totalCostMinor >= 0 &&
              data.paidAmountMinor is int && data.paidAmountMinor >= 0 && data.paidAmountMinor <= data.totalCostMinor &&
+             data.get('balanceMinor', 0) is int && data.get('balanceMinor', 0) >= 0 &&
              optStr(data, 'invoiceNumber', 80) &&
              optStr(data, 'notes', 300) &&
              data.items is list && data.items.size() >= 1 && data.items.size() <= 100 &&
@@ -334,8 +353,8 @@ service cloud.firestore {
     }
 
     function isValidSale(data) {
-      return data.receiptNumber is string && data.receiptNumber.size() >= 2 && data.receiptNumber.size() <= 64 &&
-             data.idempotencyKey is string && data.idempotencyKey.size() >= 4 && data.idempotencyKey.size() <= 128 &&
+      return sMax(data.receiptNumber, 64) && data.receiptNumber.size() >= 2 &&
+             sMax(data.idempotencyKey, 128) && data.idempotencyKey.size() >= 4 &&
              isValidId(data.branchId) &&
              isValidId(data.cashierUid) &&
              optStr(data, 'cashierName', 100) &&
@@ -348,6 +367,7 @@ service cloud.firestore {
              data.taxMinor is int && data.taxMinor >= 0 &&
              data.totalMinor is int && data.totalMinor >= 0 &&
              data.paidMinor is int && data.paidMinor >= 0 &&
+             optIntGe0(data, 'dueAmountMinor') &&
              data.balanceMinor is int &&
              data.refundedMinor is int && data.refundedMinor >= 0 && data.refundedMinor <= data.totalMinor &&
              data.costOfGoodsMinor is int && data.costOfGoodsMinor >= 0 &&
@@ -360,10 +380,10 @@ service cloud.firestore {
              optStr(data, 'invoicePrefix', 16) &&
              optStr(data, 'dueDateIso', 32) &&
              optStr(data, 'transactionTimeLabel', 32) &&
-             (!('taxEnabled' in data) || data.taxEnabled is bool) &&
+             data.get('taxEnabled', true) is bool &&
              optStr(data, 'additionalChargeLabel', 100) &&
-             (!('additionalChargeMinor' in data) || (data.additionalChargeMinor is int && data.additionalChargeMinor >= 0)) &&
-             (!('roundOffMinor' in data) || data.roundOffMinor is int) &&
+             optIntGe0(data, 'additionalChargeMinor') &&
+             data.get('roundOffMinor', 0) is int &&
              optStr(data, 'discountAppliedBy', 100) &&
              optStr(data, 'voidReason', 240) &&
              optStr(data, 'voidedByUid', 128) &&
@@ -377,7 +397,7 @@ service cloud.firestore {
              data.receiptNumber is string && data.receiptNumber.size() >= 2 && data.receiptNumber.size() <= 64 &&
              data.method in ['CASH', 'MPESA', 'AIRTEL_MONEY', 'MIXX_BY_YAS', 'HALOPESA', 'AZAMPESA', 'BANK_TRANSFER', 'CARD', 'CUSTOMER_CREDIT'] &&
              data.amountMinor is int && data.amountMinor > 0 &&
-             data.status in ['CONFIRMED', 'PENDING_VERIFICATION', 'FAILED', 'RECONCILIATION_REQUIRED'] &&
+             data.status in ['CONFIRMED', 'PENDING_VERIFICATION', 'FAILED', 'RECONCILIATION_REQUIRED', 'CANCELLED'] &&
              data.providerRef is string && data.providerRef.size() >= 1 && data.providerRef.size() <= 128 &&
              optStr(data, 'providerTxId', 128) &&
              data.gatewayConfigured is bool &&
@@ -556,12 +576,26 @@ service cloud.firestore {
     }
 
     function isValidBankAccount(data) {
-      return data.bankName is string && data.bankName.size() >= 2 && data.bankName.size() <= 100 &&
-             data.accountName is string && data.accountName.size() >= 1 && data.accountName.size() <= 100 &&
-             data.accountNumber is string && data.accountNumber.size() >= 2 && data.accountNumber.size() <= 60 &&
+      return sMax(data.bankName, 100) && data.bankName.size() >= 2 &&
+             sMax(data.accountName, 100) && data.accountName.size() >= 1 &&
+             sMax(data.accountNumber, 60) && data.accountNumber.size() >= 2 &&
              optStr(data, 'branchName', 100) &&
+             data.get('openingBalanceMinor', 0) is int &&
              data.balanceMinor is int &&
              data.isDefault is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidBankTransaction(data) {
+      return isValidId(data.bankAccountId) &&
+             sMax(data.bankName, 100) && data.bankName.size() >= 1 &&
+             data.type in ['OPENING', 'DEPOSIT', 'WITHDRAWAL', 'TRANSFER_IN', 'TRANSFER_OUT', 'PAYMENT_IN', 'PAYMENT_OUT', 'CHEQUE_CLEARED_IN', 'CHEQUE_CLEARED_OUT'] &&
+             data.amountMinor is int && (data.type == 'OPENING' || data.amountMinor > 0) &&
+             optStr(data, 'referenceNo', 120) &&
+             optStr(data, 'description', 240) &&
+             data.reconciled is bool &&
+             isValidId(data.recordedByUid) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -612,16 +646,79 @@ service cloud.firestore {
     }
 
     function isValidLoanAccount(data) {
-      return data.lenderName is string && data.lenderName.size() >= 1 && data.lenderName.size() <= 120 &&
-             data.accountName is string && data.accountName.size() >= 1 && data.accountName.size() <= 120 &&
+      return data.get('direction', 'TAKEN') in ['TAKEN', 'GIVEN'] &&
+             sMax(data.lenderName, 120) && data.lenderName.size() >= 1 &&
+             sMax(data.accountName, 120) && data.accountName.size() >= 1 &&
              data.principalMinor is int && data.principalMinor > 0 &&
              data.outstandingMinor is int && data.outstandingMinor >= 0 && data.outstandingMinor <= data.principalMinor &&
              data.interestRateBps is int && data.interestRateBps >= 0 && data.interestRateBps <= 10000 &&
+             data.get('tenureMonths', 12) is int && data.get('tenureMonths', 12) >= 1 && data.get('tenureMonths', 12) <= 360 &&
              data.emiMinor is int && data.emiMinor >= 0 &&
+             optStr(data, 'startDateIso', 32) &&
              optStr(data, 'dueDateIso', 32) &&
+             data.get('installments', []) is list && data.get('installments', []).size() <= 360 &&
              data.status in ['ACTIVE', 'CLOSED'] &&
              optStr(data, 'notes', 300) &&
              isValidId(data.recordedByUid) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPartyItemRate(data) {
+      return isValidId(data.partyId) &&
+             data.partyType in ['CUSTOMER', 'SUPPLIER'] &&
+             sMax(data.partyName, 120) && data.partyName.size() >= 1 &&
+             isValidId(data.productId) &&
+             sMax(data.productName, 160) && data.productName.size() >= 1 &&
+             data.customRateMinor is int && data.customRateMinor >= 0 &&
+             data.discountBps is int && data.discountBps >= 0 && data.discountBps <= 10000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPartyTransfer(data) {
+      return sMax(data.transferNumber, 64) && data.transferNumber.size() >= 2 &&
+             data.fromPartyType in ['CUSTOMER', 'SUPPLIER'] &&
+             isValidId(data.fromPartyId) &&
+             sMax(data.fromPartyName, 120) && data.fromPartyName.size() >= 1 &&
+             data.toPartyType in ['CUSTOMER', 'SUPPLIER'] &&
+             isValidId(data.toPartyId) &&
+             sMax(data.toPartyName, 120) && data.toPartyName.size() >= 1 &&
+             data.amountMinor is int && data.amountMinor > 0 &&
+             isValidId(data.journalEntryId) &&
+             optStr(data, 'notes', 300) &&
+             isValidId(data.recordedByUid) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidTaxRate(data) {
+      return sMax(data.name, 80) && data.name.size() >= 1 &&
+             data.rateBps is int && data.rateBps >= 0 && data.rateBps <= 10000 &&
+             data.taxType in ['PERCENTAGE', 'FIXED_AMOUNT'] &&
+             data.isDefault is bool &&
+             data.isActive is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTaxGroup(data) {
+      return sMax(data.name, 80) && data.name.size() >= 1 &&
+             data.componentRateIds is list && data.componentRateIds.size() <= 10 &&
+             data.combinedRateBps is int && data.combinedRateBps >= 0 && data.combinedRateBps <= 10000 &&
+             data.isDefault is bool &&
+             data.isActive is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAppNotification(data) {
+      return data.tabType in ['APP', 'TRANSACTION'] &&
+             sMax(data.severity, 20) &&
+             sMax(data.category, 50) &&
+             sMax(data.title, 120) && data.title.size() >= 1 &&
+             sMax(data.message, 300) && data.message.size() >= 1 &&
+             sMax(data.targetRoute, 40) &&
+             data.isRead is bool &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -882,23 +979,21 @@ service cloud.firestore {
                data.createdAt == prev.createdAt &&
                isValidTimestamp(data.updatedAt) &&
                (
-                 (affected.hasOnly(['stockQty', 'updatedAt']) &&
-                  data.stockQty is int &&
-                  (data.stockQty >= 0 || allowsNegativeStock(bizId)) &&
-                  hasAnyPermission(bizId, ['CREATE_SALES', 'PROCESS_REFUNDS', 'MANAGE_INVENTORY', 'VOID_SALE'])) ||
                  (affected.hasOnly(['stockQty', 'damagedQty', 'expiredQty', 'isQuarantined', 'updatedAt']) &&
                   data.stockQty is int &&
                   (data.stockQty >= 0 || allowsNegativeStock(bizId)) &&
-                  (!('damagedQty' in data) || (data.damagedQty is int && data.damagedQty >= 0)) &&
-                  (!('expiredQty' in data) || (data.expiredQty is int && data.expiredQty >= 0)) &&
-                  (!('isQuarantined' in data) || data.isQuarantined is bool) &&
-                  hasAnyPermission(bizId, ['MANAGE_INVENTORY', 'PROCESS_REFUNDS'])) ||
+                  data.get('damagedQty', 0) is int && data.get('damagedQty', 0) >= 0 &&
+                  data.get('expiredQty', 0) is int && data.get('expiredQty', 0) >= 0 &&
+                  data.get('isQuarantined', false) is bool &&
+                  (affected.hasOnly(['stockQty', 'updatedAt'])
+                    ? subdocHasAnyPerm(bizId, prev, ['CREATE_SALES', 'PROCESS_REFUNDS', 'MANAGE_INVENTORY', 'VOID_SALE'])
+                    : subdocHasAnyPerm(bizId, prev, ['MANAGE_INVENTORY', 'PROCESS_REFUNDS']))) ||
                  (affected.hasOnly(['memberUids', 'updatedAt']) &&
                   isValidMemberList(data.memberUids) &&
                   data.ownerId in data.memberUids &&
-                  isBusinessOwner(bizId)) ||
-                 (affected.hasOnly(['branchId', 'warehouseId', 'name', 'sku', 'barcode', 'category', 'brand', 'variantName', 'size', 'color', 'weightOrMeasure', 'unit', 'purchasePriceMinor', 'sellingPriceMinor', 'wholesalePriceMinor', 'taxRateBps', 'taxCalculationType', 'fixedTaxMinorPerUnit', 'hsnCode', 'mrpMinor', 'stockQty', 'minStockLevel', 'damagedQty', 'expiredQty', 'batchNumber', 'serialNumber', 'warrantyMonths', 'expiryDateIso', 'requiresPrescription', 'manufacturer', 'registrationRef', 'isQuarantined', 'isActive', 'memberUids', 'updatedAt']) &&
-                  hasPermission(bizId, 'MANAGE_INVENTORY') &&
+                  prev.ownerId == request.auth.uid) ||
+                 (affected.hasOnly(['branchId', 'warehouseId', 'name', 'sku', 'barcode', 'category', 'brand', 'variantName', 'size', 'color', 'weightOrMeasure', 'itemType', 'description', 'unit', 'purchasePriceMinor', 'sellingPriceMinor', 'wholesalePriceMinor', 'taxRateBps', 'taxCalculationType', 'fixedTaxMinorPerUnit', 'hsnCode', 'mrpMinor', 'stockQty', 'minStockLevel', 'damagedQty', 'expiredQty', 'batchNumber', 'serialNumber', 'warrantyMonths', 'expiryDateIso', 'requiresPrescription', 'manufacturer', 'registrationRef', 'isQuarantined', 'isActive', 'memberUids', 'updatedAt']) &&
+                  subdocHasAnyPerm(bizId, prev, ['MANAGE_INVENTORY']) &&
                   isValidProduct(data))
                );
       }
@@ -1069,8 +1164,56 @@ service cloud.firestore {
                          hasAnyPermission(businessId, ['MANAGE_INVENTORY', 'ACCESS_FINANCIALS', 'MANAGE_ACCOUNTING']) &&
                          existing().status != 'CANCELLED' &&
                          existing().status != 'RETURNED' &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paidAmountMinor', 'invoiceNumber', 'notes', 'items', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paidAmountMinor', 'balanceMinor', 'invoiceNumber', 'notes', 'items', 'updatedAt']);
         allow delete: if false;
+      }
+
+      function canUpdateSale(bizId) {
+        let next = request.resource.data;
+        let prev = resource.data;
+        let affected = next.diff(prev).affectedKeys();
+        return isMemberOfDoc(prev) &&
+               next.businessId == prev.businessId &&
+               next.ownerId == prev.ownerId &&
+               next.createdAt == prev.createdAt &&
+               next.receiptNumber == prev.receiptNumber &&
+               next.idempotencyKey == prev.idempotencyKey &&
+               next.cashierUid == prev.cashierUid &&
+               isValidSale(next) &&
+               (
+                 (
+                   prev.status in ['HELD', 'QUOTATION'] &&
+                   next.status in ['HELD', 'QUOTATION', 'COMPLETED', 'CANCELLED'] &&
+                   affected.hasOnly(['customerId', 'customerName', 'status', 'subtotalMinor', 'discountMinor', 'taxMinor', 'totalMinor', 'paidMinor', 'dueAmountMinor', 'balanceMinor', 'costOfGoodsMinor', 'paymentSummary', 'syncStatus', 'items', 'notes', 'prescriptionRef', 'tableName', 'updatedAt']) &&
+                   subdocHasAnyPerm(bizId, prev, ['CREATE_SALES', 'EDIT_TRANSACTIONS'])
+                 ) ||
+                 (
+                   prev.status in ['COMPLETED', 'PARTIALLY_REFUNDED'] &&
+                   next.status in ['PARTIALLY_REFUNDED', 'REFUNDED'] &&
+                   next.refundedMinor >= prev.refundedMinor &&
+                   affected.hasOnly(['status', 'refundedMinor', 'notes', 'updatedAt']) &&
+                   subdocHasAnyPerm(bizId, prev, ['PROCESS_REFUNDS'])
+                 ) ||
+                 (
+                   prev.status == 'COMPLETED' &&
+                   next.status == 'CANCELLED' &&
+                   affected.hasOnly(['status', 'voidReason', 'voidedByUid', 'voidedByName', 'notes', 'updatedAt']) &&
+                   next.get('voidedByUid', '') == request.auth.uid &&
+                   next.get('voidReason', '').size() >= 3 &&
+                   subdocHasAnyPerm(bizId, prev, ['VOID_SALE'])
+                 ) ||
+                 (
+                   !(prev.status in ['REFUNDED', 'CANCELLED']) &&
+                   affected.hasOnly(['dueAmountMinor', 'paidMinor', 'updatedAt']) &&
+                   next.paidMinor >= prev.paidMinor &&
+                   subdocHasAnyPerm(bizId, prev, ['CREATE_SALES', 'ACCESS_FINANCIALS', 'MANAGE_ACCOUNTING'])
+                 ) ||
+                 (
+                   !(prev.status in ['REFUNDED', 'CANCELLED']) &&
+                   affected.hasOnly(['syncStatus', 'updatedAt']) &&
+                   subdocHasAnyPerm(bizId, prev, ['CREATE_SALES'])
+                 )
+               );
       }
 
       // Sales (Never silently deletable; terminal states locked)
@@ -1085,40 +1228,7 @@ service cloud.firestore {
                          hasBusinessTenantFields(incoming(), businessId);
         allow update: if isSignedIn() &&
                          isValidId(businessId) && isValidId(saleId) &&
-                         isMemberOfDoc(existing()) &&
-                         immutableTenantFields() &&
-                         incoming().receiptNumber == existing().receiptNumber &&
-                         incoming().idempotencyKey == existing().idempotencyKey &&
-                         incoming().cashierUid == existing().cashierUid &&
-                         isValidSale(incoming()) &&
-                         (
-                           (
-                             existing().status in ['HELD', 'QUOTATION'] &&
-                             incoming().status in ['HELD', 'QUOTATION', 'COMPLETED', 'CANCELLED'] &&
-                             incoming().diff(existing()).affectedKeys().hasOnly(['customerId', 'customerName', 'status', 'subtotalMinor', 'discountMinor', 'taxMinor', 'totalMinor', 'paidMinor', 'balanceMinor', 'costOfGoodsMinor', 'paymentSummary', 'syncStatus', 'items', 'notes', 'prescriptionRef', 'tableName', 'updatedAt']) &&
-                             hasAnyPermission(businessId, ['CREATE_SALES', 'EDIT_TRANSACTIONS'])
-                           ) ||
-                           (
-                             existing().status in ['COMPLETED', 'PARTIALLY_REFUNDED'] &&
-                             incoming().status in ['PARTIALLY_REFUNDED', 'REFUNDED'] &&
-                             incoming().refundedMinor >= existing().refundedMinor &&
-                             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'refundedMinor', 'notes', 'updatedAt']) &&
-                             hasPermission(businessId, 'PROCESS_REFUNDS')
-                           ) ||
-                           (
-                             existing().status == 'COMPLETED' &&
-                             incoming().status == 'CANCELLED' &&
-                             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'voidReason', 'voidedByUid', 'voidedByName', 'notes', 'updatedAt']) &&
-                             incoming().get('voidedByUid', '') == request.auth.uid &&
-                             incoming().get('voidReason', '').size() >= 3 &&
-                             hasPermission(businessId, 'VOID_SALE')
-                           ) ||
-                           (
-                             !(existing().status in ['REFUNDED', 'CANCELLED']) &&
-                             incoming().diff(existing()).affectedKeys().hasOnly(['syncStatus', 'updatedAt']) &&
-                             hasPermission(businessId, 'CREATE_SALES')
-                           )
-                         );
+                         canUpdateSale(businessId);
         allow delete: if false;
       }
 
@@ -1139,7 +1249,7 @@ service cloud.firestore {
                          isMemberOfDoc(existing()) &&
                          immutableTenantFields() &&
                          existing().status in ['PENDING_VERIFICATION', 'RECONCILIATION_REQUIRED'] &&
-                         incoming().status in ['CONFIRMED', 'FAILED', 'RECONCILIATION_REQUIRED'] &&
+                         incoming().status in ['CONFIRMED', 'FAILED', 'RECONCILIATION_REQUIRED', 'CANCELLED'] &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'providerTxId', 'updatedAt']) &&
                          hasAnyPermission(businessId, ['ACCESS_FINANCIALS', 'MANAGE_ACCOUNTING']);
         allow delete: if false;
@@ -1494,8 +1604,29 @@ service cloud.firestore {
                          isMemberOfDoc(existing()) &&
                          immutableTenantFields() &&
                          hasAnyPermission(businessId, ['ACCESS_FINANCIALS', 'MANAGE_ACCOUNTING', 'CREATE_SALES', 'MANAGE_SETTINGS']) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['bankName', 'accountName', 'accountNumber', 'branchName', 'balanceMinor', 'isDefault', 'memberUids', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['bankName', 'accountName', 'accountNumber', 'branchName', 'openingBalanceMinor', 'balanceMinor', 'isDefault', 'memberUids', 'updatedAt']);
         allow delete: if isSignedIn() && isValidId(businessId) && isValidId(accountId) && isBusinessOwner(businessId);
+      }
+
+      // Business Suite Bank Transactions
+      match /bank_transactions/{txId} {
+        allow get: if isValidId(businessId) && isValidId(txId) && canGetBusinessSubdoc(businessId);
+        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow create: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(txId) &&
+                         isValidBankTransaction(incoming()) &&
+                         incoming().recordedByUid == request.auth.uid &&
+                         hasAnyPermission(businessId, ['ACCESS_FINANCIALS', 'MANAGE_ACCOUNTING', 'MANAGE_SETTINGS', 'CREATE_SALES']) &&
+                         hasBusinessTenantFields(incoming(), businessId);
+        allow update: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(txId) &&
+                         isMemberOfDoc(existing()) &&
+                         immutableTenantFields() &&
+                         incoming().reconciled is bool &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         hasAnyPermission(businessId, ['ACCESS_FINANCIALS', 'MANAGE_ACCOUNTING', 'MANAGE_SETTINGS']) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['reconciled', 'memberUids', 'updatedAt']);
+        allow delete: if false;
       }
 
       // Business Suite Cheque Register
@@ -1571,10 +1702,112 @@ service cloud.firestore {
                          incoming().recordedByUid == existing().recordedByUid &&
                          hasAnyPermission(businessId, ['ACCESS_FINANCIALS', 'MANAGE_ACCOUNTING']) &&
                          incoming().diff(existing()).affectedKeys().hasOnly([
-                           'lenderName', 'accountName', 'interestRateBps', 'outstandingMinor',
-                           'status', 'emiMinor', 'dueDateIso', 'notes', 'memberUids', 'updatedAt'
+                           'direction', 'lenderName', 'accountName', 'interestRateBps', 'tenureMonths',
+                           'outstandingMinor', 'status', 'emiMinor', 'dueDateIso', 'installments',
+                           'notes', 'memberUids', 'updatedAt'
                          ]);
         allow delete: if isSignedIn() && isValidId(businessId) && isValidId(loanId) && isBusinessOwner(businessId);
+      }
+
+      // Business Suite Party-Wise Item Rates
+      match /party_item_rates/{rateId} {
+        allow get: if isValidId(businessId) && isValidId(rateId) && canGetBusinessSubdoc(businessId);
+        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow create: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(rateId) &&
+                         isValidPartyItemRate(incoming()) &&
+                         hasAnyPermission(businessId, ['CREATE_SALES', 'MANAGE_INVENTORY', 'MANAGE_SETTINGS']) &&
+                         hasBusinessTenantFields(incoming(), businessId);
+        allow update: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(rateId) &&
+                         isValidPartyItemRate(incoming()) &&
+                         isMemberOfDoc(existing()) &&
+                         immutableTenantFields() &&
+                         incoming().partyId == existing().partyId &&
+                         incoming().productId == existing().productId &&
+                         hasAnyPermission(businessId, ['CREATE_SALES', 'MANAGE_INVENTORY', 'MANAGE_SETTINGS']) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'partyName', 'productName', 'customRateMinor', 'discountBps', 'memberUids', 'updatedAt'
+                         ]);
+        allow delete: if isSignedIn() && isValidId(businessId) && isValidId(rateId) &&
+                         hasAnyPermission(businessId, ['MANAGE_INVENTORY', 'MANAGE_SETTINGS']);
+      }
+
+      // Business Suite Party-to-Party Journal Transfers (Immutable ledger)
+      match /party_transfers/{transferId} {
+        allow get: if isValidId(businessId) && isValidId(transferId) && canGetBusinessSubdoc(businessId);
+        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow create: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(transferId) &&
+                         isValidPartyTransfer(incoming()) &&
+                         incoming().recordedByUid == request.auth.uid &&
+                         hasAnyPermission(businessId, ['ACCESS_FINANCIALS', 'MANAGE_ACCOUNTING', 'CREATE_SALES']) &&
+                         hasBusinessTenantFields(incoming(), businessId);
+        allow update, delete: if false;
+      }
+
+      // Business Suite Tax Rates
+      match /tax_rates/{rateId} {
+        allow get: if isValidId(businessId) && isValidId(rateId) && canGetBusinessSubdoc(businessId);
+        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow create: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(rateId) &&
+                         isValidTaxRate(incoming()) &&
+                         hasAnyPermission(businessId, ['MANAGE_SETTINGS', 'MANAGE_ACCOUNTING', 'ACCESS_FINANCIALS']) &&
+                         hasBusinessTenantFields(incoming(), businessId);
+        allow update: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(rateId) &&
+                         isValidTaxRate(incoming()) &&
+                         isMemberOfDoc(existing()) &&
+                         immutableTenantFields() &&
+                         hasAnyPermission(businessId, ['MANAGE_SETTINGS', 'MANAGE_ACCOUNTING', 'ACCESS_FINANCIALS']) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'rateBps', 'taxType', 'isDefault', 'isActive', 'memberUids', 'updatedAt'
+                         ]);
+        allow delete: if isSignedIn() && isValidId(businessId) && isValidId(rateId) &&
+                         hasAnyPermission(businessId, ['MANAGE_SETTINGS', 'MANAGE_ACCOUNTING']);
+      }
+
+      // Business Suite Tax Groups
+      match /tax_groups/{groupId} {
+        allow get: if isValidId(businessId) && isValidId(groupId) && canGetBusinessSubdoc(businessId);
+        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow create: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(groupId) &&
+                         isValidTaxGroup(incoming()) &&
+                         hasAnyPermission(businessId, ['MANAGE_SETTINGS', 'MANAGE_ACCOUNTING', 'ACCESS_FINANCIALS']) &&
+                         hasBusinessTenantFields(incoming(), businessId);
+        allow update: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(groupId) &&
+                         isValidTaxGroup(incoming()) &&
+                         isMemberOfDoc(existing()) &&
+                         immutableTenantFields() &&
+                         hasAnyPermission(businessId, ['MANAGE_SETTINGS', 'MANAGE_ACCOUNTING', 'ACCESS_FINANCIALS']) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'componentRateIds', 'combinedRateBps', 'isDefault', 'isActive', 'memberUids', 'updatedAt'
+                         ]);
+        allow delete: if isSignedIn() && isValidId(businessId) && isValidId(groupId) &&
+                         hasAnyPermission(businessId, ['MANAGE_SETTINGS', 'MANAGE_ACCOUNTING']);
+      }
+
+      // Business Suite App & Transaction Notifications
+      match /notifications/{notificationId} {
+        allow get: if isValidId(businessId) && isValidId(notificationId) && canGetBusinessSubdoc(businessId);
+        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow create: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(notificationId) &&
+                         isValidAppNotification(incoming()) &&
+                         isActiveMember(businessId) &&
+                         hasBusinessTenantFields(incoming(), businessId);
+        allow update: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(notificationId) &&
+                         isMemberOfDoc(existing()) &&
+                         immutableTenantFields() &&
+                         isActiveMember(businessId) &&
+                         incoming().isRead is bool &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'memberUids', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(businessId) && isValidId(notificationId) && isBusinessOwner(businessId);
       }
     }
   }

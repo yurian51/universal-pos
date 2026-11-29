@@ -1757,8 +1757,8 @@ test("Service orders are business-scoped, validated and cannot be deleted", asyn
 // 19. Code-to-rules parity: business timeFormat, product itemType/description, sale/purchase settlement & cancelled payment
 test("Business timeFormat, product itemType/description, party payment allocation, and cancelled payment follow rules", async () => {
   await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const cashierDb = testEnv.authenticatedContext(CASHIER_UID).firestore();
+  const aliceDb = verifiedAuthContext(ALICE_UID).firestore();
+  const cashierDb = verifiedAuthContext(CASHIER_UID).firestore();
 
   await assertSucceeds(
     aliceDb.collection("businesses").doc("biz_1").update({
@@ -1866,9 +1866,9 @@ test("Business timeFormat, product itemType/description, party payment allocatio
 // 20. Business Suite subcollections (bank_transactions, party_item_rates, party_transfers, tax_rates, tax_groups, notifications, bank/loan updates)
 test("Business suite subcollections enforce tenant isolation, schema validation, and RBAC", async () => {
   await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const cashierDb = testEnv.authenticatedContext(CASHIER_UID).firestore();
-  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const aliceDb = verifiedAuthContext(ALICE_UID).firestore();
+  const cashierDb = verifiedAuthContext(CASHIER_UID).firestore();
+  const bobDb = verifiedAuthContext(BOB_UID).firestore();
 
   // bank_accounts + openingBalanceMinor update + bank_transactions
   const bankRef = aliceDb.collection("businesses").doc("biz_1").collection("bank_accounts").doc("bank_1");
