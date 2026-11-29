@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Add
@@ -334,7 +336,9 @@ fun HomeTransactionsScreen(
                                             )
                                         }
                                     },
-                                    onShareInvoice = { format ->
+                                    defaultTemplateCode = biz?.invoiceTemplateStyle.orEmpty(),
+                                    isSwahili = state.language == "sw",
+                                    onShareInvoice = { format, templateStyle ->
                                         if (biz != null) {
                                             ReceiptAndExportHelper.shareInvoiceFile(
                                                 context = context,
@@ -342,6 +346,7 @@ fun HomeTransactionsScreen(
                                                 branch = state.activeBranch,
                                                 sale = row.sale,
                                                 format = format,
+                                                templateStyle = templateStyle,
                                                 customer = state.customers.firstOrNull { it.id == row.sale.customerId },
                                                 bankAccounts = suiteState.bankAccounts,
                                                 onResult = { result ->
@@ -605,6 +610,7 @@ private fun TxTypeBadge(label: String, bg: androidx.compose.ui.graphics.Color, f
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SaleTransactionCard(
     sale: Sale,
@@ -616,13 +622,21 @@ private fun SaleTransactionCard(
     timeFormat: String,
     onViewReceipt: () -> Unit,
     onPrint: () -> Unit,
-    onShareInvoice: (InvoiceShareFormat) -> Unit,
+    defaultTemplateCode: String,
+    isSwahili: Boolean,
+    onShareInvoice: (InvoiceShareFormat, UniversalInvoiceTemplateStyle) -> Unit,
     onRefund: () -> Unit,
     onRecordPayment: () -> Unit
 ) {
     val posColors = LocalPosColors.current
     var showMore by remember { mutableStateOf(false) }
     var showShareFormats by remember { mutableStateOf(false) }
+    val defaultTemplateStyle = remember(defaultTemplateCode) {
+        UniversalInvoiceTemplateStyle.fromCode(defaultTemplateCode)
+    }
+    var selectedTemplateStyle by remember(sale.id, defaultTemplateCode) {
+        mutableStateOf(defaultTemplateStyle)
+    }
 
     Card(
         modifier = Modifier.fillMaxWidth().testTag("home_sale_card_${sale.id}"),
@@ -680,7 +694,11 @@ private fun SaleTransactionCard(
                         DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
                             DropdownMenuItem(
                                 text = { Text("Share receipt") },
-                                onClick = { showMore = false; showShareFormats = true }
+                                onClick = {
+                                    showMore = false
+                                    selectedTemplateStyle = defaultTemplateStyle
+                                    showShareFormats = true
+                                }
                             )
                             DropdownMenuItem(text = { Text("View Receipt / PDF") }, onClick = { showMore = false; onViewReceipt() })
                             if (balanceDueMinor > 0L && sale.customerId.isNotBlank()) {
@@ -697,25 +715,43 @@ private fun SaleTransactionCard(
     if (showShareFormats) {
         AlertDialog(
             onDismissRequest = { showShareFormats = false },
-            title = { Text("Share receipt") },
+            title = { Text(if (isSwahili) "Chagua template ya risiti" else "Choose receipt template") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Choose a file format")
+                Column(
+                    Modifier.fillMaxWidth().heightIn(max = 440.dp).verticalScroll(androidx.compose.foundation.rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(if (isSwahili) "Chagua muonekano wa risiti kwanza" else "Choose the receipt layout first")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        UniversalInvoiceTemplateStyle.entries.forEach { style ->
+                            FilterChip(
+                                selected = selectedTemplateStyle == style,
+                                onClick = { selectedTemplateStyle = style },
+                                label = { Text(if (isSwahili) style.swahiliName else style.displayName) },
+                                modifier = Modifier.testTag("share_template_${style.code}")
+                            )
+                        }
+                    }
+                    Text(if (isSwahili) "Aina ya faili" else "File format", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                     InvoiceShareFormat.entries.forEach { format ->
                         OutlinedButton(
                             onClick = {
                                 showShareFormats = false
-                                onShareInvoice(format)
+                                onShareInvoice(format, selectedTemplateStyle)
                             },
                             modifier = Modifier.fillMaxWidth().testTag("share_invoice_${format.extension}")
                         ) {
-                            Text(format.name)
+                            Text(when (format) {
+                                InvoiceShareFormat.PNG -> "PNG • Image"
+                                InvoiceShareFormat.JPG -> "JPG • Image"
+                                InvoiceShareFormat.PDF -> "PDF • Document"
+                            })
                         }
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showShareFormats = false }) { Text("Cancel") }
+                TextButton(onClick = { showShareFormats = false }) { Text(if (isSwahili) "Ghairi" else "Cancel") }
             }
         )
     }

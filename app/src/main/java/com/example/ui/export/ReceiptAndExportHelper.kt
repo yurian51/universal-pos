@@ -6,12 +6,17 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.pdf.PdfDocument
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.print.PrintAttributes
 import android.print.PrintManager
-import android.view.View
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.core.content.FileProvider
@@ -42,6 +47,7 @@ object ReceiptAndExportHelper {
         branch: Branch?,
         sale: Sale,
         format: InvoiceShareFormat,
+        templateStyle: UniversalInvoiceTemplateStyle? = null,
         customer: Customer? = null,
         bankAccounts: List<BankAccount> = emptyList(),
         onResult: (Result<Unit>) -> Unit = {}
@@ -64,13 +70,21 @@ object ReceiptAndExportHelper {
                 "${baseName}_${System.currentTimeMillis()}.${format.extension}"
             )
 
+            val selectedStyle = templateStyle ?: UniversalInvoiceTemplateStyle.fromCode(business.invoiceTemplateStyle)
+            val exportBusiness = if (selectedStyle == UniversalInvoiceTemplateStyle.THERMAL_80MM) {
+                business.copy(invoiceTemplateStyle = selectedStyle.code)
+            } else {
+                business
+            }
+            val exportStyle = selectedStyle.takeUnless { it == UniversalInvoiceTemplateStyle.THERMAL_80MM }
             if (format == InvoiceShareFormat.PDF) {
                 val result = writeInvoicePdfToUri(
                     context = context,
                     uri = Uri.fromFile(outputFile),
-                    business = business,
+                    business = exportBusiness,
                     branch = branch,
                     sale = sale,
+                    overrideStyle = exportStyle,
                     customer = customer,
                     bankAccounts = bankAccounts
                 )
@@ -79,22 +93,30 @@ object ReceiptAndExportHelper {
                     onFailure = { outputFile.delete(); onResult(Result.failure(it)) }
                 )
             } else {
-                val payload = UniversalInvoiceTemplateEngine.fromSale(business, sale, customer)
-                val html = UniversalInvoiceTemplateEngine.buildStyledHtml(
-                    business = business,
-                    branch = branch,
-                    payload = payload,
-                    bankAccounts = bankAccounts
-                ).replaceFirst(
-                    "<head>",
-                    "<head><meta name=\"viewport\" content=\"width=900, initial-scale=1\">"
-                )
-                renderInvoiceImage(context, html, outputFile, format) { result ->
-                    result.fold(
-                        onSuccess = { shareGeneratedInvoice(context, outputFile, format, onResult) },
-                        onFailure = { outputFile.delete(); onResult(Result.failure(it)) }
-                    )
-                }
+                val temporaryPdf = java.io.File(outputDirectory, "${baseName}_${System.currentTimeMillis()}_render.pdf")
+                Thread({
+                    val result = runCatching {
+                        writeInvoicePdfToUri(
+                            context = context,
+                            uri = Uri.fromFile(temporaryPdf),
+                            business = exportBusiness,
+                            branch = branch,
+                            sale = sale,
+                            overrideStyle = exportStyle,
+                            customer = customer,
+                            bankAccounts = bankAccounts
+                        ).getOrThrow()
+                        renderInvoiceImageFromPdf(temporaryPdf, outputFile, format).getOrThrow()
+                    }
+                    temporaryPdf.delete()
+                    result.onFailure { outputFile.delete() }
+                    Handler(Looper.getMainLooper()).post {
+                        result.fold(
+                            onSuccess = { shareGeneratedInvoice(context, outputFile, format, onResult) },
+                            onFailure = { onResult(Result.failure(it)) }
+                        )
+                    }
+                }, "invoice-image-export").start()
             }
         }.onFailure { onResult(Result.failure(it)) }
     }
@@ -129,76 +151,87 @@ object ReceiptAndExportHelper {
         )
     }
 
-    private fun renderInvoiceImage(
-        context: Context,
-        html: String,
+    private fun renderInvoiceImageFromPdf(
+        pdfFile: java.io.File,
         outputFile: java.io.File,
-        format: InvoiceShareFormat,
-        onResult: (Result<Unit>) -> Unit
-    ) {
-        val webView = WebView(context)
-        var completed = false
-        fun finish(result: Result<Unit>) {
-            if (completed) return
-            completed = true
-            webView.stopLoading()
-            webView.destroy()
-            onResult(result)
-        }
-
-        webView.settings.apply {
-            javaScriptEnabled = false
-            domStorageEnabled = false
-            loadsImagesAutomatically = true
-            useWideViewPort = true
-            loadWithOverviewMode = false
-        }
-        webView.setBackgroundColor(Color.WHITE)
-        webView.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
-        webView.isVerticalScrollBarEnabled = false
-        webView.webViewClient = object : WebViewClient() {
-            override fun onPageFinished(view: WebView, url: String) {
-                view.postVisualStateCallback(1L, object : WebView.VisualStateCallback() {
-                    override fun onComplete(requestId: Long) {
-                        runCatching {
-                            val density = context.resources.displayMetrics.density.coerceIn(1f, 2.25f)
-                            val width = (900f * density).toInt().coerceAtLeast(1)
-                            val widthSpec = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY)
-                            val heightSpec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-                            view.measure(widthSpec, heightSpec)
-                            val measuredContentHeight = (view.contentHeight * view.scale).toInt()
-                                .coerceAtLeast(view.measuredHeight)
-                                .coerceAtLeast(1)
-                            val maxHeight = (MAX_SHARED_IMAGE_PIXELS / width).coerceAtLeast(1)
-                            val height = measuredContentHeight.coerceAtMost(maxHeight)
-                            view.layout(0, 0, width, height)
-                            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                            try {
-                                val canvas = Canvas(bitmap)
-                                canvas.drawColor(Color.WHITE)
-                                view.draw(canvas)
-                                outputFile.outputStream().use { stream ->
-                                    val imageFormat = if (format == InvoiceShareFormat.PNG) {
-                                        Bitmap.CompressFormat.PNG
-                                    } else {
-                                        Bitmap.CompressFormat.JPEG
-                                    }
-                                    check(bitmap.compress(imageFormat, 94, stream)) {
-                                        "Unable to encode invoice image"
-                                    }
-                                }
-                            } finally {
-                                bitmap.recycle()
-                            }
-                        }.fold(
-                            onSuccess = { finish(Result.success(Unit)) },
-                            onFailure = { finish(Result.failure(it)) }
-                        )
+        format: InvoiceShareFormat
+    ): Result<Unit> = runCatching {
+        require(format != InvoiceShareFormat.PDF) { "Choose an image format for image rendering." }
+        ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
+            PdfRenderer(descriptor).use { renderer ->
+                require(renderer.pageCount > 0) { "The invoice PDF has no pages." }
+                val pageSizes = (0 until renderer.pageCount).map { index ->
+                    val page = renderer.openPage(index)
+                    try {
+                        page.width to page.height
+                    } finally {
+                        page.close()
                     }
-                })
+                }
+                val totalPageArea = pageSizes.sumOf { (width, height) -> width.toLong() * height.toLong() }
+                val totalNativeHeight = pageSizes.sumOf { it.second.toLong() }
+                val widestPage = pageSizes.maxOf { it.first }
+                val scaleForPixels = kotlin.math.sqrt(MAX_SHARED_IMAGE_PIXELS.toDouble() / totalPageArea).toFloat()
+                val scaleForDimensions = 12_000f / maxOf(widestPage.toFloat(), totalNativeHeight.toFloat())
+                val scale = minOf(1.5f, scaleForPixels * 0.96f, scaleForDimensions * 0.98f)
+                    .coerceAtLeast(0.05f)
+                val pageWidths = pageSizes.map { (width, _) -> (width * scale).toInt().coerceAtLeast(1) }
+                val pageHeights = pageSizes.map { (_, height) -> (height * scale).toInt().coerceAtLeast(1) }
+                val bitmapWidth = pageWidths.maxOrNull() ?: error("The invoice PDF has no pages.")
+                val bitmapHeight = pageHeights.sum()
+                check(bitmapWidth.toLong() * bitmapHeight <= MAX_SHARED_IMAGE_PIXELS) {
+                    "Invoice image is too large to share. Choose PDF or a shorter invoice."
+                }
+                val bitmap = Bitmap.createBitmap(bitmapWidth, bitmapHeight, Bitmap.Config.ARGB_8888)
+                try {
+                    val canvas = Canvas(bitmap)
+                    canvas.drawColor(Color.WHITE)
+                    var top = 0
+                    pageSizes.indices.forEach { index ->
+                        val page = renderer.openPage(index)
+                        try {
+                            val pageWidth = pageWidths[index]
+                            val pageHeight = pageHeights[index]
+                            val left = (bitmapWidth - pageWidth) / 2
+                            val clip = Rect(left, top, left + pageWidth, top + pageHeight)
+                            val transform = Matrix().apply {
+                                setScale(scale, scale)
+                                postTranslate(left.toFloat(), top.toFloat())
+                            }
+                            page.render(bitmap, clip, transform, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            top += pageHeight
+                        } finally {
+                            page.close()
+                        }
+                    }
+                    check(bitmapContainsInvoiceContent(bitmap)) {
+                        "The invoice image rendered blank. Try another template or share as PDF."
+                    }
+                    val imageFormat = if (format == InvoiceShareFormat.PNG) {
+                        Bitmap.CompressFormat.PNG
+                    } else {
+                        Bitmap.CompressFormat.JPEG
+                    }
+                    outputFile.outputStream().use { stream ->
+                        check(bitmap.compress(imageFormat, 94, stream)) {
+                            "Unable to encode invoice image"
+                        }
+                    }
+                } finally {
+                    bitmap.recycle()
+                }
             }
         }
-        webView.loadDataWithBaseURL("https://invoice.local/", html, "text/html", "UTF-8", null)
+    }
+
+    private fun bitmapContainsInvoiceContent(bitmap: Bitmap): Boolean {
+        for (y in 0 until bitmap.height step 2) {
+            for (x in 0 until bitmap.width step 2) {
+                val pixel = bitmap.getPixel(x, y)
+                if (Color.red(pixel) < 248 || Color.green(pixel) < 248 || Color.blue(pixel) < 248) return true
+            }
+        }
+        return false
     }
 
     private fun taxBreakdownLines(business: Business, sale: Sale, currency: String): List<String> {

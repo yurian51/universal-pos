@@ -1448,6 +1448,60 @@ class PosRepository(
         }
     }
 
+    suspend fun updateBranch(
+        business: Business,
+        branchId: String,
+        name: String,
+        code: String,
+        address: String,
+        phone: String,
+        managerName: String,
+        actorName: String = auth.currentUser?.displayName ?: "Owner",
+        actorRole: String = PosRole.BUSINESS_OWNER.name
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            require(business.id.isNotBlank() && branchId.isNotBlank()) { "Business and branch are required." }
+            require(name.trim().length in 2..100) { "Branch name must contain 2-100 characters." }
+            require(code.trim().length in 2..20) { "Branch code must contain 2-20 characters." }
+            val bizRef = db.collection("businesses").document(business.id)
+            val branchRef = bizRef.collection("branches").document(branchId)
+            val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
+
+            db.runTransaction { tx ->
+                val branch = tx.get(branchRef)
+                require(branch.exists() && branch.getString("businessId") == business.id) {
+                    "Branch does not belong to this business."
+                }
+                tx.update(
+                    branchRef,
+                    mapOf(
+                        "name" to name.trim().take(100),
+                        "code" to code.trim().take(20),
+                        "address" to address.trim().take(240),
+                        "phone" to phone.trim().take(40),
+                        "managerName" to managerName.trim().take(100),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    auditRef,
+                    auditMap(
+                        business, uid, actorName, actorRole, "UPDATE_BRANCH", "BRANCH", branchId,
+                        "Updated branch ${name.trim()} (${code.trim()})", branchId
+                    )
+                )
+                Unit
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/branches/$branchId")
+            Result.failure(e)
+        }
+    }
+
     suspend fun saveIntegrationConnection(
         business: Business,
         connection: IntegrationConnection,
