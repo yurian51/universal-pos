@@ -111,6 +111,7 @@ import com.example.data.security.PosPreferencesStore
 import com.example.domain.engines.BusinessDnaEngine
 import com.example.domain.finance.MoneyFormatter
 import com.example.domain.model.AppBrand
+import com.example.domain.model.Branch
 import com.example.domain.model.Business
 import com.example.domain.model.BusinessDefaults
 import com.example.domain.model.BusinessMember
@@ -192,6 +193,7 @@ fun SettingsScreen(
     var auditFromDate by remember { mutableStateOf("") }
     var auditToDate by remember { mutableStateOf("") }
     var showAddBranch by remember { mutableStateOf(false) }
+    var editingBranch by remember { mutableStateOf<Branch?>(null) }
     var showWarehouseDialog by remember { mutableStateOf(false) }
     var editingWarehouse by remember { mutableStateOf<Warehouse?>(null) }
     var showInvoiceTemplateDialog by remember { mutableStateOf(false) }
@@ -628,7 +630,7 @@ fun SettingsScreen(
                         onDeleteTaxRate = { viewModel.suite.deleteTaxRate(it) },
                         onSaveTaxGroup = { viewModel.suite.saveTaxGroup(it) },
                         onDeleteTaxGroup = { viewModel.suite.deleteTaxGroup(it) },
-                        onSave = { viewModel.updateBusinessSettings(it) }
+                        onSave = { updated, onResult -> viewModel.updateBusinessSettings(updated, onResult) }
                     )
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -680,9 +682,32 @@ fun SettingsScreen(
                     item { Text(if (state.language == "sw") "MTANDAO WA MATAWI" else "BRANCH NETWORK", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold) }
                     items(state.branches, key = { it.id }) { br ->
                         Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("${br.name} (${br.code}) ${if (br.isMain) "• HQ" else ""}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                                Text("${br.address} • ${br.phone} • Mgr: ${br.managerName}", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                            Row(
+                                Modifier.fillMaxWidth().padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        "${br.name} (${br.code}) ${if (br.isMain) "• HQ" else ""}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        listOf(br.address, br.phone, br.managerName.takeIf { it.isNotBlank() }?.let { "Mgr: $it" })
+                                            .filterNotNull().filter { it.isNotBlank() }.joinToString(" • ").ifBlank { "No contact details set" },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = posColors.mutedText
+                                    )
+                                }
+                                if (canManageSettings) {
+                                    IconButton(
+                                        onClick = { editingBranch = br },
+                                        modifier = Modifier.testTag("edit_branch_${br.id}")
+                                    ) {
+                                        Icon(Icons.Filled.Edit, contentDescription = if (br.isMain) "Edit main branch" else "Edit branch")
+                                    }
+                                }
                             }
                         }
                     }
@@ -1167,6 +1192,43 @@ fun SettingsScreen(
         )
     }
 
+    editingBranch?.let { branch ->
+        var name by remember(branch.id) { mutableStateOf(branch.name) }
+        var code by remember(branch.id) { mutableStateOf(branch.code) }
+        var address by remember(branch.id) { mutableStateOf(branch.address) }
+        var phone by remember(branch.id) { mutableStateOf(branch.phone) }
+        var manager by remember(branch.id) { mutableStateOf(branch.managerName) }
+        AlertDialog(
+            onDismissRequest = { editingBranch = null },
+            title = { Text(if (branch.isMain) "Edit Main Branch" else "Edit Branch") },
+            text = {
+                Column(
+                    Modifier.fillMaxWidth().heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (branch.isMain) {
+                        Text("These details appear on receipts and branch reports.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                    }
+                    OutlinedTextField(value = name, onValueChange = { name = it.take(100) }, label = { Text("Branch name*") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = code, onValueChange = { code = it.take(20) }, label = { Text("Branch code*") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = address, onValueChange = { address = it.take(240) }, label = { Text("Address") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = phone, onValueChange = { phone = it.take(40) }, label = { Text("Phone") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = manager, onValueChange = { manager = it.take(100) }, label = { Text("Manager name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = name.trim().length in 2..100 && code.trim().length in 2..20 && state.hasPermission(PosPermission.MANAGE_SETTINGS),
+                    onClick = {
+                        viewModel.updateBranch(branch.id, name.trim(), code.trim(), address.trim(), phone.trim(), manager.trim())
+                        editingBranch = null
+                    }
+                ) { Text("Save changes") }
+            },
+            dismissButton = { TextButton(onClick = { editingBranch = null }) { Text("Cancel") } }
+        )
+    }
+
     if (showWarehouseDialog) {
         val existing = editingWarehouse
         var name by remember(existing?.id) { mutableStateOf(existing?.name.orEmpty()) }
@@ -1645,7 +1707,7 @@ private fun BusinessSettingsEditor(
     onDeleteTaxRate: (String) -> Unit,
     onSaveTaxGroup: (TaxGroup) -> Unit,
     onDeleteTaxGroup: (String) -> Unit,
-    onSave: (Business) -> Unit
+    onSave: (Business, (Result<Unit>) -> Unit) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1675,6 +1737,8 @@ private fun BusinessSettingsEditor(
     var logoUrl by remember(biz.id, biz.logoUrl) { mutableStateOf(biz.logoUrl) }
     var logoError by remember(biz.id) { mutableStateOf<String?>(null) }
     var isProcessingLogo by remember(biz.id) { mutableStateOf(false) }
+    var isSavingSettings by remember(biz.id) { mutableStateOf(false) }
+    var saveError by remember(biz.id) { mutableStateOf<String?>(null) }
     var headerNote by remember(biz.id) { mutableStateOf(biz.receiptHeaderNote) }
     var footer by remember(biz.id) { mutableStateOf(biz.receiptFooter) }
     var showLogoOnReceipt by remember(biz.id) { mutableStateOf(biz.showLogoOnReceipt) }
@@ -2738,7 +2802,8 @@ private fun BusinessSettingsEditor(
         }
 
         Button(
-            enabled = canManageSettings && name.isNotBlank() && taxRateResult.isSuccess &&
+            enabled = canManageSettings && !isSavingSettings && !isProcessingLogo &&
+                name.isNotBlank() && taxRateResult.isSuccess &&
                 isTimezoneValid && currencyValid && quantityPrecisionResult.isSuccess &&
                 maxDiscountResult.isSuccess && minMarginResult.isSuccess &&
                 cashVarianceResult.isSuccess && separatorsValid,
@@ -2765,6 +2830,8 @@ private fun BusinessSettingsEditor(
                 } else {
                     runCatching { DeviceOperationalBackupScheduler.cancel(context) }
                 }
+                isSavingSettings = true
+                saveError = null
                 onSave(
                     biz.copy(
                         name = name.trim(),
@@ -2815,11 +2882,28 @@ private fun BusinessSettingsEditor(
                         reminderPushEnabled = reminderPush,
                         autoBackupFrequency = autoBackupFrequency
                     )
-                )
+                ) { result ->
+                    isSavingSettings = false
+                    saveError = result.exceptionOrNull()?.localizedMessage
+                }
             },
             modifier = Modifier.fillMaxWidth().testTag("save_business_settings_button")
         ) {
-            Text(if (canManageSettings) "Save Business Configuration" else "View-Only (MANAGE_SETTINGS Required)")
+            if (isSavingSettings) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(
+                when {
+                    isSavingSettings -> if (isSw) "Inahifadhi..." else "Saving..."
+                    isProcessingLogo -> if (isSw) "Inachakata nembo..." else "Processing logo..."
+                    canManageSettings -> "Save Business Configuration"
+                    else -> "View-Only (MANAGE_SETTINGS Required)"
+                }
+            )
+        }
+        saveError?.let { message ->
+            Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
     }
 

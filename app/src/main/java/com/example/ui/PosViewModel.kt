@@ -3183,6 +3183,29 @@ class PosViewModel @AssistedInject constructor(
         }
     }
 
+    fun updateBranch(branchId: String, name: String, code: String, address: String, phone: String, manager: String) {
+        val state = uiState.value
+        val business = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_SETTINGS)) {
+            notify("Permission denied: MANAGE_SETTINGS required")
+            return
+        }
+        viewModelScope.launch {
+            repository.updateBranch(
+                business = business,
+                branchId = branchId,
+                name = name,
+                code = code,
+                address = address,
+                phone = phone,
+                managerName = manager,
+                actorName = state.userProfile?.displayName ?: userDisplayName,
+                actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+            ).onSuccess { notify("Branch settings saved") }
+                .onFailure { notify(it.message ?: "Failed to save branch settings") }
+        }
+    }
+
     fun saveIntegrationConnection(connection: IntegrationConnection) {
         val state = uiState.value
         val business = state.activeBusiness ?: return

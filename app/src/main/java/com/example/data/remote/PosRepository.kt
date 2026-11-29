@@ -67,6 +67,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
 import com.google.firebase.storage.FirebaseStorage
+import com.google.firebase.storage.StorageException
 import com.google.firebase.storage.StorageMetadata
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -491,6 +492,11 @@ class PosRepository(
     private fun sha256Hex(raw: String): String =
         MessageDigest.getInstance("SHA-256")
             .digest(raw.toByteArray(Charsets.UTF_8))
+            .joinToString("") { b -> "%02x".format(b.toInt() and 0xff) }
+
+    private fun sha256Hex(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(bytes)
             .joinToString("") { b -> "%02x".format(b.toInt() and 0xff) }
 
     private suspend fun upsertUserDirectoryEntry(uid: String, displayName: String, email: String) {
@@ -1006,26 +1012,19 @@ class PosRepository(
         return try {
             val userId = requireUserId()
             val ref = db.collection("businesses").document(business.id)
-            val existing = if (business.logoBase64.isNotBlank() || business.signatureBase64.isNotBlank()) {
-                ref.get().await()
-            } else null
             val logoUrl = if (business.logoBase64.isBlank()) business.logoUrl else resolveBusinessImageUrl(
                 businessId = business.id,
                 userId = userId,
                 imageName = "logo",
                 base64 = business.logoBase64,
-                requestedUrl = business.logoUrl,
-                savedBase64 = existing?.getString("logoBase64").orEmpty(),
-                savedUrl = existing?.getString("logoUrl").orEmpty()
+                requestedUrl = business.logoUrl
             )
             val signatureUrl = if (business.signatureBase64.isBlank()) business.signatureUrl else resolveBusinessImageUrl(
                 businessId = business.id,
                 userId = userId,
                 imageName = "signature",
                 base64 = business.signatureBase64,
-                requestedUrl = business.signatureUrl,
-                savedBase64 = existing?.getString("signatureBase64").orEmpty(),
-                savedUrl = existing?.getString("signatureUrl").orEmpty()
+                requestedUrl = business.signatureUrl
             )
             ref.update(
                 mapOf(
@@ -1111,26 +1110,19 @@ class PosRepository(
         return try {
             val userId = requireUserId()
             val ref = db.collection("businesses").document(business.id)
-            val existing = if (business.logoBase64.isNotBlank() || business.signatureBase64.isNotBlank()) {
-                ref.get().await()
-            } else null
             val logoUrl = if (business.logoBase64.isBlank()) business.logoUrl else resolveBusinessImageUrl(
                 businessId = business.id,
                 userId = userId,
                 imageName = "logo",
                 base64 = business.logoBase64,
-                requestedUrl = business.logoUrl,
-                savedBase64 = existing?.getString("logoBase64").orEmpty(),
-                savedUrl = existing?.getString("logoUrl").orEmpty()
+                requestedUrl = business.logoUrl
             )
             val signatureUrl = if (business.signatureBase64.isBlank()) business.signatureUrl else resolveBusinessImageUrl(
                 businessId = business.id,
                 userId = userId,
                 imageName = "signature",
                 base64 = business.signatureBase64,
-                requestedUrl = business.signatureUrl,
-                savedBase64 = existing?.getString("signatureBase64").orEmpty(),
-                savedUrl = existing?.getString("signatureUrl").orEmpty()
+                requestedUrl = business.signatureUrl
             )
 
             ref.update(
@@ -1252,17 +1244,12 @@ class PosRepository(
         userId: String,
         imageName: String,
         base64: String,
-        requestedUrl: String,
-        savedBase64: String,
-        savedUrl: String
+        requestedUrl: String
     ): String {
         val encoded = base64.trim()
         val url = requestedUrl.trim()
         if (encoded.isBlank()) return url
         if (encoded.startsWith("https://firebasestorage.googleapis.com/")) return encoded
-        if (encoded == savedBase64 && (savedUrl.isNotBlank() || url.isNotBlank())) {
-            return savedUrl.ifBlank { url }
-        }
 
         require(encoded.length <= 1_000_000) { "Image exceeds the upload limit" }
         val safeBusinessId = businessId.takeIf { it.matches(Regex("^[a-zA-Z0-9_-]{1,128}$")) }
@@ -1276,12 +1263,29 @@ class PosRepository(
 
         val contentType = if (isPng) "image/png" else "image/jpeg"
         val extension = if (isPng) "png" else "jpg"
+        val contentHash = sha256Hex(bytes)
         val imageRef = imageStorage.reference.child(
-            "users/$userId/businesses/$safeBusinessId/branding/$imageName.$extension"
+            "users/$userId/businesses/$safeBusinessId/branding/$imageName-$contentHash.$extension"
         )
         val metadata = StorageMetadata.Builder().setContentType(contentType).build()
-        imageRef.putBytes(bytes, metadata).await()
-        return imageRef.downloadUrl.await().toString()
+
+        return try {
+            imageRef.downloadUrl.await().toString()
+        } catch (error: StorageException) {
+            if (error.errorCode != StorageException.ERROR_OBJECT_NOT_FOUND) throw error
+
+            try {
+                imageRef.putBytes(bytes, metadata).await()
+                imageRef.downloadUrl.await().toString()
+            } catch (retryError: CancellationException) {
+                throw retryError
+            } catch (retryError: Exception) {
+                throw IllegalStateException(
+                    "Could not upload or retrieve the business image from Firebase Storage. Check the configured bucket and Storage access rules.",
+                    retryError
+                )
+            }
+        }
     }
 
     suspend fun addExpenseCategory(business: Business, categoryName: String): Result<List<String>> {
@@ -1440,6 +1444,60 @@ class PosRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, "businesses/${business.id}/branches")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateBranch(
+        business: Business,
+        branchId: String,
+        name: String,
+        code: String,
+        address: String,
+        phone: String,
+        managerName: String,
+        actorName: String = auth.currentUser?.displayName ?: "Owner",
+        actorRole: String = PosRole.BUSINESS_OWNER.name
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            require(business.id.isNotBlank() && branchId.isNotBlank()) { "Business and branch are required." }
+            require(name.trim().length in 2..100) { "Branch name must contain 2-100 characters." }
+            require(code.trim().length in 2..20) { "Branch code must contain 2-20 characters." }
+            val bizRef = db.collection("businesses").document(business.id)
+            val branchRef = bizRef.collection("branches").document(branchId)
+            val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
+
+            db.runTransaction { tx ->
+                val branch = tx.get(branchRef)
+                require(branch.exists() && branch.getString("businessId") == business.id) {
+                    "Branch does not belong to this business."
+                }
+                tx.update(
+                    branchRef,
+                    mapOf(
+                        "name" to name.trim().take(100),
+                        "code" to code.trim().take(20),
+                        "address" to address.trim().take(240),
+                        "phone" to phone.trim().take(40),
+                        "managerName" to managerName.trim().take(100),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    auditRef,
+                    auditMap(
+                        business, uid, actorName, actorRole, "UPDATE_BRANCH", "BRANCH", branchId,
+                        "Updated branch ${name.trim()} (${code.trim()})", branchId
+                    )
+                )
+                Unit
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/branches/$branchId")
             Result.failure(e)
         }
     }
