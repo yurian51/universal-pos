@@ -2,8 +2,11 @@ package com.example.ui.screens.engines
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import android.graphics.BitmapFactory
+import android.util.Base64
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -63,10 +67,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -76,6 +83,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.security.PosPreferencesStore
 import com.example.domain.analyst.AnalysisChartSpec
 import com.example.domain.analyst.AnalysisTableSpec
+import com.example.domain.analyst.AnalystPdfExporter
 import com.example.domain.analyst.CsvAndGcsLoader
 import com.example.domain.model.BankAccount
 import com.example.ui.EngineUiState
@@ -107,13 +115,14 @@ fun CsvAnalystWorkspace(
     var showCloudConsent by remember { mutableStateOf(false) }
     var showRemoteBox by remember { mutableStateOf(false) }
     var showProfileDetails by remember { mutableStateOf(false) }
+    var showActivityLog by remember { mutableStateOf(false) }
     var questionInput by remember { mutableStateOf("") }
     var exportNotice by remember { mutableStateOf<String?>(null) }
 
     val csvPickerLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) engineDelegate.importCsvUriForAnalyst(context, uri)
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) engineDelegate.importCsvUrisForAnalyst(context, uris)
     }
 
     val exportReportJsonLauncher = rememberLauncherForActivityResult(
@@ -179,6 +188,24 @@ fun CsvAnalystWorkspace(
                 }
             }.onSuccess { exportNotice = "Exported full analyst bundle (.zip)" }
                 .onFailure { exportNotice = "ZIP export failed: ${it.message}" }
+        }
+    }
+
+    val exportPdfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        val report = engineState.analystReport ?: return@rememberLauncherForActivityResult
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    AnalystPdfExporter.write(
+                        outputStream = out,
+                        report = report,
+                        businessName = posState.activeBusiness?.name ?: "Universal POS"
+                    )
+                } ?: error("Unable to create PDF output stream.")
+            }.onSuccess { exportNotice = "Saved analyst report as PDF." }
+                .onFailure { exportNotice = "PDF export failed: ${it.message}" }
         }
     }
 
@@ -260,6 +287,7 @@ fun CsvAnalystWorkspace(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Button(
+                            enabled = !engineState.isAnalystBusy,
                             onClick = { engineDelegate.loadLivePosTablesForAnalyst(bankAccounts) },
                             modifier = Modifier.testTag("analyst_load_live_pos_button")
                         ) {
@@ -268,6 +296,7 @@ fun CsvAnalystWorkspace(
                             Text(if (isSw) "Pakia Data za POS" else "Load Live POS Tables")
                         }
                         OutlinedButton(
+                            enabled = !engineState.isAnalystBusy,
                             onClick = {
                                 csvPickerLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "*/*"))
                             },
@@ -278,6 +307,7 @@ fun CsvAnalystWorkspace(
                             Text(if (isSw) "Chagua CSV" else "Import CSV")
                         }
                         OutlinedButton(
+                            enabled = !engineState.isAnalystBusy,
                             onClick = { showRemoteBox = !showRemoteBox },
                             modifier = Modifier.testTag("analyst_toggle_remote_uri")
                         ) {
@@ -346,6 +376,31 @@ fun CsvAnalystWorkspace(
                     engineState.analystError?.let { err ->
                         Text(err, style = MaterialTheme.typography.labelSmall, color = posColors.warning)
                     }
+                    if (engineState.analystActivityLog.isNotEmpty()) {
+                        TextButton(onClick = { showActivityLog = !showActivityLog }) {
+                            Text(
+                                if (showActivityLog) {
+                                    if (isSw) "Ficha shughuli" else "Hide activity"
+                                } else {
+                                    if (isSw) "Onyesha shughuli za uchambuzi (${engineState.analystActivityLog.size})"
+                                    else "Show analysis activity (${engineState.analystActivityLog.size})"
+                                }
+                            )
+                        }
+                        if (showActivityLog) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                engineState.analystActivityLog.takeLast(12).forEach { entry ->
+                                    Text(
+                                        text = "${entry.timestamp.substringAfter('T').take(8)} · ${entry.name?.let { "$it: " }.orEmpty()}${entry.content}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (entry.type == "error") posColors.warning else posColors.mutedText,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
                     HorizontalDivider()
                     Text(
                         if (isSw) "Uchambuzi wa kina kupitia huduma ya AI" else "Deep analysis with the AI Data Analyst service",
@@ -379,26 +434,6 @@ fun CsvAnalystWorkspace(
                             Spacer(Modifier.width(8.dp))
                         }
                         Text(if (isSw) "Tuma swali na uchambue mtandaoni" else "Send question for cloud analysis")
-                    }
-                }
-            }
-        }
-
-        engineState.analystCloudReport?.let { report ->
-            item {
-                Card(
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, posColors.accentBlue)
-                ) {
-                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            if (isSw) "Ripoti ya AI ya mtandaoni" else "Cloud AI Analyst Report",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = posColors.accentBlue
-                        )
-                        Text(report, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
@@ -544,7 +579,7 @@ fun CsvAnalystWorkspace(
                         FilterChip(
                             selected = hist.generatedAt == engineState.analystReport?.generatedAt,
                             onClick = { engineDelegate.selectAnalystHistoryReport(hist) },
-                            label = { Text(hist.title.take(28), maxLines = 1) }
+                            label = { Text(hist.question.ifBlank { hist.title }.take(28), maxLines = 1) }
                         )
                     }
                 }
@@ -609,6 +644,9 @@ fun CsvAnalystWorkspace(
                                 Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(15.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text("report.json")
+                            }
+                            OutlinedButton(onClick = { exportPdfLauncher.launch("analyst_report_${System.currentTimeMillis()}.pdf") }) {
+                                Text(if (isSw) "Ripoti PDF" else "PDF Report")
                             }
                             OutlinedButton(onClick = { exportHtmlLauncher.launch("report_${System.currentTimeMillis()}.html") }) {
                                 Text("HTML Report")
@@ -719,6 +757,7 @@ private fun AnalysisChartCard(chart: AnalysisChartSpec) {
         MaterialTheme.colorScheme.tertiary,
         MaterialTheme.colorScheme.secondary
     )
+    val chartImage = remember(chart.imageDataUrl) { decodeAnalystChartImage(chart.imageDataUrl) }
     Card(
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -736,7 +775,16 @@ private fun AnalysisChartCard(chart: AnalysisChartSpec) {
                 }
             }
 
-            when (chart.type.lowercase(Locale.US)) {
+            if (chartImage != null) {
+                Image(
+                    bitmap = chartImage,
+                    contentDescription = chart.caption ?: chart.title,
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp),
+                    contentScale = ContentScale.Fit
+                )
+                chart.caption?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = posColors.mutedText) }
+            } else {
+                when (chart.type.lowercase(Locale.US)) {
                 "pie" -> {
                     val total = chart.values.sumOf { abs(it) }.takeIf { it > 0.0 } ?: 1.0
                     Row(
@@ -879,21 +927,25 @@ private fun AnalysisChartCard(chart: AnalysisChartSpec) {
                 }
 
                 else -> {
-                    val maxVal = chart.values.maxOfOrNull { abs(it) }?.takeIf { it > 0.0 } ?: 1.0
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        chart.labels.zip(chart.values).take(10).forEachIndexed { idx, (lbl, v) ->
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(lbl, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(96.dp))
-                                Box(Modifier.weight(1f).height(14.dp)) {
-                                    val barColor = palette[idx % palette.size]
-                                    val trackColor = posColors.border.copy(alpha = 0.4f)
-                                    Canvas(Modifier.fillMaxSize()) {
-                                        drawRect(trackColor, size = size)
-                                        val frac = (abs(v) / maxVal).toFloat().coerceIn(0.03f, 1f)
-                                        drawRect(barColor, size = Size(size.width * frac, size.height))
+                    if (chart.values.isEmpty() || chart.labels.isEmpty()) {
+                        Text(chart.caption ?: "Chart preview is unavailable.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                    } else {
+                        val maxVal = chart.values.maxOfOrNull { abs(it) }?.takeIf { it > 0.0 } ?: 1.0
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            chart.labels.zip(chart.values).take(10).forEachIndexed { idx, (lbl, v) ->
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(lbl, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(96.dp))
+                                    Box(Modifier.weight(1f).height(14.dp)) {
+                                        val barColor = palette[idx % palette.size]
+                                        val trackColor = posColors.border.copy(alpha = 0.4f)
+                                        Canvas(Modifier.fillMaxSize()) {
+                                            drawRect(trackColor, size = size)
+                                            val frac = (abs(v) / maxVal).toFloat().coerceIn(0.03f, 1f)
+                                            drawRect(barColor, size = Size(size.width * frac, size.height))
+                                        }
                                     }
+                                    Text(String.format(Locale.US, "%,.2f", v), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
                                 }
-                                Text(String.format(Locale.US, "%,.2f", v), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -901,6 +953,21 @@ private fun AnalysisChartCard(chart: AnalysisChartSpec) {
             }
         }
     }
+}
+
+private fun decodeAnalystChartImage(dataUrl: String?): ImageBitmap? {
+    if (dataUrl == null || !dataUrl.startsWith("data:image/")) return null
+    val encoded = dataUrl.substringAfter(',', "")
+    if (encoded.isBlank() || encoded.length > 6_000_000) return null
+    val bytes = runCatching { Base64.decode(encoded, Base64.DEFAULT) }.getOrNull() ?: return null
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sampleSize = 1
+    while (bounds.outWidth / sampleSize > 1400 || bounds.outHeight / sampleSize > 1000) sampleSize *= 2
+    return runCatching {
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sampleSize })?.asImageBitmap()
+    }.getOrNull()
 }
 
 @Composable
