@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -81,7 +82,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
@@ -754,25 +754,54 @@ fun PosAppScaffold(
             bottomBar = {
                 BoxWithConstraints {
                     if (maxWidth < 840.dp) {
-                        Column(Modifier.fillMaxWidth()) {
-                            HorizontalDivider(color = posColors.border)
-                            NavigationBar(
-                                containerColor = MaterialTheme.colorScheme.surface,
-                                tonalElevation = 0.dp
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(26.dp),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.84f),
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+                                ),
+                                tonalElevation = 2.dp,
+                                shadowElevation = 12.dp
                             ) {
-                                primaryBottomTabs.forEach { dest ->
-                                    NavigationBarItem(
-                                        selected = activeDest == dest,
-                                        onClick = { activeDest = dest },
-                                        icon = { Icon(dest.icon, contentDescription = labelFor(dest)) },
-                                        label = { Text(if (dest == PosNavDestination.DESKTOP_APP) "Desktop" else dest.shortTitle, maxLines = 1) },
-                                        colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = MaterialTheme.colorScheme.primary,
-                                            selectedTextColor = MaterialTheme.colorScheme.primary,
-                                            indicatorColor = MaterialTheme.colorScheme.primaryContainer
-                                        ),
-                                        modifier = Modifier.testTag("bottom_tab_${dest.name.lowercase()}")
-                                    )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    primaryBottomTabs.forEach { dest ->
+                                        NavigationBarItem(
+                                            selected = activeDest == dest,
+                                            onClick = { activeDest = dest },
+                                            icon = { Icon(dest.icon, contentDescription = labelFor(dest)) },
+                                            label = {
+                                                Text(
+                                                    if (dest == PosNavDestination.DESKTOP_APP) "Desktop" else dest.shortTitle,
+                                                    maxLines = 1
+                                                )
+                                            },
+                                            colors = NavigationBarItemDefaults.colors(
+                                                selectedIconColor = MaterialTheme.colorScheme.primary,
+                                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.82f)
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("bottom_tab_${dest.name.lowercase()}")
+                                        )
+                                    }
                                 }
                             }
                         }
