@@ -24,8 +24,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.automirrored.filled.TrendingDown
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachMoney
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Store
@@ -78,6 +82,9 @@ import com.example.ui.PosUiState
 import com.example.ui.BusinessSuiteUiState
 import com.example.ui.components.BusinessLogoBadge
 import com.example.ui.theme.LocalPosColors
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -98,6 +105,7 @@ fun DashboardScreen(
     val metrics = state.dashboard
     val strings = state.strings
     val posColors = LocalPosColors.current
+    val isSw = state.language == "sw"
     var showAllKpis by remember { mutableStateOf(false) }
 
     LazyColumn(
@@ -148,6 +156,13 @@ fun DashboardScreen(
                                 color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
+                            )
+                            SyncStatusPill(
+                                isOffline = state.isOfflineMode,
+                                hasInternet = hasInternet,
+                                isRefreshing = state.isDashboardRefreshing,
+                                lastSyncMs = state.lastDashboardSyncEpochMs,
+                                isSw = isSw
                             )
                         }
                     }
@@ -233,12 +248,21 @@ fun DashboardScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    SectionHeading("Performance snapshot", "Daily sales, total transactions & stock health")
+                    SectionHeading(
+                        if (isSw) "Muhtasari wa utendaji" else "Performance snapshot",
+                        if (isSw) "Mauzo ya leo, miamala na hali ya stoo" else "Daily sales, total transactions & stock health"
+                    )
                     TextButton(
                         onClick = { showAllKpis = !showAllKpis },
                         modifier = Modifier.testTag("toggle_more_kpis_button")
                     ) {
-                        Text(if (showAllKpis) "Fewer KPIs" else "More KPIs")
+                        Text(
+                            if (showAllKpis) {
+                                if (isSw) "Pungufu" else "Fewer KPIs"
+                            } else {
+                                if (isSw) "Zaidi" else "More KPIs"
+                            }
+                        )
                     }
                 }
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -259,20 +283,27 @@ fun DashboardScreen(
                             value = MoneyFormatter.format(metrics.todaySalesMinor, currency),
                             icon = Icons.AutoMirrored.Filled.TrendingUp,
                             accent = posColors.success,
+                            subtitle = if (isSw) "${metrics.todayTransactionCount} miamala leo" else "${metrics.todayTransactionCount} sales today",
                             modifier = Modifier.weight(1f).testTag("dashboard_kpi_daily_sales")
                         )
                         KpiCard(
                             title = strings.transactions,
-                            value = "${metrics.transactionCount} (${metrics.todayTransactionCount} today)",
+                            value = "${metrics.transactionCount}",
                             icon = Icons.AutoMirrored.Filled.ReceiptLong,
                             accent = MaterialTheme.colorScheme.tertiary,
+                            subtitle = if (isSw) "${metrics.todayTransactionCount} leo" else "${metrics.todayTransactionCount} today",
                             modifier = Modifier.weight(1f).testTag("dashboard_kpi_total_transactions")
                         )
                         KpiCard(
                             title = strings.lowStockAlerts,
-                            value = "$totalLowStockCount (${metrics.lowStockProducts.size} low · ${metrics.outOfStockProducts.size} out)",
+                            value = "$totalLowStockCount",
                             icon = Icons.Filled.WarningAmber,
                             accent = if (metrics.outOfStockProducts.isNotEmpty()) posColors.danger else posColors.warning,
+                            subtitle = if (isSw) {
+                                "${metrics.lowStockProducts.size} chini · ${metrics.outOfStockProducts.size} zimeisha"
+                            } else {
+                                "${metrics.lowStockProducts.size} low · ${metrics.outOfStockProducts.size} out"
+                            },
                             modifier = Modifier.weight(1f).testTag("dashboard_kpi_low_stock_alerts")
                         )
                         KpiCard(
@@ -280,6 +311,11 @@ fun DashboardScreen(
                             value = MoneyFormatter.format(metrics.netProfitMinor, currency),
                             icon = Icons.Filled.Storefront,
                             accent = if (metrics.netProfitMinor >= 0) posColors.success else posColors.danger,
+                            subtitle = if (metrics.netProfitMinor >= 0) {
+                                if (isSw) "Faida" else "In profit"
+                            } else {
+                                if (isSw) "Hasara" else "Running at a loss"
+                            },
                             modifier = Modifier.weight(1f)
                         )
                         if (showAllKpis) {
@@ -296,7 +332,6 @@ fun DashboardScreen(
         item {
             val receivablesDue = metrics.receivablesMinor
             val payablesDue = metrics.payablesMinor
-            val isSw = state.language == "sw"
             val momSign = if (metrics.momGrowthPercent >= 0.0) "+" else ""
             val momText = if (metrics.prevMonthSalesMinor == 0L && metrics.monthSalesMinor == 0L) {
                 ""
@@ -351,19 +386,25 @@ fun DashboardScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(if (isSw) "Mauzo ya Mwezi Huu" else "Sales Overview (This Month)", style = MaterialTheme.typography.labelMedium, color = posColors.mutedText)
                             Text(MoneyFormatter.format(metrics.monthSalesMinor, currency), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                            Text("Prev month: ${MoneyFormatter.format(metrics.prevMonthSalesMinor, currency)}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (metrics.momGrowthPercent >= 0.0) posColors.successContainer else posColors.dangerContainer
-                        ) {
                             Text(
-                                text = momText,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = if (metrics.momGrowthPercent >= 0.0) posColors.success else posColors.danger,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                (if (isSw) "Mwezi uliopita: " else "Prev month: ") + MoneyFormatter.format(metrics.prevMonthSalesMinor, currency),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = posColors.mutedText
                             )
+                        }
+                        if (momText.isNotEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (metrics.momGrowthPercent >= 0.0) posColors.successContainer else posColors.dangerContainer
+                            ) {
+                                Text(
+                                    text = momText,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (metrics.momGrowthPercent >= 0.0) posColors.success else posColors.danger,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -371,7 +412,6 @@ fun DashboardScreen(
         }
 
         item {
-            val isSw = state.language == "sw"
             val totalExp = metrics.monthExpensesTotalMinor
             Card(
                 modifier = Modifier.fillMaxWidth().testTag("dashboard_month_expenses_card"),
@@ -388,18 +428,24 @@ fun DashboardScreen(
                         Text(MoneyFormatter.format(totalExp, currency), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = posColors.warning)
                     }
                     if (metrics.monthExpensesByCategory.isEmpty()) {
-                        EmptyState(if (isSw) "Hakuna matumizi mwezi huu" else "No expenses recorded this month", "Expenses entered will summarize by category here.")
+                        EmptyState(
+                            if (isSw) "Hakuna matumizi mwezi huu" else "No expenses recorded this month",
+                            if (isSw) "Matumizi yatakayoingizwa yataonekana hapa kwa makundi." else "Expenses entered will summarize by category here."
+                        )
                     } else {
                         metrics.monthExpensesByCategory.take(5).forEach { (cat, amt) ->
                             val frac = if (totalExp > 0L) (amt.toFloat() / totalExp.toFloat()).coerceIn(0f, 1f) else 0f
-                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(cat, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(cat, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${(frac * 100).roundToInt()}%", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                                     Text(MoneyFormatter.format(amt, currency), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                                 }
                                 androidx.compose.material3.LinearProgressIndicator(
                                     progress = { frac },
-                                    modifier = Modifier.fillMaxWidth()
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = posColors.warning,
+                                    trackColor = posColors.warningContainer
                                 )
                             }
                         }
@@ -415,7 +461,6 @@ fun DashboardScreen(
         }
 
         item {
-            val isSw = state.language == "sw"
             Card(
                 modifier = Modifier.fillMaxWidth().testTag("dashboard_most_used_reports_card"),
                 shape = RoundedCornerShape(16.dp),
@@ -456,7 +501,7 @@ fun DashboardScreen(
         item {
             val pendingCheques = suiteState.chequeEntries.count { it.status == "PENDING" }
             val pendingOrders = suiteState.storeOrders.count { it.status in setOf("NEW", "CONFIRMED", "PACKING") }
-            val isSw = state.language == "sw"
+            val totalAlertCount = metrics.lowStockProducts.size + metrics.outOfStockProducts.size
             Card(
                 modifier = Modifier.fillMaxWidth().testTag("dashboard_business_pulse_card"),
                 shape = RoundedCornerShape(16.dp),
@@ -466,39 +511,53 @@ fun DashboardScreen(
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SectionHeading(
                         if (isSw) "Moduli za Haraka" else "Business Pulse & Quick Modules",
-                        "$pendingCheques pending cheques · $pendingOrders online orders"
+                        if (isSw) "Hundi $pendingCheques zinasubiri · oda $pendingOrders za mtandaoni" else "$pendingCheques pending cheques · $pendingOrders online orders"
                     )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilledTonalButton(
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        maxItemsInEachRow = 3
+                    ) {
+                        QuickActionTile(
+                            label = if (isSw) "Mauzo mapya" else "New sale",
+                            icon = Icons.Filled.Add,
+                            highlighted = true,
+                            onClick = onNavigateToPos,
+                            modifier = Modifier.weight(1f).testTag("dashboard_quick_new_sale")
+                        )
+                        QuickActionTile(
+                            label = if (isSw) "Oda & Ankara" else "Bills & Orders",
+                            icon = Icons.Filled.Description,
                             onClick = { onNavigateRoute("DOCUMENTS") },
-                            modifier = Modifier.testTag("dashboard_quick_docs")
-                        ) {
-                            Text(if (isSw) "Oda & Ankara" else "Bills & Orders")
-                        }
-                        FilledTonalButton(
+                            modifier = Modifier.weight(1f).testTag("dashboard_quick_docs")
+                        )
+                        QuickActionTile(
+                            label = if (isSw) "Duka la Mtandaoni" else "Online Store",
+                            icon = Icons.Filled.Storefront,
+                            badge = pendingOrders,
                             onClick = { onNavigateRoute("ONLINE_STORE") },
-                            modifier = Modifier.testTag("dashboard_quick_store")
-                        ) {
-                            Text(if (isSw) "Duka la Mtandaoni" else "Online Store")
-                        }
-                        OutlinedButton(
-                            onClick = { onNavigateRoute("INVOICE_TEMPLATES") },
-                            modifier = Modifier.testTag("dashboard_quick_templates")
-                        ) {
-                            Text(if (isSw) "Muundo wa Ankara" else "Invoice Themes")
-                        }
-                        FilledTonalButton(
+                            modifier = Modifier.weight(1f).testTag("dashboard_quick_store")
+                        )
+                        QuickActionTile(
+                            label = if (isSw) "Oda za huduma" else "Service Orders",
+                            icon = Icons.Filled.Build,
                             onClick = { onNavigateRoute("SERVICE_ORDERS") },
-                            modifier = Modifier.testTag("dashboard_quick_service_orders")
-                        ) {
-                            Text(if (isSw) "Oda za huduma" else "Service Orders")
-                        }
-                        FilledTonalButton(
-                            onClick = { onNavigateToPos() },
-                            modifier = Modifier.testTag("dashboard_quick_new_sale")
-                        ) {
-                            Text(if (isSw) "Mauzo mapya" else "New sale")
-                        }
+                            modifier = Modifier.weight(1f).testTag("dashboard_quick_service_orders")
+                        )
+                        QuickActionTile(
+                            label = if (isSw) "Muundo wa Ankara" else "Invoice Themes",
+                            icon = Icons.Filled.Palette,
+                            onClick = { onNavigateRoute("INVOICE_TEMPLATES") },
+                            modifier = Modifier.weight(1f).testTag("dashboard_quick_templates")
+                        )
+                        QuickActionTile(
+                            label = if (isSw) "Stoo" else "Inventory",
+                            icon = Icons.Filled.Inventory2,
+                            badge = totalAlertCount,
+                            onClick = onNavigateToInventory,
+                            modifier = Modifier.weight(1f).testTag("dashboard_quick_inventory")
+                        )
                     }
                 }
             }
@@ -522,12 +581,15 @@ fun DashboardScreen(
             ) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        SectionHeading(strings.lowStockAlerts, "Items that need attention")
-                        OutlinedButton(onClick = onNavigateToInventory) { Text("View stock") }
+                        SectionHeading(strings.lowStockAlerts, if (isSw) "Bidhaa zinazohitaji uangalizi" else "Items that need attention")
+                        OutlinedButton(onClick = onNavigateToInventory) { Text(if (isSw) "Angalia stoo" else "View stock") }
                     }
                     val alerts = (metrics.outOfStockProducts + metrics.lowStockProducts).take(6)
                     if (alerts.isEmpty()) {
-                        EmptyState("Stock levels look healthy", "No products are currently below their configured minimum.")
+                        EmptyState(
+                            if (isSw) "Viwango vya stoo ni salama" else "Stock levels look healthy",
+                            if (isSw) "Hakuna bidhaa iliyo chini ya kiwango cha chini." else "No products are currently below their configured minimum."
+                        )
                     } else {
                         alerts.forEachIndexed { index, prod ->
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -537,12 +599,18 @@ fun DashboardScreen(
                                     }
                                 }
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(prod.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                    Text("SKU ${prod.sku}  ·  Minimum ${prod.minStockLevel}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                    Text(prod.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("SKU ${prod.sku}  ·  ${if (isSw) "Kiwango cha chini" else "Minimum"} ${prod.minStockLevel}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                                 }
                                 Column(horizontalAlignment = Alignment.End) {
                                     Text("${prod.stockQty} ${prod.unit}", style = MaterialTheme.typography.labelLarge, color = if (prod.stockQty <= 0) posColors.danger else posColors.warning)
-                                    Text(if (prod.stockQty <= 0) "OUT OF STOCK" else "LOW STOCK", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                    Text(
+                                        if (prod.stockQty <= 0) {
+                                            if (isSw) "IMEISHA" else "OUT OF STOCK"
+                                        } else {
+                                            if (isSw) "INAKARIBIA KUISHA" else "LOW STOCK"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                                 }
                             }
                             if (index != alerts.lastIndex) HorizontalDivider(color = posColors.border)
@@ -562,31 +630,51 @@ fun DashboardScreen(
                     maxItemsInEachRow = columns
                 ) {
                     DataListCard(
-                        title = "Best-selling products",
-                        subtitle = "Ranked by recorded sales",
+                        title = if (isSw) "Bidhaa zinazouzwa zaidi" else "Best-selling products",
+                        subtitle = if (isSw) "Kwa mpangilio wa mauzo" else "Ranked by recorded sales",
                         modifier = Modifier.weight(1f),
                         empty = "Complete sales to see product rankings."
                     ) {
-                        if (metrics.topProducts.isEmpty()) EmptyState("No product rankings yet", "Recorded sales will build this list.")
-                        metrics.topProducts.take(5).forEach { product ->
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("${product.name} · ${product.qtySold}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(MoneyFormatter.format(product.revenueMinor, currency), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
-                            }
+                        if (metrics.topProducts.isEmpty()) {
+                            EmptyState(
+                                if (isSw) "Bado hakuna orodha" else "No product rankings yet",
+                                if (isSw) "Mauzo yatakayorekodiwa yataunda orodha hii." else "Recorded sales will build this list."
+                            )
+                        }
+                        val topProducts = metrics.topProducts.take(5)
+                        val maxRevenue = topProducts.maxOfOrNull { it.revenueMinor }?.coerceAtLeast(1L) ?: 1L
+                        topProducts.forEachIndexed { index, product ->
+                            RankedRow(
+                                rank = index + 1,
+                                label = product.name,
+                                detail = "${product.qtySold} ${if (isSw) "zimeuzwa" else "sold"}",
+                                value = MoneyFormatter.format(product.revenueMinor, currency),
+                                fraction = (product.revenueMinor.toFloat() / maxRevenue.toFloat()).coerceIn(0f, 1f)
+                            )
                         }
                     }
                     DataListCard(
-                        title = "Branch performance",
-                        subtitle = "Sales by active branch",
+                        title = if (isSw) "Utendaji wa matawi" else "Branch performance",
+                        subtitle = if (isSw) "Mauzo kwa kila tawi" else "Sales by active branch",
                         modifier = Modifier.weight(1f),
                         empty = "Branch activity will appear when recorded."
                     ) {
-                        if (metrics.branchPerformance.isEmpty()) EmptyState("No branch activity yet", "Recorded branch sales will appear here.")
-                        metrics.branchPerformance.take(5).forEach { branch ->
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("${branch.branchName} · ${branch.txCount}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(MoneyFormatter.format(branch.salesMinor, currency), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
-                            }
+                        if (metrics.branchPerformance.isEmpty()) {
+                            EmptyState(
+                                if (isSw) "Hakuna shughuli za tawi bado" else "No branch activity yet",
+                                if (isSw) "Mauzo ya matawi yataonekana hapa." else "Recorded branch sales will appear here."
+                            )
+                        }
+                        val branches = metrics.branchPerformance.take(5)
+                        val maxSales = branches.maxOfOrNull { it.salesMinor }?.coerceAtLeast(1L) ?: 1L
+                        branches.forEachIndexed { index, branch ->
+                            RankedRow(
+                                rank = index + 1,
+                                label = branch.branchName,
+                                detail = "${branch.txCount} ${if (isSw) "miamala" else "transactions"}",
+                                value = MoneyFormatter.format(branch.salesMinor, currency),
+                                fraction = (branch.salesMinor.toFloat() / maxSales.toFloat()).coerceIn(0f, 1f)
+                            )
                         }
                     }
                 }
@@ -601,10 +689,16 @@ fun DashboardScreen(
                 border = androidx.compose.foundation.BorderStroke(1.dp, posColors.border)
             ) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SectionHeading("Recent transactions", "Latest completed activity")
+                    SectionHeading(
+                        if (isSw) "Miamala ya hivi karibuni" else "Recent transactions",
+                        if (isSw) "Shughuli za mwisho zilizokamilika" else "Latest completed activity"
+                    )
                     val recent = state.sales.take(6)
                     if (recent.isEmpty()) {
-                        EmptyState("No transactions yet", "Completed sales will appear here.")
+                        EmptyState(
+                            if (isSw) "Hakuna miamala bado" else "No transactions yet",
+                            if (isSw) "Mauzo yaliyokamilika yataonekana hapa." else "Completed sales will appear here."
+                        )
                     } else {
                         recent.forEachIndexed { index, sale ->
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -619,7 +713,7 @@ fun DashboardScreen(
                                 }
                                 Column(horizontalAlignment = Alignment.End) {
                                     Text(MoneyFormatter.format(sale.totalMinor, currency), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                                    androidx.compose.material3.TextButton(onClick = { onViewReceipt(sale) }) { Text("Receipt") }
+                                    androidx.compose.material3.TextButton(onClick = { onViewReceipt(sale) }) { Text(if (isSw) "Risiti" else "Receipt") }
                                 }
                             }
                             if (index != recent.lastIndex) HorizontalDivider(color = posColors.border)
@@ -640,7 +734,14 @@ private fun SectionHeading(title: String, subtitle: String) {
 }
 
 @Composable
-private fun KpiCard(title: String, value: String, icon: ImageVector, accent: Color, modifier: Modifier = Modifier) {
+private fun KpiCard(
+    title: String,
+    value: String,
+    icon: ImageVector,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null
+) {
     Card(
         modifier = modifier,
         shape = RoundedCornerShape(18.dp),
@@ -654,7 +755,114 @@ private fun KpiCard(title: String, value: String, icon: ImageVector, accent: Col
                     Box(contentAlignment = Alignment.Center) { Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(17.dp)) }
                 }
             }
-            Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (subtitle != null) {
+                    Text(subtitle, style = MaterialTheme.typography.labelSmall, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickActionTile(
+    label: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    highlighted: Boolean = false,
+    badge: Int = 0
+) {
+    val posColors = LocalPosColors.current
+    val container = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+    val content = if (highlighted) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+    Card(
+        onClick = onClick,
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = container, contentColor = content),
+        border = if (highlighted) null else androidx.compose.foundation.BorderStroke(1.dp, posColors.border)
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            androidx.compose.material3.BadgedBox(
+                badge = {
+                    if (badge > 0) androidx.compose.material3.Badge { Text(if (badge > 99) "99+" else "$badge") }
+                }
+            ) {
+                Icon(icon, contentDescription = null, modifier = Modifier.size(22.dp))
+            }
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun RankedRow(rank: Int, label: String, detail: String, value: String, fraction: Float) {
+    val posColors = LocalPosColors.current
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(22.dp)) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text("$rank", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                }
+            }
+            Column(Modifier.weight(1f)) {
+                Text(label, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(detail, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Text(value, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+        }
+        androidx.compose.material3.LinearProgressIndicator(
+            progress = { fraction },
+            modifier = Modifier.fillMaxWidth(),
+            trackColor = MaterialTheme.colorScheme.surfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun SyncStatusPill(isOffline: Boolean, hasInternet: Boolean, isRefreshing: Boolean, lastSyncMs: Long?, isSw: Boolean) {
+    val posColors = LocalPosColors.current
+    val online = hasInternet && !isOffline
+    val statusText = when {
+        isRefreshing -> if (isSw) "Inasasisha..." else "Refreshing..."
+        online -> if (isSw) "Mtandaoni" else "Online"
+        else -> if (isSw) "Nje ya mtandao" else "Offline"
+    }
+    val lastText = lastSyncMs?.let {
+        val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(it))
+        (if (isSw) " · Imesasishwa " else " · Synced ") + time
+    }.orEmpty()
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = if (online) posColors.successContainer else posColors.warningContainer
+    ) {
+        Row(
+            Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Surface(shape = RoundedCornerShape(50), color = if (online) posColors.success else posColors.warning, modifier = Modifier.size(7.dp)) {}
+            Text(
+                statusText + lastText,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = if (online) posColors.success else posColors.warning,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
