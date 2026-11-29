@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
@@ -705,7 +707,31 @@ fun PosAppScaffold(
                                 )
                                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                                 DropdownMenuItem(
-                                    text = { Text("Language: ${state.language.uppercase()} → ${if (state.language == "en") "SW" else "EN"}") },
+                                    text = {
+                                        Text(
+                                            if (state.language == "sw") {
+                                                "Lugha: SW → EN"
+                                            } else {
+                                                "Language: ${state.language.uppercase()} → ${if (state.language == "en") "SW" else "EN"}"
+                                            }
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Surface(
+                                            modifier = Modifier.size(34.dp),
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.primaryContainer
+                                        ) {
+                                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    Icons.Filled.Language,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                    },
                                     onClick = {
                                         showHeaderMoreMenu = false
                                         viewModel.switchLanguage(if (state.language == "en") "sw" else "en")

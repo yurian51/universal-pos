@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -503,22 +504,90 @@ fun CsvAnalystWorkspace(
             }
         }
 
-        // 3. Natural Language Query Composer
+        // 3. Dataset chat composer
         item {
+            val tableCount = engineState.analystTables.size
+            val rowCount = engineState.analystTables.sumOf { it.rows.size }
             Card(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, posColors.border)
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.18f))
             ) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = posColors.accentBlue, modifier = Modifier.size(18.dp))
-                        Text(
-                            if (isSw) "Uliza Mchambuzi wa Data wa AI" else "Chat with Your Dataset (Gemini Grounded)",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Surface(
+                            modifier = Modifier.size(46.dp),
+                            shape = CircleShape,
+                            color = posColors.accentBlueContainer
+                        ) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Filled.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = posColors.accentBlue,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                if (isSw) "Ongea na CSV zako" else "Chat with your CSV",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                if (isSw) "Majibu na chati zinazotokana na data yako" else "Answers and charts grounded in your data",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = posColors.mutedText
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                        ) {
+                            Text(
+                                text = if (tableCount > 0) {
+                                    if (isSw) "$tableCount jedwali · $rowCount safu" else "$tableCount tables · $rowCount rows"
+                                } else {
+                                    if (isSw) "HAKUNA DATA" else "NO DATA YET"
+                                },
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1
+                            )
+                        }
                     }
+
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
+                        border = BorderStroke(1.dp, posColors.border)
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.Dataset,
+                                contentDescription = null,
+                                tint = posColors.accentBlue,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                if (tableCount > 0) {
+                                    if (isSw) "Uliza swali kuhusu jedwali ulizopakia. Mchambuzi atatafuta mifumo na ushahidi." else "Ask a question about your loaded tables. Your analyst will look for patterns and supporting evidence."
+                                } else {
+                                    if (isSw) "Pakia data za POS au chagua CSV hapo juu ili kuanza mazungumzo." else "Load POS data or import a CSV above to start your conversation."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = posColors.mutedText
+                            )
+                        }
+                    }
+
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = questionInput,
@@ -526,16 +595,18 @@ fun CsvAnalystWorkspace(
                             placeholder = {
                                 Text(
                                     if (isSw) "Mfano: Bidhaa gani zinaongoza, au kuna matumizi yasiyo ya kawaida?"
-                                    else "Ask for trends, forecasts, Pareto leaders, anomalies, correlations..."
+                                    else "Ask about trends, forecasts, outliers, or top performers..."
                                 )
                             },
-                            maxLines = 2,
+                            maxLines = 3,
                             modifier = Modifier.weight(1f).testTag("analyst_question_input")
                         )
                         Button(
                             enabled = !engineState.isAnalystBusy,
                             onClick = { engineDelegate.runCsvAnalystQuery(questionInput, bankAccounts) },
-                            modifier = Modifier.testTag("analyst_run_button")
+                            shape = CircleShape,
+                            modifier = Modifier.size(52.dp).testTag("analyst_run_button"),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)
                         ) {
                             if (engineState.isAnalystBusy) {
                                 CircularProgressIndicator(
@@ -544,10 +615,17 @@ fun CsvAnalystWorkspace(
                                     color = MaterialTheme.colorScheme.onPrimary
                                 )
                             } else {
-                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Run Analysis", modifier = Modifier.size(18.dp))
+                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = if (isSw) "Tuma swali" else "Send question", modifier = Modifier.size(18.dp))
                             }
                         }
                     }
+
+                    Text(
+                        if (isSw) "ANZA NA MOJA YA MASWALI HAYA" else "TRY A STARTER QUESTION",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = posColors.mutedText
+                    )
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -623,15 +701,64 @@ fun CsvAnalystWorkspace(
                     colors = CardDefaults.cardColors(containerColor = posColors.accentBlueContainer.copy(alpha = 0.4f)),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
                 ) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text(report.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                            Surface(shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.surface) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (report.question.isNotBlank()) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                Surface(
+                                    shape = RoundedCornerShape(
+                                        topStart = 18.dp,
+                                        topEnd = 18.dp,
+                                        bottomEnd = 5.dp,
+                                        bottomStart = 18.dp
+                                    ),
+                                    color = posColors.accentBlueContainer.copy(alpha = 0.68f)
+                                ) {
+                                    Text(
+                                        report.question,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                            }
+                        }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                modifier = Modifier.size(36.dp),
+                                shape = CircleShape,
+                                color = posColors.accentBlueContainer
+                            ) {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Filled.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = posColors.accentBlue,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    text = if (report.isAiGenerated) "Gemini AI Grounded" else "Deterministic Stats",
+                                    if (isSw) "Jibu la mchambuzi" else "Analyst response",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = posColors.mutedText
+                                )
+                                Text(
+                                    report.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surface) {
+                                Text(
+                                    text = if (report.isAiGenerated) "Gemini grounded" else "Stats",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
                                 )
                             }
                         }
