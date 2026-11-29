@@ -47,7 +47,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -749,21 +748,72 @@ private fun AuthPortalCard(
 
     Card(
         modifier = modifier,
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 10.dp)
+        border = BorderStroke(
+            1.dp,
+            Brush.linearGradient(
+                listOf(
+                    AzurePrimary500.copy(alpha = 0.65f),
+                    Emerald500.copy(alpha = 0.48f),
+                    MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                )
+            )
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 12.dp)
     ) {
         Column(
             modifier = Modifier.padding(22.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(AzurePrimary500, Emerald500, Color.Transparent)
+                        )
+                    )
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        modifier = Modifier.testTag("auth_session_status")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .background(
+                                    if (authState.isLoading) AzurePrimary500 else Emerald600,
+                                    CircleShape
+                                )
+                        )
+                        Text(
+                            text = if (authState.isLoading) {
+                                if (isSwahili) "INATHIBITISHA" else "VERIFYING IDENTITY"
+                            } else {
+                                if (isSwahili) "INGIA KWENYE BIASHARA" else "MERCHANT ACCESS / 01"
+                            },
+                            fontFamily = JetBrainsMonoFamily,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.65.sp,
+                            color = if (authState.isLoading) AzurePrimary600 else Emerald600,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     Text(
                         text = if (isSwahili) {
                             if (selectedAuthTab == 0) "Karibu Tena" else "Fungua Biashara"
@@ -786,15 +836,23 @@ private fun AuthPortalCard(
                 }
                 Surface(
                     shape = CircleShape,
-                    color = posColors.successContainer,
-                    modifier = Modifier.size(40.dp)
+                    color = if (authState.isLoading) {
+                        AzurePrimary500.copy(alpha = 0.12f)
+                    } else {
+                        posColors.successContainer
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (authState.isLoading) AzurePrimary500.copy(alpha = 0.30f) else posColors.success.copy(alpha = 0.18f)
+                    ),
+                    modifier = Modifier.size(42.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Filled.VerifiedUser,
-                            contentDescription = "Zero-trust RBAC active",
-                            tint = posColors.success,
-                            modifier = Modifier.size(20.dp)
+                            contentDescription = if (isSwahili) "Utambulisho salama" else "Secure identity",
+                            tint = if (authState.isLoading) AzurePrimary600 else posColors.success,
+                            modifier = Modifier.size(21.dp)
                         )
                     }
                 }
@@ -891,10 +949,12 @@ private fun AuthPortalCard(
                 elevation = ButtonDefaults.buttonElevation(defaultElevation = 3.dp)
             ) {
                 if (authState.loadingMethod == AuthLoadingMethod.GOOGLE) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        color = Color.White,
-                        strokeWidth = 2.dp
+                    AuthProgressIndicator(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .testTag("google_sign_in_progress_indicator"),
+                        tint = Color.White,
+                        contentDescription = if (isSwahili) "Inathibitisha akaunti" else "Verifying account"
                     )
                     Spacer(Modifier.width(12.dp))
                     Text(
