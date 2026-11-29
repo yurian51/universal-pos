@@ -279,8 +279,6 @@ object ReceiptAndExportHelper {
         if (business.receiptFooter.isNotBlank()) {
             sb.appendLine(business.receiptFooter)
         }
-        sb.appendLine(AppBrand.DEVELOPER_ATTRIBUTION)
-        sb.appendLine(AppBrand.OFFICIAL_WEBSITE)
         return sb.toString()
     }
 
@@ -365,7 +363,6 @@ object ReceiptAndExportHelper {
             .qr-row { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 10px auto 6px; padding: 6px 8px; border: 1px solid ${accent}44; border-radius: 6px; background: #FFFFFF; }
             .qr-svg-wrap { flex-shrink: 0; line-height: 0; }
             .qr-caption { font-size: 9px; color: #334155; text-align: left; line-height: 1.35; word-break: break-word; }
-            .brand { margin-top: 8px; font-size: 10px; color: #64748B; text-align: center; }
             </style></head><body><div class="receipt-frame">
             $logoHtml
             <h2>${escapeHtml(business.name)}</h2>
@@ -391,7 +388,6 @@ object ReceiptAndExportHelper {
             <hr style="border:none;border-top:1px dashed ${accent}88;"/>
             $qrSectionHtml
             <p>${escapeHtml(business.receiptFooter)}</p>
-            <div class="brand">${escapeHtml(AppBrand.DEVELOPER_ATTRIBUTION)} &bull; ${escapeHtml(AppBrand.OFFICIAL_WEBSITE)}</div>
             </div></body></html>
         """.trimIndent()
     }
@@ -579,7 +575,7 @@ object ReceiptAndExportHelper {
 
     fun exportSalesCsv(business: Business, sales: List<Sale>): String {
         val sb = StringBuilder()
-        sb.appendLine("# ${AppBrand.APP_NAME} Sales Export | ${AppBrand.FOOTER_LINE}")
+        sb.appendLine("# ${AppBrand.APP_NAME} Sales Export")
         sb.appendLine("receiptNumber,date,branchId,cashier,customer,status,subtotalMinor,discountMinor,taxMinor,totalMinor,paidMinor,refundedMinor,cogsMinor,paymentSummary,syncStatus")
         sales.forEach { s ->
             sb.appendLine(
@@ -636,7 +632,7 @@ object ReceiptAndExportHelper {
 
                     fun drawPageFooter(c: android.graphics.Canvas, pageIdx: Int) {
                         c.drawText(
-                            "${AppBrand.APP_NAME} | ${AppBrand.FOOTER_LINE} | Page $pageIdx",
+                            "${AppBrand.APP_NAME} | Page $pageIdx",
                             40f,
                             824f,
                             footerPaint
@@ -793,9 +789,6 @@ object ReceiptAndExportHelper {
                     .append(pdfAscii(qrContent.take(64))).append(") Tj\nET\n")
             }
         }
-        stream.append("BT\n/F1 8 Tf\n40 24 Td\n(")
-            .append(pdfAscii("${AppBrand.APP_NAME} | ${AppBrand.FOOTER_LINE}"))
-            .append(") Tj\nET\n")
 
         val contentBytes = stream.toString().toByteArray(Charsets.US_ASCII)
         val out = java.io.ByteArrayOutputStream()
@@ -1327,7 +1320,7 @@ object ReceiptAndExportHelper {
                 $tfootHtml
               </table>
               <div class='foot-row'>
-                <div>${if (footerNote.isNotBlank()) "<div>${escapeHtml(footerNote)}</div>" else ""}<div>${escapeHtml(AppBrand.APP_NAME)} | ${escapeHtml(AppBrand.FOOTER_LINE)}</div></div>
+                <div>${if (footerNote.isNotBlank()) "<div>${escapeHtml(footerNote)}</div>" else ""}<div>${escapeHtml(AppBrand.APP_NAME)}</div></div>
                 <div class='sig'>For ${escapeHtml(businessName)}<br/>${escapeHtml(sigLabel)}</div>
               </div>
             </div></body></html>
@@ -1342,7 +1335,7 @@ object ReceiptAndExportHelper {
         metadata: List<String> = emptyList()
     ): String {
         val sb = StringBuilder()
-        sb.appendLine("# ${AppBrand.APP_NAME} - $title | ${AppBrand.FOOTER_LINE}")
+        sb.appendLine("# ${AppBrand.APP_NAME} - $title")
         metadata.filter { it.isNotBlank() }.forEach { value ->
             sb.appendLine("# ${value.replace("\r", " ").replace("\n", " ")}")
         }

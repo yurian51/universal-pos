@@ -101,7 +101,6 @@ object ThermalPrinterManager {
         out.write("$divider\n".toByteArray(Charsets.US_ASCII))
         out.write(byteArrayOf(0x1B, 0x61, 0x01))
         out.write("ESC/POS Ready for POS Checkout\n".toByteArray(Charsets.US_ASCII))
-        out.write("${AppBrand.DEVELOPER_ATTRIBUTION}\n\n\n".toByteArray(Charsets.US_ASCII))
         out.write(byteArrayOf(0x1D, 0x56, 0x42, 0x00))
         return out.toByteArray()
     }
@@ -134,7 +133,6 @@ object ThermalPrinterManager {
             out.write(buildEscPosQrCommands(qrPayload, moduleSize = qrModuleSize))
             out.write("\nScan QR to verify receipt\n".toByteArray(Charsets.US_ASCII))
         }
-        out.write("${AppBrand.DEVELOPER_ATTRIBUTION}\n${AppBrand.OFFICIAL_WEBSITE}\n\n\n".toByteArray(Charsets.US_ASCII))
         out.write(byteArrayOf(0x1D, 0x56, 0x42, 0x00))
         return out.toByteArray()
     }

@@ -662,7 +662,6 @@ object UniversalInvoiceTemplateEngine {
               .footer-grid { display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; margin-top: 12px; padding-top: 10px; border-top: 1px solid #E2E8F0; }
               .sig-box { text-align: center; min-width: 150px; padding-top: 26px; border-top: 1px solid #475569; font-size: 10px; font-weight: 600; color: #334155; }
               .qr-wrap { display: flex; align-items: center; gap: 8px; border: 1px solid #E2E8F0; border-radius: 6px; padding: 5px 8px; }
-              .brand { margin-top: 10px; text-align: center; font-size: 9px; color: #64748B; }
             </style></head><body>
               <div class="frame">
                 $headerHtml
@@ -730,7 +729,6 @@ object UniversalInvoiceTemplateEngine {
                     ${if (business.showQrOnReceipt) "<div class='qr-wrap'><div style='line-height:0;'>$qrSvg</div><div style='font-size:9px;color:#334155;'><strong>Verify</strong><br/>UPI: ${escapeHtml(payload.upiCode)}<br/>Ref: ${escapeHtml(payload.idempotencyRef)}</div></div>" else ""}
                     <div class="sig-box">For ${escapeHtml(business.name)}<br/>${escapeHtml(sigLabel)}</div>
                   </div>
-                  <div class="brand">${escapeHtml(AppBrand.DEVELOPER_ATTRIBUTION)} &bull; ${escapeHtml(AppBrand.OFFICIAL_WEBSITE)}</div>
                 </div>
               </div>
             </body></html>
@@ -830,7 +828,6 @@ object UniversalInvoiceTemplateEngine {
             </div>
             ${if (business.showQrOnReceipt) """<div class="qr-row"><div>$qrSvg</div><div style="font-size:9px;">Verify Receipt<br/>${escapeHtml(payload.upiCode)}</div></div>""" else ""}
             <p>${escapeHtml(business.receiptFooter)}</p>
-            <p style="font-size:9px;color:#64748B;">${escapeHtml(AppBrand.DEVELOPER_ATTRIBUTION)}</p>
             </body></html>
         """.trimIndent()
     }
@@ -1035,7 +1032,7 @@ object UniversalInvoiceTemplateEngine {
                         canvas.drawText(business.invoiceSignatureLabel.ifBlank { "Authorized Signatory" }.take(24), sigLeft + 10f, y + 60f, boldPaint)
                     }
 
-                    canvas.drawText("${AppBrand.APP_NAME} | ${AppBrand.FOOTER_LINE} | Template: ${templateStyle.displayName}", 38f, pageHeight - 30f, mutedPaint)
+                    canvas.drawText("${AppBrand.APP_NAME} | Template: ${templateStyle.displayName}", 38f, pageHeight - 30f, mutedPaint)
                     doc.finishPage(page)
 
                     val baos = java.io.ByteArrayOutputStream()

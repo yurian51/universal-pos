@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.domain.model.AppBrand
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -124,7 +125,7 @@ object AndroidKeystoreVault {
             .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
         return JSONObject().apply {
             put("format", "UNIVERSAL_POS_ENCRYPTED_BACKUP_V2")
-            put("developer", "Altavox Tech")
+            put("developer", AppBrand.APP_NAME)
             put("website", "https://altavox.space")
             put("businessId", businessId)
             put("businessName", businessName)

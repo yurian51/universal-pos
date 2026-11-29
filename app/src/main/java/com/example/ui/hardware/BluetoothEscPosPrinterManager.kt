@@ -565,7 +565,7 @@ object BluetoothEscPosPrinterManager {
         )
         out.write(
             buildQrCodeCommands(
-                payload = "https://altavox.space/verify?ref=$sampleCode",
+                payload = "Universal POS printer test: $sampleCode",
                 moduleSize = 4,
                 eccLevel = EscPosQrEcc.M,
                 align = EscPosAlign.CENTER,

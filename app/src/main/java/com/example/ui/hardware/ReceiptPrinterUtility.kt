@@ -487,7 +487,7 @@ class SeamlessReceiptPrinterController internal constructor(
                 symbology = BluetoothPrinterManager.BarcodeSymbology.CODE128,
                 feedLines = 1
             ) + bluetoothPrinterManager.buildQrCodeEscPos(
-                payload = "https://altavox.space/verify?ref=POS-2026-1001",
+                payload = "Universal POS printer test: POS-2026-1001",
                 feedLines = 2,
                 cutPaper = true
             )

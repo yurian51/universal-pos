@@ -13,7 +13,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,7 +22,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -44,10 +42,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -60,7 +56,6 @@ import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.AuthViewModel
 import com.example.ui.auth.configureAppCheck
 import com.example.ui.navigation.PosAppScaffold
-import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalPosColors
 import com.example.ui.theme.UniversalPosTheme
 import com.google.firebase.Firebase
@@ -154,7 +149,6 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun SplashScreenView(onDismiss: () -> Unit) {
     val posColors = LocalPosColors.current
-    val uriHandler = LocalUriHandler.current
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -167,40 +161,12 @@ private fun SplashScreenView(onDismiss: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = posColors.accentBlue.copy(alpha = 0.25f)
-            ) {
-                Text(
-                    text = AppBrand.DEVELOPER_NAME.uppercase(),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontFamily = JetBrainsMonoFamily,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                )
-            }
             Text(
-                text = AppBrand.APP_NAME.uppercase(),
+                text = AppBrand.APP_NAME,
                 style = MaterialTheme.typography.headlineLarge,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onPrimary,
                 modifier = Modifier.testTag("splash_app_title")
-            )
-            Text(
-                text = AppBrand.DEVELOPER_ATTRIBUTION,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f),
-                modifier = Modifier.testTag("splash_developer_attribution")
-            )
-            Text(
-                text = AppBrand.OFFICIAL_WEBSITE,
-                style = MaterialTheme.typography.bodyMedium,
-                color = posColors.accentBlue,
-                textDecoration = TextDecoration.Underline,
-                modifier = Modifier
-                    .clickable { uriHandler.openUri(AppBrand.OFFICIAL_WEBSITE) }
-                    .testTag("splash_website_link")
             )
             Spacer(Modifier.height(16.dp))
             CircularProgressIndicator(color = posColors.accentBlue)
@@ -257,11 +223,6 @@ fun AppNavigation(
                             style = MaterialTheme.typography.bodyMedium
                         )
                         Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = AppBrand.DEVELOPER_ATTRIBUTION,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = LocalPosColors.current.mutedText
-                        )
                     }
                 }
             } else if (uiState.activeBusiness == null && uiState.userProfile?.activeBusinessId.isNullOrBlank()) {

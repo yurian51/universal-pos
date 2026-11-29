@@ -92,12 +92,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -2823,7 +2821,6 @@ private fun BusinessSettingsEditor(
         ) {
             Text(if (canManageSettings) "Save Business Configuration" else "View-Only (MANAGE_SETTINGS Required)")
         }
-        AltavoxAttributionFooter()
     }
 
     if (showTaxRateDialog) {
@@ -3034,36 +3031,6 @@ private fun InvoiceTemplateStudioCard(
                 Text(if (isSw) "Hifadhi Muundo wa Ankara" else "Save Invoice Template")
             }
         }
-    }
-}
-
-@Composable
-private fun AltavoxAttributionFooter() {
-    val uriHandler = LocalUriHandler.current
-    val posColors = LocalPosColors.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = AppBrand.DEVELOPER_ATTRIBUTION,
-            style = MaterialTheme.typography.labelSmall,
-            color = posColors.mutedText,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.testTag("settings_developer_attribution")
-        )
-        Text(
-            text = AppBrand.OFFICIAL_WEBSITE,
-            style = MaterialTheme.typography.labelSmall,
-            color = posColors.accentBlue,
-            textDecoration = TextDecoration.Underline,
-            modifier = Modifier
-                .clickable { uriHandler.openUri(AppBrand.OFFICIAL_WEBSITE) }
-                .testTag("settings_website_link")
-        )
     }
 }
 
@@ -3963,8 +3930,7 @@ private fun SecurityPrinterBackupTab(
                 OutlinedButton(onClick = onOpenAbout, modifier = Modifier.fillMaxWidth().testTag("settings_open_about_button")) {
                     Text("Open Full About & Licensing Page")
                 }
-                AltavoxAttributionFooter()
-            }
+                    }
         }
     }
 

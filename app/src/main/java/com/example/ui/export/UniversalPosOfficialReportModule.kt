@@ -86,8 +86,6 @@ object UniversalPosOfficialReportModule {
                 listOf("Exported At", dateFormat.format(exportedAt)),
                 listOf("Template Version", TEMPLATE_VERSION),
                 listOf("Application", AppBrand.APP_NAME),
-                listOf("Developer", "Altavox Technologies"),
-                listOf("Website", "https://altavox.space")
             )
         )
         sheets += sheet(

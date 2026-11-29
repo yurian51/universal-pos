@@ -73,7 +73,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import android.graphics.BitmapFactory
 import androidx.compose.runtime.produceState
@@ -82,7 +81,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -196,7 +194,6 @@ fun AuthScreenContent(
     var selectedPillar by remember { mutableIntStateOf(0) }
     var isSwahili by remember { mutableStateOf(false) }
 
-    val uriHandler = LocalUriHandler.current
     val posColors = LocalPosColors.current
 
     val obsidianDeep = Color(0xFF070F1C)
@@ -285,7 +282,6 @@ fun AuthScreenContent(
                         onEmailSignUp = onEmailSignUp,
                         onPasswordReset = onPasswordReset,
                         onResendVerification = onResendVerification,
-                        onOpenWebsite = { uriHandler.openUri(AppBrand.OFFICIAL_WEBSITE) },
                         modifier = Modifier
                             .weight(0.88f)
                             .widthIn(max = 470.dp)
@@ -325,7 +321,6 @@ fun AuthScreenContent(
                             onEmailSignUp = onEmailSignUp,
                             onPasswordReset = onPasswordReset,
                             onResendVerification = onResendVerification,
-                            onOpenWebsite = { uriHandler.openUri(AppBrand.OFFICIAL_WEBSITE) },
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -578,40 +573,13 @@ private fun BrandTopRibbon(
                     )
                 }
             }
-            Column {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = AppBrand.APP_NAME.uppercase(),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 0.8.sp,
-                        color = Color.White
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(4.dp),
-                        color = Emerald500.copy(alpha = 0.25f),
-                        border = BorderStroke(1.dp, Emerald500.copy(alpha = 0.6f))
-                    ) {
-                        Text(
-                            text = "ULTIMATE",
-                            fontFamily = JetBrainsMonoFamily,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF6EE7B7),
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-                Text(
-                    text = AppBrand.DEVELOPER_NAME.uppercase(),
-                    fontFamily = JetBrainsMonoFamily,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFF94A3B8)
-                )
-            }
+            Text(
+                text = AppBrand.APP_NAME,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 0.8.sp,
+                color = Color.White
+            )
         }
 
         Surface(
@@ -775,7 +743,6 @@ private fun AuthPortalCard(
     onEmailSignUp: (String, String, String) -> Unit,
     onPasswordReset: (String) -> Unit,
     onResendVerification: (String, String) -> Unit,
-    onOpenWebsite: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val posColors = LocalPosColors.current
@@ -997,29 +964,6 @@ private fun AuthPortalCard(
                 color = posColors.mutedText
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = AppBrand.DEVELOPER_ATTRIBUTION,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = posColors.mutedText,
-                    modifier = Modifier.testTag("auth_developer_attribution")
-                )
-                Text(
-                    text = AppBrand.OFFICIAL_WEBSITE,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = posColors.accentBlue,
-                    textDecoration = TextDecoration.Underline,
-                    modifier = Modifier
-                        .clickable(onClick = onOpenWebsite)
-                        .padding(vertical = 4.dp)
-                        .testTag("auth_website_link")
-                )
-            }
         }
     }
 }

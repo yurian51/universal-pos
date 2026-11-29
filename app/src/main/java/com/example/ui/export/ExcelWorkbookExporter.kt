@@ -370,7 +370,7 @@ object ExcelWorkbookExporter {
         }
 
         rowIdx++
-        sheetDataXml.append(buildRowXml(rowIdx, listOf("${AppBrand.APP_NAME} | ${AppBrand.FOOTER_LINE}"), styleResolver = { _, _ -> 2 }))
+        sheetDataXml.append(buildRowXml(rowIdx, listOf(AppBrand.APP_NAME), styleResolver = { _, _ -> 2 }))
 
         val sb = StringBuilder()
         sb.append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")

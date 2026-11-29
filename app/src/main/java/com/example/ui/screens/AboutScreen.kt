@@ -10,15 +10,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Card
@@ -26,7 +23,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -37,7 +33,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -54,7 +49,6 @@ fun AboutScreen(
     deviceSessionId: String = "",
     preferredPrinterName: String = ""
 ) {
-    val uriHandler = LocalUriHandler.current
     val posColors = LocalPosColors.current
     var showTechnicalDetails by remember { mutableStateOf(false) }
 
@@ -104,12 +98,6 @@ fun AboutScreen(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
-                    Text(
-                        AppBrand.DEVELOPER_ATTRIBUTION,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f),
-                        modifier = Modifier.testTag("about_developer_attribution")
-                    )
                     Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f)) {
                         Text(
                             "Version ${BuildConfig.VERSION_NAME}",
@@ -119,19 +107,6 @@ fun AboutScreen(
                         )
                     }
                 }
-            }
-        }
-
-        Column(Modifier.fillMaxWidth().testTag("about_website_link")) {
-            OutlinedButton(
-                onClick = { uriHandler.openUri(AppBrand.OFFICIAL_WEBSITE) },
-                modifier = Modifier.fillMaxWidth().testTag("open_altavox_website_button"),
-                shape = RoundedCornerShape(16.dp)
-            ) {
-                Icon(Icons.Filled.Language, contentDescription = null, tint = posColors.accentBlue)
-                Spacer(Modifier.width(10.dp))
-                Text(AppBrand.OFFICIAL_WEBSITE, modifier = Modifier.weight(1f), textAlign = TextAlign.Start)
-                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open official website")
             }
         }
 
@@ -177,7 +152,7 @@ fun AboutScreen(
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                "Package, device and security information",
+                                "App version, device and security information",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = posColors.mutedText
                             )
@@ -193,9 +168,7 @@ fun AboutScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(bottom = 12.dp)) {
                         HorizontalDivider(color = posColors.border)
                         InfoLine("Application", AppBrand.APP_NAME)
-                        InfoLine("Developer", AppBrand.DEVELOPER_NAME)
                         InfoLine("Platform", AppBrand.PLATFORM)
-                        InfoLine("Package ID", AppBrand.PACKAGE_ID, monospace = true)
                         InfoLine("Version", "${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})")
                         InfoLine("Minimum Android", "API 26 · Android 8.0+")
                         if (deviceSessionId.isNotBlank()) InfoLine("Device session", deviceSessionId, monospace = true)
