@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FactCheck
@@ -177,6 +178,8 @@ fun InventoryScreen(
     var showWarehouseManagementDialog by remember { mutableStateOf(false) }
     var warehouseTransferTarget by remember { mutableStateOf<Product?>(null) }
     var selectedWarehouseId by remember(state.activeBranch?.id) { mutableStateOf("ALL") }
+    var warehouseFilterExpanded by remember { mutableStateOf(false) }
+    var categoryFilterExpanded by remember { mutableStateOf(false) }
     var pendingImportProducts by remember(state.activeBusiness?.id) { mutableStateOf<List<Product>>(emptyList()) }
     var importPreview by remember(state.activeBusiness?.id) { mutableStateOf<ProductImportValidationResult?>(null) }
     var showBarcodeBatchDialog by remember { mutableStateOf(false) }
@@ -727,8 +730,8 @@ fun InventoryScreen(
                 }
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     listOf("ACTIVE", "ARCHIVED", "ALL").forEach { status ->
                         val count = when (status) {
@@ -751,7 +754,8 @@ fun InventoryScreen(
                                         "ACTIVE" -> "Active ($count)"
                                         "ARCHIVED" -> "Archived ($count)"
                                         else -> "All ($count)"
-                                    }
+                                    },
+                                    style = MaterialTheme.typography.labelSmall
                                 )
                             }
                         )
@@ -771,48 +775,112 @@ fun InventoryScreen(
                                 stockHealthFilter = "ALL"
                                 expiryFilter = "ALL"
                             },
-                            label = { Text(if (state.language == "sw") "Safisha vichujio" else "Clear filters") },
+                            label = {
+                                Text(
+                                    if (state.language == "sw") "Safisha vichujio" else "Clear filters",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
                             modifier = Modifier.testTag("inventory_clear_filters_chip")
                         )
                     }
                 }
-                if (branchWarehouses.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        FilterChip(
-                            selected = selectedWarehouseId == "ALL",
-                            onClick = { selectedWarehouseId = "ALL" },
-                            label = { Text(if (state.language == "sw") "Maghala yote" else "All warehouses", maxLines = 1) }
-                        )
-                        branchWarehouses.forEach { warehouse ->
-                            FilterChip(
-                                selected = selectedWarehouseId == warehouse.id,
-                                onClick = { selectedWarehouseId = if (selectedWarehouseId == warehouse.id) "ALL" else warehouse.id },
-                                label = { Text(warehouse.name, maxLines = 1) }
-                            )
-                        }
-                    }
-                }
                 Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    FilterChip(
-                        selected = selectedCategory == "ALL",
-                        onClick = { selectedCategory = "ALL" },
-                        label = { Text("All categories (${categories.size})", maxLines = 1) }
-                    )
-                    categories.forEach { categoryName ->
-                        val count = state.products.count { !it.isService && it.category.equals(categoryName, ignoreCase = true) }
+                    if (branchWarehouses.isNotEmpty()) {
+                        Box(Modifier.weight(1f)) {
+                            FilterChip(
+                                selected = selectedWarehouseId != "ALL",
+                                onClick = { warehouseFilterExpanded = true },
+                                label = {
+                                    Text(
+                                        if (selectedWarehouseId == "ALL") {
+                                            if (state.language == "sw") "Maghala yote" else "All warehouses"
+                                        } else {
+                                            branchWarehouses.firstOrNull { it.id == selectedWarehouseId }?.name
+                                                ?: if (state.language == "sw") "Maghala yote" else "All warehouses"
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                },
+                                trailingIcon = {
+                                    Icon(Icons.Filled.ArrowDropDown, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                modifier = Modifier.fillMaxWidth().testTag("inventory_warehouse_filter")
+                            )
+                            DropdownMenu(
+                                expanded = warehouseFilterExpanded,
+                                onDismissRequest = { warehouseFilterExpanded = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(if (state.language == "sw") "Maghala yote" else "All warehouses") },
+                                    onClick = {
+                                        selectedWarehouseId = "ALL"
+                                        warehouseFilterExpanded = false
+                                    }
+                                )
+                                branchWarehouses.forEach { warehouse ->
+                                    DropdownMenuItem(
+                                        text = { Text(warehouse.name) },
+                                        onClick = {
+                                            selectedWarehouseId = if (selectedWarehouseId == warehouse.id) "ALL" else warehouse.id
+                                            warehouseFilterExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Box(Modifier.weight(1f)) {
+                        val selectedCategoryCount = categories.firstOrNull { it.equals(selectedCategory, ignoreCase = true) }
+                            ?.let { categoryName -> state.products.count { !it.isService && it.category.equals(categoryName, ignoreCase = true) } }
                         FilterChip(
-                            selected = selectedCategory.equals(categoryName, ignoreCase = true),
-                            onClick = { selectedCategory = if (selectedCategory.equals(categoryName, true)) "ALL" else categoryName },
-                            label = { Text("$categoryName ($count)", maxLines = 1) }
+                            selected = selectedCategory != "ALL",
+                            onClick = { categoryFilterExpanded = true },
+                            label = {
+                                Text(
+                                    if (selectedCategory == "ALL") {
+                                        "All categories (${categories.size})"
+                                    } else {
+                                        "${selectedCategory} (${selectedCategoryCount ?: 0})"
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
+                            trailingIcon = {
+                                Icon(Icons.Filled.ArrowDropDown, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                            modifier = Modifier.fillMaxWidth().testTag("inventory_category_filter")
                         )
+                        DropdownMenu(
+                            expanded = categoryFilterExpanded,
+                            onDismissRequest = { categoryFilterExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("All categories (${categories.size})") },
+                                onClick = {
+                                    selectedCategory = "ALL"
+                                    categoryFilterExpanded = false
+                                }
+                            )
+                            categories.forEach { categoryName ->
+                                val count = state.products.count { !it.isService && it.category.equals(categoryName, ignoreCase = true) }
+                                DropdownMenuItem(
+                                    text = { Text("$categoryName ($count)") },
+                                    onClick = {
+                                        selectedCategory = if (selectedCategory.equals(categoryName, ignoreCase = true)) "ALL" else categoryName
+                                        categoryFilterExpanded = false
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
                 if (units.size > 1) {
