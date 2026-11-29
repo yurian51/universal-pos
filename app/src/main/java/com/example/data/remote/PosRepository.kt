@@ -67,6 +67,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
 import com.google.firebase.storage.FirebaseStorage
+import com.google.firebase.storage.StorageException
 import com.google.firebase.storage.StorageMetadata
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -1281,7 +1282,24 @@ class PosRepository(
         )
         val metadata = StorageMetadata.Builder().setContentType(contentType).build()
         imageRef.putBytes(bytes, metadata).await()
-        return imageRef.downloadUrl.await().toString()
+
+        return try {
+            imageRef.downloadUrl.await().toString()
+        } catch (error: StorageException) {
+            if (error.errorCode != StorageException.ERROR_OBJECT_NOT_FOUND) throw error
+
+            imageRef.putBytes(bytes, metadata).await()
+            try {
+                imageRef.downloadUrl.await().toString()
+            } catch (retryError: CancellationException) {
+                throw retryError
+            } catch (retryError: Exception) {
+                throw IllegalStateException(
+                    "The logo upload completed, but Firebase Storage still cannot find the image. Check the configured Storage bucket and access rules.",
+                    retryError
+                )
+            }
+        }
     }
 
     suspend fun addExpenseCategory(business: Business, categoryName: String): Result<List<String>> {
