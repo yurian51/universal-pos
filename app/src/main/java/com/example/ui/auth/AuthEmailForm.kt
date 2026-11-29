@@ -11,7 +11,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -193,10 +192,12 @@ internal fun AuthEmailForm(
             )
         ) {
             if (authState.loadingMethod == AuthLoadingMethod.EMAIL) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    color = MaterialTheme.colorScheme.onPrimary,
-                    strokeWidth = 2.dp
+                AuthProgressIndicator(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .testTag("email_sign_in_progress_indicator"),
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    contentDescription = if (isSwahili) "Inathibitisha akaunti" else "Verifying account"
                 )
                 androidx.compose.foundation.layout.Spacer(Modifier.size(10.dp))
             }

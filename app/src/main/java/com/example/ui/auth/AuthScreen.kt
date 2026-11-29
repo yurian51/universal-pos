@@ -47,7 +47,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -73,7 +72,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import android.graphics.BitmapFactory
 import androidx.compose.runtime.produceState
@@ -82,7 +80,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -196,53 +193,30 @@ fun AuthScreenContent(
     var selectedPillar by remember { mutableIntStateOf(0) }
     var isSwahili by remember { mutableStateOf(false) }
 
-    val uriHandler = LocalUriHandler.current
     val posColors = LocalPosColors.current
 
-    val obsidianDeep = Color(0xFF070F1C)
-    val obsidianMid = Color(0xFF0E1B2E)
+    val brandNavyDeep = SlateNavy900
+    val brandNavyMid = Color(0xFF1B3548)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(
                 Brush.linearGradient(
-                    colors = listOf(obsidianDeep, obsidianMid, Color(0xFF0B2239))
+                    colors = listOf(brandNavyDeep, brandNavyMid, AzureContainerDark)
                 )
             )
     ) {
-        // Architectural geometric ledger grid + subtle ambient glow layer
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(AzurePrimary500.copy(alpha = 0.24f), Color.Transparent),
-                    center = Offset(size.width * 0.16f, size.height * 0.18f),
-                    radius = size.maxDimension * 0.55f
+                    colors = listOf(AzurePrimary500.copy(alpha = 0.16f), Color.Transparent),
+                    center = Offset(size.width * 0.18f, size.height * 0.16f),
+                    radius = size.maxDimension * 0.48f
                 ),
-                radius = size.maxDimension * 0.55f,
-                center = Offset(size.width * 0.16f, size.height * 0.18f)
+                radius = size.maxDimension * 0.48f,
+                center = Offset(size.width * 0.18f, size.height * 0.16f)
             )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Emerald500.copy(alpha = 0.18f), Color.Transparent),
-                    center = Offset(size.width * 0.88f, size.height * 0.82f),
-                    radius = size.maxDimension * 0.50f
-                ),
-                radius = size.maxDimension * 0.50f,
-                center = Offset(size.width * 0.88f, size.height * 0.82f)
-            )
-            val step = 64.dp.toPx()
-            val gridColor = Color.White.copy(alpha = 0.035f)
-            var x = 0f
-            while (x < size.width) {
-                drawLine(gridColor, start = Offset(x, 0f), end = Offset(x, size.height), strokeWidth = 1f)
-                x += step
-            }
-            var y = 0f
-            while (y < size.height) {
-                drawLine(gridColor, start = Offset(0f, y), end = Offset(size.width, y), strokeWidth = 1f)
-                y += step
-            }
         }
 
         BoxWithConstraints(
@@ -285,7 +259,6 @@ fun AuthScreenContent(
                         onEmailSignUp = onEmailSignUp,
                         onPasswordReset = onPasswordReset,
                         onResendVerification = onResendVerification,
-                        onOpenWebsite = { uriHandler.openUri(AppBrand.OFFICIAL_WEBSITE) },
                         modifier = Modifier
                             .weight(0.88f)
                             .widthIn(max = 470.dp)
@@ -325,7 +298,6 @@ fun AuthScreenContent(
                             onEmailSignUp = onEmailSignUp,
                             onPasswordReset = onPasswordReset,
                             onResendVerification = onResendVerification,
-                            onOpenWebsite = { uriHandler.openUri(AppBrand.OFFICIAL_WEBSITE) },
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -578,40 +550,13 @@ private fun BrandTopRibbon(
                     )
                 }
             }
-            Column {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = AppBrand.APP_NAME.uppercase(),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 0.8.sp,
-                        color = Color.White
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(4.dp),
-                        color = Emerald500.copy(alpha = 0.25f),
-                        border = BorderStroke(1.dp, Emerald500.copy(alpha = 0.6f))
-                    ) {
-                        Text(
-                            text = "ULTIMATE",
-                            fontFamily = JetBrainsMonoFamily,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF6EE7B7),
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-                Text(
-                    text = AppBrand.DEVELOPER_NAME.uppercase(),
-                    fontFamily = JetBrainsMonoFamily,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFF94A3B8)
-                )
-            }
+            Text(
+                text = AppBrand.APP_NAME,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 0.8.sp,
+                color = Color.White
+            )
         }
 
         Surface(
@@ -775,28 +720,78 @@ private fun AuthPortalCard(
     onEmailSignUp: (String, String, String) -> Unit,
     onPasswordReset: (String) -> Unit,
     onResendVerification: (String, String) -> Unit,
-    onOpenWebsite: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val posColors = LocalPosColors.current
 
     Card(
         modifier = modifier,
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 10.dp)
+        border = BorderStroke(
+            1.dp,
+            Brush.linearGradient(
+                listOf(
+                    AzurePrimary500.copy(alpha = 0.65f),
+                    Emerald500.copy(alpha = 0.48f),
+                    MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                )
+            )
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 12.dp)
     ) {
         Column(
             modifier = Modifier.padding(22.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(AzurePrimary500, Emerald500, Color.Transparent)
+                        )
+                    )
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        modifier = Modifier.testTag("auth_session_status")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .background(
+                                    if (authState.isLoading) AzurePrimary500 else Emerald600,
+                                    CircleShape
+                                )
+                        )
+                        Text(
+                            text = if (authState.isLoading) {
+                                if (isSwahili) "INATHIBITISHA" else "VERIFYING IDENTITY"
+                            } else {
+                                if (isSwahili) "INGIA KWENYE BIASHARA" else "MERCHANT ACCESS / 01"
+                            },
+                            fontFamily = JetBrainsMonoFamily,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.65.sp,
+                            color = if (authState.isLoading) AzurePrimary600 else Emerald600,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     Text(
                         text = if (isSwahili) {
                             if (selectedAuthTab == 0) "Karibu Tena" else "Fungua Biashara"
@@ -819,15 +814,23 @@ private fun AuthPortalCard(
                 }
                 Surface(
                     shape = CircleShape,
-                    color = posColors.successContainer,
-                    modifier = Modifier.size(40.dp)
+                    color = if (authState.isLoading) {
+                        AzurePrimary500.copy(alpha = 0.12f)
+                    } else {
+                        posColors.successContainer
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (authState.isLoading) AzurePrimary500.copy(alpha = 0.30f) else posColors.success.copy(alpha = 0.18f)
+                    ),
+                    modifier = Modifier.size(42.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Filled.VerifiedUser,
-                            contentDescription = "Zero-trust RBAC active",
-                            tint = posColors.success,
-                            modifier = Modifier.size(20.dp)
+                            contentDescription = if (isSwahili) "Utambulisho salama" else "Secure identity",
+                            tint = if (authState.isLoading) AzurePrimary600 else posColors.success,
+                            modifier = Modifier.size(21.dp)
                         )
                     }
                 }
@@ -924,10 +927,12 @@ private fun AuthPortalCard(
                 elevation = ButtonDefaults.buttonElevation(defaultElevation = 3.dp)
             ) {
                 if (authState.loadingMethod == AuthLoadingMethod.GOOGLE) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        color = Color.White,
-                        strokeWidth = 2.dp
+                    AuthProgressIndicator(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .testTag("google_sign_in_progress_indicator"),
+                        tint = Color.White,
+                        contentDescription = if (isSwahili) "Inathibitisha akaunti" else "Verifying account"
                     )
                     Spacer(Modifier.width(12.dp))
                     Text(
@@ -997,29 +1002,6 @@ private fun AuthPortalCard(
                 color = posColors.mutedText
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = AppBrand.DEVELOPER_ATTRIBUTION,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = posColors.mutedText,
-                    modifier = Modifier.testTag("auth_developer_attribution")
-                )
-                Text(
-                    text = AppBrand.OFFICIAL_WEBSITE,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = posColors.accentBlue,
-                    textDecoration = TextDecoration.Underline,
-                    modifier = Modifier
-                        .clickable(onClick = onOpenWebsite)
-                        .padding(vertical = 4.dp)
-                        .testTag("auth_website_link")
-                )
-            }
         }
     }
 }

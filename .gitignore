@@ -25,9 +25,8 @@ keystore.properties
 
 
 
-# Firebase client config for the Android app is tracked; other configs stay ignored
+# Firebase client config is injected temporarily from the build environment
 google-services.json
-!app/google-services.json
 GoogleService-Info.plist
 public/assets/aistudio/
 

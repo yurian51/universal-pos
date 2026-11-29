@@ -148,7 +148,7 @@ object VyaparExportHelper {
                         canvas.drawText(code.take(20), x + 8f, y + 78f, skuPaint)
                         canvas.drawText(MoneyFormatter.format(prod.sellingPriceMinor, currency), x + 8f, y + 95f, pricePaint)
                     }
-                    canvas.drawText("${AppBrand.APP_NAME} | ${AppBrand.FOOTER_LINE}", leftMargin, 824f, skuPaint)
+                    canvas.drawText(AppBrand.APP_NAME, leftMargin, 824f, skuPaint)
                     doc.finishPage(page)
                 }
 

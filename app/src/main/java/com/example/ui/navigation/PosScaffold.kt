@@ -22,11 +22,13 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -53,6 +55,7 @@ import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
@@ -81,7 +84,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
@@ -453,6 +455,7 @@ fun PosAppScaffold(
     ) {
         Scaffold(
             modifier = Modifier.nestedScroll(topAppBarScrollBehavior.nestedScrollConnection),
+            containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
@@ -460,8 +463,8 @@ fun PosAppScaffold(
                 TopAppBar(
                     scrollBehavior = topAppBarScrollBehavior,
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                        scrolledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surface,
                         titleContentColor = MaterialTheme.colorScheme.onSurface,
                         actionIconContentColor = MaterialTheme.colorScheme.onSurface
                     ),
@@ -477,8 +480,9 @@ fun PosAppScaffold(
                         Box {
                             Surface(
                                 onClick = { showWorkspaceMenu = true },
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, posColors.border),
                                 modifier = Modifier.testTag("workspace_switcher_button")
                             ) {
                                 Row(
@@ -703,7 +707,31 @@ fun PosAppScaffold(
                                 )
                                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                                 DropdownMenuItem(
-                                    text = { Text("Language: ${state.language.uppercase()} → ${if (state.language == "en") "SW" else "EN"}") },
+                                    text = {
+                                        Text(
+                                            if (state.language == "sw") {
+                                                "Lugha: SW → EN"
+                                            } else {
+                                                "Language: ${state.language.uppercase()} → ${if (state.language == "en") "SW" else "EN"}"
+                                            }
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Surface(
+                                            modifier = Modifier.size(34.dp),
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.primaryContainer
+                                        ) {
+                                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    Icons.Filled.Language,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                    },
                                     onClick = {
                                         showHeaderMoreMenu = false
                                         viewModel.switchLanguage(if (state.language == "en") "sw" else "en")
@@ -746,28 +774,61 @@ fun PosAppScaffold(
                                         }
                                     )
                 }
+                HorizontalDivider(color = posColors.border)
                 }
             },
             bottomBar = {
                 BoxWithConstraints {
                     if (maxWidth < 840.dp) {
-                        NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
-                            tonalElevation = 10.dp
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            primaryBottomTabs.forEach { dest ->
-                                NavigationBarItem(
-                                    selected = activeDest == dest,
-                                    onClick = { activeDest = dest },
-                                    icon = { Icon(dest.icon, contentDescription = labelFor(dest)) },
-                                    label = { Text(if (dest == PosNavDestination.DESKTOP_APP) "Desktop" else dest.shortTitle, maxLines = 1) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer
-                                    ),
-                                    modifier = Modifier.testTag("bottom_tab_${dest.name.lowercase()}")
-                                )
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(26.dp),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.84f),
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+                                ),
+                                tonalElevation = 2.dp,
+                                shadowElevation = 12.dp
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    primaryBottomTabs.forEach { dest ->
+                                        NavigationBarItem(
+                                            selected = activeDest == dest,
+                                            onClick = { activeDest = dest },
+                                            icon = { Icon(dest.icon, contentDescription = labelFor(dest)) },
+                                            label = {
+                                                Text(
+                                                    if (dest == PosNavDestination.DESKTOP_APP) "Desktop" else dest.shortTitle,
+                                                    maxLines = 1
+                                                )
+                                            },
+                                            colors = NavigationBarItemDefaults.colors(
+                                                selectedIconColor = MaterialTheme.colorScheme.primary,
+                                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.82f)
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("bottom_tab_${dest.name.lowercase()}")
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -792,6 +853,12 @@ fun PosAppScaffold(
                             labelFor = ::labelFor,
                             onSelect = { activeDest = it },
                             modifier = Modifier.width(224.dp).fillMaxHeight()
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .fillMaxHeight()
+                                .background(posColors.border)
                         )
                     }
 
@@ -832,7 +899,7 @@ fun PosAppScaffold(
                             )
                             PosNavDestination.BUSINESS_PROFILE -> BusinessProfileScreen(
                                 state = state,
-                                onSaveBusiness = { updated, onResult -> viewModel.updateBusinessSettings(updated, onResult) },
+                                onSaveBusiness = { updated, onResult -> viewModel.updateBusinessProfile(updated, onResult) },
                                 onBack = { activeDest = PosNavDestination.MENU }
                             )
                             PosNavDestination.POS -> PosTerminalScreen(
@@ -873,7 +940,8 @@ fun PosAppScaffold(
                                 state = state,
                                 viewModel = viewModel,
                                 prefs = prefs,
-                                prefsStore = prefsStore
+                                prefsStore = prefsStore,
+                                onOpenPurchaseOrders = { activeDest = PosNavDestination.CRM_SUPPLY }
                             )
                             PosNavDestination.OPERATIONS_HUB -> OperationsHubScreen(
                                 posState = state,

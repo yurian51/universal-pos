@@ -5,6 +5,7 @@ import android.net.Uri
 import com.example.data.local.OutboxEventEntity
 import com.example.data.remote.PosRepository
 import com.example.domain.ai.AiOrchestrator
+import com.example.domain.analyst.AnalystActivityEntry
 import com.example.domain.analyst.AnalystTable
 import com.example.domain.analyst.AnalyticalReport
 import com.example.domain.analyst.CsvAndGcsLoader
@@ -76,7 +77,8 @@ data class EngineLocalState(
     val isAnalystBusy: Boolean = false,
     val analystError: String? = null,
     val analystStatusMessage: String? = null,
-    val analystCloudReport: String? = null
+    val analystRemoteEnvironmentId: String? = null,
+    val analystActivityLog: List<AnalystActivityEntry> = emptyList()
 )
 
 data class EngineRemoteBundle(
@@ -128,7 +130,8 @@ data class EngineUiState(
     val isAnalystBusy: Boolean = false,
     val analystError: String? = null,
     val analystStatusMessage: String? = null,
-    val analystCloudReport: String? = null
+    val analystRemoteEnvironmentId: String? = null,
+    val analystActivityLog: List<AnalystActivityEntry> = emptyList()
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -263,7 +266,8 @@ class EngineViewModelDelegate(
             isAnalystBusy = loc.isAnalystBusy,
             analystError = loc.analystError,
             analystStatusMessage = loc.analystStatusMessage,
-            analystCloudReport = loc.analystCloudReport
+            analystRemoteEnvironmentId = loc.analystRemoteEnvironmentId,
+            analystActivityLog = loc.analystActivityLog
         )
     }.stateIn(scope, SharingStarted.WhileSubscribed(5000L), EngineUiState())
 
@@ -700,38 +704,65 @@ class EngineViewModelDelegate(
                 analystTables = merged,
                 analystDatasetName = bizName,
                 analystProfile = profile,
+                analystReport = null,
+                analystHistory = emptyList(),
+                analystRemoteEnvironmentId = null,
                 analystError = null,
                 analystStatusMessage = "Loaded ${liveTables.size} live POS tables (${profile.totalRows()} rows)."
             )
         }
     }
 
-    fun importCsvUriForAnalyst(context: Context, uri: Uri) {
-        localEngineState.update { it.copy(isAnalystBusy = true, analystError = null) }
-        scope.launch {
-            CsvAndGcsLoader.loadCsvFromSafUri(context, uri).fold(
-                onSuccess = { newTable ->
-                    val updated = localEngineState.value.analystTables
-                        .filterNot { it.name == newTable.name } + newTable
-                    val datasetTitle = updated.joinToString(" + ") { it.name }.take(48)
-                    val profile = DataProfilerAndAnalyticsEngine.profileDataset(datasetTitle, updated)
-                    localEngineState.update {
-                        it.copy(
-                            isAnalystBusy = false,
-                            analystTables = updated,
-                            analystDatasetName = datasetTitle,
-                            analystProfile = profile,
-                            analystError = null,
-                            analystStatusMessage = "Imported '${newTable.name}' (${newTable.rows.size} rows, ${newTable.headers.size} cols)."
-                        )
-                    }
-                },
-                onFailure = { err ->
-                    localEngineState.update {
-                        it.copy(isAnalystBusy = false, analystError = err.message ?: "Failed to import CSV file.")
-                    }
-                }
+    fun importCsvUriForAnalyst(context: Context, uri: Uri) = importCsvUrisForAnalyst(context, listOf(uri))
+
+    fun importCsvUrisForAnalyst(context: Context, uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        localEngineState.update {
+            it.copy(
+                isAnalystBusy = true,
+                analystError = null,
+                analystActivityLog = (it.analystActivityLog + AnalystActivityEntry("info", "Importing ${uris.size} CSV file(s)…")).takeLast(80)
             )
+        }
+        scope.launch {
+            val imported = mutableListOf<AnalystTable>()
+            val failures = mutableListOf<String>()
+            uris.forEachIndexed { index, uri ->
+                localEngineState.update { it.copy(analystStatusMessage = "Importing file ${index + 1} of ${uris.size}…") }
+                CsvAndGcsLoader.loadCsvFromSafUri(context, uri)
+                    .onSuccess { imported += it }
+                    .onFailure { failures += it.message ?: "File ${index + 1} could not be read." }
+            }
+
+            val current = localEngineState.value
+            val updated = current.analystTables.toMutableList()
+            imported.forEach { table ->
+                val existingIndex = updated.indexOfFirst { it.name == table.name }
+                if (existingIndex >= 0) updated[existingIndex] = table else updated += table
+            }
+            val datasetTitle = updated.joinToString(" + ") { it.name }.take(48)
+            val profile = updated.takeIf { it.isNotEmpty() }
+                ?.let { DataProfilerAndAnalyticsEngine.profileDataset(datasetTitle, it) }
+            val status = if (imported.isNotEmpty()) {
+                "Imported ${imported.size} of ${uris.size} CSV file(s)."
+            } else {
+                "No CSV files were imported."
+            }
+            val activity = AnalystActivityEntry("info", status)
+            localEngineState.update {
+                it.copy(
+                    isAnalystBusy = false,
+                    analystTables = updated,
+                    analystDatasetName = datasetTitle.ifBlank { it.analystDatasetName },
+                    analystProfile = profile,
+                    analystReport = if (imported.isNotEmpty()) null else it.analystReport,
+                    analystHistory = if (imported.isNotEmpty()) emptyList() else it.analystHistory,
+                    analystRemoteEnvironmentId = if (imported.isNotEmpty()) null else it.analystRemoteEnvironmentId,
+                    analystActivityLog = (it.analystActivityLog + activity + failures.map { message -> AnalystActivityEntry("error", message) }).takeLast(80),
+                    analystError = failures.takeIf { messages -> messages.isNotEmpty() }?.joinToString(" "),
+                    analystStatusMessage = status
+                )
+            }
         }
     }
 
@@ -752,6 +783,9 @@ class EngineViewModelDelegate(
                             analystTables = updated,
                             analystDatasetName = datasetTitle,
                             analystProfile = profile,
+                            analystReport = null,
+                            analystHistory = emptyList(),
+                            analystRemoteEnvironmentId = null,
                             analystError = null,
                             analystStatusMessage = "Downloaded '${newTable.name}' (${newTable.rows.size} rows) from remote URI."
                         )
@@ -768,7 +802,8 @@ class EngineViewModelDelegate(
 
     fun runRemoteCsvAnalyst(question: String, serviceUrl: String) {
         val cleanQuestion = question.trim()
-        val tables = localEngineState.value.analystTables
+        val initialState = localEngineState.value
+        val tables = initialState.analystTables
         if (cleanQuestion.isBlank()) {
             localEngineState.update { it.copy(analystError = "Enter a business question for the cloud analyst.") }
             return
@@ -778,29 +813,54 @@ class EngineViewModelDelegate(
             return
         }
 
-        val datasetName = localEngineState.value.analystDatasetName.ifBlank { "Universal POS" }
+        val datasetName = initialState.analystDatasetName.ifBlank { "Universal POS" }
         localEngineState.update {
-            it.copy(isAnalystBusy = true, analystError = null, analystCloudReport = null, analystStatusMessage = "Sending selected data securely to the configured analyst service…")
+            it.copy(
+                isAnalystBusy = true,
+                analystError = null,
+                analystStatusMessage = "Sending selected data securely to the configured analyst service…",
+                analystActivityLog = (it.analystActivityLog + AnalystActivityEntry("info", "Starting cloud analysis for: $cleanQuestion")).takeLast(80)
+            )
         }
         scope.launch {
             runCatching {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    RemoteCsvAnalystClient.analyze(serviceUrl, datasetName, cleanQuestion, tables)
+                    RemoteCsvAnalystClient.analyze(
+                        baseUrl = serviceUrl,
+                        datasetName = datasetName,
+                        question = cleanQuestion,
+                        tables = tables,
+                        environmentId = initialState.analystRemoteEnvironmentId,
+                        onActivity = ::appendAnalystActivity
+                    )
                 }
-            }.onSuccess { report ->
-                localEngineState.update {
-                    it.copy(
+            }.onSuccess { result ->
+                localEngineState.update { state ->
+                    state.copy(
                         isAnalystBusy = false,
-                        analystCloudReport = report,
+                        analystReport = result.report,
+                        analystHistory = (listOf(result.report) + state.analystHistory).take(12),
+                        analystRemoteEnvironmentId = result.environmentId,
+                        analystActivityLog = (state.analystActivityLog + AnalystActivityEntry("complete", "Cloud analysis complete.")).takeLast(80),
                         analystError = null,
                         analystStatusMessage = "Cloud analysis complete."
                     )
                 }
             }.onFailure { err ->
+                appendAnalystActivity(AnalystActivityEntry("error", err.message ?: "Cloud analysis failed."))
                 localEngineState.update {
                     it.copy(isAnalystBusy = false, analystError = err.message ?: "Cloud analysis failed.")
                 }
             }
+        }
+    }
+
+    private fun appendAnalystActivity(entry: AnalystActivityEntry) {
+        localEngineState.update {
+            it.copy(
+                analystActivityLog = (it.analystActivityLog + entry).takeLast(80),
+                analystStatusMessage = if (entry.type in setOf("info", "tool_call", "report")) entry.content.take(180) else it.analystStatusMessage
+            )
         }
     }
 
@@ -817,6 +877,9 @@ class EngineViewModelDelegate(
                 analystTables = remaining,
                 analystDatasetName = title,
                 analystProfile = profile,
+                analystReport = null,
+                analystHistory = emptyList(),
+                analystRemoteEnvironmentId = null,
                 analystStatusMessage = "Removed $tableName."
             )
         }
@@ -828,7 +891,9 @@ class EngineViewModelDelegate(
                 analystTables = emptyList(),
                 analystProfile = null,
                 analystReport = null,
-                analystCloudReport = null,
+                analystHistory = emptyList(),
+                analystRemoteEnvironmentId = null,
+                analystActivityLog = emptyList(),
                 analystError = null,
                 analystStatusMessage = null
             )
@@ -867,22 +932,32 @@ class EngineViewModelDelegate(
         val cleanQuestion = question.trim().ifBlank {
             "Summarize key trends, top performers, outliers, and actionable opportunities across this dataset."
         }
+        val conversationContext = localEngineState.value.analystHistory
+            .take(4)
+            .asReversed()
+            .joinToString("\n\n") { "Question: ${it.question}\nPrevious answer: ${it.executiveSummary.take(500)}" }
+            .take(3_000)
 
         localEngineState.update {
             it.copy(
                 analystTables = currentTables,
                 analystDatasetName = datasetName,
                 isAnalystBusy = true,
-                analystError = null
+                analystError = null,
+                analystStatusMessage = "Profiling and analyzing the selected tables…",
+                analystActivityLog = (it.analystActivityLog + AnalystActivityEntry("info", "Analyzing: $cleanQuestion")).takeLast(80)
             )
         }
 
         scope.launch {
             val bundle = DataProfilerAndAnalyticsEngine.analyze(datasetName, currentTables, cleanQuestion)
+            appendAnalystActivity(AnalystActivityEntry("profile", "Profiled ${bundle.profile.tables.size} table(s), ${bundle.profile.totalRows()} rows."))
+            appendAnalystActivity(AnalystActivityEntry("thinking", "Generating a grounded report from computed statistics…"))
             val aiRes = aiOrchestrator.generateCsvAnalystReport(
                 question = cleanQuestion,
                 analysisBundle = bundle,
-                language = pos.language
+                language = pos.language,
+                conversationContext = conversationContext
             )
             val finalReport = aiRes.fold(
                 onSuccess = { it },
@@ -899,6 +974,7 @@ class EngineViewModelDelegate(
                     analystProfile = bundle.profile,
                     analystReport = finalReport,
                     analystHistory = (listOf(finalReport) + st.analystHistory).take(12),
+                    analystActivityLog = (st.analystActivityLog + AnalystActivityEntry("complete", "${if (finalReport.isAiGenerated) "AI" else "Deterministic"} report ready: ${finalReport.title}")).takeLast(80),
                     analystError = aiRes.exceptionOrNull()?.message,
                     analystStatusMessage = if (finalReport.isAiGenerated) {
                         "Gemini AI synthesized grounded report."

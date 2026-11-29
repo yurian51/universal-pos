@@ -116,6 +116,7 @@ fun BusinessProfileScreen(
     var showDrawSignaturePad by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
+    var saveStatusMessage by remember { mutableStateOf<String?>(null) }
 
     val matchedProfile = BusinessDnaEngine.findMatchingProfile(businessType)
     val updatedProfiles = if (matchedProfile != null) {
@@ -391,22 +392,38 @@ fun BusinessProfileScreen(
         }
 
         item {
-            Button(
-                enabled = name.trim().isNotBlank() && !isSaving,
-                onClick = {
-                    isSaving = true
-                    statusMessage = "Saving business profile..."
-                    onSaveBusiness(draftBiz) { result ->
-                        isSaving = false
-                        statusMessage = result.fold(
-                            onSuccess = { "Business profile saved ($completionPct% complete)" },
-                            onFailure = { it.localizedMessage ?: "Failed to save business profile" }
-                        )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    enabled = name.trim().isNotBlank() && !isSaving,
+                    onClick = {
+                        isSaving = true
+                        saveStatusMessage = "Saving business profile..."
+                        try {
+                            onSaveBusiness(draftBiz) { result ->
+                                isSaving = false
+                                saveStatusMessage = result.fold(
+                                    onSuccess = { "Business profile saved ($completionPct% complete)" },
+                                    onFailure = { it.localizedMessage ?: "Failed to save business profile" }
+                                )
+                            }
+                        } catch (error: Exception) {
+                            isSaving = false
+                            saveStatusMessage = error.localizedMessage ?: "Failed to save business profile"
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("save_business_profile_button")
+                ) {
+                    Text(if (isSaving) "Saving..." else "Save Business Profile")
+                }
+                saveStatusMessage?.let { message ->
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(message, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(10.dp))
                     }
-                },
-                modifier = Modifier.fillMaxWidth().testTag("save_business_profile_button")
-            ) {
-                Text(if (isSaving) "Saving..." else "Save Business Profile")
+                }
             }
         }
     }

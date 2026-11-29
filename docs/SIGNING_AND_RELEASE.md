@@ -30,9 +30,9 @@ Store `my-upload-key.jks` outside version control (for example, in an encrypted 
 
 ## 2. Firebase Build Configuration
 
-The Android Firebase client configuration is tracked at `app/google-services.json`, so local and CI builds use the same Firebase project without a separate `GOOGLE_SERVICES_JSON_BASE64` secret. It contains client-side identifiers and an API key intended for distribution with the app; it is not a service-account credential. Restrict the API key in Google Cloud Console to the Android package/signing fingerprints and the Firebase APIs the app uses.
+Do not store `google-services.json` in the repository. Set `GOOGLE_SERVICES_JSON_BASE64` in the local build environment or as a GitHub Actions secret; its value is the base64-encoded Firebase Android client config. For local builds, encode the file from a secure path without printing its contents (for example, `export GOOGLE_SERVICES_JSON_BASE64="$(base64 < /secure/path/google-services.json | tr -d '\r\n')"` on Linux/macOS). Build through `scripts/with-firebase-config.sh` (or `scripts/with-firebase-config.bat` on Windows); the helper creates a temporary config for the Gradle command and removes it afterward. Production release builds require this variable. The Firebase client config is not a service-account credential, but restrict its API key in Google Cloud Console to the Android package/signing fingerprints and the Firebase APIs the app uses.
 
-Do not restore the historical AI Studio dump or commit Firebase service-account credentials.
+Do not restore the historical AI Studio dump or commit Firebase client or service-account credentials.
 
 ## 3. Automated Release Build Commands
 
@@ -51,17 +51,20 @@ For local debug-only testing builds (`app-debug.apk` / `app-debug.aab`):
 ```
 
 ### Windows
-```bat
-set KEYSTORE_PATH=C:\secure\vault\my-upload-key.jks
-set STORE_PASSWORD=<your-keystore-password>
-set KEY_PASSWORD=<your-key-password>
-
-scripts\build-release.bat
+Set the environment values and invoke the batch build from the same PowerShell session:
+```powershell
+$env:GOOGLE_SERVICES_JSON_BASE64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes("C:\secure\vault\google-services.json"))
+$env:KEYSTORE_PATH = "C:\secure\vault\my-upload-key.jks"
+$env:STORE_PASSWORD = "<your-keystore-password>"
+$env:KEY_PASSWORD = "<your-key-password>"
+.\scripts\build-release.bat
 ```
 
+
 ### GitHub Actions Secrets
-Configure these three repository secrets for `.github/workflows/android-release.yml`:
-- `KEYSTORE_BASE64`: `base64 -w 0 my-upload-key.jks`
+Configure these repository secrets for `.github/workflows/android-release.yml`:
+- `GOOGLE_SERVICES_JSON_BASE64`: base64-encoded Firebase Android client config (`google-services.json`)
+- `KEYSTORE_BASE64`: base64-encoded upload keystore
 - `STORE_PASSWORD`: upload keystore password
 - `KEY_PASSWORD`: `upload` key password
 

@@ -22,9 +22,8 @@ val JetBrainsMonoFamily = FontFamily(
 )
 
 /**
- * One typography system for every Material 3 role.
- * Human-readable text uses Plus Jakarta Sans; compact identifiers and tabular
- * metadata use JetBrains Mono through the label roles.
+ * One typography system for every Material 3 role. Plus Jakarta Sans keeps
+ * interface labels, metadata, and reading text consistent across the app.
  */
 val Typography = Typography(
     displayLarge = TextStyle(
@@ -111,14 +110,14 @@ val Typography = Typography(
         lineHeight = 20.sp
     ),
     labelMedium = TextStyle(
-        fontFamily = JetBrainsMonoFamily,
+        fontFamily = PlusJakartaSansFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 12.sp,
         lineHeight = 18.sp
     ),
     labelSmall = TextStyle(
-        fontFamily = JetBrainsMonoFamily,
-        fontWeight = FontWeight.Normal,
+        fontFamily = PlusJakartaSansFamily,
+        fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
         lineHeight = 16.sp
     )

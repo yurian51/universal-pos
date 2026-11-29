@@ -6,6 +6,8 @@ import com.example.domain.model.AppNotificationRecord
 import com.example.domain.model.BankAccount
 import com.example.domain.model.BankTransaction
 import com.example.domain.model.Business
+import com.example.domain.model.InventoryStocktake
+import com.example.domain.model.InventoryStocktakeLine
 import com.example.domain.model.ChequeEntry
 import com.example.domain.model.LoanAccount
 import com.example.domain.model.OtherIncome
@@ -33,6 +35,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import java.time.LocalDate
 import java.util.UUID
 
 /**
@@ -105,6 +108,15 @@ class BusinessSuiteRepository(
     // -------------------------------------------------------------------------
     // Real-time Observation Streams
     // -------------------------------------------------------------------------
+    fun observeInventoryStocktakes(businessId: String): Flow<List<InventoryStocktake>> {
+        return safeFlow("businesses/$businessId/stocktakes") { uid ->
+            db.collection("businesses").document(businessId).collection("stocktakes")
+                .memberScopedQuery(uid, platformAdminAllowed)
+                .snapshots()
+                .map { it.toObjects(InventoryStocktake::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+        }
+    }
+
     fun observeSaleDocuments(businessId: String): Flow<List<SaleDocument>> {
         return safeFlow("businesses/$businessId/sale_documents") { uid ->
             db.collection("businesses").document(businessId).collection("sale_documents")
@@ -1452,6 +1464,218 @@ class BusinessSuiteRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/other_incomes")
+            Result.failure(e)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Scheduled Stocktake Review and Approval
+    // -------------------------------------------------------------------------
+    suspend fun createInventoryStocktake(
+        business: Business,
+        branchId: String,
+        warehouseId: String,
+        scheduledDateIso: String,
+        reason: String,
+        lines: List<InventoryStocktakeLine>,
+        actorName: String
+    ): Result<String> {
+        return try {
+            val uid = requireUid()
+            require(branchId.isNotBlank()) { "A branch is required for a stocktake." }
+            require(runCatching { LocalDate.parse(scheduledDateIso) }.isSuccess) { "Choose a valid stocktake date." }
+            require(reason.trim().length in 2..240) { "Enter a reason between 2 and 240 characters." }
+            require(lines.isNotEmpty() && lines.size <= 200) { "Select between 1 and 200 products." }
+            require(lines.all { it.productId.isNotBlank() && it.expectedQty >= 0L && it.countedQty >= 0L }) {
+                "Product IDs and counted quantities must be valid non-negative values."
+            }
+            require(lines.map { it.productId }.distinct().size == lines.size) { "Each product can appear once per stocktake." }
+            val bizRef = db.collection("businesses").document(business.id)
+            val stocktakeId = newDocId("stk")
+            val stocktakeRef = bizRef.collection("stocktakes").document(stocktakeId)
+            val warehouseRef = warehouseId.takeIf { it.isNotBlank() }?.let { bizRef.collection("warehouses").document(it) }
+
+            db.runTransaction { tx ->
+                val warehouseSnapshot = warehouseRef?.let { tx.get(it) }
+                if (warehouseId.isNotBlank()) {
+                    val selectedWarehouse = warehouseSnapshot
+                    require(selectedWarehouse != null && selectedWarehouse.exists() && selectedWarehouse.getString("branchId") == branchId) {
+                        "The selected warehouse is not in this branch."
+                    }
+                }
+                val selectedWarehouseIsDefault = warehouseSnapshot?.getBoolean("isDefault") == true
+                val reads = lines.map { line ->
+                    val ref = bizRef.collection("products").document(line.productId)
+                    line to (ref to tx.get(ref))
+                }
+                val capturedLines = reads.map { (line, pair) ->
+                    val snap = pair.second
+                    require(snap.exists()) { "A selected product no longer exists." }
+                    require(snap.getString("businessId") == business.id && snap.getString("branchId") == branchId) {
+                        "All stocktake products must belong to the selected branch."
+                    }
+                    val productWarehouseId = snap.getString("warehouseId").orEmpty()
+                    val effectiveWarehouseId = productWarehouseId.ifBlank {
+                        if (selectedWarehouseIsDefault) warehouseId else ""
+                    }
+                    require(warehouseId.isBlank() || effectiveWarehouseId == warehouseId) {
+                        "A selected product is not in the selected warehouse. Refresh and try again."
+                    }
+                    val currentQty = snap.getLong("stockQty") ?: 0L
+                    require(currentQty == line.expectedQty) {
+                        "${snap.getString("name") ?: "A product"} changed while the count was being prepared. Refresh and recount."
+                    }
+                    mapOf(
+                        "productId" to line.productId,
+                        "productName" to (snap.getString("name") ?: line.productName).take(160),
+                        "expectedQty" to currentQty,
+                        "countedQty" to line.countedQty
+                    )
+                }
+                tx.set(
+                    stocktakeRef,
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "branchId" to branchId,
+                        "warehouseId" to warehouseId,
+                        "scheduledDateIso" to scheduledDateIso,
+                        "status" to "PENDING_APPROVAL",
+                        "reason" to reason.trim(),
+                        "lines" to capturedLines,
+                        "createdByUid" to uid,
+                        "createdByName" to actorName.take(100),
+                        "approvedByUid" to "",
+                        "approvedByName" to "",
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                stocktakeId
+            }.await()
+            Result.success(stocktakeId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/stocktakes")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun approveInventoryStocktake(
+        business: Business,
+        stocktakeId: String,
+        actorName: String,
+        actorRole: String
+    ): Result<Int> {
+        return try {
+            val uid = requireUid()
+            val bizRef = db.collection("businesses").document(business.id)
+            val stocktakeRef = bizRef.collection("stocktakes").document(stocktakeId)
+            val changedCount = db.runTransaction { tx ->
+                val sessionSnapshot = tx.get(stocktakeRef)
+                val session = sessionSnapshot.toObject(InventoryStocktake::class.java)
+                    ?: throw IllegalStateException("Stocktake not found.")
+                require(session.businessId == business.id && session.status == "PENDING_APPROVAL") {
+                    "This stocktake has already been processed."
+                }
+                val scheduledDate = runCatching { LocalDate.parse(session.scheduledDateIso) }.getOrNull()
+                    ?: throw IllegalStateException("Stocktake date is invalid.")
+                require(!scheduledDate.isAfter(LocalDate.now())) { "This stocktake is scheduled for $scheduledDate." }
+                require(session.lines.isNotEmpty() && session.lines.size <= 200) { "This stocktake has no valid counted items." }
+                val warehouseSnapshot = session.warehouseId.takeIf { it.isNotBlank() }?.let {
+                    tx.get(bizRef.collection("warehouses").document(it))
+                }
+                if (session.warehouseId.isNotBlank()) {
+                    val selectedWarehouse = warehouseSnapshot
+                    require(selectedWarehouse != null && selectedWarehouse.exists() && selectedWarehouse.getString("branchId") == session.branchId) {
+                        "The stocktake warehouse no longer belongs to this branch."
+                    }
+                }
+                val reads = session.lines.map { line ->
+                    val ref = bizRef.collection("products").document(line.productId)
+                    line to (ref to tx.get(ref))
+                }
+                var changed = 0
+                reads.forEach { (line, pair) ->
+                    val (productRef, productSnapshot) = pair
+                    require(productSnapshot.exists()) { "${line.productName} no longer exists." }
+                    val currentQty = productSnapshot.getLong("stockQty") ?: 0L
+                    require(currentQty == line.expectedQty) {
+                        "${line.productName} changed after counting. Recount it before approval."
+                    }
+                    require(productSnapshot.getString("branchId") == session.branchId) {
+                        "${line.productName} no longer belongs to this stocktake branch."
+                    }
+                    if (session.warehouseId.isNotBlank()) {
+                        val productWarehouseId = productSnapshot.getString("warehouseId").orEmpty()
+                        val effectiveWarehouseId = productWarehouseId.ifBlank {
+                            if (warehouseSnapshot?.getBoolean("isDefault") == true) session.warehouseId else ""
+                        }
+                        require(effectiveWarehouseId == session.warehouseId) {
+                            "${line.productName} moved to another warehouse after counting."
+                        }
+                    }
+                }
+                reads.forEach { (line, pair) ->
+                    val (productRef, productSnapshot) = pair
+                    val previousQty = line.expectedQty
+                    val countedQty = line.countedQty
+                    if (previousQty == countedQty) return@forEach
+                    val delta = countedQty - previousQty
+                    tx.update(productRef, mapOf("stockQty" to countedQty, "updatedAt" to FieldValue.serverTimestamp()))
+                    tx.set(
+                        bizRef.collection("stock_movements").document(newDocId("mov")),
+                        mapOf(
+                            "businessId" to business.id,
+                            "ownerId" to business.ownerId,
+                            "memberUids" to business.memberUids,
+                            "productId" to line.productId,
+                            "productName" to line.productName.take(160),
+                            "branchId" to session.branchId,
+                            "warehouseId" to productSnapshot.getString("warehouseId").orEmpty().ifBlank { session.warehouseId },
+                            "targetBranchId" to "",
+                            "type" to "STOCK_COUNT",
+                            "quantityDelta" to delta,
+                            "previousQty" to previousQty,
+                            "newQty" to countedQty,
+                            "reason" to session.reason.take(240),
+                            "referenceId" to stocktakeId,
+                            "batchNumber" to (productSnapshot.getString("batchNumber") ?: ""),
+                            "performedByUid" to uid,
+                            "performedByName" to actorName.take(100),
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    changed++
+                }
+                tx.update(
+                    stocktakeRef,
+                    mapOf(
+                        "status" to "APPROVED",
+                        "approvedByUid" to uid,
+                        "approvedByName" to actorName.take(100),
+                        "approvedAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    bizRef.collection("audit_logs").document(newDocId("aud")),
+                    auditMap(
+                        business, uid, actorName, actorRole,
+                        "APPROVE_STOCKTAKE", "STOCKTAKE", stocktakeId,
+                        "Approved stocktake ${session.scheduledDateIso}: $changed stock adjustments",
+                        session.branchId
+                    )
+                )
+                changed
+            }.await()
+            Result.success(changedCount)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/stocktakes")
             Result.failure(e)
         }
     }

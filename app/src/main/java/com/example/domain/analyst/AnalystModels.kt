@@ -145,7 +145,16 @@ data class AnalysisChartSpec(
     val secondaryValues: List<Double> = emptyList(),
     val heatmapMatrix: List<List<Double>> = emptyList(),
     val heatmapRowLabels: List<String> = emptyList(),
-    val unit: String = ""
+    val unit: String = "",
+    val imageDataUrl: String? = null,
+    val caption: String? = null
+)
+
+data class AnalystActivityEntry(
+    val type: String,
+    val content: String,
+    val name: String? = null,
+    val timestamp: String = Instant.now().toString()
 )
 
 data class AnalysisTableSpec(
@@ -209,6 +218,8 @@ data class AnalyticalReport(
                     put("y_label", c.yLabel)
                     put("labels", JSONArray(c.labels))
                     put("values", JSONArray(c.values))
+                    c.imageDataUrl?.let { put("image", it) }
+                    c.caption?.let { put("caption", it) }
                     if (c.secondaryValues.isNotEmpty()) {
                         put("secondary_values", JSONArray(c.secondaryValues))
                     }

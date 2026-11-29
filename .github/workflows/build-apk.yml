@@ -13,6 +13,8 @@ jobs:
   build-debug-apk:
     name: Build Debug APK
     runs-on: ubuntu-latest
+    env:
+      GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -100,7 +102,7 @@ jobs:
           fi
 
       - name: Build debug APK
-        run: gradle :app:assembleDebug --stacktrace --no-daemon
+        run: ./scripts/with-firebase-config.sh gradle :app:assembleDebug --stacktrace --no-daemon
 
       - name: Verify debug APK
         shell: bash

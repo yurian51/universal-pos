@@ -79,6 +79,7 @@ import com.example.ui.BusinessSuiteUiState
 import com.example.ui.PosUiState
 import com.example.ui.PosViewModel
 import com.example.ui.components.PurchaseReceiptConfirmationDialog
+import com.example.ui.export.InvoiceShareFormat
 import com.example.ui.export.ReceiptAndExportHelper
 import com.example.ui.export.UniversalInvoiceTemplateStyle
 import com.example.ui.hardware.rememberSeamlessReceiptPrinter
@@ -333,10 +334,22 @@ fun HomeTransactionsScreen(
                                             )
                                         }
                                     },
-                                    onShare = {
+                                    onShareInvoice = { format ->
                                         if (biz != null) {
-                                            val text = ReceiptAndExportHelper.buildThermalReceiptText(biz, state.activeBranch, row.sale)
-                                            ReceiptAndExportHelper.shareWhatsAppOrReminder(context, "", "Invoice ${row.sale.receiptNumber}", text)
+                                            ReceiptAndExportHelper.shareInvoiceFile(
+                                                context = context,
+                                                business = biz,
+                                                branch = state.activeBranch,
+                                                sale = row.sale,
+                                                format = format,
+                                                customer = state.customers.firstOrNull { it.id == row.sale.customerId },
+                                                bankAccounts = suiteState.bankAccounts,
+                                                onResult = { result ->
+                                                    result.onFailure {
+                                                        viewModel.notify("Invoice sharing failed: ${it.message ?: "Unknown error"}")
+                                                    }
+                                                }
+                                            )
                                         }
                                     },
                                     onRefund = { refundPromptSale = row.sale },
@@ -603,12 +616,13 @@ private fun SaleTransactionCard(
     timeFormat: String,
     onViewReceipt: () -> Unit,
     onPrint: () -> Unit,
-    onShare: () -> Unit,
+    onShareInvoice: (InvoiceShareFormat) -> Unit,
     onRefund: () -> Unit,
     onRecordPayment: () -> Unit
 ) {
     val posColors = LocalPosColors.current
     var showMore by remember { mutableStateOf(false) }
+    var showShareFormats by remember { mutableStateOf(false) }
 
     Card(
         modifier = Modifier.fillMaxWidth().testTag("home_sale_card_${sale.id}"),
@@ -661,10 +675,13 @@ private fun SaleTransactionCard(
                 Text(sale.paymentSummary.ifBlank { sale.status }, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onPrint) { Icon(Icons.Filled.Print, contentDescription = "Print invoice") }
-                    IconButton(onClick = onShare) { Icon(Icons.Filled.Share, contentDescription = "Share invoice") }
                     Box {
                         IconButton(onClick = { showMore = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "More options") }
                         DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Share receipt") },
+                                onClick = { showMore = false; showShareFormats = true }
+                            )
                             DropdownMenuItem(text = { Text("View Receipt / PDF") }, onClick = { showMore = false; onViewReceipt() })
                             if (balanceDueMinor > 0L && sale.customerId.isNotBlank()) {
                                 DropdownMenuItem(text = { Text("Record Payment-In") }, onClick = { showMore = false; onRecordPayment() })
@@ -675,6 +692,32 @@ private fun SaleTransactionCard(
                 }
             }
         }
+    }
+
+    if (showShareFormats) {
+        AlertDialog(
+            onDismissRequest = { showShareFormats = false },
+            title = { Text("Share receipt") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Choose a file format")
+                    InvoiceShareFormat.entries.forEach { format ->
+                        OutlinedButton(
+                            onClick = {
+                                showShareFormats = false
+                                onShareInvoice(format)
+                            },
+                            modifier = Modifier.fillMaxWidth().testTag("share_invoice_${format.extension}")
+                        ) {
+                            Text(format.name)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showShareFormats = false }) { Text("Cancel") }
+            }
+        )
     }
 }
 

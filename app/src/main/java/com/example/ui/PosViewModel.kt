@@ -1213,14 +1213,25 @@ class PosViewModel @AssistedInject constructor(
         val state = uiState.value
         val branchId = state.activeBranch?.id
         val candidates = state.products.filter { branchId == null || it.branchId == branchId || it.branchId.isBlank() }
-        fun List<Product>.findMatch(): Product? = firstOrNull { p ->
+        fun List<Product>.findMatches(): List<Product> = filter { p ->
             p.barcode.equals(clean, ignoreCase = true) ||
                 p.sku.equals(clean, ignoreCase = true) ||
                 p.barcode.equals(candidateBarcode, ignoreCase = true) ||
                 p.sku.equals(candidateSku, ignoreCase = true) ||
                 (parsed.serialNumber.isNotBlank() && p.serialNumber.equals(parsed.serialNumber, ignoreCase = true))
         }
-        return candidates.findMatch() ?: state.products.findMatch()
+        fun chooseWarehouseStock(matches: List<Product>): Product? {
+            if (matches.isEmpty()) return null
+            matches.firstOrNull { it.isService }?.let { return it }
+            val defaultWarehouseId = state.warehouses.firstOrNull {
+                it.branchId == branchId && it.isDefault
+            }?.id.orEmpty()
+            val inStock = matches.filter { it.stockQty > 0L }
+            return inStock.firstOrNull {
+                it.warehouseId == defaultWarehouseId || (it.warehouseId.isBlank() && defaultWarehouseId.isNotBlank())
+            } ?: inStock.maxByOrNull { it.stockQty } ?: matches.firstOrNull()
+        }
+        return chooseWarehouseStock(candidates.findMatches()) ?: chooseWarehouseStock(state.products.findMatches())
     }
 
     fun findLocalProductByScannedCode(rawCode: String): LocalProduct? {
@@ -2622,6 +2633,27 @@ class PosViewModel @AssistedInject constructor(
         }
     }
 
+    fun transferWarehouseStock(sourceProduct: Product, targetWarehouseId: String, qty: Long, reason: String) {
+        val state = uiState.value
+        val business = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
+            notify("Permission denied")
+            return
+        }
+        viewModelScope.launch {
+            repository.transferWarehouseStockAtomic(
+                business,
+                sourceProduct,
+                targetWarehouseId,
+                qty,
+                reason,
+                state.activeMember?.displayName ?: userDisplayName,
+                state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+            ).onSuccess { notify("Stock transferred between warehouses") }
+                .onFailure { notify(it.message ?: "Warehouse transfer failed") }
+        }
+    }
+
     fun transferStock(sourceProduct: Product, targetBranchId: String, qty: Long, reason: String) {
         val state = uiState.value
         val biz = state.activeBusiness ?: return
@@ -3052,6 +3084,24 @@ class PosViewModel @AssistedInject constructor(
             val result = repository.updateBusinessSettings(business)
             result.onSuccess { notify("Business settings updated") }
                 .onFailure { notify(it.message ?: "Update failed") }
+            onResult(result)
+        }
+    }
+
+    fun updateBusinessProfile(
+        business: Business,
+        onResult: (Result<Unit>) -> Unit = {}
+    ) {
+        if (!uiState.value.hasPermission(PosPermission.MANAGE_SETTINGS)) {
+            val result = Result.failure<Unit>(IllegalStateException("Permission denied: MANAGE_SETTINGS required"))
+            notify(result.exceptionOrNull()?.message ?: "Permission denied")
+            onResult(result)
+            return
+        }
+        viewModelScope.launch {
+            val result = repository.updateBusinessProfile(business)
+            result.onSuccess { notify("Business profile saved") }
+                .onFailure { notify(it.message ?: "Failed to save business profile") }
             onResult(result)
         }
     }

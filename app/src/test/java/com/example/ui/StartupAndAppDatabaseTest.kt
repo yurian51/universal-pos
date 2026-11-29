@@ -20,6 +20,7 @@ import com.example.domain.model.Branch
 import com.example.domain.model.Business
 import com.example.domain.model.Sale
 import com.example.ui.auth.AuthScreenContent
+import com.example.ui.auth.AuthLoadingMethod
 import com.example.ui.auth.AuthUiState
 import com.example.ui.auth.AuthUiStatus
 import com.example.ui.screens.DashboardScreen
@@ -194,6 +195,31 @@ class StartupAndAppDatabaseTest {
             .performClick()
         composeRule.waitForIdle()
         assertTrue(signInClicks == 1)
+    }
+
+    @Test
+    fun authScreenContent_showsBrandedIdentityProgressDuringGoogleSignIn() {
+        composeRule.setContent {
+            UniversalPosTheme {
+                AuthScreenContent(
+                    authState = AuthUiState(
+                        status = AuthUiStatus.SigningIn,
+                        isLoading = true,
+                        loadingMethod = AuthLoadingMethod.GOOGLE
+                    ),
+                    onGoogleSignIn = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("VERIFYING IDENTITY")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Signing in...").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("google_sign_in_progress_indicator")
+            .performScrollTo()
+            .assertIsDisplayed()
     }
 
     @Test

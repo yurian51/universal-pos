@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -179,6 +180,11 @@ fun PosTerminalScreen(
     val branchProducts = remember(state.products, branchId) {
         state.products.filter { branchId == null || it.branchId == branchId || it.branchId.isBlank() }
     }
+    val branchWarehouses = remember(state.warehouses, branchId) {
+        state.warehouses.filter { branchId == null || it.branchId == branchId }
+    }
+    val warehouseNames = remember(branchWarehouses) { branchWarehouses.associate { it.id to it.name } }
+    val defaultWarehouseName = remember(branchWarehouses) { (branchWarehouses.firstOrNull { it.isDefault } ?: branchWarehouses.firstOrNull())?.name }
     val categories = remember(branchProducts) {
         listOf("All") + branchProducts.map { it.category }.distinct().sorted()
     }
@@ -843,42 +849,47 @@ private fun CatalogPane(
     onProductTap: (Product) -> Unit
 ) {
     val posColors = LocalPosColors.current
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    var categoryMenuExpanded by remember { mutableStateOf(false) }
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier.size(42.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        Icons.Filled.Storefront,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-            }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("Product catalog", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Text(
-                    "Tap an item to add it to your cart",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = posColors.mutedText
+                    "${products.size} items · tap to add",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = posColors.mutedText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-            Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceVariant) {
-                Text(
-                    text = "${products.size}",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = posColors.accentBlue,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                )
+            Box {
+                OutlinedButton(
+                    onClick = { categoryMenuExpanded = true },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    modifier = Modifier.widthIn(max = 148.dp).height(40.dp).testTag("pos_category_dropdown"),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(selectedCategory, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Icon(Icons.Filled.Tune, contentDescription = "Choose product category", modifier = Modifier.size(16.dp))
+                }
+                DropdownMenu(
+                    expanded = categoryMenuExpanded,
+                    onDismissRequest = { categoryMenuExpanded = false }
+                ) {
+                    categories.forEach { category ->
+                        DropdownMenuItem(
+                            text = { Text(category) },
+                            onClick = {
+                                onCategorySelect(category)
+                                categoryMenuExpanded = false
+                            }
+                        )
+                    }
+                }
             }
         }
         Row(
@@ -928,17 +939,6 @@ private fun CatalogPane(
                     .testTag("pos_open_scan_checkout_button")
             ) {
                 Icon(Icons.Filled.QrCodeScanner, contentDescription = "Open Scan and Sell", modifier = Modifier.size(18.dp))
-            }
-        }
-
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(categories) { cat ->
-                FilterChip(
-                    selected = selectedCategory == cat,
-                    onClick = { onCategorySelect(cat) },
-                    label = { Text(cat) },
-                    modifier = Modifier.minimumInteractiveComponentSize()
-                )
             }
         }
 
@@ -993,6 +993,13 @@ private fun CatalogPane(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (prod.isService) posColors.success else posColors.mutedText
                             )
+                            if (!prod.isService) {
+                                val warehouseName = warehouseNames[prod.warehouseId]
+                                    ?: if (prod.warehouseId.isBlank()) defaultWarehouseName else null
+                                if (!warehouseName.isNullOrBlank()) {
+                                    Text("Warehouse: $warehouseName", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
                             if (prod.isService && prod.description.isNotBlank()) {
                                 Text(prod.description, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }

@@ -133,6 +133,7 @@ data class Business(
     val profitAlertCashVarianceMinor: Long = 500000L,
     val ownerId: String = "",
     val memberUids: List<String> = emptyList(),
+    val initialSetupComplete: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -281,6 +282,37 @@ data class Product(
 
 @Keep
 @IgnoreExtraProperties
+data class InventoryStocktakeLine(
+    val productId: String = "",
+    val productName: String = "",
+    val expectedQty: Long = 0L,
+    val countedQty: Long = 0L
+)
+
+@Keep
+@IgnoreExtraProperties
+data class InventoryStocktake(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val branchId: String = "",
+    val warehouseId: String = "",
+    val scheduledDateIso: String = "",
+    val status: String = "PENDING_APPROVAL",
+    val reason: String = "",
+    val lines: List<InventoryStocktakeLine> = emptyList(),
+    val createdByUid: String = "",
+    val createdByName: String = "",
+    val approvedByUid: String = "",
+    val approvedByName: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+    @ServerTimestamp val approvedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
 data class StockMovement(
     @DocumentId val id: String = "",
     val businessId: String = "",
@@ -291,6 +323,7 @@ data class StockMovement(
     val branchId: String = "",
     val warehouseId: String = "",
     val targetBranchId: String = "",
+    val targetWarehouseId: String = "",
     val type: String = "ADJUSTMENT",
     val quantityDelta: Long = 0L,
     val previousQty: Long = 0L,

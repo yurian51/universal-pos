@@ -2,8 +2,11 @@ package com.example.ui.screens.engines
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import android.graphics.BitmapFactory
+import android.util.Base64
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,11 +18,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -63,10 +68,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -76,6 +84,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.security.PosPreferencesStore
 import com.example.domain.analyst.AnalysisChartSpec
 import com.example.domain.analyst.AnalysisTableSpec
+import com.example.domain.analyst.AnalystPdfExporter
 import com.example.domain.analyst.CsvAndGcsLoader
 import com.example.domain.model.BankAccount
 import com.example.ui.EngineUiState
@@ -107,13 +116,14 @@ fun CsvAnalystWorkspace(
     var showCloudConsent by remember { mutableStateOf(false) }
     var showRemoteBox by remember { mutableStateOf(false) }
     var showProfileDetails by remember { mutableStateOf(false) }
+    var showActivityLog by remember { mutableStateOf(false) }
     var questionInput by remember { mutableStateOf("") }
     var exportNotice by remember { mutableStateOf<String?>(null) }
 
     val csvPickerLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) engineDelegate.importCsvUriForAnalyst(context, uri)
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) engineDelegate.importCsvUrisForAnalyst(context, uris)
     }
 
     val exportReportJsonLauncher = rememberLauncherForActivityResult(
@@ -179,6 +189,24 @@ fun CsvAnalystWorkspace(
                 }
             }.onSuccess { exportNotice = "Exported full analyst bundle (.zip)" }
                 .onFailure { exportNotice = "ZIP export failed: ${it.message}" }
+        }
+    }
+
+    val exportPdfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        val report = engineState.analystReport ?: return@rememberLauncherForActivityResult
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    AnalystPdfExporter.write(
+                        outputStream = out,
+                        report = report,
+                        businessName = posState.activeBusiness?.name ?: "Universal POS"
+                    )
+                } ?: error("Unable to create PDF output stream.")
+            }.onSuccess { exportNotice = "Saved analyst report as PDF." }
+                .onFailure { exportNotice = "PDF export failed: ${it.message}" }
         }
     }
 
@@ -260,6 +288,7 @@ fun CsvAnalystWorkspace(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Button(
+                            enabled = !engineState.isAnalystBusy,
                             onClick = { engineDelegate.loadLivePosTablesForAnalyst(bankAccounts) },
                             modifier = Modifier.testTag("analyst_load_live_pos_button")
                         ) {
@@ -268,6 +297,7 @@ fun CsvAnalystWorkspace(
                             Text(if (isSw) "Pakia Data za POS" else "Load Live POS Tables")
                         }
                         OutlinedButton(
+                            enabled = !engineState.isAnalystBusy,
                             onClick = {
                                 csvPickerLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "*/*"))
                             },
@@ -278,6 +308,7 @@ fun CsvAnalystWorkspace(
                             Text(if (isSw) "Chagua CSV" else "Import CSV")
                         }
                         OutlinedButton(
+                            enabled = !engineState.isAnalystBusy,
                             onClick = { showRemoteBox = !showRemoteBox },
                             modifier = Modifier.testTag("analyst_toggle_remote_uri")
                         ) {
@@ -346,6 +377,31 @@ fun CsvAnalystWorkspace(
                     engineState.analystError?.let { err ->
                         Text(err, style = MaterialTheme.typography.labelSmall, color = posColors.warning)
                     }
+                    if (engineState.analystActivityLog.isNotEmpty()) {
+                        TextButton(onClick = { showActivityLog = !showActivityLog }) {
+                            Text(
+                                if (showActivityLog) {
+                                    if (isSw) "Ficha shughuli" else "Hide activity"
+                                } else {
+                                    if (isSw) "Onyesha shughuli za uchambuzi (${engineState.analystActivityLog.size})"
+                                    else "Show analysis activity (${engineState.analystActivityLog.size})"
+                                }
+                            )
+                        }
+                        if (showActivityLog) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                engineState.analystActivityLog.takeLast(12).forEach { entry ->
+                                    Text(
+                                        text = "${entry.timestamp.substringAfter('T').take(8)} · ${entry.name?.let { "$it: " }.orEmpty()}${entry.content}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (entry.type == "error") posColors.warning else posColors.mutedText,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
                     HorizontalDivider()
                     Text(
                         if (isSw) "Uchambuzi wa kina kupitia huduma ya AI" else "Deep analysis with the AI Data Analyst service",
@@ -379,26 +435,6 @@ fun CsvAnalystWorkspace(
                             Spacer(Modifier.width(8.dp))
                         }
                         Text(if (isSw) "Tuma swali na uchambue mtandaoni" else "Send question for cloud analysis")
-                    }
-                }
-            }
-        }
-
-        engineState.analystCloudReport?.let { report ->
-            item {
-                Card(
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, posColors.accentBlue)
-                ) {
-                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            if (isSw) "Ripoti ya AI ya mtandaoni" else "Cloud AI Analyst Report",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = posColors.accentBlue
-                        )
-                        Text(report, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
@@ -468,22 +504,90 @@ fun CsvAnalystWorkspace(
             }
         }
 
-        // 3. Natural Language Query Composer
+        // 3. Dataset chat composer
         item {
+            val tableCount = engineState.analystTables.size
+            val rowCount = engineState.analystTables.sumOf { it.rows.size }
             Card(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, posColors.border)
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.18f))
             ) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = posColors.accentBlue, modifier = Modifier.size(18.dp))
-                        Text(
-                            if (isSw) "Uliza Mchambuzi wa Data wa AI" else "Chat with Your Dataset (Gemini Grounded)",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Surface(
+                            modifier = Modifier.size(46.dp),
+                            shape = CircleShape,
+                            color = posColors.accentBlueContainer
+                        ) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Filled.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = posColors.accentBlue,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                if (isSw) "Ongea na CSV zako" else "Chat with your CSV",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                if (isSw) "Majibu na chati zinazotokana na data yako" else "Answers and charts grounded in your data",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = posColors.mutedText
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                        ) {
+                            Text(
+                                text = if (tableCount > 0) {
+                                    if (isSw) "$tableCount jedwali · $rowCount safu" else "$tableCount tables · $rowCount rows"
+                                } else {
+                                    if (isSw) "HAKUNA DATA" else "NO DATA YET"
+                                },
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1
+                            )
+                        }
                     }
+
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
+                        border = BorderStroke(1.dp, posColors.border)
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.Dataset,
+                                contentDescription = null,
+                                tint = posColors.accentBlue,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                if (tableCount > 0) {
+                                    if (isSw) "Uliza swali kuhusu jedwali ulizopakia. Mchambuzi atatafuta mifumo na ushahidi." else "Ask a question about your loaded tables. Your analyst will look for patterns and supporting evidence."
+                                } else {
+                                    if (isSw) "Pakia data za POS au chagua CSV hapo juu ili kuanza mazungumzo." else "Load POS data or import a CSV above to start your conversation."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = posColors.mutedText
+                            )
+                        }
+                    }
+
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = questionInput,
@@ -491,16 +595,18 @@ fun CsvAnalystWorkspace(
                             placeholder = {
                                 Text(
                                     if (isSw) "Mfano: Bidhaa gani zinaongoza, au kuna matumizi yasiyo ya kawaida?"
-                                    else "Ask for trends, forecasts, Pareto leaders, anomalies, correlations..."
+                                    else "Ask about trends, forecasts, outliers, or top performers..."
                                 )
                             },
-                            maxLines = 2,
+                            maxLines = 3,
                             modifier = Modifier.weight(1f).testTag("analyst_question_input")
                         )
                         Button(
                             enabled = !engineState.isAnalystBusy,
                             onClick = { engineDelegate.runCsvAnalystQuery(questionInput, bankAccounts) },
-                            modifier = Modifier.testTag("analyst_run_button")
+                            shape = CircleShape,
+                            modifier = Modifier.size(52.dp).testTag("analyst_run_button"),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)
                         ) {
                             if (engineState.isAnalystBusy) {
                                 CircularProgressIndicator(
@@ -509,10 +615,17 @@ fun CsvAnalystWorkspace(
                                     color = MaterialTheme.colorScheme.onPrimary
                                 )
                             } else {
-                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Run Analysis", modifier = Modifier.size(18.dp))
+                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = if (isSw) "Tuma swali" else "Send question", modifier = Modifier.size(18.dp))
                             }
                         }
                     }
+
+                    Text(
+                        if (isSw) "ANZA NA MOJA YA MASWALI HAYA" else "TRY A STARTER QUESTION",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = posColors.mutedText
+                    )
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -544,7 +657,7 @@ fun CsvAnalystWorkspace(
                         FilterChip(
                             selected = hist.generatedAt == engineState.analystReport?.generatedAt,
                             onClick = { engineDelegate.selectAnalystHistoryReport(hist) },
-                            label = { Text(hist.title.take(28), maxLines = 1) }
+                            label = { Text(hist.question.ifBlank { hist.title }.take(28), maxLines = 1) }
                         )
                     }
                 }
@@ -588,15 +701,64 @@ fun CsvAnalystWorkspace(
                     colors = CardDefaults.cardColors(containerColor = posColors.accentBlueContainer.copy(alpha = 0.4f)),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
                 ) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text(report.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                            Surface(shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.surface) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (report.question.isNotBlank()) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                Surface(
+                                    shape = RoundedCornerShape(
+                                        topStart = 18.dp,
+                                        topEnd = 18.dp,
+                                        bottomEnd = 5.dp,
+                                        bottomStart = 18.dp
+                                    ),
+                                    color = posColors.accentBlueContainer.copy(alpha = 0.68f)
+                                ) {
+                                    Text(
+                                        report.question,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                            }
+                        }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                modifier = Modifier.size(36.dp),
+                                shape = CircleShape,
+                                color = posColors.accentBlueContainer
+                            ) {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Filled.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = posColors.accentBlue,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    text = if (report.isAiGenerated) "Gemini AI Grounded" else "Deterministic Stats",
+                                    if (isSw) "Jibu la mchambuzi" else "Analyst response",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = posColors.mutedText
+                                )
+                                Text(
+                                    report.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surface) {
+                                Text(
+                                    text = if (report.isAiGenerated) "Gemini grounded" else "Stats",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
                                 )
                             }
                         }
@@ -609,6 +771,9 @@ fun CsvAnalystWorkspace(
                                 Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(15.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text("report.json")
+                            }
+                            OutlinedButton(onClick = { exportPdfLauncher.launch("analyst_report_${System.currentTimeMillis()}.pdf") }) {
+                                Text(if (isSw) "Ripoti PDF" else "PDF Report")
                             }
                             OutlinedButton(onClick = { exportHtmlLauncher.launch("report_${System.currentTimeMillis()}.html") }) {
                                 Text("HTML Report")
@@ -719,6 +884,7 @@ private fun AnalysisChartCard(chart: AnalysisChartSpec) {
         MaterialTheme.colorScheme.tertiary,
         MaterialTheme.colorScheme.secondary
     )
+    val chartImage = remember(chart.imageDataUrl) { decodeAnalystChartImage(chart.imageDataUrl) }
     Card(
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -736,7 +902,16 @@ private fun AnalysisChartCard(chart: AnalysisChartSpec) {
                 }
             }
 
-            when (chart.type.lowercase(Locale.US)) {
+            if (chartImage != null) {
+                Image(
+                    bitmap = chartImage,
+                    contentDescription = chart.caption ?: chart.title,
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp),
+                    contentScale = ContentScale.Fit
+                )
+                chart.caption?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = posColors.mutedText) }
+            } else {
+                when (chart.type.lowercase(Locale.US)) {
                 "pie" -> {
                     val total = chart.values.sumOf { abs(it) }.takeIf { it > 0.0 } ?: 1.0
                     Row(
@@ -879,21 +1054,25 @@ private fun AnalysisChartCard(chart: AnalysisChartSpec) {
                 }
 
                 else -> {
-                    val maxVal = chart.values.maxOfOrNull { abs(it) }?.takeIf { it > 0.0 } ?: 1.0
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        chart.labels.zip(chart.values).take(10).forEachIndexed { idx, (lbl, v) ->
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(lbl, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(96.dp))
-                                Box(Modifier.weight(1f).height(14.dp)) {
-                                    val barColor = palette[idx % palette.size]
-                                    val trackColor = posColors.border.copy(alpha = 0.4f)
-                                    Canvas(Modifier.fillMaxSize()) {
-                                        drawRect(trackColor, size = size)
-                                        val frac = (abs(v) / maxVal).toFloat().coerceIn(0.03f, 1f)
-                                        drawRect(barColor, size = Size(size.width * frac, size.height))
+                    if (chart.values.isEmpty() || chart.labels.isEmpty()) {
+                        Text(chart.caption ?: "Chart preview is unavailable.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                    } else {
+                        val maxVal = chart.values.maxOfOrNull { abs(it) }?.takeIf { it > 0.0 } ?: 1.0
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            chart.labels.zip(chart.values).take(10).forEachIndexed { idx, (lbl, v) ->
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(lbl, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(96.dp))
+                                    Box(Modifier.weight(1f).height(14.dp)) {
+                                        val barColor = palette[idx % palette.size]
+                                        val trackColor = posColors.border.copy(alpha = 0.4f)
+                                        Canvas(Modifier.fillMaxSize()) {
+                                            drawRect(trackColor, size = size)
+                                            val frac = (abs(v) / maxVal).toFloat().coerceIn(0.03f, 1f)
+                                            drawRect(barColor, size = Size(size.width * frac, size.height))
+                                        }
                                     }
+                                    Text(String.format(Locale.US, "%,.2f", v), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
                                 }
-                                Text(String.format(Locale.US, "%,.2f", v), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -901,6 +1080,21 @@ private fun AnalysisChartCard(chart: AnalysisChartSpec) {
             }
         }
     }
+}
+
+private fun decodeAnalystChartImage(dataUrl: String?): ImageBitmap? {
+    if (dataUrl == null || !dataUrl.startsWith("data:image/")) return null
+    val encoded = dataUrl.substringAfter(',', "")
+    if (encoded.isBlank() || encoded.length > 6_000_000) return null
+    val bytes = runCatching { Base64.decode(encoded, Base64.DEFAULT) }.getOrNull() ?: return null
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sampleSize = 1
+    while (bounds.outWidth / sampleSize > 1400 || bounds.outHeight / sampleSize > 1000) sampleSize *= 2
+    return runCatching {
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sampleSize })?.asImageBitmap()
+    }.getOrNull()
 }
 
 @Composable

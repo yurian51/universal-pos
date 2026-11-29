@@ -225,4 +225,41 @@ class CsvAnalystEngineTest {
         assertTrue(entryNames.any { it.startsWith("analysis/") && it.endsWith(".csv") })
         assertTrue(entryNames.any { it.startsWith("charts/") && it.endsWith(".png") })
     }
+
+    @Test
+    fun remoteReportParserPreservesReportSectionsAndEmbeddedChart() {
+        val remote = JSONObject(
+            """{"dataset_name":"Shop","question":"Top categories?","title":"Revenue analysis","executive_summary":"Coffee leads.","insights":[{"title":"Top category","detail":"Coffee generated 1500.","metric":"62.5%"}],"charts":[{"title":"Revenue by category","type":"bar","caption":"Top two groups","image":"data:image/png;base64,AA=="}],"tables":[{"title":"Category totals","columns":["Category","Revenue"],"rows":[["Coffee",1500],["Tea",900]]}],"methodology":"Grouped by category.","recommendations":["Review coffee stock."],"generated_at":"2026-11-29"}"""
+        )
+        val report = RemoteCsvAnalystClient.parseReport(remote, "Fallback", "Question")
+
+        assertEquals("Shop", report.datasetName)
+        assertEquals("Top categories?", report.question)
+        assertTrue(report.isAiGenerated)
+        assertEquals("62.5%", report.insights.single().metricBadge)
+        assertEquals("data:image/png;base64,AA==", report.charts.single().imageDataUrl)
+        assertEquals("Revenue by category", report.charts.single().title)
+        assertEquals("1500", report.tables.single().rows.first()[1])
+        assertEquals("Review coffee stock.", report.recommendations.single())
+    }
+
+    @Test
+    fun pdfExporterWritesValidPdfBytes() {
+        val report = AnalyticalReport(
+            datasetName = "Shop",
+            question = "What sells best?",
+            title = "Sales summary",
+            executiveSummary = "Coffee is the leading category.",
+            insights = emptyList(),
+            charts = emptyList(),
+            tables = emptyList(),
+            methodology = "Grouped by category.",
+            limitations = emptyList(),
+            recommendations = listOf("Review reorder levels.")
+        )
+        val output = ByteArrayOutputStream()
+        AnalystPdfExporter.write(output, "Shop", report)
+
+        assertTrue(output.toByteArray().copyOfRange(0, 4).contentEquals("%PDF".toByteArray()))
+    }
 }
