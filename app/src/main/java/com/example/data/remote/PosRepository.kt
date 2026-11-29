@@ -494,6 +494,11 @@ class PosRepository(
             .digest(raw.toByteArray(Charsets.UTF_8))
             .joinToString("") { b -> "%02x".format(b.toInt() and 0xff) }
 
+    private fun sha256Hex(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(bytes)
+            .joinToString("") { b -> "%02x".format(b.toInt() and 0xff) }
+
     private suspend fun upsertUserDirectoryEntry(uid: String, displayName: String, email: String) {
         val normalizedEmail = email.trim().lowercase()
         if (normalizedEmail.isBlank() || !normalizedEmail.contains("@")) return
@@ -1007,26 +1012,19 @@ class PosRepository(
         return try {
             val userId = requireUserId()
             val ref = db.collection("businesses").document(business.id)
-            val existing = if (business.logoBase64.isNotBlank() || business.signatureBase64.isNotBlank()) {
-                ref.get().await()
-            } else null
             val logoUrl = if (business.logoBase64.isBlank()) business.logoUrl else resolveBusinessImageUrl(
                 businessId = business.id,
                 userId = userId,
                 imageName = "logo",
                 base64 = business.logoBase64,
-                requestedUrl = business.logoUrl,
-                savedBase64 = existing?.getString("logoBase64").orEmpty(),
-                savedUrl = existing?.getString("logoUrl").orEmpty()
+                requestedUrl = business.logoUrl
             )
             val signatureUrl = if (business.signatureBase64.isBlank()) business.signatureUrl else resolveBusinessImageUrl(
                 businessId = business.id,
                 userId = userId,
                 imageName = "signature",
                 base64 = business.signatureBase64,
-                requestedUrl = business.signatureUrl,
-                savedBase64 = existing?.getString("signatureBase64").orEmpty(),
-                savedUrl = existing?.getString("signatureUrl").orEmpty()
+                requestedUrl = business.signatureUrl
             )
             ref.update(
                 mapOf(
@@ -1112,26 +1110,19 @@ class PosRepository(
         return try {
             val userId = requireUserId()
             val ref = db.collection("businesses").document(business.id)
-            val existing = if (business.logoBase64.isNotBlank() || business.signatureBase64.isNotBlank()) {
-                ref.get().await()
-            } else null
             val logoUrl = if (business.logoBase64.isBlank()) business.logoUrl else resolveBusinessImageUrl(
                 businessId = business.id,
                 userId = userId,
                 imageName = "logo",
                 base64 = business.logoBase64,
-                requestedUrl = business.logoUrl,
-                savedBase64 = existing?.getString("logoBase64").orEmpty(),
-                savedUrl = existing?.getString("logoUrl").orEmpty()
+                requestedUrl = business.logoUrl
             )
             val signatureUrl = if (business.signatureBase64.isBlank()) business.signatureUrl else resolveBusinessImageUrl(
                 businessId = business.id,
                 userId = userId,
                 imageName = "signature",
                 base64 = business.signatureBase64,
-                requestedUrl = business.signatureUrl,
-                savedBase64 = existing?.getString("signatureBase64").orEmpty(),
-                savedUrl = existing?.getString("signatureUrl").orEmpty()
+                requestedUrl = business.signatureUrl
             )
 
             ref.update(
@@ -1253,17 +1244,12 @@ class PosRepository(
         userId: String,
         imageName: String,
         base64: String,
-        requestedUrl: String,
-        savedBase64: String,
-        savedUrl: String
+        requestedUrl: String
     ): String {
         val encoded = base64.trim()
         val url = requestedUrl.trim()
         if (encoded.isBlank()) return url
         if (encoded.startsWith("https://firebasestorage.googleapis.com/")) return encoded
-        if (encoded == savedBase64 && (savedUrl.isNotBlank() || url.isNotBlank())) {
-            return savedUrl.ifBlank { url }
-        }
 
         require(encoded.length <= 1_000_000) { "Image exceeds the upload limit" }
         val safeBusinessId = businessId.takeIf { it.matches(Regex("^[a-zA-Z0-9_-]{1,128}$")) }
@@ -1277,25 +1263,25 @@ class PosRepository(
 
         val contentType = if (isPng) "image/png" else "image/jpeg"
         val extension = if (isPng) "png" else "jpg"
+        val contentHash = sha256Hex(bytes)
         val imageRef = imageStorage.reference.child(
-            "users/$userId/businesses/$safeBusinessId/branding/$imageName.$extension"
+            "users/$userId/businesses/$safeBusinessId/branding/$imageName-$contentHash.$extension"
         )
         val metadata = StorageMetadata.Builder().setContentType(contentType).build()
-        imageRef.putBytes(bytes, metadata).await()
 
         return try {
             imageRef.downloadUrl.await().toString()
         } catch (error: StorageException) {
             if (error.errorCode != StorageException.ERROR_OBJECT_NOT_FOUND) throw error
 
-            imageRef.putBytes(bytes, metadata).await()
             try {
+                imageRef.putBytes(bytes, metadata).await()
                 imageRef.downloadUrl.await().toString()
             } catch (retryError: CancellationException) {
                 throw retryError
             } catch (retryError: Exception) {
                 throw IllegalStateException(
-                    "The logo upload completed, but Firebase Storage still cannot find the image. Check the configured Storage bucket and access rules.",
+                    "Could not upload or retrieve the business image from Firebase Storage. Check the configured bucket and Storage access rules.",
                     retryError
                 )
             }

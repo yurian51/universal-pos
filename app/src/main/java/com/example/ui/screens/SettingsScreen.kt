@@ -628,7 +628,7 @@ fun SettingsScreen(
                         onDeleteTaxRate = { viewModel.suite.deleteTaxRate(it) },
                         onSaveTaxGroup = { viewModel.suite.saveTaxGroup(it) },
                         onDeleteTaxGroup = { viewModel.suite.deleteTaxGroup(it) },
-                        onSave = { viewModel.updateBusinessSettings(it) }
+                        onSave = { updated, onResult -> viewModel.updateBusinessSettings(updated, onResult) }
                     )
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1645,7 +1645,7 @@ private fun BusinessSettingsEditor(
     onDeleteTaxRate: (String) -> Unit,
     onSaveTaxGroup: (TaxGroup) -> Unit,
     onDeleteTaxGroup: (String) -> Unit,
-    onSave: (Business) -> Unit
+    onSave: (Business, (Result<Unit>) -> Unit) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1675,6 +1675,8 @@ private fun BusinessSettingsEditor(
     var logoUrl by remember(biz.id, biz.logoUrl) { mutableStateOf(biz.logoUrl) }
     var logoError by remember(biz.id) { mutableStateOf<String?>(null) }
     var isProcessingLogo by remember(biz.id) { mutableStateOf(false) }
+    var isSavingSettings by remember(biz.id) { mutableStateOf(false) }
+    var saveError by remember(biz.id) { mutableStateOf<String?>(null) }
     var headerNote by remember(biz.id) { mutableStateOf(biz.receiptHeaderNote) }
     var footer by remember(biz.id) { mutableStateOf(biz.receiptFooter) }
     var showLogoOnReceipt by remember(biz.id) { mutableStateOf(biz.showLogoOnReceipt) }
@@ -2738,7 +2740,8 @@ private fun BusinessSettingsEditor(
         }
 
         Button(
-            enabled = canManageSettings && name.isNotBlank() && taxRateResult.isSuccess &&
+            enabled = canManageSettings && !isSavingSettings && !isProcessingLogo &&
+                name.isNotBlank() && taxRateResult.isSuccess &&
                 isTimezoneValid && currencyValid && quantityPrecisionResult.isSuccess &&
                 maxDiscountResult.isSuccess && minMarginResult.isSuccess &&
                 cashVarianceResult.isSuccess && separatorsValid,
@@ -2765,6 +2768,8 @@ private fun BusinessSettingsEditor(
                 } else {
                     runCatching { DeviceOperationalBackupScheduler.cancel(context) }
                 }
+                isSavingSettings = true
+                saveError = null
                 onSave(
                     biz.copy(
                         name = name.trim(),
@@ -2815,11 +2820,28 @@ private fun BusinessSettingsEditor(
                         reminderPushEnabled = reminderPush,
                         autoBackupFrequency = autoBackupFrequency
                     )
-                )
+                ) { result ->
+                    isSavingSettings = false
+                    saveError = result.exceptionOrNull()?.localizedMessage
+                }
             },
             modifier = Modifier.fillMaxWidth().testTag("save_business_settings_button")
         ) {
-            Text(if (canManageSettings) "Save Business Configuration" else "View-Only (MANAGE_SETTINGS Required)")
+            if (isSavingSettings) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(
+                when {
+                    isSavingSettings -> if (isSw) "Inahifadhi..." else "Saving..."
+                    isProcessingLogo -> if (isSw) "Inachakata nembo..." else "Processing logo..."
+                    canManageSettings -> "Save Business Configuration"
+                    else -> "View-Only (MANAGE_SETTINGS Required)"
+                }
+            )
+        }
+        saveError?.let { message ->
+            Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
     }
 
