@@ -453,6 +453,7 @@ fun PosAppScaffold(
     ) {
         Scaffold(
             modifier = Modifier.nestedScroll(topAppBarScrollBehavior.nestedScrollConnection),
+            containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
@@ -460,8 +461,8 @@ fun PosAppScaffold(
                 TopAppBar(
                     scrollBehavior = topAppBarScrollBehavior,
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                        scrolledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surface,
                         titleContentColor = MaterialTheme.colorScheme.onSurface,
                         actionIconContentColor = MaterialTheme.colorScheme.onSurface
                     ),
@@ -477,8 +478,9 @@ fun PosAppScaffold(
                         Box {
                             Surface(
                                 onClick = { showWorkspaceMenu = true },
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, posColors.border),
                                 modifier = Modifier.testTag("workspace_switcher_button")
                             ) {
                                 Row(
@@ -746,28 +748,32 @@ fun PosAppScaffold(
                                         }
                                     )
                 }
+                HorizontalDivider(color = posColors.border)
                 }
             },
             bottomBar = {
                 BoxWithConstraints {
                     if (maxWidth < 840.dp) {
-                        NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
-                            tonalElevation = 10.dp
-                        ) {
-                            primaryBottomTabs.forEach { dest ->
-                                NavigationBarItem(
-                                    selected = activeDest == dest,
-                                    onClick = { activeDest = dest },
-                                    icon = { Icon(dest.icon, contentDescription = labelFor(dest)) },
-                                    label = { Text(if (dest == PosNavDestination.DESKTOP_APP) "Desktop" else dest.shortTitle, maxLines = 1) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer
-                                    ),
-                                    modifier = Modifier.testTag("bottom_tab_${dest.name.lowercase()}")
-                                )
+                        Column(Modifier.fillMaxWidth()) {
+                            HorizontalDivider(color = posColors.border)
+                            NavigationBar(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                tonalElevation = 0.dp
+                            ) {
+                                primaryBottomTabs.forEach { dest ->
+                                    NavigationBarItem(
+                                        selected = activeDest == dest,
+                                        onClick = { activeDest = dest },
+                                        icon = { Icon(dest.icon, contentDescription = labelFor(dest)) },
+                                        label = { Text(if (dest == PosNavDestination.DESKTOP_APP) "Desktop" else dest.shortTitle, maxLines = 1) },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                                            indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                                        ),
+                                        modifier = Modifier.testTag("bottom_tab_${dest.name.lowercase()}")
+                                    )
+                                }
                             }
                         }
                     }
@@ -792,6 +798,12 @@ fun PosAppScaffold(
                             labelFor = ::labelFor,
                             onSelect = { activeDest = it },
                             modifier = Modifier.width(224.dp).fillMaxHeight()
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .fillMaxHeight()
+                                .background(posColors.border)
                         )
                     }
 

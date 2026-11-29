@@ -195,50 +195,28 @@ fun AuthScreenContent(
 
     val posColors = LocalPosColors.current
 
-    val obsidianDeep = Color(0xFF070F1C)
-    val obsidianMid = Color(0xFF0E1B2E)
+    val brandNavyDeep = SlateNavy900
+    val brandNavyMid = Color(0xFF1B3548)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(
                 Brush.linearGradient(
-                    colors = listOf(obsidianDeep, obsidianMid, Color(0xFF0B2239))
+                    colors = listOf(brandNavyDeep, brandNavyMid, AzureContainerDark)
                 )
             )
     ) {
-        // Architectural geometric ledger grid + subtle ambient glow layer
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(AzurePrimary500.copy(alpha = 0.24f), Color.Transparent),
-                    center = Offset(size.width * 0.16f, size.height * 0.18f),
-                    radius = size.maxDimension * 0.55f
+                    colors = listOf(AzurePrimary500.copy(alpha = 0.16f), Color.Transparent),
+                    center = Offset(size.width * 0.18f, size.height * 0.16f),
+                    radius = size.maxDimension * 0.48f
                 ),
-                radius = size.maxDimension * 0.55f,
-                center = Offset(size.width * 0.16f, size.height * 0.18f)
+                radius = size.maxDimension * 0.48f,
+                center = Offset(size.width * 0.18f, size.height * 0.16f)
             )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Emerald500.copy(alpha = 0.18f), Color.Transparent),
-                    center = Offset(size.width * 0.88f, size.height * 0.82f),
-                    radius = size.maxDimension * 0.50f
-                ),
-                radius = size.maxDimension * 0.50f,
-                center = Offset(size.width * 0.88f, size.height * 0.82f)
-            )
-            val step = 64.dp.toPx()
-            val gridColor = Color.White.copy(alpha = 0.035f)
-            var x = 0f
-            while (x < size.width) {
-                drawLine(gridColor, start = Offset(x, 0f), end = Offset(x, size.height), strokeWidth = 1f)
-                x += step
-            }
-            var y = 0f
-            while (y < size.height) {
-                drawLine(gridColor, start = Offset(0f, y), end = Offset(size.width, y), strokeWidth = 1f)
-                y += step
-            }
         }
 
         BoxWithConstraints(
