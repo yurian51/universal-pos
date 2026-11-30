@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -75,12 +76,37 @@ fun CommandCenterScreen(
     engineDelegate: EngineViewModelDelegate,
     onOpenLinkedEntity: (String, String) -> Unit = { _, _ -> },
     requestedConversationId: String? = null,
-    onConversationRequestConsumed: () -> Unit = {}
+    onConversationRequestConsumed: () -> Unit = {},
+    onVisibleConversationChanged: (String?) -> Unit = {}
 ) {
     val posColors = LocalPosColors.current
     val canChat = posState.hasPermission(PosPermission.USE_COMMAND_CENTER)
     val currentUid = posState.userProfile?.userId ?: posState.activeMember?.userId.orEmpty()
+    val isSw = posState.language == "sw"
     val tz = posState.activeBusiness?.timezone ?: "Africa/Dar_es_Salaam"
+    val memberNames = remember(posState.members, posState.activeBusiness?.ownerId, isSw) {
+        val activeNames = posState.members.asSequence()
+            .filter { member ->
+                member.isActive && member.userId.isNotBlank() && (
+                    member.role in setOf("PLATFORM_SUPER_ADMIN", "ORGANIZATION_OWNER", "BUSINESS_OWNER", "SUPER_ADMIN") ||
+                        PosPermission.USE_COMMAND_CENTER.name in member.permissions
+                    )
+            }
+            .associate { member ->
+                member.userId to member.displayName.ifBlank { member.email }.ifBlank {
+                    if (isSw) "Mwenzi wa kazi" else "Teammate"
+                }
+            }
+        val ownerId = posState.activeBusiness?.ownerId.orEmpty()
+        if (ownerId.isBlank() || ownerId in activeNames) activeNames
+        else activeNames + (ownerId to if (isSw) "Mmiliki wa biashara" else "Business owner")
+    }
+    val directMessageRecipients = remember(memberNames, currentUid) {
+        memberNames.entries
+            .filter { it.key != currentUid }
+            .map { it.key to it.value }
+            .sortedBy { it.second.lowercase() }
+    }
 
     var messageBody by remember { mutableStateOf("") }
     var replyTarget by remember { mutableStateOf<TeamMessage?>(null) }
@@ -88,6 +114,28 @@ fun CommandCenterScreen(
     var linkedId by remember { mutableStateOf("") }
     var showCreateChannel by remember { mutableStateOf(false) }
     var mobileConversationId by rememberSaveable(posState.activeBusiness?.id) { mutableStateOf<String?>(null) }
+    var pendingCreatedChannel by remember(posState.activeBusiness?.id) { mutableStateOf<ConversationChannel?>(null) }
+
+    fun openCreatedChannel(
+        id: String,
+        name: String,
+        type: String,
+        topic: String,
+        memberUids: List<String>
+    ) {
+        val business = posState.activeBusiness ?: return
+        pendingCreatedChannel = ConversationChannel(
+            id = id,
+            businessId = business.id,
+            ownerId = business.ownerId,
+            memberUids = memberUids.filter(String::isNotBlank).distinct().sorted(),
+            name = name.take(100),
+            channelType = type,
+            branchId = posState.activeBranch?.id.orEmpty(),
+            topic = topic.take(180)
+        )
+        mobileConversationId = id
+    }
 
     LaunchedEffect(posState.activeBusiness?.id, canChat) {
         if (canChat && !posState.activeBusiness?.id.isNullOrBlank()) {
@@ -103,19 +151,30 @@ fun CommandCenterScreen(
         onConversationRequestConsumed()
     }
 
-    val channels = engineState.conversations.ifEmpty {
-        listOf(
-            ConversationChannel(id = "ch_general", name = "General Operations", channelType = "GROUP", topic = "Daily store & cash handoffs"),
-            ConversationChannel(id = "ch_alerts", name = "Operational Alerts", channelType = "ALERTS", topic = "Profit protection & stock notices"),
-            ConversationChannel(id = "ch_branch", name = "Branch Dispatch", channelType = "BRANCH", topic = "Inter-branch stock & staff dispatch")
-        )
+    LaunchedEffect(engineState.conversations, pendingCreatedChannel?.id) {
+        val pendingId = pendingCreatedChannel?.id ?: return@LaunchedEffect
+        if (engineState.conversations.any { it.id == pendingId }) pendingCreatedChannel = null
     }
+    val channels = (engineState.conversations + listOfNotNull(pendingCreatedChannel))
+        .distinctBy { it.id }
+        .ifEmpty {
+            listOf(
+                ConversationChannel(id = "ch_general", name = "General Operations", channelType = "GROUP", topic = "Daily store & cash handoffs"),
+                ConversationChannel(id = "ch_alerts", name = "Operational Alerts", channelType = "ALERTS", topic = "Profit protection & stock notices"),
+                ConversationChannel(id = "ch_branch", name = "Branch Dispatch", channelType = "BRANCH", topic = "Inter-branch stock & staff dispatch")
+            )
+        }
     val activeChannel = channels.firstOrNull { it.id == engineState.activeConversationId } ?: channels.first()
+    val activeChannelTitle = conversationDisplayTitle(activeChannel, currentUid, memberNames, isSw)
     val channelMessages = engineState.teamMessages.filter { it.conversationId == activeChannel.id }
     val pinnedMessages = channelMessages.filter { it.isPinned }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(12.dp)) {
         val isSplit = maxWidth >= 760.dp
+        val visibleConversationId = if (isSplit) activeChannel.id else mobileConversationId
+        LaunchedEffect(visibleConversationId) {
+            onVisibleConversationChanged(visibleConversationId)
+        }
         if (isSplit) {
             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Surface(
@@ -128,6 +187,7 @@ fun CommandCenterScreen(
                         channels = channels,
                         messages = engineState.teamMessages,
                         currentUid = currentUid,
+                        memberNames = memberNames,
                         activeId = activeChannel.id,
                         isSw = posState.language == "sw",
                         canChat = canChat,
@@ -144,6 +204,7 @@ fun CommandCenterScreen(
                 ) {
                     ChatThreadPane(
                         channel = activeChannel,
+                        channelTitle = activeChannelTitle,
                         messages = channelMessages,
                         pinnedMessages = pinnedMessages,
                         currentUid = currentUid,
@@ -203,6 +264,7 @@ fun CommandCenterScreen(
                     channels = channels,
                     messages = engineState.teamMessages,
                     currentUid = currentUid,
+                    memberNames = memberNames,
                     activeId = engineState.activeConversationId,
                     isSw = posState.language == "sw",
                     canChat = canChat,
@@ -222,6 +284,7 @@ fun CommandCenterScreen(
                 ) {
                     ChatThreadPane(
                         channel = activeChannel,
+                        channelTitle = activeChannelTitle,
                         messages = channelMessages,
                         pinnedMessages = pinnedMessages,
                         currentUid = currentUid,
@@ -282,46 +345,145 @@ fun CommandCenterScreen(
         var chName by remember { mutableStateOf("") }
         var chType by remember { mutableStateOf("GROUP") }
         var chTopic by remember { mutableStateOf("") }
+        var selectedDmMemberUid by rememberSaveable(posState.activeBusiness?.id) { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showCreateChannel = false },
-            title = { Text("Create Team Channel") },
+            title = {
+                Text(
+                    when {
+                        chType == "DM" && isSw -> "Ujumbe binafsi"
+                        chType == "DM" -> "New direct message"
+                        isSw -> "Unda channel ya timu"
+                        else -> "Create Team Channel"
+                    }
+                )
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = chName,
-                        onValueChange = { chName = it },
-                        label = { Text("Channel Name*") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("channel_name_input")
+                    val channelTypeOptions = listOf(
+                        "GROUP" to if (isSw) "Kikundi" else "Group",
+                        "BRANCH" to if (isSw) "Tawi" else "Branch",
+                        "DM" to if (isSw) "Binafsi" else "Direct",
+                        "ALERTS" to if (isSw) "Taarifa" else "Alerts"
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("GROUP", "BRANCH", "DM", "ALERTS").forEach { t ->
-                            FilterChip(selected = chType == t, onClick = { chType = t }, label = { Text(t) })
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        channelTypeOptions.chunked(2).forEach { rowOptions ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                rowOptions.forEach { (type, label) ->
+                                    FilterChip(selected = chType == type, onClick = { chType = type }, label = { Text(label) })
+                                }
+                            }
                         }
                     }
-                    OutlinedTextField(
-                        value = chTopic,
-                        onValueChange = { chTopic = it },
-                        label = { Text("Topic / Purpose") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    if (chType == "DM") {
+                        Text(
+                            if (isSw) "Chagua mshiriki mmoja. Mazungumzo yataonekana kwa washiriki hawa wawili tu."
+                            else "Choose one teammate. Only you and that teammate can see this conversation.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = posColors.mutedText
+                        )
+                        if (directMessageRecipients.isEmpty()) {
+                            Text(if (isSw) "Hakuna mshiriki mwingine anayepatikana." else "No active teammates are available.")
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                items(directMessageRecipients, key = { it.first }) { (uid, displayName) ->
+                                    FilterChip(
+                                        selected = selectedDmMemberUid == uid,
+                                        onClick = { selectedDmMemberUid = uid },
+                                        label = { Text(displayName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                        modifier = Modifier.fillMaxWidth().testTag("dm_recipient_$uid")
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        OutlinedTextField(
+                            value = chName,
+                            onValueChange = { chName = it },
+                            label = { Text(if (isSw) "Jina la channel*" else "Channel Name*") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("channel_name_input")
+                        )
+                        OutlinedTextField(
+                            value = chTopic,
+                            onValueChange = { chTopic = it },
+                            label = { Text(if (isSw) "Mada / Kusudi" else "Topic / Purpose") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             },
             confirmButton = {
                 Button(
-                    enabled = chName.isNotBlank(),
+                    enabled = if (chType == "DM") directMessageRecipients.any { it.first == selectedDmMemberUid } else chName.isNotBlank(),
                     onClick = {
-                        engineDelegate.createChannel(chName.trim(), chType, chTopic.trim())
+                        if (chType == "DM") {
+                            engineDelegate.createChannel(
+                                name = if (isSw) "Ujumbe binafsi" else "Direct message",
+                                type = chType,
+                                topic = if (isSw) "Mazungumzo ya faragha" else "Private direct chat",
+                                directMemberUid = selectedDmMemberUid,
+                                onChannelSelected = { id ->
+                                    openCreatedChannel(
+                                        id = id,
+                                        name = if (isSw) "Ujumbe binafsi" else "Direct message",
+                                        type = chType,
+                                        topic = if (isSw) "Mazungumzo ya faragha" else "Private direct chat",
+                                        memberUids = listOf(currentUid, selectedDmMemberUid)
+                                    )
+                                }
+                            )
+                        } else {
+                            engineDelegate.createChannel(
+                                name = chName.trim(),
+                                type = chType,
+                                topic = chTopic.trim(),
+                                onChannelSelected = { id ->
+                                    openCreatedChannel(
+                                        id = id,
+                                        name = chName.trim(),
+                                        type = chType,
+                                        topic = chTopic.trim(),
+                                        memberUids = posState.activeBusiness?.memberUids.orEmpty()
+                                    )
+                                }
+                            )
+                        }
                         showCreateChannel = false
                     }
-                ) { Text("Create") }
+                ) {
+                    Text(
+                        when {
+                            chType == "DM" && isSw -> "Fungua chat"
+                            chType == "DM" -> "Start chat"
+                            isSw -> "Unda"
+                            else -> "Create"
+                        }
+                    )
+                }
             },
             dismissButton = {
-                TextButton(onClick = { showCreateChannel = false }) { Text("Cancel") }
+                TextButton(onClick = { showCreateChannel = false }) { Text(if (isSw) "Ghairi" else "Cancel") }
             }
         )
     }
+}
+
+private fun conversationDisplayTitle(
+    channel: ConversationChannel,
+    currentUid: String,
+    memberNames: Map<String, String>,
+    isSw: Boolean
+): String {
+    if (channel.channelType != "DM") return channel.name
+    if (channel.memberUids.size != 2) return if (isSw) "Chat ya kikundi" else "Team group chat"
+    val peerUid = channel.memberUids.firstOrNull { it != currentUid } ?: return channel.name
+    return memberNames[peerUid]?.takeIf { it.isNotBlank() }
+        ?: if (isSw) "Ujumbe binafsi" else "Direct message"
 }
 
 @Composable
@@ -334,6 +496,7 @@ internal fun ConversationListPane(
     canChat: Boolean,
     onSelect: (String) -> Unit,
     onNewChannel: () -> Unit,
+    memberNames: Map<String, String> = emptyMap(),
     modifier: Modifier = Modifier
 ) {
     val posColors = LocalPosColors.current
@@ -356,13 +519,14 @@ internal fun ConversationListPane(
             channelMessages.maxByOrNull { it.createdAt?.toDate()?.time ?: 0L }
         }
     }
-    val filteredChannels = remember(channels, messagesByChannel, latestMessages, unreadCounts, searchQuery, unreadOnly) {
+    val filteredChannels = remember(channels, messagesByChannel, latestMessages, unreadCounts, searchQuery, unreadOnly, currentUid, memberNames, isSw) {
         channels.filter { channel ->
             val latest = latestMessages[channel.id]
+            val title = conversationDisplayTitle(channel, currentUid, memberNames, isSw)
             val messageMatches = searchQuery.isNotBlank() &&
                 messagesByChannel[channel.id].orEmpty().any { it.body.contains(searchQuery, ignoreCase = true) }
             val queryMatches = searchQuery.isBlank() ||
-                channel.name.contains(searchQuery, ignoreCase = true) ||
+                title.contains(searchQuery, ignoreCase = true) ||
                 channel.topic.contains(searchQuery, ignoreCase = true) ||
                 latest?.body.orEmpty().contains(searchQuery, ignoreCase = true) ||
                 messageMatches
@@ -435,6 +599,7 @@ internal fun ConversationListPane(
                 items(filteredChannels, key = { it.id }) { channel ->
                     ConversationRow(
                         channel = channel,
+                        channelTitle = conversationDisplayTitle(channel, currentUid, memberNames, isSw),
                         latestMessage = latestMessages[channel.id],
                         unreadCount = unreadCounts[channel.id] ?: 0,
                         currentUid = currentUid,
@@ -452,6 +617,7 @@ internal fun ConversationListPane(
 @Composable
 private fun ConversationRow(
     channel: ConversationChannel,
+    channelTitle: String,
     latestMessage: TeamMessage?,
     unreadCount: Int,
     currentUid: String,
@@ -487,7 +653,7 @@ private fun ConversationRow(
             Surface(shape = CircleShape, color = posColors.accentBlueContainer, modifier = Modifier.size(46.dp)) {
                 Box(contentAlignment = Alignment.Center) {
                     Text(
-                        channel.name.trim().take(1).uppercase().ifBlank { "C" },
+                        channelTitle.trim().take(1).uppercase().ifBlank { "C" },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = posColors.accentBlue
@@ -496,7 +662,7 @@ private fun ConversationRow(
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text(channel.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Text(channelTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     if (time.isNotBlank()) Text(time, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -522,6 +688,7 @@ private fun ConversationRow(
 @Composable
 private fun ChatThreadPane(
     channel: ConversationChannel,
+    channelTitle: String,
     messages: List<TeamMessage>,
     pinnedMessages: List<TeamMessage>,
     currentUid: String,
@@ -572,7 +739,7 @@ private fun ChatThreadPane(
                 }
             }
             Column(Modifier.weight(1f)) {
-                Text(channel.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(channelTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 if (channel.topic.isNotBlank()) {
                     Text(channel.topic, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -621,7 +788,7 @@ private fun ChatThreadPane(
                 item {
                     Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                         Text(
-                            text = "No messages in #${channel.name} yet. Tap '@PosBot Brief' or start a shift handoff thread below.",
+                            text = "No messages in $channelTitle yet. Tap '@PosBot Brief' or start a conversation below.",
                             style = MaterialTheme.typography.bodySmall,
                             color = posColors.mutedText
                         )

@@ -381,7 +381,8 @@ data class TeamMessage(
     val isPinned: Boolean = false,
     val isBotResponse: Boolean = false,
     val readByUids: List<String> = emptyList(),
-    @ServerTimestamp val createdAt: Timestamp? = null
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    val conversationType: String = "GROUP"
 )
 
 // =========================================================================

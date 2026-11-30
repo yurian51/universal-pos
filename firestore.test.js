@@ -13,6 +13,8 @@ const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
 const ALICE_UID = "alice_owner_123";
 const BOB_UID = "bob_rival_456";
 const CASHIER_UID = "carol_cashier_789";
+const DM_MANAGER_UID = "dm_manager_321";
+const NO_CHAT_UID = "no_chat_staff_654";
 
 const [emulatorHost, emulatorPortStr] = (
   process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
@@ -1036,7 +1038,7 @@ test("Engine collections enforce tenant isolation, RBAC permissions, and immutab
     alertRef.update({ status: "RESOLVED", resolutionNote: "Verified by owner", updatedAt: nowTs() })
   );
 
-  // Command Center channels & team messages (append-only except reactions/pinning)
+  // Command Center messages keep bodies immutable while reactions, pins and personal read receipts remain scoped.
   const convRef = aliceDb.collection("businesses").doc("biz_1").collection("conversations").doc("ch_general");
   await assertSucceeds(
     convRef.set({
@@ -1058,6 +1060,7 @@ test("Engine collections enforce tenant isolation, RBAC permissions, and immutab
       ownerId: ALICE_UID,
       memberUids: [ALICE_UID, CASHIER_UID],
       conversationId: "ch_general",
+      conversationType: "GROUP",
       senderUid: ALICE_UID,
       senderName: "Alice",
       senderRole: "BUSINESS_OWNER",
@@ -1147,6 +1150,145 @@ test("Engine collections enforce tenant isolation, RBAC permissions, and immutab
   await assertFails(bobDb.collection("businesses").doc("biz_1").collection("risk_alerts").doc("alert_1").get());
   await assertFails(bobDb.collection("businesses").doc("biz_1").collection("team_messages").doc("msg_1").get());
   await assertFails(bobDb.collection("businesses").doc("biz_1").collection("integration_connections").doc("mpesa_daraja").get());
+});
+
+test("private DM channels and messages are readable only by their two active participants", async () => {
+  await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID, DM_MANAGER_UID, NO_CHAT_UID]);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("businesses").doc("biz_1").collection("members").doc(CASHIER_UID).update({
+      permissions: ["VIEW_SALES", "CREATE_SALES", "USE_COMMAND_CENTER"],
+    });
+    await db.collection("businesses").doc("biz_1").collection("members").doc(DM_MANAGER_UID).set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID, DM_MANAGER_UID, NO_CHAT_UID],
+      userId: DM_MANAGER_UID,
+      displayName: "Grace Manager",
+      email: "grace@karibu.co.tz",
+      role: "BRANCH_MANAGER",
+      branchId: "br_1",
+      permissions: ["USE_COMMAND_CENTER"],
+      isActive: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    await db.collection("businesses").doc("biz_1").collection("members").doc(NO_CHAT_UID).set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID, DM_MANAGER_UID, NO_CHAT_UID],
+      userId: NO_CHAT_UID,
+      displayName: "No Chat Staff",
+      email: "staff@karibu.co.tz",
+      role: "CASHIER",
+      branchId: "br_1",
+      permissions: ["VIEW_SALES"],
+      isActive: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+  });
+
+  const ownerDb = verifiedAuthContext(ALICE_UID).firestore();
+  const cashierDb = verifiedAuthContext(CASHIER_UID).firestore();
+  const managerDb = verifiedAuthContext(DM_MANAGER_UID).firestore();
+  const bobDb = verifiedAuthContext(BOB_UID).firestore();
+  const noChatDb = verifiedAuthContext(NO_CHAT_UID).firestore();
+  const businessRef = (db) => db.collection("businesses").doc("biz_1");
+  const restrictedGroupRef = businessRef(cashierDb).collection("conversations").doc("ch_restricted");
+  await assertSucceeds(restrictedGroupRef.set({
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID, CASHIER_UID, NO_CHAT_UID],
+    name: "Restricted group",
+    channelType: "GROUP",
+    branchId: "br_1",
+    topic: "",
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+  await assertFails(businessRef(noChatDb).collection("conversations").doc("ch_restricted").get());
+  const restrictedMessageRef = businessRef(cashierDb).collection("team_messages").doc("msg_restricted");
+  await assertSucceeds(restrictedMessageRef.set({
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID, CASHIER_UID, NO_CHAT_UID],
+    conversationId: "ch_restricted",
+    conversationType: "GROUP",
+    senderUid: CASHIER_UID,
+    senderName: "Carol Cashier",
+    senderRole: "CASHIER",
+    body: "Restricted group message",
+    readByUids: [CASHIER_UID],
+    createdAt: nowTs(),
+  }));
+  await assertFails(businessRef(noChatDb).collection("team_messages").doc("msg_restricted").get());
+
+  const dmRef = businessRef(cashierDb).collection("conversations").doc("dm_private_1");
+
+  await assertSucceeds(dmRef.set({
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [CASHIER_UID, DM_MANAGER_UID],
+    name: "Direct message",
+    channelType: "DM",
+    branchId: "br_1",
+    topic: "Private direct chat",
+    pinnedMessagePreview: "",
+    lastMessagePreview: "",
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+  await assertFails(businessRef(cashierDb).collection("conversations").doc("dm_with_rival").set({
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [CASHIER_UID, BOB_UID],
+    name: "Forged DM",
+    channelType: "DM",
+    branchId: "br_1",
+    topic: "",
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+  await assertFails(businessRef(cashierDb).collection("conversations").doc("dm_without_chat_permission").set({
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [CASHIER_UID, NO_CHAT_UID],
+    name: "Blocked DM",
+    channelType: "DM",
+    branchId: "br_1",
+    topic: "",
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+
+  const dmMessageRef = businessRef(cashierDb).collection("team_messages").doc("dm_message_1");
+  await assertSucceeds(dmMessageRef.set({
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [CASHIER_UID, DM_MANAGER_UID],
+    conversationId: "dm_private_1",
+    conversationType: "DM",
+    senderUid: CASHIER_UID,
+    senderName: "Carol Cashier",
+    senderRole: "CASHIER",
+    body: "Please review the morning handoff.",
+    readByUids: [CASHIER_UID],
+    createdAt: nowTs(),
+  }));
+  await assertSucceeds(businessRef(managerDb).collection("conversations").doc("dm_private_1").get());
+  await assertSucceeds(businessRef(managerDb).collection("team_messages").doc("dm_message_1").get());
+  await assertSucceeds(dmMessageRef.update({ readByUids: [CASHIER_UID, DM_MANAGER_UID] }));
+  await assertFails(businessRef(ownerDb).collection("conversations").doc("dm_private_1").get());
+  await assertFails(businessRef(ownerDb).collection("conversations").doc("dm_private_1").delete());
+  await assertFails(businessRef(ownerDb).collection("team_messages").doc("dm_message_1").get());
+  await assertFails(
+    businessRef(ownerDb).collection("team_messages").where("conversationId", "==", "dm_private_1").get()
+  );
+  await assertFails(businessRef(bobDb).collection("conversations").doc("dm_private_1").get());
+  await assertFails(businessRef(managerDb).collection("conversations").doc("dm_private_1").update({
+    memberUids: [ALICE_UID, CASHIER_UID, DM_MANAGER_UID],
+  }));
 });
 
 test("Business suite collections enforce tenant isolation and role/schema invariants", async () => {

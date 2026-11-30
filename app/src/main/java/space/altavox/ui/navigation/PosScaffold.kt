@@ -252,6 +252,7 @@ fun PosAppScaffold(
     var showSearchDialog by remember { mutableStateOf(false) }
     var showGlobalScanner by remember { mutableStateOf(false) }
     var requestedChatConversationId by remember(state.activeBusiness?.id) { mutableStateOf<String?>(null) }
+    var visibleChatConversationId by remember(state.activeBusiness?.id) { mutableStateOf<String?>(null) }
     var smartAlertsPrimed by remember(state.activeBusiness?.id) { mutableStateOf(false) }
     var seenSmartAlertIds by remember(state.activeBusiness?.id) { mutableStateOf<Set<String>>(emptySet()) }
     var lastChatPopupEpochMs by remember(state.activeBusiness?.id) {
@@ -465,13 +466,18 @@ fun PosAppScaffold(
             currentUidForChat !in message.readByUids
     }
 
+    LaunchedEffect(activeDest, state.activeBusiness?.id) {
+        if (activeDest != PosNavDestination.COMMAND_CENTER) visibleChatConversationId = null
+    }
+
     LaunchedEffect(
         state.activeBusiness?.id,
         state.isBootstrapping,
         state.notifications,
         engineState.teamMessages,
         activeDest,
-        currentUidForChat
+        currentUidForChat,
+        visibleChatConversationId
     ) {
         if (state.isBootstrapping) return@LaunchedEffect
         val newestMessageTime = engineState.teamMessages.mapNotNull { it.createdAt?.toDate()?.time }.maxOrNull()
@@ -504,8 +510,26 @@ fun PosAppScaffold(
             return@LaunchedEffect
         }
 
-        if (incoming != null && activeDest != PosNavDestination.COMMAND_CENTER && state.hasPermission(space.altavox.domain.model.PosPermission.USE_COMMAND_CENTER)) {
-            val channelName = engineState.conversations.firstOrNull { it.id == incoming.conversationId }?.name ?: "Chats"
+        if (incoming != null &&
+            (activeDest != PosNavDestination.COMMAND_CENTER || visibleChatConversationId != incoming.conversationId) &&
+            state.hasPermission(space.altavox.domain.model.PosPermission.USE_COMMAND_CENTER)
+        ) {
+            val incomingChannel = engineState.conversations.firstOrNull { it.id == incoming.conversationId }
+            val directMemberUids = incomingChannel
+                ?.takeIf { it.channelType == "DM" && it.memberUids.size == 2 }
+                ?.memberUids
+                ?: incoming.memberUids.takeIf { incoming.conversationType == "DM" && it.size == 2 }
+            val directPeerUid = directMemberUids?.firstOrNull { it != currentUidForChat }
+            val channelName = if (directPeerUid != null) {
+                state.members.firstOrNull { it.userId == directPeerUid && it.isActive }
+                    ?.let { it.displayName.ifBlank { it.email } }
+                    ?.ifBlank { if (state.language == "sw") "Ujumbe binafsi" else "Direct message" }
+                    ?: if (directPeerUid == state.activeBusiness?.ownerId) {
+                        if (state.language == "sw") "Mmiliki wa biashara" else "Business owner"
+                    } else if (state.language == "sw") "Ujumbe binafsi" else "Direct message"
+            } else {
+                incomingChannel?.name ?: if (state.language == "sw") "Mawasiliano" else "Chats"
+            }
             val result = snackbarHostState.showSnackbar(
                 message = "${incoming.senderName} · $channelName: ${incoming.body.take(90)}",
                 actionLabel = if (state.language == "sw") "Fungua chat" else "Open chat",
@@ -1173,7 +1197,8 @@ fun PosAppScaffold(
                                     }
                                 },
                                 requestedConversationId = requestedChatConversationId,
-                                onConversationRequestConsumed = { requestedChatConversationId = null }
+                                onConversationRequestConsumed = { requestedChatConversationId = null },
+                                onVisibleConversationChanged = { visibleChatConversationId = it }
                             )
                             PosNavDestination.HEALTH_MARKET -> HealthAndMarketplaceScreen(
                                 posState = state,

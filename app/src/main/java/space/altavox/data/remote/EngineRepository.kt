@@ -767,12 +767,13 @@ class EngineRepository(
             requireUid()
             val col = db.collection("businesses").document(business.id).collection("conversations")
             val existing = col.memberScopedQuery(auth.currentUser?.uid.orEmpty(), platformAdminAllowed).get().await()
-            if (!existing.isEmpty) return Result.success(Unit)
+            val existingIds = existing.documents.map { it.id }.toSet()
             val defaults = listOf(
                 Triple("ch_general", "General Operations", "GROUP"),
                 Triple("ch_alerts", "Operational Alerts & Audits", "ALERTS"),
                 Triple("ch_branch", "Branch Floor Dispatch", "BRANCH")
-            )
+            ).filterNot { it.first in existingIds }
+            if (defaults.isEmpty()) return Result.success(Unit)
             val batch = db.batch()
             defaults.forEach { (id, name, type) ->
                 batch.set(
@@ -801,27 +802,65 @@ class EngineRepository(
         }
     }
 
-    suspend fun createChannel(business: Business, name: String, channelType: String, branchId: String, topic: String): Result<String> {
+    suspend fun createChannel(
+        business: Business,
+        name: String,
+        channelType: String,
+        branchId: String,
+        topic: String,
+        directMemberUid: String? = null
+    ): Result<String> {
         return try {
-            requireUid()
-            val chId = newDocId("ch")
-            db.collection("businesses").document(business.id)
+            val creatorUid = requireUid()
+            require(channelType in setOf("DM", "GROUP", "BRANCH", "CHANNEL", "ALERTS")) { "Unsupported conversation type." }
+            val conversationMembers = if (channelType == "DM") {
+                val peerUid = directMemberUid?.trim().orEmpty()
+                val businessMemberUids = (business.memberUids + business.ownerId).filter(String::isNotBlank).toSet()
+                require(peerUid.isNotBlank() && peerUid != creatorUid) { "Choose another active teammate for a direct message." }
+                require(creatorUid in businessMemberUids && peerUid in businessMemberUids) { "Direct messages are limited to this business's active members." }
+                listOf(creatorUid, peerUid).sorted()
+            } else {
+                business.memberUids.filter(String::isNotBlank).distinct().sorted()
+            }
+            val chId = if (channelType == "DM") {
+                "dm_${CommerceIdentityEngine.sha256Hex("${business.id}|${conversationMembers.joinToString("|")}")}"
+            } else {
+                newDocId("ch")
+            }
+            val channelRef = db.collection("businesses").document(business.id)
                 .collection("conversations").document(chId)
-                .set(
-                    mapOf(
-                        "businessId" to business.id,
-                        "ownerId" to business.ownerId,
-                        "memberUids" to business.memberUids,
-                        "name" to name.take(100),
-                        "channelType" to channelType,
-                        "branchId" to branchId,
-                        "topic" to topic.take(180),
-                        "pinnedMessagePreview" to "",
-                        "lastMessagePreview" to "",
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+            val channelData = mapOf(
+                "businessId" to business.id,
+                "ownerId" to business.ownerId,
+                "memberUids" to conversationMembers,
+                "name" to name.take(100),
+                "channelType" to channelType,
+                "branchId" to branchId,
+                "topic" to topic.take(180),
+                "pinnedMessagePreview" to "",
+                "lastMessagePreview" to "",
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (channelType == "DM") {
+                db.runTransaction { transaction ->
+                    val existing = transaction.get(channelRef)
+                    if (existing.exists()) {
+                        val existingMembers = (existing.get("memberUids") as? List<*>)
+                            ?.filterIsInstance<String>()
+                            ?.toSet()
+                            .orEmpty()
+                        require(existing.getString("channelType") == "DM" && existingMembers == conversationMembers.toSet()) {
+                            "A direct-message conversation already exists with incompatible participants."
+                        }
+                    } else {
+                        transaction.set(channelRef, channelData)
+                    }
+                    chId
+                }.await()
+            } else {
+                channelRef.set(channelData).await()
+            }
             Result.success(chId)
         } catch (e: CancellationException) {
             throw e
@@ -841,10 +880,18 @@ class EngineRepository(
         replyPreview: String = "",
         linkedEntityType: String = "",
         linkedEntityId: String = "",
-        isBotResponse: Boolean = false
+        isBotResponse: Boolean = false,
+        conversationType: String = "GROUP",
+        conversationMemberUids: List<String>? = null
     ): Result<String> {
         return try {
             val uid = requireUid()
+            val messageMemberUids = (conversationMemberUids?.takeIf { it.isNotEmpty() } ?: business.memberUids)
+                .filter(String::isNotBlank)
+                .distinct()
+                .sorted()
+            require(uid in messageMemberUids) { "You are not a participant in this conversation." }
+            require(conversationType in setOf("DM", "GROUP", "BRANCH", "CHANNEL", "ALERTS")) { "Unsupported conversation type." }
             val msgId = newDocId("msg")
             val bizRef = db.collection("businesses").document(business.id)
             val batch = db.batch()
@@ -853,8 +900,9 @@ class EngineRepository(
                 mapOf(
                     "businessId" to business.id,
                     "ownerId" to business.ownerId,
-                    "memberUids" to business.memberUids,
+                    "memberUids" to messageMemberUids,
                     "conversationId" to conversationId,
+                    "conversationType" to conversationType,
                     "senderUid" to uid,
                     "senderName" to senderName.take(100),
                     "senderRole" to senderRole.take(60),

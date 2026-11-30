@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
@@ -26,6 +27,41 @@ class CommandCenterUiTest {
 
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Test
+    fun `private DM rows show the other participant name instead of a shared channel label`() {
+        val channel = ConversationChannel(
+            id = "dm_1",
+            name = "Direct message",
+            channelType = "DM",
+            memberUids = listOf("viewer-1", "staff-2")
+        )
+        val legacyGroup = ConversationChannel(
+            id = "legacy_dm",
+            name = "Direct message",
+            channelType = "DM",
+            memberUids = listOf("viewer-1", "staff-2", "staff-3")
+        )
+        composeRule.setContent {
+            MaterialTheme {
+                ConversationListPane(
+                    channels = listOf(channel, legacyGroup),
+                    messages = emptyList(),
+                    currentUid = "viewer-1",
+                    activeId = channel.id,
+                    isSw = false,
+                    canChat = true,
+                    onSelect = {},
+                    onNewChannel = {},
+                    memberNames = mapOf("staff-2" to "Asha")
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("channel_row_dm_1").assertIsDisplayed()
+        composeRule.onNodeWithText("Asha").assertIsDisplayed()
+        composeRule.onNodeWithText("Team group chat").assertIsDisplayed()
+    }
 
     @Test
     fun `chat list filters unread channels searches message previews and opens conversation`() {
