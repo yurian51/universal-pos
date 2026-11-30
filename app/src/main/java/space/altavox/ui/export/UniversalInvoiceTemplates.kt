@@ -378,20 +378,23 @@ object UniversalInvoiceTemplateEngine {
         bankAccounts: List<BankAccount> = emptyList()
     ): String {
         val style = overrideStyle ?: UniversalInvoiceTemplateStyle.fromCode(business.invoiceTemplateStyle)
-        if (style == UniversalInvoiceTemplateStyle.THERMAL_80MM) {
-            return buildThermalHtml(business, branch, payload)
+        if (style == UniversalInvoiceTemplateStyle.THERMAL_80MM || style == UniversalInvoiceTemplateStyle.THERMAL_58MM) {
+            val thermalBusiness = if (style == UniversalInvoiceTemplateStyle.THERMAL_58MM) business.copy(printerWidthMm = 58L) else business
+            return buildThermalHtml(thermalBusiness, branch, payload)
         }
 
         val currency = business.currency.ifBlank { "TZS" }
         val accent = safeColorHex(business.invoiceAccentColorHex, style.defaultAccentHex)
         val pageRuleCss = when (style) {
             UniversalInvoiceTemplateStyle.LANDSCAPE_PRO -> "@page { size: A4 landscape; margin: 10mm; }"
+            UniversalInvoiceTemplateStyle.LANDSCAPE_A5 -> "@page { size: A5 landscape; margin: 7mm; }"
             UniversalInvoiceTemplateStyle.COMPACT_HALF_PAGE -> "@page { size: A5 portrait; margin: 8mm; }"
             else -> "@page { size: A4 portrait; margin: 10mm; }"
         }
         val maxWidth = when (style) {
             UniversalInvoiceTemplateStyle.COMPACT_HALF_PAGE -> "540px"
             UniversalInvoiceTemplateStyle.LANDSCAPE_PRO -> "980px"
+            UniversalInvoiceTemplateStyle.LANDSCAPE_A5 -> "760px"
             else -> "780px"
         }
         val outerBorderCss = when (style) {
@@ -400,6 +403,8 @@ object UniversalInvoiceTemplateEngine {
             UniversalInvoiceTemplateStyle.MINIMAL_ELEGANT -> "border-top: 3px solid $accent; padding: 18px;"
             UniversalInvoiceTemplateStyle.EXECUTIVE_SIDEBAR -> "border: 1px solid #CBD5E1; border-left: 12px solid $accent; border-radius: 6px; padding: 16px;"
             UniversalInvoiceTemplateStyle.LANDSCAPE_PRO -> "border: 1px solid #CBD5E1; border-top: 6px solid $accent; border-radius: 6px; padding: 16px;"
+            UniversalInvoiceTemplateStyle.LANDSCAPE_A5 -> "border: 1px solid #CBD5E1; border-top: 4px solid $accent; padding: 12px;"
+            UniversalInvoiceTemplateStyle.PREMIUM_ACK -> "border: 2px solid $accent; background: #FFFEFA; padding: 18px;"
             UniversalInvoiceTemplateStyle.CORPORATE_CLASSIC -> "border: 1px solid #CBD5E1; border-top: 4px solid $accent; border-radius: 4px; padding: 16px;"
             UniversalInvoiceTemplateStyle.PREMIUM_GOLD -> "border: 1.5px solid $accent; background: #FFFDF7; border-radius: 4px; padding: 16px;"
             else -> "border: 1px solid #CBD5E1; border-radius: 8px; overflow: hidden;"
@@ -626,7 +631,7 @@ object UniversalInvoiceTemplateEngine {
             }
         }
 
-        val usesFullBanner = style == UniversalInvoiceTemplateStyle.MODERN_ACCENT ||
+        val usesFullBanner = style == UniversalInvoiceTemplateStyle.PREMIUM_ACK || style == UniversalInvoiceTemplateStyle.MODERN_ACCENT ||
             style == UniversalInvoiceTemplateStyle.PREMIUM_GRADIENT ||
             style == UniversalInvoiceTemplateStyle.EXECUTIVE_DARK ||
             style == UniversalInvoiceTemplateStyle.TEAL_WAVE
@@ -650,6 +655,7 @@ object UniversalInvoiceTemplateEngine {
               .box { flex: 1; border: 1px solid #CBD5E1; border-radius: 5px; padding: 8px 10px; font-size: 11px; line-height: 1.45; }
               .box-title { font-size: 10px; font-weight: 700; color: $accent; text-transform: uppercase; margin-bottom: 4px; }
               table.items { width: 100%; border-collapse: collapse; font-size: 11px; margin-top: 6px; }
+              table.items thead { display: table-header-group; } table.items tr { break-inside: avoid; page-break-inside: avoid; }
               table.items th { background: ${accent}18; color: #0F172A; border: 1px solid #CBD5E1; padding: 6px 5px; text-align: left; font-weight: 700; }
               table.items td { border: 1px solid #E2E8F0; padding: 6px 5px; vertical-align: top; }
               table.mini-tbl { width: 100%; border-collapse: collapse; font-size: 10px; }
@@ -849,9 +855,10 @@ object UniversalInvoiceTemplateEngine {
             val pdfBytesResult = runCatching {
                 val doc = PdfDocument()
                 try {
-                    val isLandscape = templateStyle == UniversalInvoiceTemplateStyle.LANDSCAPE_PRO
-                    val pageWidth = if (isLandscape) 842 else 595
-                    val pageHeight = if (isLandscape) 595 else 842
+                    val isLandscape = templateStyle == UniversalInvoiceTemplateStyle.LANDSCAPE_PRO || templateStyle == UniversalInvoiceTemplateStyle.LANDSCAPE_A5
+                    val isA5Landscape = templateStyle == UniversalInvoiceTemplateStyle.LANDSCAPE_A5
+                    val pageWidth = if (isA5Landscape) 595 else if (isLandscape) 842 else 595
+                    val pageHeight = if (isA5Landscape) 420 else if (isLandscape) 595 else 842
                     var pageNum = 1
                     var page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
                     var canvas = page.canvas
@@ -1160,6 +1167,7 @@ object UniversalInvoiceTemplateEngine {
                 canvas.drawRect(24f, 14f, pageWidth - 20f, pageHeight - 14f, borderPaint)
             }
             UniversalInvoiceTemplateStyle.LANDSCAPE_PRO,
+            UniversalInvoiceTemplateStyle.LANDSCAPE_A5,
             UniversalInvoiceTemplateStyle.CORPORATE_CLASSIC -> {
                 canvas.drawRect(20f, 20f, pageWidth - 20f, 25f, accentPaint)
                 canvas.drawRect(20f, 20f, pageWidth - 20f, pageHeight - 20f, borderPaint)
