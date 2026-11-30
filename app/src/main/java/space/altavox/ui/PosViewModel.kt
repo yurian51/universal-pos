@@ -37,6 +37,7 @@ import space.altavox.domain.finance.CartItem
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.finance.PosCalculator
 import space.altavox.domain.finance.SaleTotals
+import space.altavox.domain.finance.TrialBalanceRow
 import space.altavox.domain.finance.SplitPaymentEntry
 import space.altavox.domain.finance.TaxCalculationType
 import space.altavox.domain.finance.TrialBalanceRow
@@ -89,6 +90,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -696,6 +698,13 @@ class PosViewModel @AssistedInject constructor(
         }
     }
 
+    // Derived data is expensive to rebuild over the full sales history, while cart taps and search typing
+    // only change localState. These caches skip recomputation until the underlying data actually changes.
+    private val effectiveProductsMemo = InputMemo<List<Product>>()
+    private val dashboardMetricsMemo = InputMemo<DashboardMetrics>()
+    private val trialBalanceMemo = InputMemo<Pair<List<TrialBalanceRow>, BalanceSheetSummary>>()
+    private val notificationsMemo = InputMemo<List<PosNotification>>()
+
     val uiState: StateFlow<PosUiState> = combine(
         localState,
         coreDataFlow,
@@ -708,7 +717,8 @@ class PosViewModel @AssistedInject constructor(
             ?: core.branches.firstOrNull { it.isMain }
             ?: core.branches.firstOrNull()
         val activeMember = core.members.firstOrNull { it.userId == currentUserId }
-        val effectiveProducts = if (core.products.isNotEmpty() || !local.isOfflineMode) {
+        val effectiveProducts = effectiveProductsMemo.get(core.products, core.cachedProducts, local.isOfflineMode) {
+        if (core.products.isNotEmpty() || !local.isOfflineMode) {
             core.products.filter { it.isActive }
         } else {
             core.cachedProducts.filter { it.isActive }.map { cp ->
@@ -751,6 +761,7 @@ class PosViewModel @AssistedInject constructor(
                 )
             }
         }
+        }
         val effectiveCartItems = if (local.taxEnabled) {
             local.cartItems
         } else {
@@ -766,24 +777,36 @@ class PosViewModel @AssistedInject constructor(
             additionalChargeLabel = local.selectedAdditionalChargeLabel,
             roundOffStep = activeRoundStep
         )
-        val metrics = computeDashboardMetrics(
-            business = activeBiz,
-            branches = core.branches,
-            products = effectiveProducts,
-            sales = ledger.sales,
-            expenses = ledger.expenses,
-            customers = ledger.customers,
-            suppliers = ledger.suppliers,
-            purchases = ledger.purchases
-        )
-        val trialBalance = AccountingEngine.computeTrialBalance(ledger.ledgerAccounts, ledger.journalEntries)
-        val balanceSheet = AccountingEngine.computeBalanceSheet(trialBalance)
-        val notifications = computeNotifications(
-            products = effectiveProducts,
-            offlineQueue = ledger.offlineQueue,
-            payments = ledger.payments,
-            cashSessions = ledger.cashSessions
-        )
+        val minuteBucket = System.currentTimeMillis() / 60_000L
+        val metrics = dashboardMetricsMemo.get(
+            activeBiz, core.branches, effectiveProducts, ledger.sales, ledger.expenses,
+            ledger.customers, ledger.suppliers, ledger.purchases, minuteBucket
+        ) {
+            computeDashboardMetrics(
+                business = activeBiz,
+                branches = core.branches,
+                products = effectiveProducts,
+                sales = ledger.sales,
+                expenses = ledger.expenses,
+                customers = ledger.customers,
+                suppliers = ledger.suppliers,
+                purchases = ledger.purchases
+            )
+        }
+        val (trialBalance, balanceSheet) = trialBalanceMemo.get(ledger.ledgerAccounts, ledger.journalEntries) {
+            val rows = AccountingEngine.computeTrialBalance(ledger.ledgerAccounts, ledger.journalEntries)
+            rows to AccountingEngine.computeBalanceSheet(rows)
+        }
+        val notifications = notificationsMemo.get(
+            effectiveProducts, ledger.offlineQueue, ledger.payments, ledger.cashSessions, minuteBucket
+        ) {
+            computeNotifications(
+                products = effectiveProducts,
+                offlineQueue = ledger.offlineQueue,
+                payments = ledger.payments,
+                cashSessions = ledger.cashSessions
+            )
+        }
         PosUiState(
             isBootstrapping = local.isBootstrapping,
             errorMessage = local.errorMessage,
@@ -850,7 +873,7 @@ class PosViewModel @AssistedInject constructor(
             managerPinOverrideAuthorized = local.managerPinOverrideAuthorized,
             dashboard = metrics
         )
-    }.stateIn(
+    }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000L),
         initialValue = PosUiState()
