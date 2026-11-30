@@ -601,6 +601,7 @@ class EngineViewModelDelegate(
         val pos = baseStateFlow.value
         val biz = pos.activeBusiness ?: return
         val br = pos.activeBranch ?: return
+        if (!pos.hasPermission(PosPermission.USE_COMMAND_CENTER)) return
         scope.launch { engineRepo.ensureDefaultChannels(biz, br.id) }
     }
 
@@ -608,10 +609,31 @@ class EngineViewModelDelegate(
         localEngineState.update { it.copy(activeConversationId = conversationId) }
     }
 
+    fun markConversationRead(conversationId: String) {
+        val pos = baseStateFlow.value
+        val businessId = pos.activeBusiness?.id ?: return
+        val currentUid = pos.userProfile?.userId ?: pos.activeMember?.userId.orEmpty()
+        if (currentUid.isBlank()) return
+        val unreadIds = state.value.teamMessages
+            .filter { message ->
+                message.conversationId == conversationId &&
+                    message.senderUid != currentUid &&
+                    message.readByUids.isNotEmpty() &&
+                    currentUid !in message.readByUids
+            }
+            .map { it.id }
+        if (unreadIds.isEmpty()) return
+        scope.launch { engineRepo.markTeamMessagesRead(businessId, unreadIds) }
+    }
+
     fun createChannel(name: String, type: String, topic: String) {
         val pos = baseStateFlow.value
         val biz = pos.activeBusiness ?: return
         val br = pos.activeBranch ?: return
+        if (!pos.hasPermission(PosPermission.USE_COMMAND_CENTER)) {
+            notifyFn("Permission denied: USE_COMMAND_CENTER required")
+            return
+        }
         scope.launch {
             engineRepo.createChannel(biz, name, type, br.id, topic)
                 .onSuccess { id ->
@@ -631,6 +653,10 @@ class EngineViewModelDelegate(
     ) {
         val pos = baseStateFlow.value
         val biz = pos.activeBusiness ?: return
+        if (!pos.hasPermission(PosPermission.USE_COMMAND_CENTER)) {
+            notifyFn("Permission denied: USE_COMMAND_CENTER required")
+            return
+        }
         val convId = state.value.activeConversationId
         val senderName = pos.activeMember?.displayName ?: pos.userProfile?.displayName ?: "Staff"
         val senderRole = pos.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
@@ -688,7 +714,9 @@ class EngineViewModelDelegate(
     }
 
     fun toggleMessageReaction(message: TeamMessage, reaction: String?, togglePin: Boolean) {
-        val bizId = baseStateFlow.value.activeBusiness?.id ?: return
+        val pos = baseStateFlow.value
+        val bizId = pos.activeBusiness?.id ?: return
+        if (!pos.hasPermission(PosPermission.USE_COMMAND_CENTER)) return
         scope.launch {
             engineRepo.toggleMessageReactionOrPin(bizId, message, reaction, togglePin)
         }

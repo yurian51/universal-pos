@@ -1,0 +1,83 @@
+package space.altavox.ui.screens.engines
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import com.google.firebase.Timestamp
+import space.altavox.domain.model.ConversationChannel
+import space.altavox.domain.model.TeamMessage
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.util.Date
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class CommandCenterUiTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun `chat list filters unread channels searches message previews and opens conversation`() {
+        val timestamp = Timestamp(Date(System.currentTimeMillis() - 60_000L))
+        val channels = listOf(
+            ConversationChannel(id = "safety", name = "Safety Team", topic = "Site updates", updatedAt = timestamp),
+            ConversationChannel(id = "warehouse", name = "Warehouse", topic = "Receiving", updatedAt = timestamp)
+        )
+        val messages = listOf(
+            TeamMessage(
+                id = "unread-1",
+                conversationId = "safety",
+                senderUid = "staff-2",
+                senderName = "Nuru",
+                body = "Near miss by loading bay",
+                readByUids = listOf("staff-2"),
+                createdAt = timestamp
+            ),
+            TeamMessage(
+                id = "read-1",
+                conversationId = "warehouse",
+                senderUid = "viewer-1",
+                senderName = "Me",
+                body = "Delivery received",
+                readByUids = listOf("viewer-1"),
+                createdAt = timestamp
+            )
+        )
+        var openedConversation = ""
+        composeRule.setContent {
+            MaterialTheme {
+                ConversationListPane(
+                    channels = channels,
+                    messages = messages,
+                    currentUid = "viewer-1",
+                    activeId = "safety",
+                    isSw = false,
+                    canChat = true,
+                    onSelect = { openedConversation = it },
+                    onNewChannel = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("chat_create_channel_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("channel_unread_badge_safety").assertTextContains("1")
+        composeRule.onNodeWithTag("chat_filter_unread").performClick()
+        composeRule.onNodeWithTag("channel_row_safety").assertIsDisplayed()
+        composeRule.onNodeWithTag("channel_row_warehouse").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("chat_search_field").performScrollTo().performTextInput("loading bay")
+        composeRule.onNodeWithTag("channel_row_safety").performScrollTo().performClick()
+        assertEquals("safety", openedConversation)
+    }
+}

@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.ExpandLess
@@ -250,6 +251,12 @@ fun PosAppScaffold(
     var showVoiceDialog by remember { mutableStateOf(false) }
     var showSearchDialog by remember { mutableStateOf(false) }
     var showGlobalScanner by remember { mutableStateOf(false) }
+    var requestedChatConversationId by remember(state.activeBusiness?.id) { mutableStateOf<String?>(null) }
+    var smartAlertsPrimed by remember(state.activeBusiness?.id) { mutableStateOf(false) }
+    var seenSmartAlertIds by remember(state.activeBusiness?.id) { mutableStateOf<Set<String>>(emptySet()) }
+    var lastChatPopupEpochMs by remember(state.activeBusiness?.id) {
+        mutableStateOf(System.currentTimeMillis())
+    }
 
     val launchGlobalScanner = rememberCameraPermissionForScanner(
         onLaunchScanner = { showGlobalScanner = true }
@@ -439,9 +446,77 @@ fun PosAppScaffold(
             PosNavDestination.HOME,
             PosNavDestination.DASHBOARD,
             PosNavDestination.INVENTORY,
-            PosNavDestination.MENU,
-            PosNavDestination.DESKTOP_APP
+            PosNavDestination.COMMAND_CENTER,
+            PosNavDestination.MENU
         )
+    }
+    fun bottomTabLabel(dest: PosNavDestination): String = when (dest) {
+        PosNavDestination.HOME -> if (state.language == "sw") "Nyumbani" else "Home"
+        PosNavDestination.DASHBOARD -> if (state.language == "sw") "Muhtasari" else "Overview"
+        PosNavDestination.INVENTORY -> if (state.language == "sw") "Stoo" else "Stock"
+        PosNavDestination.COMMAND_CENTER -> if (state.language == "sw") "Chat" else "Chats"
+        PosNavDestination.MENU -> if (state.language == "sw") "Menyu" else "Menu"
+        else -> labelFor(dest)
+    }
+    val currentUidForChat = state.userProfile?.userId ?: state.activeMember?.userId.orEmpty()
+    val unreadChatCount = if (currentUidForChat.isBlank()) 0 else engineState.teamMessages.count { message ->
+        message.senderUid != currentUidForChat &&
+            message.readByUids.isNotEmpty() &&
+            currentUidForChat !in message.readByUids
+    }
+
+    LaunchedEffect(
+        state.activeBusiness?.id,
+        state.isBootstrapping,
+        state.notifications,
+        engineState.teamMessages,
+        activeDest,
+        currentUidForChat
+    ) {
+        if (state.isBootstrapping) return@LaunchedEffect
+        val newestMessageTime = engineState.teamMessages.mapNotNull { it.createdAt?.toDate()?.time }.maxOrNull()
+        if (!smartAlertsPrimed) {
+            seenSmartAlertIds = state.notifications.map { it.id }.toSet()
+            smartAlertsPrimed = true
+            if (newestMessageTime != null) lastChatPopupEpochMs = maxOf(lastChatPopupEpochMs, newestMessageTime)
+            return@LaunchedEffect
+        }
+
+        val baselineMessageTime = lastChatPopupEpochMs
+        val incoming = newestUnreadIncomingMessage(
+            messages = engineState.teamMessages,
+            currentUid = currentUidForChat,
+            afterEpochMs = baselineMessageTime
+        )
+        if (newestMessageTime != null && newestMessageTime > baselineMessageTime) {
+            lastChatPopupEpochMs = newestMessageTime
+        }
+
+        val alert = mostUrgentUnseenNotification(state.notifications, seenSmartAlertIds)
+        seenSmartAlertIds = seenSmartAlertIds + state.notifications.map { it.id }
+        if (alert != null) {
+            val result = snackbarHostState.showSnackbar(
+                message = "${alert.title}: ${alert.message.take(110)}",
+                actionLabel = if (state.language == "sw") "Fungua" else "Open",
+                duration = SnackbarDuration.Long
+            )
+            if (result == SnackbarResult.ActionPerformed) navigateByRouteName(alert.targetRoute)
+            return@LaunchedEffect
+        }
+
+        if (incoming != null && activeDest != PosNavDestination.COMMAND_CENTER && state.hasPermission(space.altavox.domain.model.PosPermission.USE_COMMAND_CENTER)) {
+            val channelName = engineState.conversations.firstOrNull { it.id == incoming.conversationId }?.name ?: "Chats"
+            val result = snackbarHostState.showSnackbar(
+                message = "${incoming.senderName} · $channelName: ${incoming.body.take(90)}",
+                actionLabel = if (state.language == "sw") "Fungua chat" else "Open chat",
+                duration = SnackbarDuration.Long
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                requestedChatConversationId = incoming.conversationId
+                viewModel.engines.selectConversation(incoming.conversationId)
+                activeDest = PosNavDestination.COMMAND_CENTER
+            }
+        }
     }
 
     ModalNavigationDrawer(
@@ -465,7 +540,52 @@ fun PosAppScaffold(
             modifier = Modifier.nestedScroll(topAppBarScrollBehavior.nestedScrollConnection),
             containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets.safeDrawing,
-            snackbarHost = { SnackbarHost(snackbarHostState) },
+            snackbarHost = {
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier.fillMaxWidth().testTag("smart_popup_host")
+                ) { snackbarData ->
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).testTag("smart_popup_notification"),
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.inverseSurface,
+                        tonalElevation = 7.dp,
+                        shadowElevation = 6.dp
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Filled.Notifications,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.inversePrimary
+                            )
+                            Text(
+                                snackbarData.visuals.message,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.inverseOnSurface
+                            )
+                            snackbarData.visuals.actionLabel?.let { actionLabel ->
+                                TextButton(onClick = { snackbarData.performAction() }) {
+                                    Text(actionLabel, color = MaterialTheme.colorScheme.inversePrimary)
+                                }
+                            }
+                            IconButton(onClick = { snackbarData.dismiss() }) {
+                                Icon(
+                                    Icons.Filled.Close,
+                                    contentDescription = if (state.language == "sw") "Funga taarifa" else "Dismiss notification",
+                                    tint = MaterialTheme.colorScheme.inverseOnSurface
+                                )
+                            }
+                        }
+                    }
+                }
+            },
             topBar = {
                 Column {
                 TopAppBar(
@@ -792,12 +912,12 @@ fun PosAppScaffold(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .navigationBarsPadding()
-                                .padding(horizontal = 14.dp, vertical = 4.dp),
+                                .padding(vertical = 0.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(20.dp),
+                                shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
                                 color = MaterialTheme.colorScheme.surface,
                                 contentColor = MaterialTheme.colorScheme.onSurface,
                                 border = BorderStroke(
@@ -810,7 +930,7 @@ fun PosAppScaffold(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(58.dp)
+                                        .height(64.dp)
                                         .padding(horizontal = 4.dp, vertical = 2.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -840,15 +960,31 @@ fun PosAppScaffold(
                                                     ),
                                                 contentAlignment = Alignment.Center
                                             ) {
-                                                Icon(
-                                                    imageVector = dest.icon,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(19.dp),
-                                                    tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
+                                            Icon(
+                                                imageVector = dest.icon,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(19.dp),
+                                                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            if (dest == PosNavDestination.COMMAND_CENTER && unreadChatCount > 0) {
+                                                Surface(
+                                                    modifier = Modifier.align(Alignment.TopEnd),
+                                                    shape = CircleShape,
+                                                    color = posColors.danger
+                                                ) {
+                                                    Text(
+                                                        if (unreadChatCount > 99) "99+" else unreadChatCount.toString(),
+                                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontSize = 8.sp,
+                                                        color = Color.White,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
                                             }
+                                        }
                                             Text(
-                                                text = if (dest == PosNavDestination.DESKTOP_APP) "Desktop" else dest.shortTitle,
+                                                text = bottomTabLabel(dest),
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                                 style = MaterialTheme.typography.labelSmall,
@@ -1035,7 +1171,9 @@ fun PosAppScaffold(
                                         "SALE" -> activeDest = PosNavDestination.IDENTITY_HUB
                                         "REPORT" -> activeDest = PosNavDestination.INTELLIGENCE
                                     }
-                                }
+                                },
+                                requestedConversationId = requestedChatConversationId,
+                                onConversationRequestConsumed = { requestedChatConversationId = null }
                             )
                             PosNavDestination.HEALTH_MARKET -> HealthAndMarketplaceScreen(
                                 posState = state,

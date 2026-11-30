@@ -974,6 +974,10 @@ test("Engine collections enforce tenant isolation, RBAC permissions, and immutab
   const aliceDb = verifiedAuthContext(ALICE_UID).firestore();
   const bobDb = verifiedAuthContext(BOB_UID).firestore();
   const cashierDb = verifiedAuthContext(CASHIER_UID).firestore();
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("businesses").doc("biz_1").collection("members").doc(CASHIER_UID)
+      .update({ permissions: ["VIEW_SALES", "CREATE_SALES", "USE_COMMAND_CENTER"] });
+  });
 
   // Digital Twin simulation (cashier lacks RUN_SIMULATIONS -> fails; owner succeeds and cannot update/delete)
   const simData = {
@@ -1060,10 +1064,14 @@ test("Engine collections enforce tenant isolation, RBAC permissions, and immutab
       body: "Drawer opened for morning shift",
       isPinned: false,
       isBotResponse: false,
+      readByUids: [ALICE_UID],
       createdAt: nowTs(),
     })
   );
-  // Cannot mutate message body after sending, only reactions/pin
+  // Receipts can append the authenticated member's own ID, but cannot forge another reader.
+  await assertSucceeds(msgRef.update({ readByUids: [ALICE_UID, CASHIER_UID] }));
+  await assertFails(msgRef.update({ readByUids: [ALICE_UID, CASHIER_UID, BOB_UID] }));
+  // Cannot mutate message body after sending, only reactions, pinning or one's own read receipt.
   await assertFails(msgRef.update({ body: "Tampered history" }));
   await assertSucceeds(msgRef.update({ isPinned: true, reactionsSummary: "👍 1" }));
 

@@ -866,6 +866,7 @@ class EngineRepository(
                     "reactionsSummary" to "",
                     "isPinned" to false,
                     "isBotResponse" to isBotResponse,
+                    "readByUids" to listOf(uid),
                     "createdAt" to FieldValue.serverTimestamp()
                 )
             )
@@ -910,6 +911,33 @@ class EngineRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markTeamMessagesRead(businessId: String, messageIds: List<String>): Result<Int> {
+        return try {
+            val uid = requireUid()
+            val validIds = messageIds.filter { it.isNotBlank() }.distinct()
+            var updatedCount = 0
+            for (chunk in validIds.chunked(450)) {
+                val batch = db.batch()
+                chunk.forEach { messageId ->
+                    batch.update(
+                        db.collection("businesses").document(businessId)
+                            .collection("team_messages").document(messageId),
+                        "readByUids",
+                        FieldValue.arrayUnion(uid)
+                    )
+                }
+                batch.commit().await()
+                updatedCount += chunk.size
+            }
+            Result.success(updatedCount)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/$businessId/team_messages")
             Result.failure(e)
         }
     }

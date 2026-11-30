@@ -129,6 +129,17 @@ service cloud.firestore {
       );
     }
 
+    function canAppendOwnReadReceipt(existingData, incomingData) {
+      let previousReads = existingData.get('readByUids', []);
+      let nextReads = incomingData.get('readByUids', []);
+      return previousReads is list && nextReads is list &&
+             nextReads.hasAll(previousReads) &&
+             nextReads.size() == previousReads.size() + 1 &&
+             request.auth.uid in nextReads &&
+             !(request.auth.uid in previousReads) &&
+             nextReads.size() <= existingData.memberUids.size();
+    }
+
     function hasBusinessTenantFields(data, businessId) {
       return data.businessId == businessId &&
              isValidId(data.ownerId) &&
@@ -1544,10 +1555,12 @@ service cloud.firestore {
                          incoming().channelType in ['DM', 'GROUP', 'BRANCH', 'CHANNEL', 'ALERTS'] &&
                          isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
                          isActiveMember(businessId) &&
+                         hasPermission(businessId, 'USE_COMMAND_CENTER') &&
                          hasBusinessTenantFields(incoming(), businessId);
         allow update: if isSignedIn() && isValidId(businessId) && isValidId(conversationId) &&
                          isMemberOfDoc(existing()) && immutableTenantFields() &&
                          isActiveMember(businessId) &&
+                         hasPermission(businessId, 'USE_COMMAND_CENTER') &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['topic', 'pinnedMessagePreview', 'lastMessagePreview', 'memberUids', 'updatedAt']);
         allow delete: if isSignedIn() && isValidId(businessId) && isValidId(conversationId) && isBusinessOwner(businessId);
       }
@@ -1559,13 +1572,21 @@ service cloud.firestore {
                          isValidId(incoming().conversationId) &&
                          incoming().senderUid == request.auth.uid &&
                          incoming().body is string && incoming().body.size() >= 1 && incoming().body.size() <= 1000 &&
+                         incoming().readByUids is list && incoming().readByUids.size() == 1 &&
+                         incoming().readByUids.hasOnly([request.auth.uid]) &&
+                         request.auth.uid in incoming().memberUids &&
                          isValidTimestamp(incoming().createdAt) &&
                          isActiveMember(businessId) &&
+                         hasPermission(businessId, 'USE_COMMAND_CENTER') &&
                          hasBusinessTenantFields(incoming(), businessId);
-        allow update: if isSignedIn() && isValidId(businessId) && isValidId(messageId) &&
-                         isMemberOfDoc(existing()) && immutableTenantFields() &&
-                         isActiveMember(businessId) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['reactionsSummary', 'isPinned', 'memberUids']);
+      allow update: if isSignedIn() && isValidId(businessId) && isValidId(messageId) &&
+                       isMemberOfDoc(existing()) && immutableTenantFields() &&
+                       isActiveMember(businessId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['reactionsSummary', 'isPinned', 'readByUids']) &&
+                       ((hasPermission(businessId, 'USE_COMMAND_CENTER') &&
+                         !incoming().diff(existing()).affectedKeys().hasAny(['readByUids'])) ||
+                        (incoming().diff(existing()).affectedKeys().hasOnly(['readByUids']) &&
+                         addsOwnReadReceipt(existing(), incoming())));
         allow delete: if false;
       }
 
