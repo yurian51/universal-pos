@@ -699,7 +699,7 @@ private fun TemplateWireframeCard(
                             Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFCBD5E1)))
                         }
                     }
-                    UniversalInvoiceTemplateStyle.THERMAL_80MM -> {
+                    UniversalInvoiceTemplateStyle.THERMAL_80MM, UniversalInvoiceTemplateStyle.THERMAL_58MM -> {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Surface(
                                 shape = RoundedCornerShape(3.dp),
