@@ -73,6 +73,8 @@ fun WhatsNewCard(isSw: Boolean, onDismiss: () -> Unit, modifier: Modifier = Modi
             "Mauzo ya leo dhidi ya jana na wastani wa kikapu",
             "Saa za kilele za mauzo na mchanganyiko wa malipo",
             "Wateja bora wa mwezi na madeni yaliyochelewa",
+            "Wiki hii dhidi ya wiki iliyopita",
+            "Bidhaa zisizouzika na mtaji uliokwama",
             "Mapendekezo ya kiotomatiki kutoka kwa data yako"
         )
     } else {
@@ -80,6 +82,8 @@ fun WhatsNewCard(isSw: Boolean, onDismiss: () -> Unit, modifier: Modifier = Modi
             "Today vs yesterday sales and average basket",
             "Peak sales hours and payment method mix",
             "Top customers of the month and overdue credit",
+            "This week vs last week sales comparison",
+            "Slow-moving stock and tied-up capital",
             "Smart, automatic recommendations from your data"
         )
     }
@@ -370,6 +374,136 @@ fun TopCustomersCard(metrics: DashboardMetrics, currency: String, isSw: Boolean,
 }
 
 @Composable
+fun WeekOverWeekCard(metrics: DashboardMetrics, currency: String, isSw: Boolean, modifier: Modifier = Modifier) {
+    val posColors = LocalPosColors.current
+    val thisWeek = metrics.thisWeekSalesMinor
+    val prevWeek = metrics.prevWeekSalesMinor
+    val deltaPct: Double? = when {
+        prevWeek > 0L -> (thisWeek - prevWeek).toDouble() / prevWeek.toDouble() * 100.0
+        thisWeek > 0L -> null
+        else -> 0.0
+    }
+    val isUp = (deltaPct ?: 100.0) >= 0.0
+    val maxValue = maxOf(thisWeek, prevWeek, 1L).toFloat()
+
+    InsightCardShell(
+        title = if (isSw) "Wiki Hii dhidi ya Wiki Iliyopita" else "This Week vs Last Week",
+        subtitle = if (isSw) "Siku 7 za mwisho dhidi ya siku 7 zilizotangulia" else "Last 7 days against the 7 days before",
+        modifier = modifier.testTag("dashboard_week_over_week_card")
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
+                Text(
+                    MoneyFormatter.format(thisWeek, currency),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    if (isSw) "${metrics.thisWeekTransactionCount} miamala wiki hii" else "${metrics.thisWeekTransactionCount} sales this week",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = posColors.mutedText
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = if (isUp) posColors.successContainer else posColors.dangerContainer
+            ) {
+                Text(
+                    text = when {
+                        deltaPct == null -> if (isSw) "Mpya" else "New"
+                        else -> "${if (deltaPct >= 0) "+" else ""}${deltaPct.roundToInt()}%"
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isUp) posColors.success else posColors.danger,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            ComparisonBar(
+                label = if (isSw) "Wiki hii" else "This week",
+                value = MoneyFormatter.format(thisWeek, currency),
+                fraction = thisWeek / maxValue,
+                color = MaterialTheme.colorScheme.primary
+            )
+            ComparisonBar(
+                label = if (isSw) "Wiki iliyopita" else "Last week",
+                value = MoneyFormatter.format(prevWeek, currency),
+                fraction = prevWeek / maxValue,
+                color = posColors.mutedText
+            )
+        }
+    }
+}
+
+@Composable
+fun SlowMovingStockCard(metrics: DashboardMetrics, currency: String, isSw: Boolean, modifier: Modifier = Modifier) {
+    val posColors = LocalPosColors.current
+    val items = metrics.slowMovingProducts
+
+    InsightCardShell(
+        title = if (isSw) "Bidhaa Zisizouzika" else "Slow-Moving Stock",
+        subtitle = if (isSw) "Hazijauzwa kwa siku 30 zilizopita" else "No sales in the last 30 days",
+        modifier = modifier.testTag("dashboard_slow_moving_card")
+    ) {
+        if (items.isEmpty()) {
+            Text(
+                if (isSw) "Hakuna bidhaa zilizokwama stoo. Mzunguko wa mauzo ni mzuri."
+                else "No stock is sitting idle. Your inventory is turning over well.",
+                style = MaterialTheme.typography.bodySmall,
+                color = posColors.mutedText
+            )
+        } else {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
+                    Text(
+                        MoneyFormatter.format(metrics.slowMovingValueMinor, currency),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = posColors.warning,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        if (isSw) "Mtaji uliokwama kwenye bidhaa ${metrics.slowMovingCount}" else "Capital tied up in ${metrics.slowMovingCount} product(s)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = posColors.mutedText
+                    )
+                }
+            }
+            HorizontalDivider(color = posColors.border)
+            items.forEach { product ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text(product.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            if (isSw) "Stoo: ${product.stockQty}" else "In stock: ${product.stockQty}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = posColors.mutedText
+                        )
+                    }
+                    Text(
+                        MoneyFormatter.format(product.stockQty * product.purchasePriceMinor, currency),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+            if (metrics.slowMovingCount > items.size) {
+                Text(
+                    if (isSw) "na bidhaa ${metrics.slowMovingCount - items.size} nyingine" else "and ${metrics.slowMovingCount - items.size} more",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = posColors.mutedText
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun SmartInsightsCard(metrics: DashboardMetrics, currency: String, isSw: Boolean, modifier: Modifier = Modifier) {
     val posColors = LocalPosColors.current
     val insights = buildList {
@@ -388,6 +522,18 @@ fun SmartInsightsCard(metrics: DashboardMetrics, currency: String, isSw: Boolean
             add(
                 if (isSw) "Bidhaa ${metrics.lowStockProducts.size} zinakaribia kuisha. Panga manunuzi mapema."
                 else "${metrics.lowStockProducts.size} product(s) are running low. Plan a purchase soon."
+            )
+        }
+        if (metrics.slowMovingCount > 0) {
+            add(
+                if (isSw) "Bidhaa ${metrics.slowMovingCount} hazijauzwa kwa siku 30. Fikiria punguzo ili kufungua mtaji."
+                else "${metrics.slowMovingCount} product(s) haven't sold in 30 days. Consider a discount to free up cash."
+            )
+        }
+        if (metrics.prevWeekSalesMinor > 0L && metrics.thisWeekSalesMinor < metrics.prevWeekSalesMinor * 0.8) {
+            add(
+                if (isSw) "Mauzo ya wiki hii yameshuka zaidi ya 20% ukilinganisha na wiki iliyopita."
+                else "This week's sales are down more than 20% from last week."
             )
         }
         if (metrics.yesterdaySalesMinor > 0L && metrics.todaySalesMinor > metrics.yesterdaySalesMinor) {

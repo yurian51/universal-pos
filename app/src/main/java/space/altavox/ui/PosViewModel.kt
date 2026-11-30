@@ -193,7 +193,14 @@ data class DashboardMetrics(
   val peakHourToday: Int = -1,
   val paymentMixThisMonth: List<Pair<String, Int>> = emptyList(),
   val topCustomersThisMonth: List<Pair<String, Long>> = emptyList(),
-  val overdueCreditSalesCount: Int = 0
+  val overdueCreditSalesCount: Int = 0,
+  val thisWeekSalesMinor: Long = 0L,
+  val prevWeekSalesMinor: Long = 0L,
+  val thisWeekTransactionCount: Int = 0,
+  val prevWeekTransactionCount: Int = 0,
+  val slowMovingProducts: List<Product> = emptyList(),
+  val slowMovingValueMinor: Long = 0L,
+  val slowMovingCount: Int = 0
   )
 
 data class PosLocalState(
@@ -3487,6 +3494,19 @@ class PosViewModel @AssistedInject constructor(
         val paymentMixAgg = mutableMapOf<String, Int>()
         val customerAgg = mutableMapOf<String, Long>()
         var overdueCreditCount = 0
+        var thisWeekSales = 0L
+        var prevWeekSales = 0L
+        var thisWeekTxCount = 0
+        var prevWeekTxCount = 0
+        val recentlySoldProductIds = mutableSetOf<String>()
+        val recentlySoldProductNames = mutableSetOf<String>()
+        val dayMillis = 24L * 60L * 60L * 1000L
+        val startOfTodayMillis = (nowCal.clone() as Calendar).apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
 
         for (sale in validSales) {
             val netSale = (sale.totalMinor - sale.refundedMinor).coerceAtLeast(0L)
@@ -3502,6 +3522,22 @@ class PosViewModel @AssistedInject constructor(
             // Keep the sale in lifetime totals, but only dated sales belong in period metrics.
             sale.createdAt?.toDate()?.let { saleDate ->
                 val saleCal = Calendar.getInstance(tz).apply { time = saleDate }
+                val saleMillis = saleDate.time
+                val daysAgo = if (saleMillis >= startOfTodayMillis) 0L
+                else Math.floorDiv(startOfTodayMillis - saleMillis + dayMillis - 1L, dayMillis)
+                if (daysAgo in 0L..6L) {
+                    thisWeekSales += netSale
+                    thisWeekTxCount += 1
+                } else if (daysAgo in 7L..13L) {
+                    prevWeekSales += netSale
+                    prevWeekTxCount += 1
+                }
+                if (daysAgo in 0L..29L) {
+                    for (item in sale.items) {
+                        (item["productId"] as? String)?.takeIf { it.isNotBlank() }?.let { recentlySoldProductIds.add(it) }
+                        (item["name"] as? String)?.takeIf { it.isNotBlank() }?.let { recentlySoldProductNames.add(it) }
+                    }
+                }
                 if (saleCal.get(Calendar.YEAR) == todayYear && saleCal.get(Calendar.DAY_OF_YEAR) == todayDay) {
                     todaySales += netSale
                     todayTxCount += 1
@@ -3576,6 +3612,19 @@ class PosViewModel @AssistedInject constructor(
         val lowStock = activeProducts.filter { it.stockQty in 1..it.minStockLevel }
         val outOfStock = activeProducts.filter { it.stockQty <= 0L }
 
+        // Products stocked for 30+ days with no sale in the last 30 days. Skipped entirely when there is
+        // no recent sales history, otherwise every product of a brand-new business would look "slow".
+        val hasRecentSalesHistory = recentlySoldProductIds.isNotEmpty() || recentlySoldProductNames.isNotEmpty()
+        val thirtyDaysAgoMillis = nowCal.timeInMillis - 30L * dayMillis
+        val slowMoving = if (!hasRecentSalesHistory) emptyList() else activeProducts.filter { product ->
+            val stockedLongEnough = product.createdAt?.toDate()?.time?.let { it <= thirtyDaysAgoMillis } ?: true
+            product.stockQty > 0L &&
+                stockedLongEnough &&
+                product.id !in recentlySoldProductIds &&
+                product.name !in recentlySoldProductNames
+        }
+        val slowMovingSorted = slowMoving.sortedByDescending { it.stockQty * it.purchasePriceMinor }
+
         val topProducts = productAgg.entries
             .sortedByDescending { it.value.second }
             .take(5)
@@ -3622,7 +3671,14 @@ class PosViewModel @AssistedInject constructor(
             peakHourToday = hourlyToday.withIndex().maxByOrNull { it.value }?.takeIf { it.value > 0L }?.index ?: -1,
             paymentMixThisMonth = paymentMixAgg.entries.sortedByDescending { it.value }.map { it.key to it.value },
             topCustomersThisMonth = customerAgg.entries.sortedByDescending { it.value }.take(5).map { it.key to it.value },
-            overdueCreditSalesCount = overdueCreditCount
+            overdueCreditSalesCount = overdueCreditCount,
+            thisWeekSalesMinor = thisWeekSales,
+            prevWeekSalesMinor = prevWeekSales,
+            thisWeekTransactionCount = thisWeekTxCount,
+            prevWeekTransactionCount = prevWeekTxCount,
+            slowMovingProducts = slowMovingSorted.take(5),
+            slowMovingValueMinor = slowMovingSorted.sumOf { it.stockQty * it.purchasePriceMinor },
+            slowMovingCount = slowMovingSorted.size
         )
     }
 

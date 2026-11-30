@@ -420,6 +420,8 @@ fun DashboardScreen(
 
         item { TodayVsYesterdayCard(metrics = metrics, currency = currency, isSw = isSw) }
 
+        item { WeekOverWeekCard(metrics = metrics, currency = currency, isSw = isSw) }
+
         item { SmartInsightsCard(metrics = metrics, currency = currency, isSw = isSw) }
 
         item {
@@ -588,6 +590,8 @@ fun DashboardScreen(
         item { PaymentMixCard(metrics = metrics, isSw = isSw) }
 
         item { TopCustomersCard(metrics = metrics, currency = currency, isSw = isSw) }
+
+        item { SlowMovingStockCard(metrics = metrics, currency = currency, isSw = isSw) }
 
         item {
             Card(
