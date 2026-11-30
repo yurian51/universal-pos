@@ -640,6 +640,24 @@ private fun RecommendationCard(
                 )
             }
 
+            val demandRate = MoneyFormatter.formatLocalizedNumber(
+                value = BigDecimal.valueOf(recommendation.avgDailySales),
+                localeTag = if (isSw) "sw-TZ" else "en-US",
+                minimumFractionDigits = 1,
+                maximumFractionDigits = 1
+            )
+            Text(
+                text = if (recommendation.observedSoldUnits30d > 0L) {
+                    if (isSw) "Mauzo ya siku 30: ${recommendation.observedSoldUnits30d} · wastani $demandRate kwa siku"
+                    else "Last 30 days: ${recommendation.observedSoldUnits30d} sold · $demandRate per day"
+                } else {
+                    if (isSw) "Hakuna mauzo yenye tarehe ndani ya siku 30; kiwango cha tahadhari cha 0.5 kwa siku kimetumika."
+                    else "No dated sales in the last 30 days; a conservative 0.5 units/day baseline was used."
+                },
+                modifier = Modifier.testTag("replenishment_demand_signal_${recommendation.productId}"),
+                style = MaterialTheme.typography.bodySmall,
+                color = posColors.mutedText
+            )
             Text(
                 if (isSw) "Msambazaji: ${recommendation.recommendedSupplierName}" else "Supplier: ${recommendation.recommendedSupplierName}",
                 style = MaterialTheme.typography.labelSmall,

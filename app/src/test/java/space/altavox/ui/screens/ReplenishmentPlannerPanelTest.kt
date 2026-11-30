@@ -10,7 +10,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import com.google.firebase.Timestamp
 import space.altavox.domain.model.Product
+import space.altavox.domain.model.Sale
 import space.altavox.domain.model.PurchaseOrder
 import space.altavox.domain.model.Supplier
 import space.altavox.ui.PosUiState
@@ -20,6 +22,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.Date
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -87,6 +90,30 @@ class ReplenishmentPlannerPanelTest {
             .performScrollTo()
             .performClick()
             .assertIsSelected()
+    }
+
+    @Test
+    fun `recommendations explain the observed 30 day demand signal`() {
+        val saleTimestamp = Timestamp(Date(System.currentTimeMillis() - 86_400_000L))
+        val state = plannerState().copy(
+            sales = listOf(
+                Sale(
+                    id = "recent-demand",
+                    items = listOf(mapOf("productId" to "critical", "qty" to 30L)),
+                    createdAt = saleTimestamp
+                )
+            )
+        )
+        composeRule.setContent {
+            MaterialTheme {
+                ReplenishmentPlannerPanel(posState = state, onCreateDraft = {})
+            }
+        }
+
+        composeRule.onNodeWithTag("replenishment_demand_signal_critical")
+            .performScrollTo()
+            .assertTextContains("30 sold")
+            .assertTextContains("1.0 per day")
     }
 
     @Test

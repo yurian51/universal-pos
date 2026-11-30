@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import space.altavox.domain.model.Branch
@@ -188,6 +189,56 @@ class SyncStatusAndDashboardTest {
         composeRule.onNodeWithTag("dashboard_peak_hours_chart")
             .performScrollTo()
             .assertContentDescriptionEquals("Sales by hour. 09:00: $expectedAmount. Peak hour: 09:00")
+    }
+
+    @Test
+    fun `peak hours chart exposes hourly values in Swahili`() {
+        val salesByHour = List(24) { hour -> if (hour == 9) 1_000L else 0L }
+        val state = PosUiState(
+            language = "sw",
+            dashboard = DashboardMetrics(hourlySalesToday = salesByHour, peakHourToday = 9)
+        )
+
+        composeRule.setContent {
+            MaterialTheme {
+                DashboardScreen(
+                    state = state,
+                    onNavigateToPos = {},
+                    onNavigateToInventory = {},
+                    onViewReceipt = {}
+                )
+            }
+        }
+
+        val expectedAmount = MoneyFormatter.format(1_000L, "TZS")
+        composeRule.onNodeWithTag("dashboard_peak_hours_chart")
+            .performScrollTo()
+            .assertContentDescriptionEquals("Mauzo kwa saa. 09:00: $expectedAmount. Saa yenye mauzo mengi: 09:00")
+    }
+
+    @Test
+    fun `peak hours chart exposes Swahili empty state and ignores invalid peak index`() {
+        val state = PosUiState(
+            language = "sw",
+            dashboard = DashboardMetrics(peakHourToday = 99)
+        )
+
+        composeRule.setContent {
+            MaterialTheme {
+                DashboardScreen(
+                    state = state,
+                    onNavigateToPos = {},
+                    onNavigateToInventory = {},
+                    onViewReceipt = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("dashboard_peak_hours_chart")
+            .performScrollTo()
+            .assertContentDescriptionEquals("Mauzo kwa saa. Hakuna mauzo yaliyorekodiwa.")
+        composeRule.onNodeWithText("Hakuna mauzo yaliyorekodiwa leo")
+            .assertIsDisplayed()
     }
 
     @Test

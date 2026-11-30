@@ -16,6 +16,31 @@ import kotlin.math.max
  * and cross-branch stock rebalancing opportunities.
  */
 object ReplenishmentEngine {
+    private const val DEMAND_WINDOW_MILLIS = 30L * 24L * 60L * 60L * 1_000L
+
+    private fun saturatingAdd(left: Long, right: Long): Long = when {
+        right > 0L && left > Long.MAX_VALUE - right -> Long.MAX_VALUE
+        right < 0L && left < Long.MIN_VALUE - right -> Long.MIN_VALUE
+        else -> left + right
+    }
+
+    private fun saturatingSubtract(left: Long, right: Long): Long = when {
+        right < 0L && left > Long.MAX_VALUE + right -> Long.MAX_VALUE
+        right > 0L && left < Long.MIN_VALUE + right -> Long.MIN_VALUE
+        else -> left - right
+    }
+
+    private fun saturatingMultiply(left: Long, right: Long): Long = try {
+        Math.multiplyExact(left, right)
+    } catch (_: ArithmeticException) {
+        if ((left >= 0L) == (right >= 0L)) Long.MAX_VALUE else Long.MIN_VALUE
+    }
+
+    private fun ceilToNonNegativeLong(value: Double): Long = when {
+        value.isNaN() || value <= 0.0 -> 0L
+        value.isInfinite() || value >= Long.MAX_VALUE.toDouble() -> Long.MAX_VALUE
+        else -> ceil(value).toLong()
+    }
 
     fun generateRecommendations(
         products: List<Product>,
@@ -24,19 +49,26 @@ object ReplenishmentEngine {
         suppliers: List<Supplier>,
         branches: List<Branch>,
         targetCoverDays: Int = 14,
-        safetyDays: Int = 5
+        safetyDays: Int = 5,
+        nowMillis: Long = System.currentTimeMillis()
     ): Pair<List<ReplenishmentRecommendation>, List<BranchTransferSuggestion>> {
         val branchMap = branches.associateBy { it.id }
-        val completedSales = sales.filter { it.status == "COMPLETED" || it.status == "PARTIALLY_REFUNDED" }
+        val windowStartMillis = nowMillis - DEMAND_WINDOW_MILLIS
+        val includedSaleStatuses = setOf("COMPLETED", "PARTIALLY_REFUNDED")
+        val completedSales = sales.filter { sale ->
+            val createdAtMillis = sale.createdAt?.toDate()?.time
+            sale.status in includedSaleStatuses &&
+                createdAtMillis != null && createdAtMillis in windowStartMillis..nowMillis
+        }
 
-        // Compute sold units over observed active window (default 30d window if sparse)
         val soldQtyByProduct = mutableMapOf<String, Long>()
         for (sale in completedSales) {
             for (line in sale.items) {
                 val pid = line["productId"]?.toString().orEmpty()
                 val qty = (line["qty"] as? Number)?.toLong() ?: 0L
                 if (pid.isNotBlank() && qty > 0L) {
-                    soldQtyByProduct[pid] = (soldQtyByProduct[pid] ?: 0L) + qty
+                    val currentQty = soldQtyByProduct[pid] ?: 0L
+                    soldQtyByProduct[pid] = if (currentQty > Long.MAX_VALUE - qty) Long.MAX_VALUE else currentQty + qty
                 }
             }
         }
@@ -50,9 +82,10 @@ object ReplenishmentEngine {
                 if (pid.isBlank()) continue
                 lastSupplierForProduct[pid] = po.supplierId to po.supplierName
                 if (po.status == "ORDERED" || po.status == "PARTIAL") {
-                    val ordered = (item["orderedQty"] as? Number)?.toLong() ?: 0L
-                    val received = (item["receivedQty"] as? Number)?.toLong() ?: 0L
-                    pendingOrderQty[pid] = (pendingOrderQty[pid] ?: 0L) + max(0L, ordered - received)
+                    val ordered = ((item["orderedQty"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+                    val received = ((item["receivedQty"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+                    val remaining = if (ordered > received) ordered - received else 0L
+                    pendingOrderQty[pid] = saturatingAdd(pendingOrderQty[pid] ?: 0L, remaining)
                 }
             }
         }
@@ -63,22 +96,32 @@ object ReplenishmentEngine {
             .filter { it.isActive && !it.isQuarantined }
             .mapNotNull { product ->
                 val sold30d = soldQtyByProduct[product.id] ?: 0L
-                val velocity = if (sold30d > 0L) sold30d / 30.0 else if (product.stockQty <= product.minStockLevel) 0.5 else 0.0
+                val minStock = product.minStockLevel.coerceAtLeast(0L)
+                val velocity = if (sold30d > 0L) sold30d / 30.0 else if (product.stockQty <= minStock) 0.5 else 0.0
                 val incoming = pendingOrderQty[product.id] ?: 0L
-                val effectiveStock = product.stockQty + incoming
-                val safetyStock = max(product.minStockLevel, ceil(velocity * safetyDays).toLong())
-                val daysCover = if (velocity > 0.0) effectiveStock / velocity else 999.0
+                val effectiveStock = saturatingAdd(product.stockQty, incoming)
+                val safetyStock = max(
+                    minStock,
+                    ceilToNonNegativeLong(velocity * safetyDays.coerceAtLeast(0).toDouble())
+                )
+                val daysCover = if (velocity > 0.0) effectiveStock.coerceAtLeast(0L) / velocity else 999.0
 
                 val needsOrder = effectiveStock <= safetyStock || (velocity > 0.0 && daysCover < targetCoverDays)
                 if (!needsOrder) return@mapNotNull null
 
-                val desiredQty = max(product.minStockLevel * 2L, ceil(velocity * targetCoverDays).toLong() + safetyStock)
-                val orderQty = max(1L, desiredQty - effectiveStock)
+                val safeTargetCoverDays = targetCoverDays.coerceAtLeast(1)
+                val targetDemand = ceilToNonNegativeLong(velocity * safeTargetCoverDays.toDouble())
+                val desiredQty = max(
+                    saturatingMultiply(minStock, 2L),
+                    saturatingAdd(targetDemand, safetyStock)
+                )
+                val orderQty = max(1L, saturatingSubtract(desiredQty, effectiveStock))
+                val unitCost = product.purchasePriceMinor.coerceAtLeast(0L)
                 val (supId, supName) = lastSupplierForProduct[product.id]
                     ?: (fallbackSupplier?.id to (fallbackSupplier?.name ?: "Select Supplier"))
                 val urgency = when {
                     product.stockQty <= 0L -> "CRITICAL"
-                    daysCover <= 4.0 || product.stockQty <= product.minStockLevel -> "HIGH"
+                    daysCover <= 4.0 || product.stockQty <= minStock -> "HIGH"
                     else -> "MEDIUM"
                 }
 
@@ -94,8 +137,8 @@ object ReplenishmentEngine {
                     daysOfCover = daysCover,
                     safetyStock = safetyStock,
                     suggestedOrderQty = orderQty,
-                    estimatedUnitCostMinor = product.purchasePriceMinor,
-                    estimatedTotalCostMinor = orderQty * product.purchasePriceMinor,
+                    estimatedUnitCostMinor = unitCost,
+                    estimatedTotalCostMinor = saturatingMultiply(orderQty, unitCost),
                     recommendedSupplierId = supId,
                     recommendedSupplierName = supName,
                     urgency = urgency,
@@ -103,7 +146,8 @@ object ReplenishmentEngine {
                         append("Effective stock $effectiveStock (${product.stockQty} on hand")
                         if (incoming > 0L) append(" + $incoming incoming")
                         append(") vs safety floor $safetyStock.")
-                    }
+                    },
+                    observedSoldUnits30d = sold30d
                 )
             }
             .sortedWith(
@@ -122,11 +166,15 @@ object ReplenishmentEngine {
             .groupBy { it.sku.uppercase() }
         for ((sku, branchVariants) in bySku) {
             if (branchVariants.size < 2) continue
-            val deficit = branchVariants.filter { it.stockQty <= it.minStockLevel }
-            val surplus = branchVariants.filter { it.stockQty > (it.minStockLevel * 2L + 4L) }
+            val deficit = branchVariants.filter { it.stockQty <= it.minStockLevel.coerceAtLeast(0L) }
+            val surplus = branchVariants.filter { product ->
+                val safetyReserve = saturatingAdd(saturatingMultiply(product.minStockLevel.coerceAtLeast(0L), 2L), 4L)
+                product.stockQty > safetyReserve
+            }
             for (need in deficit) {
                 val donor = surplus.firstOrNull { it.branchId != need.branchId } ?: continue
-                val spare = (donor.stockQty - donor.minStockLevel * 2L) / 2L
+                val donorReserve = saturatingMultiply(donor.minStockLevel.coerceAtLeast(0L), 2L)
+                val spare = saturatingSubtract(donor.stockQty, donorReserve) / 2L
                 if (spare > 0L) {
                     transferSuggestions.add(
                         BranchTransferSuggestion(
