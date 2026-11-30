@@ -95,7 +95,8 @@ data class EngineRemoteBundle(
     val healthSnapshots: List<BusinessHealthSnapshot> = emptyList(),
     val integrationConnections: List<IntegrationConnection> = emptyList(),
     val outboxEvents: List<OutboxEventEntity> = emptyList(),
-    val qhseEvents: List<QhseEvent> = emptyList()
+    val qhseEvents: List<QhseEvent> = emptyList(),
+    val mutedConversationIds: List<String> = emptyList()
 )
 
 data class EngineUiState(
@@ -120,6 +121,7 @@ data class EngineUiState(
     val conversations: List<ConversationChannel> = emptyList(),
     val activeConversationId: String = "ch_general",
     val teamMessages: List<TeamMessage> = emptyList(),
+    val mutedConversationIds: Set<String> = emptySet(),
     val healthEvaluation: BusinessHealthEvaluation = BusinessHealthEngine.evaluate(
         null, BiSnapshot(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), 0
     ),
@@ -185,7 +187,8 @@ class EngineViewModelDelegate(
                 safe(emptyList()) { engineRepo.observeHealthSnapshots(bizId) },
                 safe(emptyList()) { engineRepo.observeIntegrationConnections(bizId) },
                 safe(emptyList()) { repository.observeOutboxEvents(bizId) },
-                qhseEventsFlow
+                qhseEventsFlow,
+                safe(emptyList()) { engineRepo.observeMutedConversationIds(bizId) }
             ) { arr -> arr }
             combine(partA, partB) { a, b ->
                 @Suppress("UNCHECKED_CAST")
@@ -200,7 +203,8 @@ class EngineViewModelDelegate(
                     healthSnapshots = b[2] as List<BusinessHealthSnapshot>,
                     integrationConnections = b[3] as List<IntegrationConnection>,
                     outboxEvents = b[4] as List<OutboxEventEntity>,
-                    qhseEvents = b[5] as List<QhseEvent>
+                    qhseEvents = b[5] as List<QhseEvent>,
+                    mutedConversationIds = b[6] as List<String>
                 )
             }
         }
@@ -277,6 +281,7 @@ class EngineViewModelDelegate(
             conversations = remote.conversations,
             activeConversationId = loc.activeConversationId,
             teamMessages = remote.teamMessages,
+            mutedConversationIds = remote.mutedConversationIds.toSet(),
             healthEvaluation = healthEval,
             healthSnapshots = remote.healthSnapshots,
             integrationConnections = remote.integrationConnections,

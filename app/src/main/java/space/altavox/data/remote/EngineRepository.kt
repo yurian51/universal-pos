@@ -27,6 +27,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -159,6 +160,22 @@ class EngineRepository(
                 .map { snap ->
                     snap.toObjects(TeamMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedBy { it.createdAt?.toDate()?.time ?: 0L }
+                }
+        }
+    }
+
+    fun observeMutedConversationIds(businessId: String): Flow<List<String>> {
+        val path = "users/${auth.currentUser?.uid.orEmpty()}/conversation_preferences"
+        return safeFlow(path) { uid ->
+            db.collection("users").document(uid).collection("conversation_preferences")
+                .whereEqualTo("businessId", businessId)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.documents.mapNotNull { document ->
+                        document.getBoolean("isMuted")
+                            ?.takeIf { it }
+                            ?.let { document.getString("conversationId") }
+                    }
                 }
         }
     }
@@ -788,7 +805,6 @@ class EngineRepository(
                         "topic" to "Tenant workspace coordination & @PosBot links",
                         "pinnedMessagePreview" to "",
                         "lastMessagePreview" to "Channel initialized",
-                        "mutedByUids" to emptyList<String>(),
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -840,7 +856,6 @@ class EngineRepository(
                 "topic" to topic.take(180),
                 "pinnedMessagePreview" to "",
                 "lastMessagePreview" to "",
-                "mutedByUids" to emptyList<String>(),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -941,16 +956,26 @@ class EngineRepository(
         return try {
             val uid = requireUid()
             require(businessId.isNotBlank() && conversationId.isNotBlank()) { "A business and conversation are required." }
-            val mutation = if (muted) FieldValue.arrayUnion(uid) else FieldValue.arrayRemove(uid)
-            db.collection("businesses").document(businessId)
-                .collection("conversations").document(conversationId)
-                .update("mutedByUids", mutation)
+            val preferenceKey = "$businessId|$conversationId"
+            val preferenceId = "mute_${CommerceIdentityEngine.sha256Hex(preferenceKey)}"
+            db.collection("users").document(uid)
+                .collection("conversation_preferences").document(preferenceId)
+                .set(
+                    mapOf(
+                        "userId" to uid,
+                        "businessId" to businessId,
+                        "conversationId" to conversationId,
+                        "isMuted" to muted,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ),
+                    SetOptions.merge()
+                )
                 .await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, "businesses/$businessId/conversations")
+            handleFirestoreError(e, OperationType.UPDATE, "users/conversation_preferences")
             Result.failure(e)
         }
     }

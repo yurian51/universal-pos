@@ -30,12 +30,17 @@ import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -166,6 +171,9 @@ fun CommandCenterScreen(
         }
     val activeChannel = channels.firstOrNull { it.id == engineState.activeConversationId } ?: channels.first()
     val activeChannelTitle = conversationDisplayTitle(activeChannel, currentUid, memberNames, isSw)
+    val onToggleMute: (ConversationChannel) -> Unit = { channel ->
+        engineDelegate.setConversationMuted(channel, channel.id !in engineState.mutedConversationIds)
+    }
     val channelMessages = engineState.teamMessages.filter { it.conversationId == activeChannel.id }
     val pinnedMessages = channelMessages.filter { it.isPinned }
 
@@ -188,11 +196,13 @@ fun CommandCenterScreen(
                         messages = engineState.teamMessages,
                         currentUid = currentUid,
                         memberNames = memberNames,
+                        mutedConversationIds = engineState.mutedConversationIds,
                         activeId = activeChannel.id,
                         isSw = posState.language == "sw",
                         canChat = canChat,
                         onSelect = { engineDelegate.selectConversation(it) },
                         onNewChannel = { showCreateChannel = true },
+                        onToggleMute = onToggleMute,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -265,6 +275,7 @@ fun CommandCenterScreen(
                     messages = engineState.teamMessages,
                     currentUid = currentUid,
                     memberNames = memberNames,
+                    mutedConversationIds = engineState.mutedConversationIds,
                     activeId = engineState.activeConversationId,
                     isSw = posState.language == "sw",
                     canChat = canChat,
@@ -273,6 +284,7 @@ fun CommandCenterScreen(
                         engineDelegate.selectConversation(channelId)
                     },
                     onNewChannel = { showCreateChannel = true },
+                    onToggleMute = onToggleMute,
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
@@ -497,6 +509,8 @@ internal fun ConversationListPane(
     onSelect: (String) -> Unit,
     onNewChannel: () -> Unit,
     memberNames: Map<String, String> = emptyMap(),
+    onToggleMute: (ConversationChannel) -> Unit = {},
+    mutedConversationIds: Set<String> = emptySet(),
     modifier: Modifier = Modifier
 ) {
     val posColors = LocalPosColors.current
@@ -605,6 +619,9 @@ internal fun ConversationListPane(
                         currentUid = currentUid,
                         tz = "Africa/Dar_es_Salaam",
                         isSw = isSw,
+                        canChat = canChat,
+                        isMuted = channel.id in mutedConversationIds,
+                        onToggleMute = { onToggleMute(channel) },
                         isSelected = activeId == channel.id,
                         onClick = { onSelect(channel.id) }
                     )
@@ -623,10 +640,14 @@ private fun ConversationRow(
     currentUid: String,
     tz: String,
     isSw: Boolean,
+    canChat: Boolean,
+    isMuted: Boolean,
+    onToggleMute: () -> Unit,
     isSelected: Boolean,
     onClick: () -> Unit
 ) {
     val posColors = LocalPosColors.current
+    var muteMenuExpanded by remember(channel.id) { mutableStateOf(false) }
     val preview = latestMessage?.let { message ->
         val prefix = if (message.senderUid == currentUid) {
             if (isSw) "Wewe: " else "You: "
@@ -663,7 +684,58 @@ private fun ConversationRow(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text(channelTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    if (time.isNotBlank()) Text(time, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        if (isMuted) {
+                            Icon(
+                                Icons.Filled.NotificationsOff,
+                                contentDescription = if (isSw) "Arifa zimezimwa" else "Notifications muted",
+                                modifier = Modifier.size(16.dp),
+                                tint = posColors.mutedText
+                            )
+                        }
+                        if (time.isNotBlank()) Text(time, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                        if (canChat) {
+                            Box {
+                                IconButton(
+                                    onClick = { muteMenuExpanded = true },
+                                    modifier = Modifier.size(48.dp).testTag("channel_menu_${channel.id}")
+                                ) {
+                                    Icon(
+                                        Icons.Filled.MoreVert,
+                                        contentDescription = if (isSw) "Chaguo za mazungumzo" else "Conversation options",
+                                        tint = posColors.mutedText
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = muteMenuExpanded,
+                                    onDismissRequest = { muteMenuExpanded = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                if (isMuted) {
+                                                    if (isSw) "Washa arifa" else "Unmute notifications"
+                                                } else {
+                                                    if (isSw) "Nyamazisha arifa" else "Mute notifications"
+                                                }
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                if (isMuted) Icons.Filled.Notifications else Icons.Filled.NotificationsOff,
+                                                contentDescription = null
+                                            )
+                                        },
+                                        onClick = {
+                                            muteMenuExpanded = false
+                                            onToggleMute()
+                                        },
+                                        modifier = Modifier.testTag("channel_mute_toggle_${channel.id}")
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text(preview, style = MaterialTheme.typography.bodySmall, color = posColors.mutedText, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))

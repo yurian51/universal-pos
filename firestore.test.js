@@ -1053,6 +1053,12 @@ test("Engine collections enforce tenant isolation, RBAC permissions, and immutab
       updatedAt: nowTs(),
     })
   );
+  await assertSucceeds(convRef.update({ mutedByUids: [ALICE_UID] }));
+  await assertFails(convRef.update({ mutedByUids: [ALICE_UID, CASHIER_UID] }));
+  const cashierConversationRef = cashierDb.collection("businesses").doc("biz_1").collection("conversations").doc("ch_general");
+  await assertSucceeds(cashierConversationRef.update({ mutedByUids: [ALICE_UID, CASHIER_UID] }));
+  await assertSucceeds(cashierConversationRef.update({ mutedByUids: [ALICE_UID] }));
+  await assertFails(cashierConversationRef.update({ mutedByUids: [] }));
   const msgRef = aliceDb.collection("businesses").doc("biz_1").collection("team_messages").doc("msg_1");
   await assertSucceeds(
     msgRef.set({
