@@ -125,7 +125,7 @@ interface OutboxEventDao {
     @Query("UPDATE outbox_events SET status = :status, retryCount = :retryCount, lastError = :error WHERE id = :id")
     suspend fun updateStatus(id: String, status: String, retryCount: Int, error: String)
 
-    @Query("UPDATE outbox_events SET status = 'QUEUED', retryCount = 0, lastError = '' WHERE id = :id AND businessId = :businessId")
+    @Query("UPDATE outbox_events SET status = 'QUEUED', retryCount = 0, lastError = '', nextAttemptEpochMs = 0 WHERE id = :id AND businessId = :businessId")
     suspend fun replayForTenant(id: String, businessId: String): Int
 
     @Query("DELETE FROM outbox_events WHERE businessId = :businessId AND status = 'ACKED' AND createdEpochMs < :cutoffEpochMs")

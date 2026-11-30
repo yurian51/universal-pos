@@ -23,6 +23,13 @@ interface EventDao {
     suspend fun getRetryableAndQueued(businessId: String): List<OutboxEventEntity>
 
     @Query(
+        "SELECT * FROM outbox_events WHERE businessId = :businessId " +
+            "AND status IN ('QUEUED', 'FAILED_RETRYABLE') AND nextAttemptEpochMs <= :nowEpochMs " +
+            "ORDER BY createdEpochMs ASC LIMIT :limit"
+    )
+    suspend fun getDueForDelivery(businessId: String, nowEpochMs: Long, limit: Int): List<OutboxEventEntity>
+
+    @Query(
         "SELECT * FROM outbox_events WHERE status IN ('QUEUED', 'FAILED_RETRYABLE') " +
             "ORDER BY createdEpochMs ASC LIMIT :batchSize"
     )
@@ -52,10 +59,19 @@ interface EventDao {
     @Query("UPDATE outbox_events SET status = 'ACKED', lastError = '' WHERE id = :eventId")
     suspend fun markAcked(eventId: String)
 
-    @Query("UPDATE outbox_events SET status = :status, retryCount = :retryCount, lastError = :lastError WHERE id = :eventId")
-    suspend fun recordAttemptFailure(eventId: String, status: String, retryCount: Int, lastError: String)
+    @Query(
+        "UPDATE outbox_events SET status = :status, retryCount = :retryCount, lastError = :lastError, " +
+            "nextAttemptEpochMs = :nextAttemptEpochMs WHERE id = :eventId"
+    )
+    suspend fun recordAttemptFailure(
+        eventId: String,
+        status: String,
+        retryCount: Int,
+        lastError: String,
+        nextAttemptEpochMs: Long
+    )
 
-    @Query("UPDATE outbox_events SET status = 'QUEUED', retryCount = 0, lastError = '' WHERE id = :eventId AND businessId = :businessId")
+    @Query("UPDATE outbox_events SET status = 'QUEUED', retryCount = 0, lastError = '', nextAttemptEpochMs = 0 WHERE id = :eventId AND businessId = :businessId")
     suspend fun requeueForReplay(eventId: String, businessId: String): Int
 
     @Query("DELETE FROM outbox_events WHERE businessId = :businessId AND status = 'ACKED' AND createdEpochMs < :beforeEpochMs")

@@ -4,6 +4,7 @@ import space.altavox.data.local.EventDao
 import space.altavox.data.local.OfflineSyncStates
 import space.altavox.data.local.OutboxEventEntity
 import space.altavox.domain.automation.N8nConnectionConfig
+import space.altavox.domain.automation.OutboxBackoff
 import space.altavox.domain.automation.PosDomainEvent
 import space.altavox.nativebridge.services.BackgroundSyncService
 import kotlinx.coroutines.CancellationException
@@ -17,6 +18,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 private val outboxDrainMutex = Mutex()
+private const val DRAIN_BATCH_SIZE = 200
 
 /**
  * Local Event Bus implementing the Transactional Outbox pattern with Room ([EventDao])
@@ -89,7 +91,7 @@ class LocalEventBus @Inject constructor(
 
         return outboxDrainMutex.withLock {
             eventDao.recoverInterruptedUploads(orgId)
-            val pending = eventDao.getRetryableAndQueued(orgId)
+            val pending = eventDao.getDueForDelivery(orgId, System.currentTimeMillis(), DRAIN_BATCH_SIZE)
             var delivered = 0
             var retried = 0
             var deadLettered = 0
@@ -137,10 +139,16 @@ class LocalEventBus @Inject constructor(
                     val nextRetries = item.retryCount + 1
                     val err = res.exceptionOrNull()?.message ?: "n8n delivery failed"
                     if (nextRetries >= config.maxRetries) {
-                        eventDao.recordAttemptFailure(item.id, "DEAD_LETTER", nextRetries, err)
+                        eventDao.recordAttemptFailure(item.id, "DEAD_LETTER", nextRetries, err, 0L)
                         deadLettered++
                     } else {
-                        eventDao.recordAttemptFailure(item.id, OfflineSyncStates.FAILED_RETRYABLE, nextRetries, err)
+                        eventDao.recordAttemptFailure(
+                            item.id,
+                            OfflineSyncStates.FAILED_RETRYABLE,
+                            nextRetries,
+                            err,
+                            OutboxBackoff.nextAttemptEpochMs(nextRetries, System.currentTimeMillis())
+                        )
                         retried++
                     }
                 }

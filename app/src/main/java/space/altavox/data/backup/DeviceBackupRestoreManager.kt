@@ -24,7 +24,7 @@ import java.util.UUID
 object DeviceBackupRestoreManager {
     private const val DATABASE_NAME = "universal_pos_offline.db"
     const val EXPECTED_SCHEMA_VERSION = space.altavox.data.local.APP_DATABASE_VERSION
-    const val MIN_RESTORABLE_SCHEMA_VERSION = EXPECTED_SCHEMA_VERSION - 1
+    const val MIN_RESTORABLE_SCHEMA_VERSION = 12
     private const val RESTORE_PACKAGE_VERSION = 1
     private const val PENDING_NAME = "pending-device-restore.pkg"
     private const val ROLLBACK_NAME = "universal_pos_offline.pre-restore.db"

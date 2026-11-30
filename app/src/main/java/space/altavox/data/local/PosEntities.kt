@@ -204,7 +204,8 @@ data class OutboxEventEntity(
     val status: String = OfflineSyncStates.QUEUED,
     val retryCount: Int = 0,
     val lastError: String = "",
-    val createdEpochMs: Long = System.currentTimeMillis()
+    val createdEpochMs: Long = System.currentTimeMillis(),
+    @ColumnInfo(defaultValue = "0") val nextAttemptEpochMs: Long = 0L
 )
 
 @Entity(

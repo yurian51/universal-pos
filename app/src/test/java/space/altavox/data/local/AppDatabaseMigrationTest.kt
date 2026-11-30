@@ -82,6 +82,28 @@ class AppDatabaseMigrationTest {
     }
 
     @Test
+    fun migration13To14AddsNextAttemptColumnKeepingExistingRowsAndIsIdempotent() {
+        withRawDatabase { db ->
+            db.execSQL("CREATE TABLE outbox_events (id TEXT PRIMARY KEY, businessId TEXT, status TEXT)")
+            db.execSQL("INSERT INTO outbox_events VALUES ('e1','biz','QUEUED')")
+
+            AppDatabase.MIGRATION_13_14.migrate(db)
+            AppDatabase.MIGRATION_13_14.migrate(db)
+
+            val nextAttempt = db.query("SELECT nextAttemptEpochMs FROM outbox_events WHERE id='e1'").use { cursor ->
+                cursor.moveToFirst()
+                cursor.getLong(0)
+            }
+            assertEquals("Existing events must be immediately due", 0L, nextAttempt)
+        }
+    }
+
+    @Test
+    fun backupsFromPreviousSchemaVersionRemainRestorable() {
+        assertTrue(DeviceBackupRestoreManager.MIN_RESTORABLE_SCHEMA_VERSION <= 12)
+    }
+
+    @Test
     fun migration10To11CreatesServiceOrdersWithIndex() {
         withRawDatabase { db ->
             AppDatabase.MIGRATION_10_11.migrate(db)
