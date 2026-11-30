@@ -31,6 +31,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -243,6 +245,23 @@ fun PeakHoursCard(metrics: DashboardMetrics, currency: String, isSw: Boolean, mo
     val posColors = LocalPosColors.current
     val hourly = metrics.hourlySalesToday
     val maxHour = (hourly.maxOrNull() ?: 0L).coerceAtLeast(1L)
+    val hourlySalesDescription = buildString {
+        append(if (isSw) "Mauzo kwa saa." else "Sales by hour.")
+        val salesByHour = hourly.mapIndexedNotNull { hour, amount ->
+            amount.takeIf { it > 0L }?.let { "${formatHour(hour)}: ${MoneyFormatter.format(it, currency)}" }
+        }
+        if (salesByHour.isEmpty()) {
+            append(if (isSw) " Hakuna mauzo yaliyorekodiwa." else " No sales recorded.")
+        } else {
+            append(" ")
+            append(salesByHour.joinToString(separator = ". "))
+            val peakHour = metrics.peakHourToday
+            if (peakHour in hourly.indices) {
+                append(if (isSw) ". Saa yenye mauzo mengi: " else ". Peak hour: ")
+                append(formatHour(peakHour))
+            }
+        }
+    }
 
     InsightCardShell(
         title = if (isSw) "Saa za Kilele Leo" else "Today's Peak Hours",
@@ -258,7 +277,11 @@ fun PeakHoursCard(metrics: DashboardMetrics, currency: String, isSw: Boolean, mo
         modifier = modifier.testTag("dashboard_peak_hours_card")
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().height(84.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(84.dp)
+                .semantics { contentDescription = hourlySalesDescription }
+                .testTag("dashboard_peak_hours_chart"),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.Bottom
         ) {
