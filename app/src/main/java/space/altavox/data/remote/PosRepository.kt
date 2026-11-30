@@ -1,6 +1,10 @@
 package space.altavox.data.remote
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
 import androidx.room.withTransaction
 import space.altavox.R
 import space.altavox.data.local.CachedCustomerEntity
@@ -66,9 +70,6 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
-import com.google.firebase.storage.FirebaseStorage
-import com.google.firebase.storage.StorageException
-import com.google.firebase.storage.StorageMetadata
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -78,6 +79,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.UUID
 import java.security.MessageDigest
 
@@ -130,7 +133,13 @@ class PosRepository(
         auth.currentUser?.uid
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
 
-    private val imageStorage by lazy { FirebaseStorage.getInstance() }
+    private data class ResolvedBusinessImage(
+        val url: String,
+        val inlineBase64: String
+    )
+
+    private fun storageContext(): Context? =
+        appContext ?: runCatching { db.app.applicationContext }.getOrNull()
 
     private val platformAdminAllowed: Boolean
         get() = auth.isVerifiedPlatformAdmin()
@@ -1012,20 +1021,35 @@ class PosRepository(
         return try {
             val userId = requireUserId()
             val ref = db.collection("businesses").document(business.id)
-            val logoUrl = if (business.logoBase64.isBlank()) business.logoUrl else resolveBusinessImageUrl(
-                businessId = business.id,
-                userId = userId,
-                imageName = "logo",
-                base64 = business.logoBase64,
-                requestedUrl = business.logoUrl
-            )
-            val signatureUrl = if (business.signatureBase64.isBlank()) business.signatureUrl else resolveBusinessImageUrl(
-                businessId = business.id,
-                userId = userId,
-                imageName = "signature",
-                base64 = business.signatureBase64,
-                requestedUrl = business.signatureUrl
-            )
+            val existing = if (business.logoBase64.isNotBlank() || business.signatureBase64.isNotBlank()) {
+                ref.get().await()
+            } else null
+            val logoResult = if (business.logoBase64.isBlank()) {
+                ResolvedBusinessImage(url = business.logoUrl, inlineBase64 = "")
+            } else {
+                resolveBusinessImage(
+                    businessId = business.id,
+                    userId = userId,
+                    imageName = "logo",
+                    base64 = business.logoBase64,
+                    requestedUrl = business.logoUrl,
+                    savedBase64 = existing?.getString("logoBase64").orEmpty(),
+                    savedUrl = existing?.getString("logoUrl").orEmpty()
+                )
+            }
+            val signatureResult = if (business.signatureBase64.isBlank()) {
+                ResolvedBusinessImage(url = business.signatureUrl, inlineBase64 = "")
+            } else {
+                resolveBusinessImage(
+                    businessId = business.id,
+                    userId = userId,
+                    imageName = "signature",
+                    base64 = business.signatureBase64,
+                    requestedUrl = business.signatureUrl,
+                    savedBase64 = existing?.getString("signatureBase64").orEmpty(),
+                    savedUrl = existing?.getString("signatureUrl").orEmpty()
+                )
+            }
             ref.update(
                 mapOf(
                     "name" to business.name.take(120),
@@ -1056,10 +1080,10 @@ class PosRepository(
                     "secondaryPhone" to business.secondaryPhone.take(40),
                     "email" to business.email.take(160),
                     "description" to business.description.take(500),
-                    "logoBase64" to "",
-                    "logoUrl" to logoUrl.take(2048),
-                    "signatureBase64" to "",
-                    "signatureUrl" to signatureUrl.take(2048),
+                    "logoBase64" to logoResult.inlineBase64.take(1_000_000),
+                    "logoUrl" to logoResult.url.take(2048),
+                    "signatureBase64" to signatureResult.inlineBase64.take(1_000_000),
+                    "signatureUrl" to signatureResult.url.take(2048),
                     "showSignatureOnInvoice" to business.showSignatureOnInvoice,
                     "showBusinessTypeOnInvoice" to business.showBusinessTypeOnInvoice,
                     "showBusinessCategoryOnInvoice" to business.showBusinessCategoryOnInvoice,
@@ -1110,20 +1134,35 @@ class PosRepository(
         return try {
             val userId = requireUserId()
             val ref = db.collection("businesses").document(business.id)
-            val logoUrl = if (business.logoBase64.isBlank()) business.logoUrl else resolveBusinessImageUrl(
-                businessId = business.id,
-                userId = userId,
-                imageName = "logo",
-                base64 = business.logoBase64,
-                requestedUrl = business.logoUrl
-            )
-            val signatureUrl = if (business.signatureBase64.isBlank()) business.signatureUrl else resolveBusinessImageUrl(
-                businessId = business.id,
-                userId = userId,
-                imageName = "signature",
-                base64 = business.signatureBase64,
-                requestedUrl = business.signatureUrl
-            )
+            val existing = if (business.logoBase64.isNotBlank() || business.signatureBase64.isNotBlank()) {
+                ref.get().await()
+            } else null
+            val logoResult = if (business.logoBase64.isBlank()) {
+                ResolvedBusinessImage(url = business.logoUrl, inlineBase64 = "")
+            } else {
+                resolveBusinessImage(
+                    businessId = business.id,
+                    userId = userId,
+                    imageName = "logo",
+                    base64 = business.logoBase64,
+                    requestedUrl = business.logoUrl,
+                    savedBase64 = existing?.getString("logoBase64").orEmpty(),
+                    savedUrl = existing?.getString("logoUrl").orEmpty()
+                )
+            }
+            val signatureResult = if (business.signatureBase64.isBlank()) {
+                ResolvedBusinessImage(url = business.signatureUrl, inlineBase64 = "")
+            } else {
+                resolveBusinessImage(
+                    businessId = business.id,
+                    userId = userId,
+                    imageName = "signature",
+                    base64 = business.signatureBase64,
+                    requestedUrl = business.signatureUrl,
+                    savedBase64 = existing?.getString("signatureBase64").orEmpty(),
+                    savedUrl = existing?.getString("signatureUrl").orEmpty()
+                )
+            }
 
             ref.update(
                 mapOf(
@@ -1139,10 +1178,10 @@ class PosRepository(
                     "secondaryPhone" to business.secondaryPhone.trim().take(40),
                     "email" to business.email.trim().take(160),
                     "description" to business.description.trim().take(500),
-                    "logoBase64" to "",
-                    "logoUrl" to logoUrl.trim().take(2048),
-                    "signatureBase64" to "",
-                    "signatureUrl" to signatureUrl.trim().take(2048),
+                    "logoBase64" to logoResult.inlineBase64.trim().take(1_000_000),
+                    "logoUrl" to logoResult.url.trim().take(2048),
+                    "signatureBase64" to signatureResult.inlineBase64.trim().take(1_000_000),
+                    "signatureUrl" to signatureResult.url.trim().take(2048),
                     "showSignatureOnInvoice" to business.showSignatureOnInvoice,
                     "showBusinessTypeOnInvoice" to business.showBusinessTypeOnInvoice,
                     "showBusinessCategoryOnInvoice" to business.showBusinessCategoryOnInvoice,
@@ -1170,11 +1209,14 @@ class PosRepository(
             val profileRef = db.collection("users").document(uid)
             val previousPath = profileRef.get().await().getString("photoPath").orEmpty()
             val extension = if (isPng) "png" else "jpg"
-            val contentType = if (isPng) "image/png" else "image/jpeg"
             val photoPath = "users/$uid/profile/avatar-${UUID.randomUUID()}.$extension"
-            val photoRef = imageStorage.reference.child(photoPath)
-            val metadata = StorageMetadata.Builder().setContentType(contentType).build()
-            photoRef.putBytes(bytes, metadata).await()
+
+            val ctx = storageContext()
+                ?: throw IllegalStateException("Profile photo storage is unavailable on this device.")
+            val localFile = File(ctx.filesDir, photoPath).also { target ->
+                target.parentFile?.mkdirs()
+                target.writeBytes(bytes)
+            }
 
             try {
                 profileRef.update(
@@ -1184,11 +1226,7 @@ class PosRepository(
                     )
                 ).await()
             } catch (error: Exception) {
-                try {
-                    photoRef.delete().await()
-                } catch (cleanupError: Exception) {
-                    if (cleanupError is CancellationException) throw cleanupError
-                }
+                localFile.delete()
                 throw error
             }
 
@@ -1223,37 +1261,47 @@ class PosRepository(
         }
     }
 
-    private suspend fun deleteManagedUserProfilePhoto(uid: String, photoPath: String) {
+    private fun deleteManagedUserProfilePhoto(uid: String, photoPath: String) {
         val prefix = "users/$uid/profile/"
         val fileName = photoPath.removePrefix(prefix)
         val isManagedPhoto = photoPath.startsWith(prefix) &&
             fileName.matches(Regex("""avatar-[A-Za-z0-9_-]{1,80}\.(jpg|png)"""))
         if (!isManagedPhoto) return
 
-        try {
-            imageStorage.reference.child(photoPath).delete().await()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            // Removing the profile reference takes priority; an unavailable cleanup can be retried later.
+        storageContext()?.let { ctx ->
+            runCatching { File(ctx.filesDir, photoPath).delete() }
         }
     }
 
-    private suspend fun resolveBusinessImageUrl(
+    private fun resolveBusinessImage(
         businessId: String,
-        userId: String,
-        imageName: String,
+        @Suppress("UNUSED_PARAMETER") userId: String,
+        @Suppress("UNUSED_PARAMETER") imageName: String,
         base64: String,
-        requestedUrl: String
-    ): String {
+        requestedUrl: String,
+        savedBase64: String,
+        savedUrl: String
+    ): ResolvedBusinessImage {
         val encoded = base64.trim()
         val url = requestedUrl.trim()
-        if (encoded.isBlank()) return url
-        if (encoded.startsWith("https://firebasestorage.googleapis.com/")) return encoded
+        if (encoded.isBlank()) return ResolvedBusinessImage(url = url, inlineBase64 = "")
+        if (encoded.startsWith("https://firebasestorage.googleapis.com/")) {
+            return ResolvedBusinessImage(url = encoded, inlineBase64 = "")
+        }
+        if (encoded == savedBase64 && (savedUrl.isNotBlank() || url.isNotBlank())) {
+            return ResolvedBusinessImage(url = savedUrl.ifBlank { url }, inlineBase64 = "")
+        }
+        if (encoded == savedBase64 && savedBase64.isNotBlank()) {
+            return ResolvedBusinessImage(
+                url = "",
+                inlineBase64 = compactBase64ForFirestore(encoded, rawBytes = null)
+            )
+        }
 
         require(encoded.length <= 1_000_000) { "Image exceeds the upload limit" }
-        val safeBusinessId = businessId.takeIf { it.matches(Regex("^[a-zA-Z0-9_-]{1,128}$")) }
-            ?: throw IllegalArgumentException("Invalid business ID for image upload")
+        require(businessId.matches(Regex("^[a-zA-Z0-9_-]{1,128}$"))) {
+            "Invalid business ID for image upload"
+        }
         val bytes = java.util.Base64.getDecoder().decode(encoded)
         require(bytes.isNotEmpty() && bytes.size <= 786_432) { "Image is empty or exceeds the upload limit" }
         val isPng = bytes.size >= 8 && bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() &&
@@ -1261,30 +1309,53 @@ class PosRepository(
         val isJpeg = bytes.size >= 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()
         require(isPng || isJpeg) { "Only PNG and JPEG images are supported" }
 
-        val contentType = if (isPng) "image/png" else "image/jpeg"
-        val extension = if (isPng) "png" else "jpg"
-        val contentHash = sha256Hex(bytes)
-        val imageRef = imageStorage.reference.child(
-            "users/$userId/businesses/$safeBusinessId/branding/$imageName-$contentHash.$extension"
+        return ResolvedBusinessImage(
+            url = url.ifBlank { savedUrl },
+            inlineBase64 = compactBase64ForFirestore(encoded, bytes)
         )
-        val metadata = StorageMetadata.Builder().setContentType(contentType).build()
+    }
 
+    private fun compactBase64ForFirestore(encoded: String, rawBytes: ByteArray?): String {
+        val maxInlineChars = 280_000
+        if (encoded.length <= maxInlineChars) return encoded
+        val decodedBytes = rawBytes ?: runCatching {
+            java.util.Base64.getDecoder().decode(encoded)
+        }.getOrNull() ?: return encoded.take(maxInlineChars)
+
+        val bitmap = BitmapFactory.decodeByteArray(decodedBytes, 0, decodedBytes.size)
+            ?: return encoded.take(maxInlineChars)
         return try {
-            imageRef.downloadUrl.await().toString()
-        } catch (error: StorageException) {
-            if (error.errorCode != StorageException.ERROR_OBJECT_NOT_FOUND) throw error
-
-            try {
-                imageRef.putBytes(bytes, metadata).await()
-                imageRef.downloadUrl.await().toString()
-            } catch (retryError: CancellationException) {
-                throw retryError
-            } catch (retryError: Exception) {
-                throw IllegalStateException(
-                    "Could not upload or retrieve the business image from Firebase Storage. Check the configured bucket and Storage access rules.",
-                    retryError
-                )
+            for (maxDim in listOf(384, 288, 224)) {
+                val longest = maxOf(bitmap.width, bitmap.height).coerceAtLeast(1)
+                val scale = (maxDim.toFloat() / longest.toFloat()).coerceAtMost(1f)
+                val targetW = (bitmap.width * scale).toInt().coerceAtLeast(1)
+                val targetH = (bitmap.height * scale).toInt().coerceAtLeast(1)
+                val scaled = if (targetW == bitmap.width && targetH == bitmap.height) {
+                    bitmap
+                } else {
+                    Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
+                }
+                val canvasBitmap = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+                try {
+                    val canvas = Canvas(canvasBitmap)
+                    canvas.drawColor(Color.WHITE)
+                    canvas.drawBitmap(scaled, 0f, 0f, null)
+                    for (quality in listOf(82, 68, 52, 38)) {
+                        val out = ByteArrayOutputStream()
+                        canvasBitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                        val candidate = java.util.Base64.getEncoder().encodeToString(out.toByteArray())
+                        if (candidate.length <= maxInlineChars) {
+                            return candidate
+                        }
+                    }
+                } finally {
+                    if (scaled !== bitmap) scaled.recycle()
+                    canvasBitmap.recycle()
+                }
             }
+            encoded.take(maxInlineChars)
+        } finally {
+            bitmap.recycle()
         }
     }
 

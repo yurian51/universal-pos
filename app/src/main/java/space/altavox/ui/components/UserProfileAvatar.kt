@@ -26,17 +26,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.google.firebase.storage.FirebaseStorage
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import java.io.File
 
 private const val MAX_PROFILE_PHOTO_BYTES = 786_432L
 private const val PROFILE_PHOTO_CACHE_KILOBYTES = 8 * 1024
@@ -83,6 +82,7 @@ fun UserProfileAvatar(
                 it.removePrefix(prefix).matches(PROFILE_PHOTO_FILE_NAME)
         }.orEmpty()
     }
+    val context = LocalContext.current
     var photoBitmap by remember(safePhotoPath) {
         mutableStateOf(profilePhotoCache.get(safePhotoPath)?.asImageBitmap())
     }
@@ -95,19 +95,20 @@ fun UserProfileAvatar(
             return@LaunchedEffect
         }
 
-        try {
-            val bytes = FirebaseStorage.getInstance().reference
-                .child(safePhotoPath)
-                .getBytes(MAX_PROFILE_PHOTO_BYTES)
-                .await()
-            val bitmap = withContext(Dispatchers.IO) { decodeProfilePhoto(bytes) }
-            if (bitmap != null) {
-                profilePhotoCache.put(safePhotoPath, bitmap)
-                photoBitmap = bitmap.asImageBitmap()
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
+        val localBitmap = withContext(Dispatchers.IO) {
+            runCatching {
+                val localFile = File(context.applicationContext.filesDir, safePhotoPath)
+                if (localFile.exists() && localFile.length() in 1L..MAX_PROFILE_PHOTO_BYTES) {
+                    decodeProfilePhoto(localFile.readBytes())
+                } else {
+                    null
+                }
+            }.getOrNull()
+        }
+        if (localBitmap != null) {
+            profilePhotoCache.put(safePhotoPath, localBitmap)
+            photoBitmap = localBitmap.asImageBitmap()
+        } else {
             photoBitmap = null
         }
     }

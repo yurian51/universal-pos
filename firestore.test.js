@@ -2064,5 +2064,55 @@ test("Business suite subcollections enforce tenant isolation, schema validation,
   await assertFails(
     bobDb.collection("businesses").doc("biz_1").collection("notifications").doc("ntf_1").get()
   );
+
+  // business setup & module flags update
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc("biz_1").update({
+      initialSetupComplete: true,
+      enableItemModule: true,
+      enableStockMaintenance: true,
+      enableManufacturingBom: false,
+      updatedAt: nowTs(),
+    })
+  );
+
+  // stocktakes member-scoped list succeeds for members and rejects unfiltered/rival queries
+  const stRef = aliceDb.collection("businesses").doc("biz_1").collection("stocktakes").doc("st_1");
+  await assertSucceeds(
+    stRef.set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID],
+      branchId: "br_1",
+      warehouseId: "wh_1",
+      scheduledDateIso: "2026-11-29",
+      status: "PENDING_APPROVAL",
+      reason: "Monthly cycle count",
+      lines: [{ productId: "prod_1", productName: "A4 Ream", expectedQty: 5, countedQty: 6 }],
+      createdByUid: ALICE_UID,
+      createdByName: "Alice Owner",
+      approvedByUid: "",
+      approvedByName: "",
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc("biz_1").collection("stocktakes")
+      .where("memberUids", "array-contains", ALICE_UID)
+      .get()
+  );
+  await assertFails(
+    bobDb.collection("businesses").doc("biz_1").collection("stocktakes").get()
+  );
+  await assertFails(
+    bobDb.collection("businesses").doc("biz_1").collection("stocktakes")
+      .where("memberUids", "array-contains", ALICE_UID)
+      .get()
+  );
+  await assertFails(
+    bobDb.collection("businesses").doc("biz_1").collection("stocktakes").doc("st_1").get()
+  );
 });
+
 
