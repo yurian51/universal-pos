@@ -107,6 +107,7 @@ fun DashboardScreen(
     val posColors = LocalPosColors.current
     val isSw = state.language == "sw"
     var showAllKpis by remember { mutableStateOf(false) }
+    var showWhatsNew by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -233,6 +234,12 @@ fun DashboardScreen(
                         }
                     }
                 }
+            }
+        }
+
+        if (showWhatsNew) {
+            item {
+                WhatsNewCard(isSw = isSw, onDismiss = { showWhatsNew = false })
             }
         }
 
@@ -411,6 +418,10 @@ fun DashboardScreen(
             }
         }
 
+        item { TodayVsYesterdayCard(metrics = metrics, currency = currency, isSw = isSw) }
+
+        item { SmartInsightsCard(metrics = metrics, currency = currency, isSw = isSw) }
+
         item {
             val totalExp = metrics.monthExpensesTotalMinor
             Card(
@@ -571,6 +582,12 @@ fun DashboardScreen(
                 isSw = state.language == "sw"
             )
         }
+
+        item { PeakHoursCard(metrics = metrics, currency = currency, isSw = isSw) }
+
+        item { PaymentMixCard(metrics = metrics, isSw = isSw) }
+
+        item { TopCustomersCard(metrics = metrics, currency = currency, isSw = isSw) }
 
         item {
             Card(

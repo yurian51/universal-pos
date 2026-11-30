@@ -184,9 +184,17 @@ data class DashboardMetrics(
     val outOfStockProducts: List<Product> = emptyList(),
     val topProducts: List<TopProductMetric> = emptyList(),
     val branchPerformance: List<BranchMetric> = emptyList(),
-    val sevenDayTrend: List<DailyChartPoint> = emptyList(),
-    val thirtyDayTrend: List<DailyChartPoint> = emptyList()
-)
+  val sevenDayTrend: List<DailyChartPoint> = emptyList(),
+  val thirtyDayTrend: List<DailyChartPoint> = emptyList(),
+  val yesterdaySalesMinor: Long = 0L,
+  val yesterdayTransactionCount: Int = 0,
+  val todayAverageBasketMinor: Long = 0L,
+  val hourlySalesToday: List<Long> = List(24) { 0L },
+  val peakHourToday: Int = -1,
+  val paymentMixThisMonth: List<Pair<String, Int>> = emptyList(),
+  val topCustomersThisMonth: List<Pair<String, Long>> = emptyList(),
+  val overdueCreditSalesCount: Int = 0
+  )
 
 data class PosLocalState(
     val isBootstrapping: Boolean = true,
@@ -3469,11 +3477,26 @@ class PosViewModel @AssistedInject constructor(
         val productAgg = mutableMapOf<String, Pair<Long, Long>>()
         val branchAgg = mutableMapOf<String, Pair<Long, Int>>()
 
+        val yesterdayCal = (nowCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }
+        val yesterdayYear = yesterdayCal.get(Calendar.YEAR)
+        val yesterdayDay = yesterdayCal.get(Calendar.DAY_OF_YEAR)
+        val todayIso = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = tz }.format(nowCal.time)
+        var yesterdaySales = 0L
+        var yesterdayTxCount = 0
+        val hourlyToday = LongArray(24)
+        val paymentMixAgg = mutableMapOf<String, Int>()
+        val customerAgg = mutableMapOf<String, Long>()
+        var overdueCreditCount = 0
+
         for (sale in validSales) {
             val netSale = (sale.totalMinor - sale.refundedMinor).coerceAtLeast(0L)
             totalRevenue += sale.totalMinor
             totalRefunded += sale.refundedMinor
             totalCogs += sale.costOfGoodsMinor
+
+            if (sale.dueAmountMinor > 0L && sale.dueDateIso.length >= 10 && sale.dueDateIso.take(10) < todayIso) {
+                overdueCreditCount += 1
+            }
 
             // Missing timestamps must not be silently treated as sales from today.
             // Keep the sale in lifetime totals, but only dated sales belong in period metrics.
@@ -3482,9 +3505,23 @@ class PosViewModel @AssistedInject constructor(
                 if (saleCal.get(Calendar.YEAR) == todayYear && saleCal.get(Calendar.DAY_OF_YEAR) == todayDay) {
                     todaySales += netSale
                     todayTxCount += 1
+                    hourlyToday[saleCal.get(Calendar.HOUR_OF_DAY)] += netSale
+                }
+                if (saleCal.get(Calendar.YEAR) == yesterdayYear && saleCal.get(Calendar.DAY_OF_YEAR) == yesterdayDay) {
+                    yesterdaySales += netSale
+                    yesterdayTxCount += 1
                 }
                 if (saleCal.get(Calendar.YEAR) == todayYear && saleCal.get(Calendar.MONTH) == todayMonth) {
                     monthSales += netSale
+                    sale.paymentSummary.split("+")
+                        .map { it.trim() }
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                        .forEach { method -> paymentMixAgg[method] = (paymentMixAgg[method] ?: 0) + 1 }
+                    val customerLabel = sale.customerName.trim()
+                    if (customerLabel.isNotBlank() && !customerLabel.equals("Walk-in Customer", ignoreCase = true)) {
+                        customerAgg[customerLabel] = (customerAgg[customerLabel] ?: 0L) + netSale
+                    }
                 }
                 if (saleCal.get(Calendar.YEAR) == prevYear && saleCal.get(Calendar.MONTH) == prevMonth) {
                     prevMonthSales += netSale
@@ -3577,7 +3614,15 @@ class PosViewModel @AssistedInject constructor(
             topProducts = topProducts,
             branchPerformance = branchPerf,
             sevenDayTrend = trend,
-            thirtyDayTrend = thirtyDayTrend
+            thirtyDayTrend = thirtyDayTrend,
+            yesterdaySalesMinor = yesterdaySales,
+            yesterdayTransactionCount = yesterdayTxCount,
+            todayAverageBasketMinor = if (todayTxCount > 0) todaySales / todayTxCount else 0L,
+            hourlySalesToday = hourlyToday.toList(),
+            peakHourToday = hourlyToday.withIndex().maxByOrNull { it.value }?.takeIf { it.value > 0L }?.index ?: -1,
+            paymentMixThisMonth = paymentMixAgg.entries.sortedByDescending { it.value }.map { it.key to it.value },
+            topCustomersThisMonth = customerAgg.entries.sortedByDescending { it.value }.take(5).map { it.key to it.value },
+            overdueCreditSalesCount = overdueCreditCount
         )
     }
 
