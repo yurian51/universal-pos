@@ -64,6 +64,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.json.JSONObject
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.model.Business
 import space.altavox.domain.model.PosPermission
@@ -141,11 +142,14 @@ fun InvoiceTemplateSelectionScreen(
     var footerNote by remember(baseBiz.id, baseBiz.receiptFooter) {
         mutableStateOf(baseBiz.receiptFooter)
     }
+    var printOptions by remember(baseBiz.id, baseBiz.invoicePrintSettingsJson) {
+        mutableStateOf(parseInvoicePrintOptions(baseBiz.invoicePrintSettingsJson))
+    }
     var actionFeedback by remember { mutableStateOf<String?>(null) }
 
     val draftBusiness = remember(
         baseBiz, selectedStyle, accentHex, showLogo, showQr, qrSize, printerWidthMm,
-        showTaxTable, showAmountInWords, showPartyBalance, bankDetails, termsText, signatureLabel, headerNote, footerNote
+        showTaxTable, showAmountInWords, showPartyBalance, bankDetails, termsText, signatureLabel, headerNote, footerNote, printOptions
     ) {
         val cleanHex = accentHex.trim().let {
             if (Regex("^#[0-9A-Fa-f]{6}$").matches(it)) it else selectedStyle.defaultAccentHex
@@ -164,7 +168,8 @@ fun InvoiceTemplateSelectionScreen(
             invoiceTermsAndConditions = termsText.trim(),
             invoiceSignatureLabel = signatureLabel.trim().ifBlank { "Authorized Signatory" },
             receiptHeaderNote = headerNote.trim().take(180),
-            receiptFooter = footerNote.trim()
+            receiptFooter = footerNote.trim(),
+            invoicePrintSettingsJson = JSONObject().apply { printOptions.forEach { (key, value) -> put(key, value) } }.toString()
         )
     }
 
@@ -300,6 +305,7 @@ fun InvoiceTemplateSelectionScreen(
                         signatureLabel = baseBiz.invoiceSignatureLabel.ifBlank { "Authorized Signatory" }
                         headerNote = baseBiz.receiptHeaderNote
                         footerNote = baseBiz.receiptFooter
+                        printOptions = defaultInvoicePrintOptions
                         actionFeedback = if (isSw) "Imerejeshwa kwenye mipangilio iliyohifadhiwa" else "Reset to saved configuration"
                     },
                     modifier = Modifier.testTag("invoice_templates_reset_button")
@@ -472,6 +478,8 @@ fun InvoiceTemplateSelectionScreen(
                                 onHeaderNoteChange = { headerNote = it },
                                 footerNote = footerNote,
                                 onFooterNoteChange = { footerNote = it },
+                                printOptions = printOptions,
+                                onPrintOptionsChange = { printOptions = it },
                                 isSw = isSw
                             )
                         }
@@ -597,6 +605,8 @@ fun InvoiceTemplateSelectionScreen(
                         onHeaderNoteChange = { headerNote = it },
                         footerNote = footerNote,
                         onFooterNoteChange = { footerNote = it },
+                        printOptions = printOptions,
+                        onPrintOptionsChange = { printOptions = it },
                         isSw = isSw
                     )
                 }
@@ -824,6 +834,8 @@ private fun TemplateCustomizationPanel(
     onHeaderNoteChange: (String) -> Unit,
     footerNote: String,
     onFooterNoteChange: (String) -> Unit,
+    printOptions: Map<String, Boolean>,
+    onPrintOptionsChange: (Map<String, Boolean>) -> Unit,
     isSw: Boolean
 ) {
     val posColors = LocalPosColors.current
@@ -962,6 +974,14 @@ private fun TemplateCustomizationPanel(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
+            HorizontalDivider()
+            Text(if (isSw) "Mipangilio ya Uchapishaji" else "Advanced Print Options", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            val optionLabels = if (isSw) mapOf("showAddress" to "Anwani", "showEmail" to "Barua pepe", "showPhone" to "Simu", "showTaxId" to "TIN / VRN", "showSerial" to "Namba za bidhaa", "showItemTax" to "Kodi kwa bidhaa", "showItemDiscount" to "Punguzo kwa bidhaa", "showReceived" to "Kiasi kilichopokelewa", "showBalance" to "Salio", "showPaymentMode" to "Njia ya malipo", "repeatHeader" to "Rudia kichwa cha jedwali", "pageNumbers" to "Namba za kurasa", "acknowledgement" to "Hati ya uthibitisho") else mapOf("showAddress" to "Business address", "showEmail" to "Email address", "showPhone" to "Phone number", "showTaxId" to "TIN / VRN", "showSerial" to "Item serial numbers", "showItemTax" to "Per-item tax column", "showItemDiscount" to "Per-item discount column", "showReceived" to "Received amount", "showBalance" to "Balance due", "showPaymentMode" to "Payment mode", "repeatHeader" to "Repeat table header", "pageNumbers" to "Page numbers", "acknowledgement" to "Acknowledgement slip")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                optionLabels.forEach { (key, label) ->
+                    FilterChip(selected = printOptions[key] ?: true, onClick = { onPrintOptionsChange(printOptions + (key to !(printOptions[key] ?: true))) }, label = { Text(label, style = MaterialTheme.typography.labelSmall) }, modifier = Modifier.testTag("print_option_$key"))
+                }
+            }
         }
     }
 }
@@ -1344,3 +1364,10 @@ private fun PreviewHeaderRow(
 
 private fun parseComposeColor(hex: String, fallback: Color): Color =
     runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrDefault(fallback)
+
+private val defaultInvoicePrintOptions = mapOf("showAddress" to true, "showEmail" to true, "showPhone" to true, "showTaxId" to true, "showSerial" to true, "showItemTax" to true, "showItemDiscount" to true, "showReceived" to true, "showBalance" to true, "showPaymentMode" to true, "repeatHeader" to true, "pageNumbers" to true, "acknowledgement" to false)
+
+private fun parseInvoicePrintOptions(raw: String): Map<String, Boolean> = runCatching {
+    val json = JSONObject(raw)
+    defaultInvoicePrintOptions.mapValues { (key, fallback) -> json.optBoolean(key, fallback) }
+}.getOrDefault(defaultInvoicePrintOptions)
