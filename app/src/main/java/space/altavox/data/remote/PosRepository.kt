@@ -1,0 +1,5881 @@
+package space.altavox.data.remote
+
+import android.content.Context
+import androidx.room.withTransaction
+import space.altavox.R
+import space.altavox.data.local.CachedCustomerEntity
+import space.altavox.data.local.CachedProductEntity
+import space.altavox.data.local.OfflineExpenseQueueEntity
+import space.altavox.data.local.OfflineSaleQueueEntity
+import space.altavox.data.local.OfflineSyncStates
+import space.altavox.data.local.OutboxEventEntity
+import space.altavox.data.local.ParkedCartEntity
+import space.altavox.data.local.ServiceOrderEntity
+import space.altavox.data.local.PosDatabase
+import space.altavox.domain.automation.AutomationEventTypes
+import space.altavox.domain.automation.PosDomainEvent
+import space.altavox.domain.finance.AccountingEngine
+import space.altavox.domain.numbering.DocumentNumberFormatter
+import space.altavox.domain.numbering.DocumentType
+import space.altavox.domain.numbering.FinancialYear
+import space.altavox.domain.finance.ExpenseValidationEngine
+import space.altavox.domain.finance.CartItem
+import space.altavox.domain.finance.TaxCalculationType
+import space.altavox.domain.finance.PaymentGatewayRegistry
+import space.altavox.domain.finance.PaymentMethod
+import space.altavox.domain.finance.PaymentTransactionStatus
+import space.altavox.domain.finance.PosCalculator
+import space.altavox.domain.finance.CashDrawerReconciliationEngine
+import space.altavox.domain.finance.SplitPaymentEntry
+import space.altavox.domain.model.AuditLog
+import space.altavox.domain.model.Branch
+import space.altavox.domain.model.Business
+import space.altavox.domain.model.BusinessDefaults
+import space.altavox.domain.model.BusinessMember
+import space.altavox.domain.model.CashSession
+import space.altavox.domain.model.Customer
+import space.altavox.domain.model.DiningTable
+import space.altavox.domain.model.Expense
+import space.altavox.domain.model.GlobalAnnouncement
+import space.altavox.domain.model.JournalEntry
+import space.altavox.domain.model.LedgerAccount
+import space.altavox.domain.model.PaymentRecord
+import space.altavox.domain.model.PosPermission
+import space.altavox.domain.model.PlatformAdminAccess
+import space.altavox.domain.model.PosRole
+import space.altavox.domain.model.Product
+import space.altavox.domain.model.PurchaseOrder
+import space.altavox.domain.model.RefundRecord
+import space.altavox.domain.model.ReturnLineItem
+import space.altavox.domain.model.RolePermissionMatrix
+import space.altavox.domain.model.Sale
+import space.altavox.domain.model.ServiceOrder
+import space.altavox.domain.model.StockMovement
+import space.altavox.domain.model.Supplier
+import space.altavox.domain.model.UserDirectoryEntry
+import space.altavox.domain.model.UserProfile
+import space.altavox.domain.model.Warehouse
+import space.altavox.domain.settings.InvoiceTemplateDefinition
+import space.altavox.domain.settings.IntegrationConnection
+import space.altavox.domain.settings.IntegrationStatus
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.snapshots
+import com.google.firebase.storage.FirebaseStorage
+import com.google.firebase.storage.StorageException
+import com.google.firebase.storage.StorageMetadata
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+import java.security.MessageDigest
+
+sealed interface SaleSubmissionResult {
+    data class Synchronized(
+        val saleId: String,
+        val receiptNumber: String,
+        val isReplay: Boolean = false
+    ) : SaleSubmissionResult
+    data class QueuedOffline(
+        val localId: String,
+        val receiptNumber: String,
+        val reason: String,
+        val isReplay: Boolean = false
+    ) : SaleSubmissionResult
+}
+
+data class SyncRunSummary(
+    val syncedCount: Int,
+    val failedCount: Int,
+    val reconciliationCount: Int
+)
+
+class PosRepository(
+    private val db: FirebaseFirestore,
+    private val localDb: PosDatabase? = null,
+    private val auth: FirebaseAuth = Firebase.auth,
+    private val appContext: Context? = null,
+    private val localEventBus: space.altavox.data.automation.LocalEventBus? = null
+) {
+    constructor(context: Context) : this(
+        db = FirebaseFirestore.getInstance(
+            context.applicationContext.getString(R.string.firestore_database_id)
+        ),
+        localDb = PosDatabase.getInstance(context.applicationContext),
+        auth = Firebase.auth,
+        appContext = context.applicationContext,
+        localEventBus = null
+    )
+
+    val engineRepo: EngineRepository by lazy {
+        EngineRepository(db = db, localDb = localDb, auth = auth)
+    }
+
+    val suiteRepo: BusinessSuiteRepository by lazy {
+        BusinessSuiteRepository(db = db, auth = auth)
+    }
+
+    private fun requireUserId(): String =
+        auth.currentUser?.uid
+            ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
+
+    private val imageStorage by lazy { FirebaseStorage.getInstance() }
+
+    private val platformAdminAllowed: Boolean
+        get() = auth.isVerifiedPlatformAdmin()
+
+    fun isPlatformAdminUser(): Boolean = platformAdminAllowed
+
+    private fun sanitizeId(raw: String): String =
+        raw.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120).ifBlank { UUID.randomUUID().toString() }
+
+    private fun saleRequestFingerprint(
+        businessId: String,
+        branchId: String,
+        cashierUid: String,
+        customer: Customer?,
+        cartItems: List<CartItem>,
+        totals: space.altavox.domain.finance.SaleTotals,
+        cartDiscountMinor: Long,
+        cartDiscountPercent: Int,
+        payments: List<SplitPaymentEntry>,
+        notes: String,
+        prescriptionRef: String,
+        tableName: String
+    ): String {
+        val canonical = JSONObject().apply {
+            put("businessId", businessId)
+            put("branchId", branchId)
+            put("cashierUid", cashierUid)
+            put("customerId", customer?.id.orEmpty())
+            put("cartDiscountMinor", cartDiscountMinor)
+            put("cartDiscountPercent", cartDiscountPercent)
+            put("subtotalMinor", totals.subtotalMinor)
+            put("discountMinor", totals.totalDiscountMinor)
+            put("taxMinor", totals.taxMinor)
+            put("additionalChargeMinor", totals.additionalChargeMinor)
+            put("roundOffMinor", totals.roundOffMinor)
+            put("totalMinor", totals.totalMinor)
+            put("costOfGoodsMinor", totals.costOfGoodsMinor)
+            put("items", JSONArray().apply {
+                cartItems.forEach { item ->
+                    put(
+                        JSONObject().apply {
+                            put("productId", item.productId)
+                            put("sku", item.sku)
+                            put("qty", item.effectiveStockUnitsForDeduction)
+                            put("qtyDecimal", item.effectiveQty.stripTrailingZeros().toPlainString())
+                            put("unitPriceMinor", item.unitPriceMinor)
+                            put("unitCostMinor", item.unitCostMinor)
+                            put("lineDiscountMinor", item.effectiveLineDiscountMinor)
+                            put("taxRateBps", item.taxRateBps)
+                            put("taxCalculationType", item.taxCalculationType.name)
+                            put("fixedTaxMinorPerUnit", item.fixedTaxMinorPerUnit)
+                            put("netLineMinor", item.netLineMinor)
+                        }
+                    )
+                }
+            })
+            put("payments", JSONArray().apply {
+                payments.forEach { payment ->
+                    put(
+                        JSONObject().apply {
+                            put("method", payment.method.name)
+                            put("amountMinor", payment.amountMinor)
+                            put("reference", payment.reference.trim())
+                        }
+                    )
+                }
+            })
+            put("notes", notes.take(300))
+            put("prescriptionRef", prescriptionRef.take(120))
+            put("tableName", tableName.take(80))
+        }.toString()
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(canonical.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    }
+
+    private fun newDocId(prefix: String): String =
+        "${prefix}_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+
+    private suspend fun enqueueAutomationOutbox(
+        event: PosDomainEvent,
+        webhookSlug: String
+    ) {
+        val bus = localEventBus
+        if (bus != null) {
+            runCatching {
+                bus.publish(event = event, webhookSlug = webhookSlug, triggerWorkManager = true)
+            }
+            return
+        }
+        val dao = localDb?.outboxEventDao() ?: return
+        runCatching {
+            val existing = dao.countActiveOrAckedByCorrelation(event.organizationId, event.correlationId)
+            if (existing > 0) return@runCatching
+            val storedPayload = JSONObject().apply {
+                put("webhookSlug", webhookSlug)
+                put("envelope", JSONObject(event.toEnvelopeJson()))
+            }.toString()
+            dao.upsert(
+                OutboxEventEntity(
+                    id = event.eventId,
+                    businessId = event.organizationId,
+                    branchId = event.branchId,
+                    eventType = event.eventType,
+                    correlationId = event.correlationId,
+                    payloadVersion = 1,
+                    payloadJson = storedPayload,
+                    status = OfflineSyncStates.QUEUED,
+                    createdEpochMs = event.epochMs
+                )
+            )
+            appContext?.let { ctx ->
+                space.altavox.nativebridge.services.BackgroundSyncService(ctx)
+                    .triggerImmediateSync(event.organizationId)
+            }
+        }
+    }
+
+    private fun <T> safeCollectionFlow(
+        path: String,
+        flowFactory: (String) -> Flow<List<T>>
+    ): Flow<List<T>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            flowFactory(uid).catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                val exceptionToLog = firestoreError ?: (error as? Exception)
+                if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                    handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                }
+                throw error
+            }
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // Bootstrap & Workspace Setup
+    // -------------------------------------------------------------------------
+    suspend fun ensureWorkspaceBootstrapped(
+        displayName: String,
+        email: String
+    ): Result<UserProfile> {
+        return try {
+            val uid = requireUserId()
+            val userRef = db.collection("users").document(uid)
+            val existingUserSnap = userRef.get().await()
+            val existingUser = existingUserSnap.toObject(
+                UserProfile::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            )
+            if (existingUser != null && existingUser.activeBusinessId.isNotBlank()) {
+                upsertUserDirectoryEntry(uid, existingUser.displayName.ifBlank { displayName }, email.ifBlank { existingUser.email })
+                return Result.success(existingUser)
+            }
+
+            // Check if user already owns/belongs to a business
+            val bizSnap = db.collection("businesses")
+                .memberScopedQuery(uid, platformAdminAllowed)
+                .limit(1)
+                .get()
+                .await()
+
+            val businessId: String
+            val branchId: String
+
+            if (!bizSnap.isEmpty) {
+                val existingBiz = bizSnap.documents.first()
+                businessId = existingBiz.id
+                val branchesSnap = db.collection("businesses").document(businessId)
+                    .collection("branches")
+                    .memberScopedQuery(uid, platformAdminAllowed)
+                    .limit(1)
+                    .get()
+                    .await()
+                branchId = branchesSnap.documents.firstOrNull()?.id ?: ""
+            } else {
+                businessId = newDocId("biz")
+                branchId = newDocId("br")
+                val warehouseId = newDocId("wh")
+                val cleanName = displayName.ifBlank { "Store Owner" }.take(80)
+                val bizName = "${cleanName.split(" ").firstOrNull().orEmpty().ifBlank { "Karibu" }} Enterprise"
+
+                val bizRef = db.collection("businesses").document(businessId)
+                bizRef.set(
+                    mapOf(
+                        "name" to bizName,
+                        "businessType" to "Retail",
+                        "initialSetupComplete" to false,
+                        "country" to "Tanzania",
+                        "currency" to "TZS",
+                        "timezone" to java.util.TimeZone.getDefault().id,
+                        "taxRateBps" to 1800L,
+                        "tinNumber" to "",
+                        "vatNumber" to "",
+                        "address" to "",
+                        "phone" to "",
+                        "logoBase64" to "",
+                        "receiptHeaderNote" to "",
+                        "receiptFooter" to "Thank you for shopping with us! Karibu tena.",
+                        "showLogoOnReceipt" to true,
+                        "showQrOnReceipt" to true,
+                        "receiptQrSize" to "COMPACT",
+                        "printerWidthMm" to 80L,
+                        "enableRestaurantModule" to false,
+                        "enablePharmacyModule" to false,
+                        "taxInclusivePricing" to false,
+                        "allowNegativeStock" to false,
+                        "ownerId" to uid,
+                        "memberUids" to listOf(uid),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+
+                val batch = db.batch()
+                val branchRef = bizRef.collection("branches").document(branchId)
+                batch.set(
+                    branchRef,
+                    mapOf(
+                        "businessId" to businessId,
+                        "ownerId" to uid,
+                        "memberUids" to listOf(uid),
+                        "name" to "Headquarters Branch",
+                        "code" to "HQ-01",
+                        "address" to "",
+                        "phone" to "",
+                        "managerName" to cleanName,
+                        "isMain" to true,
+                        "isActive" to true,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                val whRef = bizRef.collection("warehouses").document(warehouseId)
+                batch.set(
+                    whRef,
+                    mapOf(
+                        "businessId" to businessId,
+                        "ownerId" to uid,
+                        "memberUids" to listOf(uid),
+                        "branchId" to branchId,
+                        "name" to "Main Store Warehouse",
+                        "location" to "HQ-01",
+                        "isDefault" to true,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                val memberRef = bizRef.collection("members").document(sanitizeId(uid))
+                batch.set(
+                    memberRef,
+                    mapOf(
+                        "businessId" to businessId,
+                        "ownerId" to uid,
+                        "memberUids" to listOf(uid),
+                        "userId" to uid,
+                        "displayName" to cleanName,
+                        "email" to email.take(150),
+                        "role" to PosRole.BUSINESS_OWNER.name,
+                        "branchId" to branchId,
+                        "permissions" to RolePermissionMatrix.defaultPermissionsFor(PosRole.BUSINESS_OWNER).map { it.name },
+                        "isActive" to true,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
+                batch.set(
+                    auditRef,
+                    mapOf(
+                        "businessId" to businessId,
+                        "ownerId" to uid,
+                        "memberUids" to listOf(uid),
+                        "actorUid" to uid,
+                        "actorName" to cleanName,
+                        "actorRole" to PosRole.BUSINESS_OWNER.name,
+                        "action" to "BUSINESS_BOOTSTRAP",
+                        "entityType" to "BUSINESS",
+                        "entityId" to businessId,
+                        "details" to "Initialized workspace $bizName (TZS, ${java.util.TimeZone.getDefault().id})",
+                        "branchId" to branchId,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                AccountingEngine.DEFAULT_ACCOUNTS.forEach { acc ->
+                    batch.set(
+                        bizRef.collection("accounts").document("acc_${acc.code}"),
+                        mapOf(
+                            "businessId" to businessId,
+                            "ownerId" to uid,
+                            "memberUids" to listOf(uid),
+                            "code" to acc.code,
+                            "name" to acc.name,
+                            "accountType" to acc.accountType,
+                            "normalSide" to acc.normalSide,
+                            "isSystem" to true,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+
+                batch.commit().await()
+            }
+
+            if (existingUser != null) {
+                userRef.update(
+                    mapOf(
+                        "displayName" to displayName.ifBlank { existingUser.displayName }.ifBlank { "Store User" }.take(100),
+                        "email" to email.ifBlank { existingUser.email }.take(150),
+                        "activeBusinessId" to businessId,
+                        "activeBranchId" to branchId,
+                        "language" to (if (existingUser.language == "sw") "sw" else "en"),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                val profilePayload = mapOf(
+                    "userId" to uid,
+                    "displayName" to displayName.ifBlank { "Store User" }.take(100),
+                    "email" to email.take(150),
+                    "activeBusinessId" to businessId,
+                    "activeBranchId" to branchId,
+                    "language" to "en",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                userRef.set(profilePayload).await()
+            }
+            upsertUserDirectoryEntry(uid, displayName.ifBlank { "Store User" }, email)
+            val refreshed = userRef.get().await().toObject(
+                UserProfile::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ) ?: UserProfile(
+                id = uid,
+                userId = uid,
+                displayName = displayName,
+                email = email,
+                activeBusinessId = businessId,
+                activeBranchId = branchId,
+                language = "en"
+            )
+            Result.success(refreshed)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "users")
+            Result.failure(e)
+        }
+    }
+
+    private fun sha256Hex(raw: String): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(raw.toByteArray(Charsets.UTF_8))
+            .joinToString("") { b -> "%02x".format(b.toInt() and 0xff) }
+
+    private fun sha256Hex(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(bytes)
+            .joinToString("") { b -> "%02x".format(b.toInt() and 0xff) }
+
+    private suspend fun upsertUserDirectoryEntry(uid: String, displayName: String, email: String) {
+        val normalizedEmail = email.trim().lowercase()
+        if (normalizedEmail.isBlank() || !normalizedEmail.contains("@")) return
+        val emailHash = sha256Hex(normalizedEmail)
+        runCatching {
+            db.collection("user_directory").document(emailHash).set(
+                mapOf(
+                    "userId" to uid,
+                    "displayName" to displayName.ifBlank { "Store User" }.take(100),
+                    "email" to normalizedEmail.take(150),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+    }
+
+    suspend fun lookupUserByEmail(email: String): Result<UserDirectoryEntry?> {
+        return try {
+            requireUserId()
+            val normalizedEmail = email.trim().lowercase()
+            if (normalizedEmail.isBlank() || !normalizedEmail.contains("@")) {
+                return Result.failure(IllegalArgumentException("Enter a valid email address."))
+            }
+            val emailHash = sha256Hex(normalizedEmail)
+            val snap = db.collection("user_directory").document(emailHash).get().await()
+            val entry = if (snap.exists()) {
+                snap.toObject(UserDirectoryEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            } else {
+                null
+            }
+            Result.success(entry)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, "user_directory")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateUserWorkspaceSelection(
+        businessId: String,
+        branchId: String,
+        language: String
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("users").document(uid)
+            val normalizedLanguage = if (language == "sw") "sw" else "en"
+            ref.update(
+                mapOf(
+                    "activeBusinessId" to businessId,
+                    "activeBranchId" to branchId,
+                    "language" to normalizedLanguage,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users")
+            Result.failure(e)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Real-Time Firestore Observations (Scoped with memberUids)
+    // -------------------------------------------------------------------------
+    fun observeBusinesses(): Flow<List<Business>> {
+        return safeCollectionFlow("businesses") { uid ->
+            db.collection("businesses")
+                .memberScopedQuery(uid, platformAdminAllowed)
+                .snapshots()
+                .map { it.toObjects(Business::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+        }
+    }
+
+    fun observeGlobalAnnouncements(): Flow<List<GlobalAnnouncement>> = flow {
+        emit(emptyList())
+    }
+
+    fun observeGlobalAnnouncementReadIds(): Flow<List<String>> = flow {
+        emit(emptyList())
+    }
+
+    fun observeBranches(businessId: String): Flow<List<Branch>> {
+        val path = "businesses/$businessId/branches"
+        return safeCollectionFlow(path) { uid ->
+            db.collection("businesses").document(businessId).collection("branches")
+                .memberScopedQuery(uid, platformAdminAllowed)
+                .snapshots()
+                .map { it.toObjects(Branch::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+        }
+    }
+
+    fun observeWarehouses(businessId: String): Flow<List<Warehouse>> {
+        val path = "businesses/$businessId/warehouses"
+        return safeCollectionFlow(path) { uid ->
+            db.collection("businesses").document(businessId).collection("warehouses")
+                .memberScopedQuery(uid, platformAdminAllowed)
+                .snapshots()
+                .map { it.toObjects(Warehouse::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+        }
+    }
+
+    fun observeInvoiceTemplates(businessId: String): Flow<List<InvoiceTemplateDefinition>> {
+        val path = "businesses/$businessId/invoice_templates"
+        return safeCollectionFlow(path) { uid ->
+            db.collection("businesses").document(businessId).collection("invoice_templates")
+                .memberScopedQuery(uid, platformAdminAllowed)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.documents.mapNotNull { doc ->
+                        InvoiceTemplateDefinition(
+                            id = doc.id,
+                            businessId = businessId,
+                            name = doc.getString("name").orEmpty(),
+                            paperWidthMm = doc.getLong("paperWidthMm")?.toInt() ?: 80,
+                            showLogo = doc.getBoolean("showLogo") ?: true,
+                            showTaxBreakdown = doc.getBoolean("showTaxBreakdown") ?: true,
+                            showQrVerification = doc.getBoolean("showQrVerification") ?: false,
+                            footerText = doc.getString("footerText").orEmpty(),
+                            isDefault = doc.getBoolean("isDefault") ?: false,
+                            isActive = doc.getBoolean("isActive") ?: true
+                        ).validate().getOrNull()
+                    }.sortedWith(compareByDescending<InvoiceTemplateDefinition> { it.isDefault }.thenBy { it.name.lowercase() })
+                }
+        }
+    }
+
+    fun observeIntegrationConnections(businessId: String): Flow<List<IntegrationConnection>> {
+        val path = "businesses/$businessId/integration_connections"
+        return safeCollectionFlow(path) { uid ->
+            db.collection("businesses").document(businessId).collection("integration_connections")
+                .memberScopedQuery(uid, platformAdminAllowed)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.documents.mapNotNull { doc ->
+                        IntegrationConnection(
+                            id = doc.id,
+                            businessId = businessId,
+                            providerCode = doc.getString("providerCode").orEmpty(),
+                            credentialReference = doc.getString("credentialReference").orEmpty(),
+                            status = runCatching {
+                                IntegrationStatus.valueOf(doc.getString("status") ?: IntegrationStatus.NEEDS_CONFIGURATION.name)
+                            }.getOrDefault(IntegrationStatus.NEEDS_CONFIGURATION),
+                            lastVerifiedAtEpochMs = doc.getLong("lastVerifiedAtEpochMs"),
+                            verificationReference = doc.getString("verificationReference"),
+                            isActive = doc.getBoolean("isActive") ?: true
+                        ).validate().getOrNull()
+                    }.sortedBy { it.providerCode }
+                }
+        }
+    }
+
+    fun observeMembers(businessId: String): Flow<List<BusinessMember>> {
+        val path = "businesses/$businessId/members"
+        return safeCollectionFlow(path) { uid ->
+            db.collection("businesses").document(businessId).collection("members")
+                .memberScopedQuery(uid, platformAdminAllowed)
+                .snapshots()
+                .map { it.toObjects(BusinessMember::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+        }
+    }
+
+    /**
+     * Business-scoped cloud stream for service jobs. Room remains the UI source;
+     * callers merge snapshots into Room so the production queue works offline.
+     */
+    fun observeServiceOrders(businessId: String): Flow<List<ServiceOrderEntity>> {
+        val path = "businesses/$businessId/service_orders"
+        return safeCollectionFlow(path) { uid ->
+            db.collection("businesses").document(businessId)
+                .collection("service_orders")
+                .memberScopedQuery(uid, platformAdminAllowed)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.documents.mapNotNull { doc ->
+                        val storedBusinessId = doc.getString("businessId") ?: return@mapNotNull null
+                        if (storedBusinessId != businessId) return@mapNotNull null
+                        val finishing = (doc.get("finishing") as? List<*>)
+                            ?.filterIsInstance<String>()
+                            .orEmpty()
+                        val createdAt = doc.getTimestamp("createdAt")?.toDate()?.time ?: 0L
+                        val updatedAt = doc.getTimestamp("updatedAt")?.toDate()?.time ?: createdAt
+                        ServiceOrderEntity(
+                            id = doc.id,
+                            businessId = storedBusinessId,
+                            branchId = doc.getString("branchId").orEmpty(),
+                            orderNumber = doc.getString("orderNumber").orEmpty(),
+                            customerId = doc.getString("customerId").orEmpty(),
+                            customerName = doc.getString("customerName").orEmpty(),
+                            customerPhone = doc.getString("customerPhone").orEmpty(),
+                            serviceProductId = doc.getString("serviceProductId").orEmpty(),
+                            serviceName = doc.getString("serviceName").orEmpty(),
+                            serviceCategory = doc.getString("serviceCategory").orEmpty(),
+                            quantity = doc.getLong("quantity") ?: 1L,
+                            unit = doc.getString("unit").orEmpty(),
+                            paperSize = doc.getString("paperSize").orEmpty(),
+                            paperType = doc.getString("paperType").orEmpty(),
+                            printSides = doc.getString("printSides").orEmpty(),
+                            colourMode = doc.getString("colourMode").orEmpty(),
+                            pageCount = doc.getLong("pageCount") ?: 0L,
+                            copyCount = doc.getLong("copyCount") ?: 1L,
+                            finishingJson = JSONArray(finishing).toString(),
+                            eventDateIso = doc.getString("eventDateIso").orEmpty(),
+                            dueDateIso = doc.getString("dueDateIso").orEmpty(),
+                            designNotes = doc.getString("designNotes").orEmpty(),
+                            customerInstructions = doc.getString("customerInstructions").orEmpty(),
+                            quotedAmountMinor = doc.getLong("quotedAmountMinor") ?: 0L,
+                            depositAmountMinor = doc.getLong("depositAmountMinor") ?: 0L,
+                            balanceAmountMinor = doc.getLong("balanceAmountMinor") ?: 0L,
+                            status = doc.getString("status") ?: "RECEIVED",
+                            statusNote = doc.getString("statusNote").orEmpty(),
+                            createdEpochMs = doc.getLong("createdEpochMs") ?: createdAt,
+                            updatedEpochMs = doc.getLong("updatedEpochMs") ?: updatedAt
+                        )
+                    }
+                }
+        }
+    }
+
+    fun observeProducts(businessId: String): Flow<List<Product>> {
+        val path = "businesses/$businessId/products"
+        return safeCollectionFlow(path) { uid ->
+            db.collection("businesses").document(businessId).collection("products")
+                .memberScopedQuery(uid, platformAdminAllowed)
+                .snapshots()
+                .map { snap ->
+                    val list = snap.toObjects(Product::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    localDb?.productCacheDao()?.upsertAll(
+                        list.map { p ->
+                            CachedProductEntity(
+                                id = p.id,
+                                businessId = p.businessId,
+                                branchId = p.branchId,
+                                name = p.name,
+                                sku = p.sku,
+                                barcode = p.barcode,
+                                hsnCode = p.hsnCode,
+                                mrpMinor = p.mrpMinor,
+                                category = p.category,
+                                brand = p.brand,
+                                variantName = p.variantName,
+                                unit = p.unit,
+                                purchasePriceMinor = p.purchasePriceMinor,
+                                sellingPriceMinor = p.sellingPriceMinor,
+                                wholesalePriceMinor = p.wholesalePriceMinor,
+                                taxRateBps = p.taxRateBps,
+                                taxCalculationType = p.taxCalculationType,
+                                fixedTaxMinorPerUnit = p.fixedTaxMinorPerUnit,
+                                stockQty = p.stockQty,
+                                minStockLevel = p.minStockLevel,
+                                damagedQty = p.damagedQty,
+                                expiredQty = p.expiredQty,
+                                batchNumber = p.batchNumber,
+                                expiryDateIso = p.expiryDateIso,
+                                requiresPrescription = p.requiresPrescription,
+                                manufacturer = p.manufacturer,
+                                registrationRef = p.registrationRef,
+                                isQuarantined = p.isQuarantined,
+                                size = p.size,
+                                color = p.color,
+                                weightOrMeasure = p.weightOrMeasure,
+                                warrantyMonths = p.warrantyMonths,
+                                isActive = p.isActive
+                            )
+                        }
+                    )
+                    list
+                }
+        }
+    }
+
+    suspend fun refreshDashboardData(businessId: String): Result<Unit> {
+        if (businessId.isBlank()) {
+            return Result.failure(IllegalArgumentException("No active business selected"))
+        }
+        return try {
+            val uid = requireUserId()
+            val bizRef = db.collection("businesses").document(businessId)
+            val prodSnap = bizRef.collection("products")
+                .memberScopedQuery(uid, platformAdminAllowed)
+                .get()
+                .await()
+            val products = prodSnap.toObjects(Product::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            localDb?.productCacheDao()?.upsertAll(
+                products.map { p ->
+                    CachedProductEntity(
+                        id = p.id,
+                        businessId = p.businessId,
+                        branchId = p.branchId,
+                        name = p.name,
+                        sku = p.sku,
+                        barcode = p.barcode,
+                        hsnCode = p.hsnCode,
+                        mrpMinor = p.mrpMinor,
+                        category = p.category,
+                        brand = p.brand,
+                        variantName = p.variantName,
+                        unit = p.unit,
+                        purchasePriceMinor = p.purchasePriceMinor,
+                        sellingPriceMinor = p.sellingPriceMinor,
+                        wholesalePriceMinor = p.wholesalePriceMinor,
+                        taxRateBps = p.taxRateBps,
+                        taxCalculationType = p.taxCalculationType,
+                        fixedTaxMinorPerUnit = p.fixedTaxMinorPerUnit,
+                        stockQty = p.stockQty,
+                        minStockLevel = p.minStockLevel,
+                        damagedQty = p.damagedQty,
+                        expiredQty = p.expiredQty,
+                        batchNumber = p.batchNumber,
+                        expiryDateIso = p.expiryDateIso,
+                        requiresPrescription = p.requiresPrescription,
+                        manufacturer = p.manufacturer,
+                        registrationRef = p.registrationRef,
+                        isQuarantined = p.isQuarantined,
+                        size = p.size,
+                        color = p.color,
+                        weightOrMeasure = p.weightOrMeasure,
+                        warrantyMonths = p.warrantyMonths,
+                        isActive = p.isActive
+                    )
+                }
+            )
+            // Also refresh sales and expenses collections from Firestore so real-time listeners stay warm
+            bizRef.collection("sales")
+                .memberScopedQuery(uid, platformAdminAllowed)
+                .get()
+                .await()
+            bizRef.collection("expenses")
+                .memberScopedQuery(uid, platformAdminAllowed)
+                .get()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, "businesses/$businessId/dashboard")
+            Result.failure(e)
+        }
+    }
+
+    fun observeCachedProducts(businessId: String): Flow<List<CachedProductEntity>> =
+        localDb?.productCacheDao()?.observeProducts(businessId) ?: flow { emit(emptyList()) }
+
+    fun observeOfflineQueue(businessId: String): Flow<List<OfflineSaleQueueEntity>> =
+        localDb?.offlineSaleQueueDao()?.observeQueue(businessId) ?: flow { emit(emptyList()) }
+
+    fun observeOfflineExpenses(businessId: String): Flow<List<OfflineExpenseQueueEntity>> =
+        localDb?.offlineExpenseQueueDao()?.observeExpenses(businessId) ?: flow { emit(emptyList()) }
+
+    fun observeOutboxEvents(businessId: String): Flow<List<OutboxEventEntity>> =
+        localDb?.outboxEventDao()?.observeOutbox(businessId) ?: flow { emit(emptyList()) }
+
+    fun observeParkedCarts(businessId: String): Flow<List<ParkedCartEntity>> =
+        localDb?.parkedCartDao()?.observeParkedCarts(businessId) ?: flow { emit(emptyList()) }
+
+    fun observeStockMovements(businessId: String): Flow<List<StockMovement>> {
+        val path = "businesses/$businessId/stock_movements"
+        return safeCollectionFlow(path) { uid ->
+            db.collection("businesses").document(businessId).collection("stock_movements")
+                .memberScopedQuery(uid, platformAdminAllowed)
+                .snapshots()
+                .map { it.toObjects(StockMovement::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+        }
+    }
+
+    fun observeCustomers(businessId: String): Flow<List<Customer>> {
+        val path = "businesses/$businessId/customers"
+        return safeCollectionFlow(path) { uid ->
+            db.collection("businesses").document(businessId).collection("customers")
+                .memberScopedQuery(uid, platformAdminAllowed)
+                .snapshots()
+                .map { snap ->
+                    val list = snap.toObjects(Customer::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    localDb?.customerCacheDao()?.upsertAll(
+                        list.map { c ->
+                            CachedCustomerEntity(
+                                id = c.id,
+                                businessId = c.businessId,
+                                name = c.name,
+                                phone = c.phone,
+                                category = c.category,
+                                priceTier = c.priceTier,
+                                creditLimitMinor = c.creditLimitMinor,
+                                outstandingBalanceMinor = c.outstandingBalanceMinor,
+                                loyaltyPoints = c.loyaltyPoints
+                            )
+                        }
+                    )
+                    list
+                }
+        }
+    }
+
+    fun observeSuppliers(businessId: String): Flow<List<Supplier>> {
+        val path = "businesses/$businessId/suppliers"
+        return safeCollectionFlow(path) { uid ->
+            db.collection("businesses").document(businessId).collection("suppliers")
+                .memberScopedQuery(uid, platformAdminAllowed)
+                .snapshots()
+                .map { it.toObjects(Supplier::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+        }
+    }
+
+    fun observePurchases(businessId: String): Flow<List<PurchaseOrder>> {
+        val path = "businesses/$businessId/purchases"
+        return safeCollectionFlow(path) { uid ->
+            db.collection("businesses").document(businessId).collection("purchases")
+                .memberScopedQuery(uid, platformAdminAllowed)
+                .snapshots()
+                .map { it.toObjects(PurchaseOrder::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+        }
+    }
+
+    fun observeSales(businessId: String): Flow<List<Sale>> {
+        val path = "businesses/$businessId/sales"
+        return safeCollectionFlow(path) { uid ->
+            db.collection("businesses").document(businessId).collection("sales")
+                .memberScopedQuery(uid, platformAdminAllowed)
+                .snapshots()
+                .map { it.toObjects(Sale::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+        }
+    }
+
+    fun observePayments(businessId: String): Flow<List<PaymentRecord>> {
+        val path = "businesses/$businessId/payments"
+        return safeCollectionFlow(path) { uid ->
+            db.collection("businesses").document(businessId).collection("payments")
+                .memberScopedQuery(uid, platformAdminAllowed)
+                .snapshots()
+                .map { it.toObjects(PaymentRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+        }
+    }
+
+    fun observeRefunds(businessId: String): Flow<List<RefundRecord>> {
+        val path = "businesses/$businessId/refunds"
+        return safeCollectionFlow(path) { uid ->
+            db.collection("businesses").document(businessId).collection("refunds")
+                .memberScopedQuery(uid, platformAdminAllowed)
+                .snapshots()
+                .map { it.toObjects(RefundRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+        }
+    }
+
+    fun observeExpenses(businessId: String): Flow<List<Expense>> {
+        val path = "businesses/$businessId/expenses"
+        return safeCollectionFlow(path) { uid ->
+            db.collection("businesses").document(businessId).collection("expenses")
+                .memberScopedQuery(uid, platformAdminAllowed)
+                .snapshots()
+                .map { it.toObjects(Expense::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+        }
+    }
+
+    fun observeCashSessions(businessId: String): Flow<List<CashSession>> {
+        val path = "businesses/$businessId/cash_sessions"
+        return safeCollectionFlow(path) { uid ->
+            db.collection("businesses").document(businessId).collection("cash_sessions")
+                .memberScopedQuery(uid, platformAdminAllowed)
+                .snapshots()
+                .map { it.toObjects(CashSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+        }
+    }
+
+    fun observeAuditLogs(businessId: String): Flow<List<AuditLog>> {
+        val path = "businesses/$businessId/audit_logs"
+        return safeCollectionFlow(path) { uid ->
+            db.collection("businesses").document(businessId).collection("audit_logs")
+                .memberScopedQuery(uid, platformAdminAllowed)
+                .snapshots()
+                .map { it.toObjects(AuditLog::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+        }
+    }
+
+    fun observeLedgerAccounts(businessId: String): Flow<List<LedgerAccount>> {
+        val path = "businesses/$businessId/accounts"
+        return safeCollectionFlow(path) { uid ->
+            db.collection("businesses").document(businessId).collection("accounts")
+                .memberScopedQuery(uid, platformAdminAllowed)
+                .snapshots()
+                .map { it.toObjects(LedgerAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+        }
+    }
+
+    fun observeJournalEntries(businessId: String): Flow<List<JournalEntry>> {
+        val path = "businesses/$businessId/journal_entries"
+        return safeCollectionFlow(path) { uid ->
+            db.collection("businesses").document(businessId).collection("journal_entries")
+                .memberScopedQuery(uid, platformAdminAllowed)
+                .snapshots()
+                .map { it.toObjects(JournalEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+        }
+    }
+
+    fun observeDiningTables(businessId: String): Flow<List<DiningTable>> {
+        val path = "businesses/$businessId/tables"
+        return safeCollectionFlow(path) { uid ->
+            db.collection("businesses").document(businessId).collection("tables")
+                .memberScopedQuery(uid, platformAdminAllowed)
+                .snapshots()
+                .map { it.toObjects(DiningTable::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Business, Branch & Settings Mutations
+    // -------------------------------------------------------------------------
+    suspend fun updateBusinessSettings(business: Business): Result<Unit> {
+        return try {
+            val userId = requireUserId()
+            val ref = db.collection("businesses").document(business.id)
+            val logoUrl = if (business.logoBase64.isBlank()) business.logoUrl else resolveBusinessImageUrl(
+                businessId = business.id,
+                userId = userId,
+                imageName = "logo",
+                base64 = business.logoBase64,
+                requestedUrl = business.logoUrl
+            )
+            val signatureUrl = if (business.signatureBase64.isBlank()) business.signatureUrl else resolveBusinessImageUrl(
+                businessId = business.id,
+                userId = userId,
+                imageName = "signature",
+                base64 = business.signatureBase64,
+                requestedUrl = business.signatureUrl
+            )
+            ref.update(
+                mapOf(
+                    "name" to business.name.take(120),
+                    "businessType" to business.businessType.take(60),
+                    "businessCategory" to business.businessCategory.take(80),
+                    "initialSetupComplete" to business.initialSetupComplete,
+                    "enableItemModule" to business.enableItemModule,
+                    "enableStockMaintenance" to business.enableStockMaintenance,
+                    "enableManufacturingBom" to business.enableManufacturingBom,
+                    "industryProfiles" to business.industryProfiles.take(24),
+                    "country" to business.country.take(80),
+                    "currency" to business.currency.take(10),
+                    "baseCurrency" to business.baseCurrency.ifBlank { business.currency }.take(10),
+                    "fxRatesSummary" to business.fxRatesSummary.take(200),
+                    "fiscalPeriodLabel" to business.fiscalPeriodLabel.take(40),
+                    "timezone" to business.timezone.take(80),
+                    "dateFormat" to (business.dateFormat.takeIf { it in setOf("DD/MM/YYYY", "MM/DD/YYYY", "YYYY-MM-DD") } ?: "DD/MM/YYYY"),
+                    "timeFormat" to (business.timeFormat.takeIf { it in setOf("12H", "24H") } ?: "24H"),
+                    "quantityDecimalPlaces" to business.quantityDecimalPlaces.coerceIn(0L, 4L),
+                    "decimalSeparator" to (business.decimalSeparator.takeIf { it in setOf(".", ",") } ?: "."),
+                    "groupingSeparator" to (business.groupingSeparator.takeIf { it in setOf(".", ",", " ", "'") } ?: ","),
+                    "taxRateBps" to business.taxRateBps.coerceIn(0L, 5000L),
+                    "tinNumber" to business.tinNumber.take(60),
+                    "vatNumber" to business.vatNumber.take(60),
+                    "address" to business.address.take(240),
+                    "pincode" to business.pincode.take(40),
+                    "phone" to business.phone.take(40),
+                    "secondaryPhone" to business.secondaryPhone.take(40),
+                    "email" to business.email.take(160),
+                    "description" to business.description.take(500),
+                    "logoBase64" to "",
+                    "logoUrl" to logoUrl.take(2048),
+                    "signatureBase64" to "",
+                    "signatureUrl" to signatureUrl.take(2048),
+                    "showSignatureOnInvoice" to business.showSignatureOnInvoice,
+                    "showBusinessTypeOnInvoice" to business.showBusinessTypeOnInvoice,
+                    "showBusinessCategoryOnInvoice" to business.showBusinessCategoryOnInvoice,
+                    "receiptHeaderNote" to business.receiptHeaderNote.take(180),
+                    "receiptFooter" to business.receiptFooter.take(240),
+                    "showLogoOnReceipt" to business.showLogoOnReceipt,
+                    "showQrOnReceipt" to business.showQrOnReceipt,
+                    "receiptQrSize" to business.receiptQrSize.ifBlank { "COMPACT" }.take(24),
+                    "printerWidthMm" to (if (business.printerWidthMm == 58L) 58L else 80L),
+                    "invoiceTemplateStyle" to business.invoiceTemplateStyle.ifBlank { "MODERN_ACCENT" }.take(40),
+                    "invoiceAccentColorHex" to business.invoiceAccentColorHex.ifBlank { "#1D4ED8" }.take(16),
+                    "invoiceBankDetails" to business.invoiceBankDetails.take(240),
+                    "invoiceTermsAndConditions" to business.invoiceTermsAndConditions.take(500),
+                    "invoiceSignatureLabel" to business.invoiceSignatureLabel.ifBlank { "Authorized Signatory" }.take(100),
+                    "invoiceShowTaxTable" to business.invoiceShowTaxTable,
+                    "invoiceShowAmountInWords" to business.invoiceShowAmountInWords,
+                    "invoiceShowPartyBalance" to business.invoiceShowPartyBalance,
+                    "enableRestaurantModule" to business.enableRestaurantModule,
+                    "enablePharmacyModule" to business.enablePharmacyModule,
+                    "taxInclusivePricing" to business.taxInclusivePricing,
+                    "allowNegativeStock" to business.allowNegativeStock,
+                    "profitAlertMaxDiscountPct" to business.profitAlertMaxDiscountPct.coerceIn(1L, 95L),
+                    "profitAlertMinMarginPct" to business.profitAlertMinMarginPct.coerceIn(0L, 90L),
+                    "profitAlertCashVarianceMinor" to business.profitAlertCashVarianceMinor.coerceAtLeast(0L),
+                    "expenseCategories" to business.expenseCategories.distinct().take(40),
+                    "syncShareCode" to business.syncShareCode.take(32),
+                    "roundOffStepMinor" to business.roundOffStepMinor.coerceIn(0L, 1000L),
+                    "requireMobileMoneyRef" to business.requireMobileMoneyRef,
+                    "parkedBillStaleHours" to business.parkedBillStaleHours.coerceIn(1L, 72L),
+                    "reserveStockForParkedBills" to business.reserveStockForParkedBills,
+                    "managerOverridePin" to business.managerOverridePin.ifBlank { "1234" }.take(12),
+                    "cashierMaxDiscountPct" to business.cashierMaxDiscountPct.coerceIn(0L, 100L),
+                    "managerMaxDiscountPct" to business.managerMaxDiscountPct.coerceIn(0L, 100L),
+                    "offlineConflictPolicy" to (business.offlineConflictPolicy.takeIf { it in setOf("RECONCILE", "ACCEPT_NEGATIVE") } ?: "RECONCILE"),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateBusinessProfile(business: Business): Result<Unit> {
+        return try {
+            val userId = requireUserId()
+            val ref = db.collection("businesses").document(business.id)
+            val logoUrl = if (business.logoBase64.isBlank()) business.logoUrl else resolveBusinessImageUrl(
+                businessId = business.id,
+                userId = userId,
+                imageName = "logo",
+                base64 = business.logoBase64,
+                requestedUrl = business.logoUrl
+            )
+            val signatureUrl = if (business.signatureBase64.isBlank()) business.signatureUrl else resolveBusinessImageUrl(
+                businessId = business.id,
+                userId = userId,
+                imageName = "signature",
+                base64 = business.signatureBase64,
+                requestedUrl = business.signatureUrl
+            )
+
+            ref.update(
+                mapOf(
+                    "name" to business.name.trim().take(120),
+                    "businessType" to business.businessType.trim().take(60),
+                    "businessCategory" to business.businessCategory.trim().take(80),
+                    "industryProfiles" to business.industryProfiles.distinct().take(24),
+                    "tinNumber" to business.tinNumber.trim().take(60),
+                    "vatNumber" to business.vatNumber.trim().take(60),
+                    "address" to business.address.trim().take(240),
+                    "pincode" to business.pincode.trim().take(40),
+                    "phone" to business.phone.trim().take(40),
+                    "secondaryPhone" to business.secondaryPhone.trim().take(40),
+                    "email" to business.email.trim().take(160),
+                    "description" to business.description.trim().take(500),
+                    "logoBase64" to "",
+                    "logoUrl" to logoUrl.trim().take(2048),
+                    "signatureBase64" to "",
+                    "signatureUrl" to signatureUrl.trim().take(2048),
+                    "showSignatureOnInvoice" to business.showSignatureOnInvoice,
+                    "showBusinessTypeOnInvoice" to business.showBusinessTypeOnInvoice,
+                    "showBusinessCategoryOnInvoice" to business.showBusinessCategoryOnInvoice,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun uploadUserProfilePhoto(bytes: ByteArray): Result<String> {
+        return try {
+            val uid = requireUserId()
+            require(bytes.isNotEmpty() && bytes.size <= 786_432) { "Profile photo must be smaller than 768 KB." }
+            val isPng = bytes.size >= 8 && bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() &&
+                bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte()
+            val isJpeg = bytes.size >= 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()
+            require(isPng || isJpeg) { "Only PNG and JPEG profile photos are supported." }
+
+            val profileRef = db.collection("users").document(uid)
+            val previousPath = profileRef.get().await().getString("photoPath").orEmpty()
+            val extension = if (isPng) "png" else "jpg"
+            val contentType = if (isPng) "image/png" else "image/jpeg"
+            val photoPath = "users/$uid/profile/avatar-${UUID.randomUUID()}.$extension"
+            val photoRef = imageStorage.reference.child(photoPath)
+            val metadata = StorageMetadata.Builder().setContentType(contentType).build()
+            photoRef.putBytes(bytes, metadata).await()
+
+            try {
+                profileRef.update(
+                    mapOf(
+                        "photoPath" to photoPath,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } catch (error: Exception) {
+                try {
+                    photoRef.delete().await()
+                } catch (cleanupError: Exception) {
+                    if (cleanupError is CancellationException) throw cleanupError
+                }
+                throw error
+            }
+
+            deleteManagedUserProfilePhoto(uid, previousPath)
+            Result.success(photoPath)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    suspend fun removeUserProfilePhoto(): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val profileRef = db.collection("users").document(uid)
+            val previousPath = profileRef.get().await().getString("photoPath").orEmpty()
+            if (previousPath.isNotBlank()) {
+                profileRef.update(
+                    mapOf(
+                        "photoPath" to "",
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                deleteManagedUserProfilePhoto(uid, previousPath)
+            }
+            Result.success(Unit)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    private suspend fun deleteManagedUserProfilePhoto(uid: String, photoPath: String) {
+        val prefix = "users/$uid/profile/"
+        val fileName = photoPath.removePrefix(prefix)
+        val isManagedPhoto = photoPath.startsWith(prefix) &&
+            fileName.matches(Regex("""avatar-[A-Za-z0-9_-]{1,80}\.(jpg|png)"""))
+        if (!isManagedPhoto) return
+
+        try {
+            imageStorage.reference.child(photoPath).delete().await()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Removing the profile reference takes priority; an unavailable cleanup can be retried later.
+        }
+    }
+
+    private suspend fun resolveBusinessImageUrl(
+        businessId: String,
+        userId: String,
+        imageName: String,
+        base64: String,
+        requestedUrl: String
+    ): String {
+        val encoded = base64.trim()
+        val url = requestedUrl.trim()
+        if (encoded.isBlank()) return url
+        if (encoded.startsWith("https://firebasestorage.googleapis.com/")) return encoded
+
+        require(encoded.length <= 1_000_000) { "Image exceeds the upload limit" }
+        val safeBusinessId = businessId.takeIf { it.matches(Regex("^[a-zA-Z0-9_-]{1,128}$")) }
+            ?: throw IllegalArgumentException("Invalid business ID for image upload")
+        val bytes = java.util.Base64.getDecoder().decode(encoded)
+        require(bytes.isNotEmpty() && bytes.size <= 786_432) { "Image is empty or exceeds the upload limit" }
+        val isPng = bytes.size >= 8 && bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() &&
+            bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte()
+        val isJpeg = bytes.size >= 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()
+        require(isPng || isJpeg) { "Only PNG and JPEG images are supported" }
+
+        val contentType = if (isPng) "image/png" else "image/jpeg"
+        val extension = if (isPng) "png" else "jpg"
+        val contentHash = sha256Hex(bytes)
+        val imageRef = imageStorage.reference.child(
+            "users/$userId/businesses/$safeBusinessId/branding/$imageName-$contentHash.$extension"
+        )
+        val metadata = StorageMetadata.Builder().setContentType(contentType).build()
+
+        return try {
+            imageRef.downloadUrl.await().toString()
+        } catch (error: StorageException) {
+            if (error.errorCode != StorageException.ERROR_OBJECT_NOT_FOUND) throw error
+
+            try {
+                imageRef.putBytes(bytes, metadata).await()
+                imageRef.downloadUrl.await().toString()
+            } catch (retryError: CancellationException) {
+                throw retryError
+            } catch (retryError: Exception) {
+                throw IllegalStateException(
+                    "Could not upload or retrieve the business image from Firebase Storage. Check the configured bucket and Storage access rules.",
+                    retryError
+                )
+            }
+        }
+    }
+
+    suspend fun addExpenseCategory(business: Business, categoryName: String): Result<List<String>> {
+        val clean = categoryName.trim().replace(Regex("\\s+"), " ").take(60)
+        if (clean.length < 2) {
+            return Result.failure(IllegalArgumentException("Category name must contain at least 2 characters."))
+        }
+        return try {
+            requireUserId()
+            val updated = (business.expenseCategories.ifEmpty { BusinessDefaults.DEFAULT_EXPENSE_CATEGORIES } + clean)
+                .distinctBy { it.lowercase() }
+                .take(40)
+            db.collection("businesses").document(business.id)
+                .update(
+                    mapOf(
+                        "expenseCategories" to updated,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(updated)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun ensureWorkspaceSyncCode(business: Business): Result<String> {
+        return try {
+            requireUserId()
+            val charset = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+            val randomSuffix = (1..6).map { charset.random() }.joinToString("")
+            val nextCode = "UPOS$randomSuffix"
+            db.collection("businesses").document(business.id)
+                .update(
+                    mapOf(
+                        "syncShareCode" to nextCode,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(nextCode)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun joinWorkspaceBySyncCode(code: String): Result<String> {
+        val clean = code.trim().uppercase().filter { it.isLetterOrDigit() }
+        if (clean.length < 6) {
+            return Result.failure(IllegalArgumentException("Enter a valid Sync ID (at least 6 characters)."))
+        }
+        return try {
+            val uid = requireUserId()
+            val memberSnap = db.collection("businesses")
+                .memberScopedQuery(uid, platformAdminAllowed)
+                .get()
+                .await()
+            val matching = memberSnap.toObjects(Business::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                .firstOrNull { it.syncShareCode.equals(clean, ignoreCase = true) }
+            if (matching != null) {
+                updateUserWorkspaceSelection(matching.id, "", "en")
+                Result.success(matching.id)
+            } else {
+                Result.failure(
+                    IllegalStateException(
+                        "Sync ID '$clean' is not linked to your account yet. Ask the workspace owner to invite your email under Staff & RBAC Permissions."
+                    )
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, "businesses")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun createBranch(
+        business: Business,
+        name: String,
+        code: String,
+        address: String,
+        phone: String,
+        managerName: String
+    ): Result<String> {
+        return try {
+            val uid = requireUserId()
+            require(business.id.isNotBlank()) { "Business context is required." }
+            require(name.trim().length in 2..100) { "Branch name must contain 2-100 characters." }
+            require(code.trim().length in 2..20) { "Branch code must contain 2-20 characters." }
+            val branchId = newDocId("br")
+            val whId = newDocId("wh")
+            val bizRef = db.collection("businesses").document(business.id)
+            val branchesRef = bizRef.collection("branches")
+            val warehousesRef = bizRef.collection("warehouses")
+            val branchRef = branchesRef.document(branchId)
+            val warehouseRef = warehousesRef.document(whId)
+            val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
+
+            db.runTransaction { tx ->
+                // A newly created branch has no warehouses yet; preserve defaults in other branches.
+                tx.set(
+                    branchRef,
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "name" to name.trim().take(100),
+                        "code" to code.trim().take(20),
+                        "address" to address.trim().take(240),
+                        "phone" to phone.trim().take(40),
+                        "managerName" to managerName.trim().take(100),
+                        "isMain" to false,
+                        "isActive" to true,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    warehouseRef,
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "branchId" to branchId,
+                        "name" to "${name.trim().take(80)} Warehouse",
+                        "location" to code.trim().take(20),
+                        "isDefault" to true,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    auditRef,
+                    auditMap(
+                        business = business,
+                        actorUid = uid,
+                        actorName = auth.currentUser?.displayName ?: "Owner",
+                        actorRole = PosRole.BUSINESS_OWNER.name,
+                        action = "CREATE_BRANCH",
+                        entityType = "BRANCH",
+                        entityId = branchId,
+                        details = "Created branch ${name.trim()} (${code.trim()}) and its default warehouse",
+                        branchId = branchId
+                    )
+                )
+                branchId
+            }.await().let { createdBranchId -> Result.success(createdBranchId) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "businesses/${business.id}/branches")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateBranch(
+        business: Business,
+        branchId: String,
+        name: String,
+        code: String,
+        address: String,
+        phone: String,
+        managerName: String,
+        actorName: String = auth.currentUser?.displayName ?: "Owner",
+        actorRole: String = PosRole.BUSINESS_OWNER.name
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            require(business.id.isNotBlank() && branchId.isNotBlank()) { "Business and branch are required." }
+            require(name.trim().length in 2..100) { "Branch name must contain 2-100 characters." }
+            require(code.trim().length in 2..20) { "Branch code must contain 2-20 characters." }
+            val bizRef = db.collection("businesses").document(business.id)
+            val branchRef = bizRef.collection("branches").document(branchId)
+            val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
+
+            db.runTransaction { tx ->
+                val branch = tx.get(branchRef)
+                require(branch.exists() && branch.getString("businessId") == business.id) {
+                    "Branch does not belong to this business."
+                }
+                tx.update(
+                    branchRef,
+                    mapOf(
+                        "name" to name.trim().take(100),
+                        "code" to code.trim().take(20),
+                        "address" to address.trim().take(240),
+                        "phone" to phone.trim().take(40),
+                        "managerName" to managerName.trim().take(100),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    auditRef,
+                    auditMap(
+                        business, uid, actorName, actorRole, "UPDATE_BRANCH", "BRANCH", branchId,
+                        "Updated branch ${name.trim()} (${code.trim()})", branchId
+                    )
+                )
+                Unit
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/branches/$branchId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveIntegrationConnection(
+        business: Business,
+        connection: IntegrationConnection,
+        actorName: String = auth.currentUser?.displayName ?: "Unknown",
+        actorRole: String = PosRole.BUSINESS_OWNER.name
+    ): Result<String> {
+        return try {
+            val uid = requireUserId()
+            require(connection.businessId == business.id) { "Integration belongs to a different business." }
+            val validated = connection.validate().getOrThrow()
+            val bizRef = db.collection("businesses").document(business.id)
+            val connectionsRef = bizRef.collection("integration_connections")
+            val connectionRef = connectionsRef.document(validated.id)
+            val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
+
+            db.runTransaction { tx ->
+                val existing = tx.get(connectionRef)
+                val previousCredentialReference = existing.getString("credentialReference").orEmpty()
+                val configurationChanged = existing.exists() && (
+                    previousCredentialReference != validated.credentialReference ||
+                        existing.getString("providerCode") != validated.providerCode ||
+                        existing.getBoolean("isActive") != validated.isActive
+                    )
+                val status = when {
+                    !validated.isActive -> IntegrationStatus.DISABLED
+                    !existing.exists() && validated.credentialReference.isBlank() -> IntegrationStatus.NEEDS_CONFIGURATION
+                    !existing.exists() -> IntegrationStatus.UNVERIFIED
+                    configurationChanged && validated.credentialReference.isBlank() -> IntegrationStatus.NEEDS_CONFIGURATION
+                    configurationChanged -> IntegrationStatus.UNVERIFIED
+                    else -> runCatching {
+                        IntegrationStatus.valueOf(existing.getString("status") ?: IntegrationStatus.NEEDS_CONFIGURATION.name)
+                    }.getOrDefault(IntegrationStatus.NEEDS_CONFIGURATION)
+                }
+                tx.set(
+                    connectionRef,
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "providerCode" to validated.providerCode,
+                        "credentialReference" to validated.credentialReference,
+                        "status" to status.name,
+                        "lastVerifiedAtEpochMs" to if (configurationChanged) null else existing.getLong("lastVerifiedAtEpochMs"),
+                        "verificationReference" to if (configurationChanged) null else existing.getString("verificationReference"),
+                        "isActive" to validated.isActive,
+                        "createdAt" to (existing.get("createdAt") ?: FieldValue.serverTimestamp()),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    auditRef,
+                    auditMap(
+                        business, uid, actorName, actorRole,
+                        "SAVE_INTEGRATION", "INTEGRATION", validated.id,
+                        "Saved integration configuration ${validated.providerCode}; credentials remain in the external vault",
+                        ""
+                    )
+                )
+                validated.id
+            }.await().let { Result.success(it) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/integration_connections")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteIntegrationConnection(
+        business: Business,
+        connectionId: String,
+        actorName: String = auth.currentUser?.displayName ?: "Unknown",
+        actorRole: String = PosRole.BUSINESS_OWNER.name
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val bizRef = db.collection("businesses").document(business.id)
+            val connectionsRef = bizRef.collection("integration_connections")
+            val connectionRef = connectionsRef.document(connectionId)
+            val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
+            db.runTransaction { tx ->
+                val connection = tx.get(connectionRef)
+                require(connection.exists() && connection.getString("businessId") == business.id) {
+                    "Integration does not belong to this business."
+                }
+                tx.delete(connectionRef)
+                tx.set(
+                    auditRef,
+                    auditMap(
+                        business, uid, actorName, actorRole,
+                        "DELETE_INTEGRATION", "INTEGRATION", connectionId,
+                        "Deleted integration ${connection.getString("providerCode").orEmpty()}",
+                        ""
+                    )
+                )
+                Unit
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "businesses/${business.id}/integration_connections/$connectionId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveInvoiceTemplate(
+        business: Business,
+        template: InvoiceTemplateDefinition,
+        actorName: String = auth.currentUser?.displayName ?: "Unknown",
+        actorRole: String = PosRole.BUSINESS_OWNER.name
+    ): Result<String> {
+        return try {
+            val uid = requireUserId()
+            require(template.businessId == business.id) { "Template belongs to a different business." }
+            val validated = template.validate().getOrThrow()
+            val bizRef = db.collection("businesses").document(business.id)
+            val templatesRef = bizRef.collection("invoice_templates")
+            val templateRef = templatesRef.document(validated.id)
+            val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
+
+            val allMemberTemplates = templatesRef
+                .memberScopedQuery(uid, platformAdminAllowed)
+                .get()
+                .await()
+                .documents
+            val currentDefaultRefs = if (validated.isDefault) {
+                allMemberTemplates
+                    .filter { it.getBoolean("isDefault") == true && it.id != validated.id }
+                    .map { it.reference }
+            } else {
+                emptyList()
+            }
+            val activeTemplateRefs = if (!validated.isDefault) {
+                allMemberTemplates
+                    .filter { it.getBoolean("isActive") == true && it.id != validated.id }
+                    .map { it.reference }
+            } else {
+                emptyList()
+            }
+
+            db.runTransaction { tx ->
+                val existing = tx.get(templateRef)
+                val currentDefaults = currentDefaultRefs.map { tx.get(it) }
+                val activeAlternatives = if (!validated.isDefault && existing.getBoolean("isDefault") == true) {
+                    activeTemplateRefs.map { tx.get(it) }.filter { it.exists() && it.getBoolean("isActive") == true }
+                } else {
+                    emptyList()
+                }
+                if (validated.isDefault) {
+                    currentDefaults
+                        .filter { it.exists() && it.getBoolean("isDefault") == true }
+                        .forEach {
+                            tx.update(
+                                it.reference,
+                                mapOf("isDefault" to false, "updatedAt" to FieldValue.serverTimestamp())
+                            )
+                        }
+                } else if (existing.getBoolean("isDefault") == true) {
+                    require(activeAlternatives.isNotEmpty()) {
+                        "The only default invoice template cannot be unset. Create another active template first."
+                    }
+                    tx.update(
+                        activeAlternatives.first().reference,
+                        mapOf("isDefault" to true, "updatedAt" to FieldValue.serverTimestamp())
+                    )
+                }
+                tx.set(
+                    templateRef,
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "name" to validated.name.trim(),
+                        "paperWidthMm" to validated.paperWidthMm,
+                        "showLogo" to validated.showLogo,
+                        "showTaxBreakdown" to validated.showTaxBreakdown,
+                        "showQrVerification" to validated.showQrVerification,
+                        "footerText" to validated.footerText.trim(),
+                        "isDefault" to validated.isDefault,
+                        "isActive" to validated.isActive,
+                        "createdAt" to (existing.get("createdAt") ?: FieldValue.serverTimestamp()),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    auditRef,
+                    auditMap(
+                        business, uid, actorName, actorRole,
+                        "SAVE_INVOICE_TEMPLATE", "INVOICE_TEMPLATE", validated.id,
+                        "Saved invoice template ${validated.name}",
+                        ""
+                    )
+                )
+                validated.id
+            }.await().let { Result.success(it) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/invoice_templates")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteInvoiceTemplate(
+        business: Business,
+        templateId: String,
+        actorName: String = auth.currentUser?.displayName ?: "Unknown",
+        actorRole: String = PosRole.BUSINESS_OWNER.name
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val bizRef = db.collection("businesses").document(business.id)
+            val templatesRef = bizRef.collection("invoice_templates")
+            val templateRef = templatesRef.document(templateId)
+            val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
+            db.runTransaction { tx ->
+                val template = tx.get(templateRef)
+                require(template.exists() && template.getString("businessId") == business.id) {
+                    "Invoice template does not belong to this business."
+                }
+                require(template.getBoolean("isDefault") != true) {
+                    "Choose another default template before deleting this one."
+                }
+                tx.delete(templateRef)
+                tx.set(
+                    auditRef,
+                    auditMap(
+                        business, uid, actorName, actorRole,
+                        "DELETE_INVOICE_TEMPLATE", "INVOICE_TEMPLATE", templateId,
+                        "Deleted invoice template ${template.getString("name").orEmpty()}",
+                        ""
+                    )
+                )
+                Unit
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "businesses/${business.id}/invoice_templates/$templateId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun createWarehouse(
+        business: Business,
+        branchId: String,
+        name: String,
+        location: String,
+        makeDefault: Boolean = false,
+        actorName: String = auth.currentUser?.displayName ?: "Owner",
+        actorRole: String = PosRole.BUSINESS_OWNER.name
+    ): Result<String> {
+        return try {
+            val uid = requireUserId()
+            require(business.id.isNotBlank() && branchId.isNotBlank()) { "Business and branch are required." }
+            require(name.trim().length in 2..100) { "Warehouse name must contain 2-100 characters." }
+            val bizRef = db.collection("businesses").document(business.id)
+            val branchRef = bizRef.collection("branches").document(branchId)
+            val warehousesRef = bizRef.collection("warehouses")
+            val warehouseId = newDocId("wh")
+            val warehouseRef = warehousesRef.document(warehouseId)
+            val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
+
+            val existingDefaultWarehouseRefs = if (makeDefault) {
+                warehousesRef.memberScopedQuery(uid, platformAdminAllowed)
+                    .get().await().documents
+                    .filter { it.getString("branchId") == branchId && it.getBoolean("isDefault") == true }
+                    .map { it.reference }
+            } else {
+                emptyList()
+            }
+
+            db.runTransaction { tx ->
+                val branch = tx.get(branchRef)
+                val existingDefaults = existingDefaultWarehouseRefs.map { tx.get(it) }
+                require(
+                    branch.exists() &&
+                        branch.getString("businessId") == business.id &&
+                        branch.getBoolean("isActive") != false
+                ) {
+                    "Destination branch is unavailable or does not belong to this business."
+                }
+                if (makeDefault) {
+                    existingDefaults
+                        .filter { it.exists() && it.getBoolean("isDefault") == true }
+                        .forEach { tx.update(it.reference, "isDefault", false) }
+                }
+                tx.set(
+                    warehouseRef,
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "branchId" to branchId,
+                        "name" to name.trim().take(100),
+                        "location" to location.trim().take(200),
+                        "isDefault" to makeDefault,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    auditRef,
+                    auditMap(
+                        business, uid, actorName, actorRole, "CREATE_WAREHOUSE", "WAREHOUSE",
+                        warehouseId, "Created warehouse ${name.trim()} in branch $branchId",
+                        branchId
+                    )
+                )
+                warehouseId
+            }.await().let { Result.success(it) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "businesses/${business.id}/warehouses")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateWarehouse(
+        business: Business,
+        warehouseId: String,
+        branchId: String,
+        name: String,
+        location: String,
+        makeDefault: Boolean,
+        actorName: String = auth.currentUser?.displayName ?: "Owner",
+        actorRole: String = PosRole.BUSINESS_OWNER.name
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            require(warehouseId.isNotBlank() && branchId.isNotBlank()) { "Warehouse and branch are required." }
+            require(name.trim().length in 2..100) { "Warehouse name must contain 2-100 characters." }
+            val bizRef = db.collection("businesses").document(business.id)
+            val warehouseRef = bizRef.collection("warehouses").document(warehouseId)
+            val branchRef = bizRef.collection("branches").document(branchId)
+            val warehousesRef = bizRef.collection("warehouses")
+            val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
+
+            val peerWarehouseRefs = warehousesRef.memberScopedQuery(uid, platformAdminAllowed)
+                .get().await().documents
+                .filter { it.getString("branchId") == branchId && it.id != warehouseId }
+                .map { it.reference }
+
+            db.runTransaction { tx ->
+                val warehouse = tx.get(warehouseRef)
+                val branch = tx.get(branchRef)
+                val peerWarehouses = peerWarehouseRefs.map { tx.get(it) }
+                require(warehouse.exists() && warehouse.getString("businessId") == business.id) {
+                    "Warehouse does not belong to this business."
+                }
+                require(
+                    branch.exists() &&
+                        branch.getString("businessId") == business.id &&
+                        branch.getBoolean("isActive") != false
+                ) {
+                    "Branch is unavailable or does not belong to this business."
+                }
+                require(warehouse.getString("branchId") == branchId) {
+                    "Warehouse reassignment is not supported. Create a destination warehouse and use a stock transfer."
+                }
+                if (warehouse.getBoolean("isDefault") == true && !makeDefault) {
+                    val replacementWarehouses = peerWarehouses.filter { it.exists() }
+                    require(replacementWarehouses.isNotEmpty()) {
+                        "The only default warehouse cannot be unset. Create another warehouse first."
+                    }
+                    tx.update(replacementWarehouses.first().reference, "isDefault", true)
+                }
+                if (makeDefault) {
+                    peerWarehouses
+                        .filter { it.exists() && it.getBoolean("isDefault") == true }
+                        .forEach { tx.update(it.reference, "isDefault", false) }
+                }
+                tx.update(
+                    warehouseRef,
+                    mapOf(
+                        "branchId" to branchId,
+                        "name" to name.trim().take(100),
+                        "location" to location.trim().take(200),
+                        "isDefault" to makeDefault,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    auditRef,
+                    auditMap(
+                        business, uid, actorName, actorRole, "UPDATE_WAREHOUSE", "WAREHOUSE",
+                        warehouseId, "Updated warehouse ${name.trim()}",
+                        branchId
+                    )
+                )
+                Unit
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/warehouses/$warehouseId")
+            Result.failure(e)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Products & Inventory (Atomic Stock Movements & Audit Trails)
+    // -------------------------------------------------------------------------
+    /**
+     * Writes a stable, business-scoped service order document. Firestore's Android
+     * offline persistence queues this write when the device has no network; the
+     * Room copy remains the immediate source for the local production queue.
+     */
+    suspend fun saveServiceOrder(business: Business, order: ServiceOrder): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            require(order.businessId == business.id) { "Service order belongs to another business." }
+            require(order.id.isNotBlank() && order.id.length <= 128) { "Service order ID is invalid." }
+            require(business.ownerId == uid || uid in business.memberUids) { "You are not a member of this business." }
+            val orderRef = db.collection("businesses").document(business.id)
+                .collection("service_orders").document(order.id)
+            orderRef.set(
+                mapOf(
+                    "id" to order.id,
+                    "businessId" to business.id,
+                    "ownerId" to business.ownerId,
+                    "memberUids" to business.memberUids,
+                    "branchId" to order.branchId,
+                    "orderNumber" to order.orderNumber,
+                    "customerId" to order.customerId,
+                    "customerName" to order.customerName,
+                    "customerPhone" to order.customerPhone,
+                    "serviceProductId" to order.serviceProductId,
+                    "serviceName" to order.serviceName,
+                    "serviceCategory" to order.serviceCategory,
+                    "quantity" to order.quantity,
+                    "unit" to order.unit,
+                    "paperSize" to order.paperSize,
+                    "paperType" to order.paperType,
+                    "printSides" to order.printSides,
+                    "colourMode" to order.colourMode,
+                    "pageCount" to order.pageCount,
+                    "copyCount" to order.copyCount,
+                    "finishing" to order.finishing,
+                    "finishingJson" to JSONArray(order.finishing).toString(),
+                    "createdEpochMs" to order.createdEpochMs,
+                    "updatedEpochMs" to order.updatedEpochMs,
+                    "eventDateIso" to order.eventDateIso,
+                    "dueDateIso" to order.dueDateIso,
+                    "designNotes" to order.designNotes,
+                    "customerInstructions" to order.customerInstructions,
+                    "quotedAmountMinor" to order.quotedAmountMinor,
+                    "depositAmountMinor" to order.depositAmountMinor,
+                    "balanceAmountMinor" to order.balanceAmountMinor,
+                    "status" to order.status,
+                    "statusNote" to order.statusNote,
+                    "createdByUid" to uid,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/service_orders")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateServiceOrderStatus(
+        businessId: String,
+        orderId: String,
+        nextStatus: String,
+        note: String,
+        updatedEpochMs: Long
+    ): Result<Unit> {
+        return try {
+            requireUserId()
+            require(orderId.isNotBlank()) { "Service order ID is required." }
+            db.collection("businesses").document(businessId)
+                .collection("service_orders").document(orderId)
+                .update(
+                    mapOf(
+                        "status" to nextStatus,
+                        "statusNote" to note.trim().take(500),
+                        "updatedEpochMs" to updatedEpochMs,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "businesses/$businessId/service_orders")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveProduct(
+        business: Business,
+        product: Product,
+        actorName: String,
+        actorRole: String
+    ): Result<String> {
+        return try {
+            val uid = requireUserId()
+            val bizRef = db.collection("businesses").document(business.id)
+            val isNew = product.id.isBlank()
+            val productId = if (isNew) newDocId("prd") else sanitizeId(product.id)
+            val prodRef = bizRef.collection("products").document(productId)
+
+            if (isNew) {
+                val batch = db.batch()
+                batch.set(
+                    prodRef,
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "branchId" to product.branchId,
+                        "warehouseId" to product.warehouseId,
+                        "itemType" to if (product.isService) "SERVICE" else "PRODUCT",
+                        "description" to product.description.take(500),
+                        "name" to product.name.take(160),
+                        "sku" to product.sku.take(64),
+                        "barcode" to product.barcode.take(64),
+                        "hsnCode" to product.hsnCode.take(40),
+                        "mrpMinor" to product.mrpMinor.coerceAtLeast(0L),
+                        "category" to product.category.ifBlank { "General" }.take(80),
+                        "brand" to product.brand.take(80),
+                        "variantName" to product.variantName.take(80),
+                        "size" to product.size.take(40),
+                        "color" to product.color.take(40),
+                        "weightOrMeasure" to product.weightOrMeasure.take(60),
+                        "unit" to product.unit.ifBlank { "Pcs" }.take(30),
+                        "purchasePriceMinor" to product.purchasePriceMinor.coerceAtLeast(0L),
+                        "sellingPriceMinor" to product.sellingPriceMinor.coerceAtLeast(0L),
+                        "wholesalePriceMinor" to product.wholesalePriceMinor.coerceAtLeast(0L),
+                        "taxRateBps" to product.taxRateBps.coerceIn(0L, 5000L),
+                        "taxCalculationType" to if (product.taxCalculationType == "FIXED_AMOUNT") "FIXED_AMOUNT" else "PERCENTAGE",
+                        "fixedTaxMinorPerUnit" to product.fixedTaxMinorPerUnit.coerceAtLeast(0L),
+                        "stockQty" to product.stockQty.coerceAtLeast(0L),
+                        "minStockLevel" to product.minStockLevel.coerceAtLeast(0L),
+                        "damagedQty" to 0L,
+                        "expiredQty" to 0L,
+                        "batchNumber" to product.batchNumber.take(64),
+                        "serialNumber" to product.serialNumber.take(80),
+                        "warrantyMonths" to product.warrantyMonths.coerceIn(0L, 240L),
+                        "expiryDateIso" to product.expiryDateIso.take(32),
+                        "requiresPrescription" to product.requiresPrescription,
+                        "manufacturer" to product.manufacturer.take(120),
+                        "registrationRef" to product.registrationRef.take(80),
+                        "isQuarantined" to product.isQuarantined,
+                        "isActive" to true,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                if (product.stockQty > 0L) {
+                    batch.set(
+                        bizRef.collection("stock_movements").document(newDocId("mov")),
+                        mapOf(
+                            "businessId" to business.id,
+                            "ownerId" to business.ownerId,
+                            "memberUids" to business.memberUids,
+                            "productId" to productId,
+                            "productName" to product.name.take(160),
+                            "branchId" to product.branchId,
+                            "warehouseId" to product.warehouseId,
+                            "targetBranchId" to "",
+                            "type" to "ADJUSTMENT",
+                            "quantityDelta" to product.stockQty,
+                            "previousQty" to 0L,
+                            "newQty" to product.stockQty,
+                            "reason" to "Initial opening stock",
+                            "referenceId" to productId,
+                            "batchNumber" to product.batchNumber.take(64),
+                            "performedByUid" to uid,
+                            "performedByName" to actorName.take(100),
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.set(
+                    bizRef.collection("audit_logs").document(newDocId("aud")),
+                    auditMap(
+                        business, uid, actorName, actorRole,
+                        if (product.isService) "CREATE_SERVICE" else "CREATE_PRODUCT", if (product.isService) "SERVICE" else "PRODUCT", productId,
+                        "Added SKU ${product.sku} (${product.name}) qty=${product.stockQty}",
+                        product.branchId
+                    )
+                )
+                batch.commit().await()
+            } else {
+                prodRef.update(
+                    mapOf(
+                        "branchId" to product.branchId,
+                        "warehouseId" to product.warehouseId,
+                        "itemType" to if (product.isService) "SERVICE" else "PRODUCT",
+                        "description" to product.description.take(500),
+                        "name" to product.name.take(160),
+                        "sku" to product.sku.take(64),
+                        "barcode" to product.barcode.take(64),
+                        "hsnCode" to product.hsnCode.take(40),
+                        "mrpMinor" to product.mrpMinor.coerceAtLeast(0L),
+                        "category" to product.category.ifBlank { "General" }.take(80),
+                        "brand" to product.brand.take(80),
+                        "variantName" to product.variantName.take(80),
+                        "size" to product.size.take(40),
+                        "color" to product.color.take(40),
+                        "weightOrMeasure" to product.weightOrMeasure.take(60),
+                        "unit" to product.unit.ifBlank { "Pcs" }.take(30),
+                        "purchasePriceMinor" to product.purchasePriceMinor.coerceAtLeast(0L),
+                        "sellingPriceMinor" to product.sellingPriceMinor.coerceAtLeast(0L),
+                        "wholesalePriceMinor" to product.wholesalePriceMinor.coerceAtLeast(0L),
+                        "taxRateBps" to product.taxRateBps.coerceIn(0L, 5000L),
+                        "taxCalculationType" to if (product.taxCalculationType == "FIXED_AMOUNT") "FIXED_AMOUNT" else "PERCENTAGE",
+                        "fixedTaxMinorPerUnit" to product.fixedTaxMinorPerUnit.coerceAtLeast(0L),
+                        "minStockLevel" to product.minStockLevel.coerceAtLeast(0L),
+                        "batchNumber" to product.batchNumber.take(64),
+                        "serialNumber" to product.serialNumber.take(80),
+                        "warrantyMonths" to product.warrantyMonths.coerceIn(0L, 240L),
+                        "expiryDateIso" to product.expiryDateIso.take(32),
+                        "requiresPrescription" to product.requiresPrescription,
+                        "manufacturer" to product.manufacturer.take(120),
+                        "registrationRef" to product.registrationRef.take(80),
+                        "isQuarantined" to product.isQuarantined,
+                        "isActive" to product.isActive,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                bizRef.collection("audit_logs").document(newDocId("aud")).set(
+                    auditMap(
+                        business, uid, actorName, actorRole,
+                        if (product.isService) "UPDATE_SERVICE" else "UPDATE_PRODUCT", if (product.isService) "SERVICE" else "PRODUCT", productId,
+                        "Updated SKU ${product.sku} (${product.name})",
+                        product.branchId
+                    )
+                ).await()
+            }
+            if (!product.isService && product.stockQty <= product.minStockLevel) {
+                enqueueAutomationOutbox(
+                    event = PosDomainEvent(
+                        eventType = AutomationEventTypes.INVENTORY_LOW_STOCK,
+                        organizationId = business.id,
+                        branchId = product.branchId,
+                        correlationId = "low_stock_${productId}_${product.stockQty}",
+                        idempotencyKey = "idem_low_stock_${productId}_${product.stockQty}",
+                        entityType = "PRODUCT",
+                        entityId = productId,
+                        minimalPayload = mapOf(
+                            "sku" to product.sku,
+                            "productName" to product.name,
+                            "stockQty" to product.stockQty.toString(),
+                            "minStockLevel" to product.minStockLevel.toString()
+                        )
+                    ),
+                    webhookSlug = "upos-inventory-low-stock"
+                )
+            }
+            Result.success(productId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/products")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun archiveProductWithAudit(
+        business: Business,
+        product: Product,
+        actorName: String,
+        actorRole: String
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val bizRef = db.collection("businesses").document(business.id)
+            val batch = db.batch()
+            batch.update(
+                bizRef.collection("products").document(product.id),
+                mapOf(
+                    "isActive" to false,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.set(
+                bizRef.collection("audit_logs").document(newDocId("aud")),
+                auditMap(
+                    business, uid, actorName, actorRole,
+                    "ARCHIVE_PRODUCT", "PRODUCT", product.id,
+                    "Archived product ${product.name} (${product.sku})",
+                    product.branchId
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/products/${product.id}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun restoreProductWithAudit(
+        business: Business,
+        product: Product,
+        actorName: String,
+        actorRole: String
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            require(product.id.isNotBlank()) { "Archived product ID is required." }
+            val bizRef = db.collection("businesses").document(business.id)
+            val productRef = bizRef.collection("products").document(product.id)
+            val batch = db.batch()
+            batch.update(
+                productRef,
+                mapOf(
+                    "isActive" to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.set(
+                bizRef.collection("audit_logs").document(newDocId("aud")),
+                auditMap(
+                    business, uid, actorName, actorRole,
+                    "RESTORE_PRODUCT", "PRODUCT", product.id,
+                    "Restored product ${product.name} (${product.sku}) from recycle bin",
+                    product.branchId
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/products/${product.id}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adjustStockAtomic(
+        business: Business,
+        productId: String,
+        movementType: String,
+        quantityDelta: Long,
+        reason: String,
+        actorName: String,
+        actorRole: String
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            require(reason.trim().length >= 2) { "Stock adjustment requires an audit reason." }
+            val bizRef = db.collection("businesses").document(business.id)
+            val prodRef = bizRef.collection("products").document(productId)
+
+            db.runTransaction { tx ->
+                val snap = tx.get(prodRef)
+                val currentQty = snap.getLong("stockQty") ?: 0L
+                val damagedQty = snap.getLong("damagedQty") ?: 0L
+                val expiredQty = snap.getLong("expiredQty") ?: 0L
+                val productName = snap.getString("name") ?: "Product"
+                val branchId = snap.getString("branchId") ?: ""
+                val warehouseId = snap.getString("warehouseId") ?: ""
+                val batchNumber = snap.getString("batchNumber") ?: ""
+
+                val newQty = currentQty + quantityDelta
+                if (newQty < 0L) {
+                    throw IllegalStateException("Insufficient stock for $productName (current: $currentQty)")
+                }
+
+                val newDamaged = if (movementType == "DAMAGED" && quantityDelta < 0) damagedQty + (-quantityDelta) else damagedQty
+                val newExpired = if (movementType == "EXPIRED" && quantityDelta < 0) expiredQty + (-quantityDelta) else expiredQty
+
+                tx.update(
+                    prodRef,
+                    mapOf(
+                        "stockQty" to newQty,
+                        "damagedQty" to newDamaged,
+                        "expiredQty" to newExpired,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                val movRef = bizRef.collection("stock_movements").document(newDocId("mov"))
+                tx.set(
+                    movRef,
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "productId" to productId,
+                        "productName" to productName,
+                        "branchId" to branchId,
+                        "warehouseId" to warehouseId,
+                        "targetBranchId" to "",
+                        "type" to movementType,
+                        "quantityDelta" to quantityDelta,
+                        "previousQty" to currentQty,
+                        "newQty" to newQty,
+                        "reason" to reason.take(240),
+                        "referenceId" to movRef.id,
+                        "batchNumber" to batchNumber,
+                        "performedByUid" to uid,
+                        "performedByName" to actorName.take(100),
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                val audRef = bizRef.collection("audit_logs").document(newDocId("aud"))
+                tx.set(
+                    audRef,
+                    auditMap(
+                        business, uid, actorName, actorRole,
+                        "STOCK_$movementType", "PRODUCT", productId,
+                        "$productName: $currentQty -> $newQty ($reason)",
+                        branchId
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/products/$productId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun transferWarehouseStockAtomic(
+        business: Business,
+        sourceProduct: Product,
+        targetWarehouseId: String,
+        quantity: Long,
+        reason: String,
+        actorName: String,
+        actorRole: String
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            require(quantity > 0L) { "Transfer quantity must be positive." }
+            require(reason.trim().length in 2..240) { "Enter a transfer reason between 2 and 240 characters." }
+            require(targetWarehouseId.isNotBlank()) { "Choose a destination warehouse." }
+            val bizRef = db.collection("businesses").document(business.id)
+            val warehouseDocs = bizRef.collection("warehouses")
+                .memberScopedQuery(uid, platformAdminAllowed).get().await().documents
+            val sourceWarehouseId = sourceProduct.warehouseId.ifBlank {
+                warehouseDocs.firstOrNull {
+                    it.getString("branchId") == sourceProduct.branchId && it.getBoolean("isDefault") == true
+                }?.id.orEmpty()
+            }
+            require(sourceWarehouseId.isNotBlank() && sourceWarehouseId != targetWarehouseId) {
+                "Choose a different destination warehouse."
+            }
+            val sourceWarehouse = warehouseDocs.firstOrNull { it.id == sourceWarehouseId }
+            val targetWarehouse = warehouseDocs.firstOrNull { it.id == targetWarehouseId }
+            require(sourceWarehouse?.getString("branchId") == sourceProduct.branchId) {
+                "The source warehouse does not belong to this branch."
+            }
+            require(targetWarehouse?.getString("branchId") == sourceProduct.branchId) {
+                "Transfers are limited to warehouses in the same branch."
+            }
+            val productsRef = bizRef.collection("products")
+            val productDocs = productsRef.memberScopedQuery(uid, platformAdminAllowed).get().await().documents
+            val existingDestination = productDocs.firstOrNull {
+                it.getString("branchId") == sourceProduct.branchId &&
+                    it.getString("warehouseId") == targetWarehouseId &&
+                    it.getString("sku").equals(sourceProduct.sku, ignoreCase = true)
+            }
+            val deterministicSuffix = MessageDigest.getInstance("SHA-256")
+                .digest("${sourceProduct.branchId}|$targetWarehouseId|${sourceProduct.sku.lowercase()}".toByteArray())
+                .take(12).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            val destinationId = existingDestination?.id ?: "prdwh_$deterministicSuffix"
+            val sourceRef = productsRef.document(sourceProduct.id)
+            val destinationRef = productsRef.document(destinationId)
+            val sourceWarehouseRef = bizRef.collection("warehouses").document(sourceWarehouseId)
+            val targetWarehouseRef = bizRef.collection("warehouses").document(targetWarehouseId)
+            val transferRefId = newDocId("wtr")
+
+            db.runTransaction { tx ->
+                val sourceSnap = tx.get(sourceRef)
+                val sourceWarehouseSnap = tx.get(sourceWarehouseRef)
+                val targetWarehouseSnap = tx.get(targetWarehouseRef)
+                val destinationSnap = tx.get(destinationRef)
+                require(sourceSnap.exists() && sourceSnap.getString("businessId") == business.id) {
+                    "The source product is no longer available."
+                }
+                require(sourceWarehouseSnap.exists() && sourceWarehouseSnap.getString("branchId") == sourceProduct.branchId) {
+                    "The source warehouse changed. Refresh and try again."
+                }
+                require(targetWarehouseSnap.exists() && targetWarehouseSnap.getString("branchId") == sourceProduct.branchId) {
+                    "The destination warehouse changed. Refresh and try again."
+                }
+                val currentSourceQty = sourceSnap.getLong("stockQty") ?: 0L
+                require(currentSourceQty >= quantity) { "Only $currentSourceQty units are available to transfer." }
+                if (destinationSnap.exists()) {
+                    require(destinationSnap.getString("sku").equals(sourceProduct.sku, ignoreCase = true) &&
+                        destinationSnap.getString("warehouseId") == targetWarehouseId &&
+                        destinationSnap.getString("branchId") == sourceProduct.branchId
+                    ) { "The destination product record conflicts with this transfer." }
+                }
+                val currentDestinationQty = if (destinationSnap.exists()) destinationSnap.getLong("stockQty") ?: 0L else 0L
+                val nextDestinationQty = Math.addExact(currentDestinationQty, quantity)
+                val productName = sourceSnap.getString("name") ?: sourceProduct.name
+                val sourceWarehouseForRecord = sourceSnap.getString("warehouseId").orEmpty().ifBlank { sourceWarehouseId }
+
+                tx.update(
+                    sourceRef,
+                    mapOf(
+                        "stockQty" to (currentSourceQty - quantity),
+                        "warehouseId" to sourceWarehouseForRecord,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                if (destinationSnap.exists()) {
+                    tx.update(
+                        destinationRef,
+                        mapOf(
+                            "stockQty" to nextDestinationQty,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                } else {
+                    tx.set(
+                        destinationRef,
+                        sourceProduct.copy(
+                            id = destinationId,
+                            ownerId = business.ownerId,
+                            memberUids = business.memberUids,
+                            branchId = sourceProduct.branchId,
+                            warehouseId = targetWarehouseId,
+                            stockQty = quantity,
+                            openingStockQty = quantity,
+                            damagedQty = 0L,
+                            expiredQty = 0L,
+                            createdAt = null,
+                            updatedAt = null
+                        )
+                    )
+                }
+                val sourcePrevious = currentSourceQty
+                val destPrevious = currentDestinationQty
+                tx.set(
+                    bizRef.collection("stock_movements").document(newDocId("mov")),
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "productId" to sourceProduct.id,
+                        "productName" to productName.take(160),
+                        "branchId" to sourceProduct.branchId,
+                        "warehouseId" to sourceWarehouseForRecord,
+                        "targetBranchId" to "",
+                        "targetWarehouseId" to targetWarehouseId,
+                        "type" to "TRANSFER_OUT",
+                        "quantityDelta" to -quantity,
+                        "previousQty" to sourcePrevious,
+                        "newQty" to (sourcePrevious - quantity),
+                        "reason" to reason.trim(),
+                        "referenceId" to transferRefId,
+                        "batchNumber" to (sourceSnap.getString("batchNumber") ?: ""),
+                        "performedByUid" to uid,
+                        "performedByName" to actorName.take(100),
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    bizRef.collection("stock_movements").document(newDocId("mov")),
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "productId" to destinationId,
+                        "productName" to productName.take(160),
+                        "branchId" to sourceProduct.branchId,
+                        "warehouseId" to targetWarehouseId,
+                        "targetBranchId" to "",
+                        "targetWarehouseId" to sourceWarehouseForRecord,
+                        "type" to "TRANSFER_IN",
+                        "quantityDelta" to quantity,
+                        "previousQty" to destPrevious,
+                        "newQty" to (destPrevious + quantity),
+                        "reason" to reason.trim(),
+                        "referenceId" to transferRefId,
+                        "batchNumber" to (sourceSnap.getString("batchNumber") ?: ""),
+                        "performedByUid" to uid,
+                        "performedByName" to actorName.take(100),
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    bizRef.collection("audit_logs").document(newDocId("aud")),
+                    auditMap(
+                        business, uid, actorName, actorRole,
+                        "WAREHOUSE_STOCK_TRANSFER", "PRODUCT", sourceProduct.id,
+                        "Transferred $quantity x $productName from ${sourceWarehouseSnap.getString("name")} to ${targetWarehouseSnap.getString("name")}",
+                        sourceProduct.branchId
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/stock_movements")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun transferStockAtomic(
+        business: Business,
+        sourceProduct: Product,
+        targetBranchId: String,
+        quantity: Long,
+        reason: String,
+        actorName: String,
+        actorRole: String
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            require(quantity > 0L) { "Transfer quantity must be positive." }
+            require(targetBranchId.isNotBlank() && targetBranchId != sourceProduct.branchId) {
+                "Select a different destination branch."
+            }
+            val bizRef = db.collection("businesses").document(business.id)
+            val srcRef = bizRef.collection("products").document(sourceProduct.id)
+
+            // Look up matching SKU in destination branch if it already exists (single-filter query, no composite index needed)
+            val branchProductsSnap = bizRef.collection("products")
+                .memberScopedQuery(uid, platformAdminAllowed)
+                .get()
+                .await()
+            val existingDestDoc = branchProductsSnap.documents.firstOrNull {
+                it.getString("branchId") == targetBranchId && it.getString("sku") == sourceProduct.sku
+            }
+            val destDocId = existingDestDoc?.id ?: newDocId("prd")
+            val destRef = bizRef.collection("products").document(destDocId)
+            val transferRefId = newDocId("trf")
+
+            db.runTransaction { tx ->
+                val srcSnap = tx.get(srcRef)
+                val srcQty = srcSnap.getLong("stockQty") ?: 0L
+                if (srcQty < quantity) {
+                    throw IllegalStateException("Cannot transfer $quantity; only $srcQty available.")
+                }
+                val destSnap = if (existingDestDoc != null) tx.get(destRef) else null
+                val destPrevQty = if (destSnap != null && destSnap.exists()) (destSnap.getLong("stockQty") ?: 0L) else 0L
+
+                tx.update(
+                    srcRef,
+                    mapOf(
+                        "stockQty" to (srcQty - quantity),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                if (destSnap != null && destSnap.exists()) {
+                    tx.update(
+                        destRef,
+                        mapOf(
+                            "stockQty" to (destPrevQty + quantity),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                } else {
+                    tx.set(
+                        destRef,
+                        mapOf(
+                            "businessId" to business.id,
+                            "ownerId" to business.ownerId,
+                            "memberUids" to business.memberUids,
+                            "branchId" to targetBranchId,
+                            "warehouseId" to "",
+                            "name" to sourceProduct.name,
+                            "sku" to sourceProduct.sku,
+                            "barcode" to sourceProduct.barcode,
+                            "category" to sourceProduct.category,
+                            "brand" to sourceProduct.brand,
+                            "variantName" to sourceProduct.variantName,
+                            "unit" to sourceProduct.unit,
+                            "purchasePriceMinor" to sourceProduct.purchasePriceMinor,
+                            "sellingPriceMinor" to sourceProduct.sellingPriceMinor,
+                            "wholesalePriceMinor" to sourceProduct.wholesalePriceMinor,
+                            "taxRateBps" to sourceProduct.taxRateBps,
+                    "taxCalculationType" to sourceProduct.taxCalculationType,
+                    "fixedTaxMinorPerUnit" to sourceProduct.fixedTaxMinorPerUnit,
+                            "stockQty" to quantity,
+                            "minStockLevel" to sourceProduct.minStockLevel,
+                            "damagedQty" to 0L,
+                            "expiredQty" to 0L,
+                            "batchNumber" to sourceProduct.batchNumber,
+                            "serialNumber" to sourceProduct.serialNumber,
+                            "expiryDateIso" to sourceProduct.expiryDateIso,
+                            "requiresPrescription" to sourceProduct.requiresPrescription,
+                            "manufacturer" to sourceProduct.manufacturer,
+                            "registrationRef" to sourceProduct.registrationRef,
+                            "isQuarantined" to sourceProduct.isQuarantined,
+                            "isActive" to true,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+
+                tx.set(
+                    bizRef.collection("stock_movements").document(newDocId("mov")),
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "productId" to sourceProduct.id,
+                        "productName" to sourceProduct.name,
+                        "branchId" to sourceProduct.branchId,
+                        "warehouseId" to sourceProduct.warehouseId,
+                        "targetBranchId" to targetBranchId,
+                        "type" to "TRANSFER_OUT",
+                        "quantityDelta" to -quantity,
+                        "previousQty" to srcQty,
+                        "newQty" to (srcQty - quantity),
+                        "reason" to reason.ifBlank { "Inter-branch stock transfer" }.take(240),
+                        "referenceId" to transferRefId,
+                        "batchNumber" to sourceProduct.batchNumber,
+                        "performedByUid" to uid,
+                        "performedByName" to actorName.take(100),
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                tx.set(
+                    bizRef.collection("stock_movements").document(newDocId("mov")),
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "productId" to destDocId,
+                        "productName" to sourceProduct.name,
+                        "branchId" to targetBranchId,
+                        "warehouseId" to "",
+                        "targetBranchId" to sourceProduct.branchId,
+                        "type" to "TRANSFER_IN",
+                        "quantityDelta" to quantity,
+                        "previousQty" to destPrevQty,
+                        "newQty" to (destPrevQty + quantity),
+                        "reason" to reason.ifBlank { "Inter-branch stock transfer" }.take(240),
+                        "referenceId" to transferRefId,
+                        "batchNumber" to sourceProduct.batchNumber,
+                        "performedByUid" to uid,
+                        "performedByName" to actorName.take(100),
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                tx.set(
+                    bizRef.collection("audit_logs").document(newDocId("aud")),
+                    auditMap(
+                        business, uid, actorName, actorRole,
+                        "STOCK_TRANSFER", "PRODUCT", sourceProduct.id,
+                        "Transferred $quantity x ${sourceProduct.name} from ${sourceProduct.branchId} to $targetBranchId",
+                        sourceProduct.branchId
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/stock_movements")
+            Result.failure(e)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // POS Atomic Checkout, Hold/Resume, Refunds & Offline Sync
+    // -------------------------------------------------------------------------
+    suspend fun completeSaleAtomic(
+        business: Business,
+        branchId: String,
+        cashierName: String,
+        cashierRole: String,
+        customer: Customer?,
+        cartItems: List<CartItem>,
+        cartDiscountMinor: Long,
+        cartDiscountPercent: Int,
+        payments: List<SplitPaymentEntry>,
+        activeCashSessionId: String?,
+        idempotencyKey: String,
+        notes: String = "",
+        isOfflineMode: Boolean = false,
+        receiptNumberOverride: String? = null,
+        prescriptionRef: String = "",
+        tableName: String = "",
+        sourceQuotationId: String? = null,
+        loyaltyPointsRedeemed: Long = 0L,
+        sourceSaleDocId: String? = null,
+        sourceStoreOrderId: String? = null,
+        taxEnabled: Boolean = true,
+        invoicePrefixOverride: String = "",
+        dueDateIso: String = "",
+        additionalChargeLabel: String = "",
+        additionalChargeMinor: Long = 0L,
+        roundOffStepMinor: Long = 0L,
+        discountAppliedBy: String = "",
+        managerPinOverrideAuthorized: Boolean = false,
+        actorMember: BusinessMember? = null,
+        acceptNegativeConflict: Boolean = false
+    ): Result<SaleSubmissionResult> {
+        val uid = try {
+            requireUserId()
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+
+        if (idempotencyKey.isBlank()) {
+            return Result.failure(IllegalArgumentException("Sale idempotency key is required."))
+        }
+
+        if (cartItems.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Cart is empty."))
+        }
+
+        if (cartItems.any { it.unitPriceMinor <= 0L }) {
+            return Result.failure(IllegalArgumentException("Set selling price first for all items before completing a sale."))
+        }
+
+        val effectiveItems = if (taxEnabled) cartItems else cartItems.map { it.copy(taxEnabled = false) }
+        val totals = PosCalculator.calculateSaleTotals(
+            items = effectiveItems,
+            cartDiscountMinor = cartDiscountMinor,
+            cartDiscountPercent = cartDiscountPercent,
+            taxInclusivePricing = business.taxInclusivePricing,
+            additionalChargeMinor = additionalChargeMinor,
+            additionalChargeLabel = additionalChargeLabel,
+            roundOffStep = roundOffStepMinor
+        )
+        val paymentResult = PosCalculator.calculatePayments(totals.totalMinor, payments)
+        if (paymentResult.isOverpaymentBlocked) {
+            return Result.failure(
+                IllegalArgumentException(
+                    "Non-cash overpayment is blocked. Only cash may exceed the balance due."
+                )
+            )
+        }
+        if (!paymentResult.isFullyCovered) {
+            return Result.failure(IllegalArgumentException("Payment amount does not cover total due."))
+        }
+
+        // Security & policy checks on tenders
+        val panPattern = Regex("(?:\\d[ -]*?){13,19}")
+        for (entry in payments) {
+            if (entry.method == PaymentMethod.CARD && panPattern.containsMatchIn(entry.reference)) {
+                return Result.failure(
+                    IllegalArgumentException("Card numbers must never be stored. Enter only the terminal auth reference.")
+                )
+            }
+            if (business.requireMobileMoneyRef && entry.method.isMobileMoney && entry.reference.isBlank()) {
+                return Result.failure(
+                    IllegalArgumentException("Transaction reference is required for ${entry.method.label} per business policy.")
+                )
+            }
+        }
+        if (payments.any { it.method == PaymentMethod.CUSTOMER_CREDIT } && customer == null) {
+            return Result.failure(IllegalArgumentException("Select a customer party before charging to Credit."))
+        }
+
+        // RBAC enforcement at API boundary
+        if (actorMember != null && !managerPinOverrideAuthorized) {
+            if (payments.any { it.method == PaymentMethod.CUSTOMER_CREDIT } &&
+                !RolePermissionMatrix.hasPermission(actorMember, PosPermission.APPLY_CREDIT)
+            ) {
+                return Result.failure(SecurityException("Permission denied: APPLY_CREDIT required for customer credit."))
+            }
+            if (cartItems.any { it.isPriceOverridden && it.unitPriceMinor != it.originalUnitPriceMinor } &&
+                !RolePermissionMatrix.hasPermission(actorMember, PosPermission.EDIT_POS_PRICE)
+            ) {
+                return Result.failure(SecurityException("Permission denied: EDIT_POS_PRICE or Manager PIN override required."))
+            }
+            if (totals.totalDiscountMinor > 0L) {
+                if (!RolePermissionMatrix.hasPermission(actorMember, PosPermission.APPLY_DISCOUNTS)) {
+                    return Result.failure(SecurityException("Permission denied: APPLY_DISCOUNTS or Manager PIN override required."))
+                }
+                val maxCapPct = RolePermissionMatrix.maxDiscountPctFor(actorMember, business, uid)
+                val effectiveDiscPct = if (totals.subtotalMinor > 0L) {
+                    (totals.totalDiscountMinor * 100L) / totals.subtotalMinor
+                } else 0L
+                if (effectiveDiscPct > maxCapPct || cartDiscountPercent > maxCapPct ||
+                    cartItems.any { it.lineDiscountPercent > maxCapPct }
+                ) {
+                    return Result.failure(
+                        SecurityException("Discount exceeds your role limit ($maxCapPct%). Manager PIN override is required.")
+                    )
+                }
+            }
+        }
+
+        val activePrefix = invoicePrefixOverride.trim().ifBlank { business.prefixFor("SALE") }.take(12)
+        val localSeqSuffix = (System.currentTimeMillis() % 1_000_000L).toString().padStart(6, '0')
+        val receiptNumber = receiptNumberOverride ?: if (isOfflineMode) "OFF-$localSeqSuffix" else "$activePrefix-$localSeqSuffix"
+
+        if (isOfflineMode) {
+            return queueSaleOffline(
+                business = business,
+                branchId = branchId,
+                cashierUid = uid,
+                cashierName = cashierName,
+                customer = customer,
+                cartItems = cartItems,
+                totals = totals,
+                cartDiscountMinor = cartDiscountMinor,
+                cartDiscountPercent = cartDiscountPercent,
+                paidMinor = paymentResult.paidMinor,
+                balanceMinor = paymentResult.balanceDueMinor,
+                payments = payments,
+                idempotencyKey = idempotencyKey,
+                requestedReceiptNumber = receiptNumber,
+                notes = notes,
+                prescriptionRef = prescriptionRef,
+                tableName = tableName,
+                reason = "Recorded in offline mode",
+                discountAppliedBy = discountAppliedBy
+            )
+        }
+
+        return try {
+            val bizRef = db.collection("businesses").document(business.id)
+            // Deterministic document ID from idempotencyKey guarantees atomic duplicate prevention inside transaction
+            val saleId = "sale_${sanitizeId(idempotencyKey)}"
+            val saleRef = bizRef.collection("sales").document(saleId)
+
+            val paymentSummary = payments.joinToString(" + ") { it.method.label }
+            val requestFingerprint = saleRequestFingerprint(
+                businessId = business.id,
+                branchId = branchId,
+                cashierUid = uid,
+                customer = customer,
+                cartItems = cartItems,
+                totals = totals,
+                cartDiscountMinor = cartDiscountMinor,
+                cartDiscountPercent = cartDiscountPercent,
+                payments = payments,
+                notes = notes,
+                prescriptionRef = prescriptionRef,
+                tableName = tableName
+            )
+
+            // Fast idempotency read prevents retrying an external payment adapter for an already committed sale.
+            val existingSale = saleRef.get().await()
+            if (existingSale.exists()) {
+                val storedFingerprint = existingSale.getString("requestFingerprint")
+                if (storedFingerprint.isNullOrBlank() || storedFingerprint != requestFingerprint) {
+                    return Result.failure(
+                        IllegalStateException(
+                            "Sale idempotency key was reused for a different checkout request. " +
+                                "Use a new key for a new sale or reconcile the existing receipt."
+                        )
+                    )
+                }
+                val existingStatus = existingSale.getString("status").orEmpty()
+                if (existingStatus !in setOf("COMPLETED", "PARTIALLY_REFUNDED", "REFUNDED")) {
+                    return Result.failure(
+                        IllegalStateException(
+                            "The existing sale is not in a completed state. Reconcile its payment before retrying."
+                        )
+                    )
+                }
+                return Result.success(
+                    SaleSubmissionResult.Synchronized(
+                        saleId = saleId,
+                        receiptNumber = existingSale.getString("receiptNumber") ?: receiptNumber,
+                        isReplay = true
+                    )
+                )
+            }
+
+            val paymentInitiations = payments.map { entry ->
+                entry to PaymentGatewayRegistry.adapterFor(entry.method).initiatePayment(
+                    saleId = saleId,
+                    amountMinor = entry.amountMinor,
+                    reference = entry.reference,
+                    isOffline = false
+                )
+            }
+            // Reject unconfigured external payments ONLY when the cashier left the manual receipt/terminal ref blank.
+            val unverifiedWithoutRef = paymentInitiations.filter { (entry, init) ->
+                init.txStatus != PaymentTransactionStatus.SUCCESS && entry.reference.isBlank()
+            }
+            if (unverifiedWithoutRef.isNotEmpty()) {
+                val methods = unverifiedWithoutRef.joinToString { it.second.method.label }
+                return Result.failure(
+                    IllegalStateException(
+                        "Payment verification or transaction reference is required before checkout can complete: $methods. " +
+                            "No sale or stock movement was committed. Enter the confirmation reference or configure the provider."
+                    )
+                )
+            }
+            val committedResult = db.runTransaction { tx ->
+                // 0. Atomic idempotency check. A reused key with a different payload is rejected.
+                val existingSaleSnap = tx.get(saleRef)
+                if (existingSaleSnap.exists()) {
+                    val storedFingerprint = existingSaleSnap.getString("requestFingerprint")
+                    if (storedFingerprint.isNullOrBlank() || storedFingerprint != requestFingerprint) {
+                        throw IllegalStateException(
+                            "Sale idempotency key was reused for a different checkout request. " +
+                                "Use a new key for a new sale or reconcile the existing receipt."
+                        )
+                    }
+                    return@runTransaction (existingSaleSnap.getString("receiptNumber") ?: receiptNumber) to true
+                }
+
+                // 1. Read & verify all cloud product stocks (local Room items are decremented locally)
+                val productSnaps = cartItems
+                    .filterNot { it.productId.startsWith("local_room_") }
+                    .map { item ->
+                        val ref = bizRef.collection("products").document(item.productId)
+                        item to (ref to tx.get(ref))
+                    }
+                val allowNeg = business.allowNegativeStock || acceptNegativeConflict
+                for ((item, pair) in productSnaps) {
+                    val snap = pair.second
+                    if (!snap.exists()) {
+                        throw IllegalStateException("Product ${item.name} no longer exists.")
+                    }
+                    if (snap.getBoolean("isQuarantined") == true) {
+                        throw IllegalStateException("Product ${item.name} is quarantined (expired/recalled) and cannot be sold.")
+                    }
+                    if (snap.getString("itemType")?.equals("SERVICE", ignoreCase = true) == true) continue
+                    val currentStock = snap.getLong("stockQty") ?: 0L
+                    val neededUnits = item.effectiveStockUnitsForDeduction
+                    if (!allowNeg && currentStock < neededUnits) {
+                        throw IllegalStateException("Insufficient stock for ${item.name} (available: $currentStock, requested: $neededUnits).")
+                    }
+                }
+
+                // 2. Read customer if linked
+                val customerRef = customer?.id?.takeIf { it.isNotBlank() }?.let {
+                    bizRef.collection("customers").document(it)
+                }
+                val customerSnap = customerRef?.let { tx.get(it) }
+
+                // 3. Read open cash session if cash payment present
+                val cashPaidMinor = payments.filter { it.method == PaymentMethod.CASH }.sumOf { it.amountMinor } -
+                    paymentResult.changeDueMinor.coerceAtLeast(0L)
+                val sessionRef = activeCashSessionId?.takeIf { it.isNotBlank() && cashPaidMinor > 0L }?.let {
+                    bizRef.collection("cash_sessions").document(it)
+                }
+                val sessionSnap = sessionRef?.let { tx.get(it) }
+
+                // 3b. Read linked quotation / sale document / online store order if converting
+                val quoteRef = sourceQuotationId?.takeIf { it.isNotBlank() }?.let {
+                    bizRef.collection("sales").document(it)
+                }
+                val quoteSnap = quoteRef?.let { tx.get(it) }
+                val saleDocRef = sourceSaleDocId?.takeIf { it.isNotBlank() }?.let {
+                    bizRef.collection("sale_documents").document(it)
+                }
+                val saleDocSnap = saleDocRef?.let { tx.get(it) }
+                if (saleDocSnap != null && saleDocSnap.exists() && saleDocSnap.getString("status") == "CONVERTED") {
+                    throw IllegalStateException("This sales document has already been converted to an invoice.")
+                }
+                val storeOrderRef = sourceStoreOrderId?.takeIf { it.isNotBlank() }?.let {
+                    bizRef.collection("store_orders").document(it)
+                }
+                val storeOrderSnap = storeOrderRef?.let { tx.get(it) }
+                if (storeOrderSnap != null && storeOrderSnap.exists() && storeOrderSnap.getString("status") == "CONVERTED") {
+                    throw IllegalStateException("This online store order has already been converted to a sale.")
+                }
+
+                // 4. Write stock deductions & movements
+                for ((item, pair) in productSnaps) {
+                    val (ref, snap) = pair
+                    if (snap.getString("itemType")?.equals("SERVICE", ignoreCase = true) == true) continue
+                    val prevQty = snap.getLong("stockQty") ?: 0L
+                    val deductedUnits = item.effectiveStockUnitsForDeduction
+                    val newQty = prevQty - deductedUnits
+                    tx.update(
+                        ref,
+                        mapOf(
+                            "stockQty" to newQty,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    tx.set(
+                        bizRef.collection("stock_movements").document(newDocId("mov")),
+                        mapOf(
+                            "businessId" to business.id,
+                            "ownerId" to business.ownerId,
+                            "memberUids" to business.memberUids,
+                            "productId" to item.productId,
+                            "productName" to item.name.take(160),
+                            "branchId" to branchId,
+                            "warehouseId" to (snap.getString("warehouseId") ?: ""),
+                            "targetBranchId" to "",
+                            "type" to "SALE",
+                            "quantityDelta" to -deductedUnits,
+                            "previousQty" to prevQty,
+                            "newQty" to newQty,
+                            "reason" to (if (newQty < 0L) "POS Sale $receiptNumber (Negative stock allowed)" else "POS Sale $receiptNumber"),
+                            "referenceId" to saleId,
+                            "batchNumber" to (snap.getString("batchNumber") ?: ""),
+                            "performedByUid" to uid,
+                            "performedByName" to cashierName.take(100),
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+
+                // 5. Update customer credit & loyalty
+                if (customerRef != null && customerSnap != null && customerSnap.exists()) {
+                    val creditCharge = payments.filter { it.method == PaymentMethod.CUSTOMER_CREDIT }.sumOf { it.amountMinor }
+                    val curBalance = customerSnap.getLong("outstandingBalanceMinor") ?: 0L
+                    val creditLimit = customerSnap.getLong("creditLimitMinor") ?: 0L
+                    val newBalance = curBalance + creditCharge
+                    if (!managerPinOverrideAuthorized && creditCharge > 0L && newBalance > creditLimit) {
+                        throw IllegalStateException("Customer credit limit exceeded ($newBalance > $creditLimit).")
+                    }
+                    val curLoyalty = customerSnap.getLong("loyaltyPoints") ?: 0L
+                    val redeemPts = loyaltyPointsRedeemed.coerceAtLeast(0L)
+                    if (redeemPts > curLoyalty) {
+                        throw IllegalStateException("Customer only has $curLoyalty loyalty points available.")
+                    }
+                    val earnedPoints = (totals.totalMinor / 1000L).coerceAtLeast(1L)
+                    val curSpent = customerSnap.getLong("totalSpentMinor") ?: 0L
+                    tx.update(
+                        customerRef,
+                        mapOf(
+                            "outstandingBalanceMinor" to newBalance,
+                            "loyaltyPoints" to (curLoyalty - redeemPts + earnedPoints).coerceAtLeast(0L),
+                            "totalSpentMinor" to (curSpent + totals.totalMinor),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+
+                // 6. Update cash session
+                if (sessionRef != null && sessionSnap != null && sessionSnap.exists() && sessionSnap.getString("status") == "OPEN") {
+                    val curSales = sessionSnap.getLong("cashSalesMinor") ?: 0L
+                    val openBal = sessionSnap.getLong("openingBalanceMinor") ?: 0L
+                    val cashIn = sessionSnap.getLong("cashInMinor") ?: 0L
+                    val cashOut = sessionSnap.getLong("cashOutMinor") ?: 0L
+                    val updatedCashSales = curSales + cashPaidMinor.coerceAtLeast(0L)
+                    tx.update(
+                        sessionRef,
+                        mapOf(
+                            "cashSalesMinor" to updatedCashSales,
+                            "expectedClosingMinor" to (openBal + updatedCashSales + cashIn - cashOut),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+
+                // 6b. Atomically close converted quotation / sale document / online store order if applicable
+                if (quoteRef != null && quoteSnap != null && quoteSnap.exists() && quoteSnap.getString("status") == "QUOTATION") {
+                    tx.update(
+                        quoteRef,
+                        mapOf(
+                            "status" to "CANCELLED",
+                            "notes" to "Converted to sale $receiptNumber".take(300),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                if (saleDocRef != null && saleDocSnap != null && saleDocSnap.exists()) {
+                    tx.update(
+                        saleDocRef,
+                        mapOf(
+                            "status" to "CONVERTED",
+                            "convertedSaleId" to saleId,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                if (storeOrderRef != null && storeOrderSnap != null && storeOrderSnap.exists()) {
+                    tx.update(
+                        storeOrderRef,
+                        mapOf(
+                            "status" to "CONVERTED",
+                            "convertedSaleId" to saleId,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+
+                // 7. Write Sale document
+                val resolvedDiscountAuthor = discountAppliedBy.ifBlank {
+                    if (totals.totalDiscountMinor > 0L) cashierName else ""
+                }
+                val serviceProductIds = productSnaps.mapNotNull { (item, pair) ->
+                    item.productId.takeIf {
+                        pair.second.getString("itemType")?.equals("SERVICE", ignoreCase = true) == true
+                    }
+                }.toSet()
+                val itemMaps = cartItems.map { ci ->
+                    mapOf(
+                        "productId" to ci.productId,
+                        "isService" to (ci.isService || ci.productId in serviceProductIds),
+                        "name" to ci.name,
+                        "sku" to ci.sku,
+                        "barcode" to ci.barcode,
+                        "qty" to ci.effectiveStockUnitsForDeduction,
+                        "qtyDecimal" to ci.effectiveQty.stripTrailingZeros().toPlainString(),
+                        "unitPriceMinor" to ci.unitPriceMinor,
+                        "originalUnitPriceMinor" to ci.originalUnitPriceMinor,
+                        "isPriceOverridden" to ci.isPriceOverridden,
+                        "unitCostMinor" to ci.unitCostMinor,
+                        "lineDiscountMinor" to ci.effectiveLineDiscountMinor,
+                        "lineDiscountPercent" to ci.lineDiscountPercent,
+                        "discountAppliedBy" to ci.discountAppliedBy.ifBlank { resolvedDiscountAuthor },
+                        "taxRateBps" to ci.taxRateBps,
+                        "taxCalculationType" to ci.taxCalculationType.name,
+                        "fixedTaxMinorPerUnit" to ci.fixedTaxMinorPerUnit,
+                        "taxEnabled" to ci.taxEnabled,
+                        "netLineMinor" to ci.netLineMinor
+                    )
+                }
+                tx.set(
+                    saleRef,
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "receiptNumber" to receiptNumber,
+                        "invoicePrefix" to activePrefix,
+                        "idempotencyKey" to idempotencyKey,
+                        "requestFingerprint" to requestFingerprint,
+                        "branchId" to branchId,
+                        "cashierUid" to uid,
+                        "cashierName" to cashierName.take(100),
+                        "customerId" to (customer?.id ?: ""),
+                        "customerName" to (customer?.name ?: "Walk-in Customer"),
+                        "status" to "COMPLETED",
+                        "dueDateIso" to dueDateIso.trim().take(32),
+                        "taxEnabled" to taxEnabled,
+                        "subtotalMinor" to totals.subtotalMinor,
+                        "discountMinor" to totals.totalDiscountMinor,
+                        "discountAppliedBy" to resolvedDiscountAuthor.take(100),
+                        "taxMinor" to totals.taxMinor,
+                        "additionalChargeLabel" to totals.additionalChargeLabel.take(100),
+                        "additionalChargeMinor" to totals.additionalChargeMinor,
+                        "roundOffMinor" to totals.roundOffMinor,
+                        "totalMinor" to totals.totalMinor,
+                        "paidMinor" to paymentResult.paidMinor,
+                        "balanceMinor" to paymentResult.changeDueMinor,
+                        "refundedMinor" to 0L,
+                        "costOfGoodsMinor" to totals.costOfGoodsMinor,
+                        "paymentSummary" to paymentSummary.take(200),
+                        "syncStatus" to "SYNCHRONIZED",
+                        "items" to itemMaps,
+                        "notes" to notes.take(300),
+                        "prescriptionRef" to prescriptionRef.take(120),
+                        "tableName" to tableName.take(80),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                // 8. Write PaymentRecords
+                paymentInitiations.forEach { (_, init) ->
+                    tx.set(
+                        bizRef.collection("payments").document(newDocId("pay")),
+                        mapOf(
+                            "businessId" to business.id,
+                            "ownerId" to business.ownerId,
+                            "memberUids" to business.memberUids,
+                            "saleId" to saleId,
+                            "receiptNumber" to receiptNumber,
+                            "method" to init.method.name,
+                            "amountMinor" to init.amountMinor,
+                            "status" to init.status,
+                            "providerRef" to init.providerRef,
+                            "providerTxId" to "",
+                            "gatewayConfigured" to init.gatewayConfigured,
+                            "isOfflineRecorded" to false,
+                            "branchId" to branchId,
+                            "cashierUid" to uid,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+
+                // 9. Post balanced Double-Entry Journal Entry (TOTAL DEBITS == TOTAL CREDITS)
+                val journal = AccountingEngine.buildSaleJournal(
+                    saleId = saleId,
+                    receiptNumber = receiptNumber,
+                    totals = totals,
+                    payments = payments
+                )
+                tx.set(
+                    bizRef.collection("journal_entries").document(newDocId("jrn")),
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "branchId" to branchId,
+                        "entryNumber" to journal.entryNumber,
+                        "sourceType" to journal.sourceType,
+                        "sourceId" to journal.sourceId,
+                        "description" to journal.description,
+                        "totalDebitMinor" to journal.totalDebitMinor,
+                        "totalCreditMinor" to journal.totalCreditMinor,
+                        "lines" to journal.lines,
+                        "createdByUid" to uid,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                // 10. Write AuditLog (including discount / PIN override / price override provenance)
+                val overrideFlag = if (managerPinOverrideAuthorized) " | PIN_OVERRIDE_APPROVED" else ""
+                val discFlag = if (totals.totalDiscountMinor > 0L) " | discount=${totals.totalDiscountMinor} by=$resolvedDiscountAuthor" else ""
+                tx.set(
+                    bizRef.collection("audit_logs").document(newDocId("aud")),
+                    auditMap(
+                        business, uid, cashierName, cashierRole,
+                        "COMPLETE_SALE", "SALE", saleId,
+                        "Completed $receiptNumber total=${totals.totalMinor} ($paymentSummary)$discFlag$overrideFlag",
+                        branchId
+                    )
+                )
+
+                receiptNumber to false
+            }.await()
+            val committedReceipt = committedResult.first
+            val wasReplay = committedResult.second
+
+            enqueueAutomationOutbox(
+                event = PosDomainEvent(
+                    eventType = AutomationEventTypes.SALE_COMPLETED,
+                    organizationId = business.id,
+                    branchId = branchId,
+                    correlationId = "sale_completed_$idempotencyKey",
+                    idempotencyKey = idempotencyKey,
+                    entityType = "SALE",
+                    entityId = saleId,
+                    minimalPayload = mapOf(
+                        "receiptNumber" to committedReceipt,
+                        "totalMinor" to totals.totalMinor.toString(),
+                        "taxMinor" to totals.taxMinor.toString(),
+                        "currencyCode" to business.currency,
+                        "paymentSummary" to paymentSummary,
+                        "offlineMode" to "false"
+                    )
+                ),
+                webhookSlug = "upos-sale-completed"
+            )
+
+            Result.success(SaleSubmissionResult.Synchronized(saleId, committedReceipt, isReplay = wasReplay))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code == FirebaseFirestoreException.Code.UNAVAILABLE ||
+                e.code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
+            ) {
+                queueSaleOffline(
+                    business = business,
+                    branchId = branchId,
+                    cashierUid = uid,
+                    cashierName = cashierName,
+                    customer = customer,
+                    cartItems = cartItems,
+                    totals = totals,
+                    cartDiscountMinor = cartDiscountMinor,
+                    cartDiscountPercent = cartDiscountPercent,
+                    paidMinor = paymentResult.paidMinor,
+                    balanceMinor = paymentResult.balanceDueMinor,
+                    payments = payments,
+                    idempotencyKey = idempotencyKey,
+                    requestedReceiptNumber = receiptNumber,
+                    notes = notes,
+                    prescriptionRef = prescriptionRef,
+                    tableName = tableName,
+                    reason = "Network unavailable (${e.code.name})"
+                )
+            } else {
+                handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/sales")
+                Result.failure(e)
+            }
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/sales")
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun queueSaleOffline(
+        business: Business,
+        branchId: String,
+        cashierUid: String,
+        cashierName: String,
+        customer: Customer?,
+        cartItems: List<CartItem>,
+        totals: space.altavox.domain.finance.SaleTotals,
+        cartDiscountMinor: Long,
+        cartDiscountPercent: Int,
+        paidMinor: Long,
+        balanceMinor: Long,
+        payments: List<SplitPaymentEntry>,
+        idempotencyKey: String,
+        requestedReceiptNumber: String,
+        notes: String,
+        prescriptionRef: String,
+        tableName: String,
+        reason: String,
+        discountAppliedBy: String = ""
+    ): Result<SaleSubmissionResult> {
+        val database = localDb
+            ?: return Result.failure(IllegalStateException("Offline database unavailable"))
+        val dao = database.offlineSaleQueueDao()
+        val productDao = database.productCacheDao()
+
+        // Provisional offline numbers keep the "OFF-" prefix so sync can replace them
+        // with the authoritative server sequence.
+        val offlineFinancialYear = FinancialYear.labelFor(System.currentTimeMillis())
+        val offlineSequence = database.documentSequenceDao().allocateNext(
+            businessId = business.id,
+            branchId = branchId,
+            documentType = DocumentType.OFFLINE_SALE.key,
+            financialYear = offlineFinancialYear,
+            prefix = DocumentType.OFFLINE_SALE.defaultPrefix
+        )
+        val receiptNumber = if (requestedReceiptNumber.startsWith("OFF-")) {
+            DocumentNumberFormatter.format(
+                prefix = DocumentType.OFFLINE_SALE.defaultPrefix,
+                branchCode = branchId.takeLast(4),
+                financialYear = offlineFinancialYear,
+                sequence = offlineSequence
+            )
+        } else {
+            requestedReceiptNumber
+        }
+
+        // Legacy local_room_ products have no tenant/branch identity. Do not sell them
+        // offline until they are migrated into the active business stock cache.
+        if (cartItems.any { it.productId.startsWith("local_room_") }) {
+            return Result.failure(
+                IllegalStateException(
+                    "This local-only product is not linked to the active business and branch. " +
+                        "Sync or assign it to the current inventory before offline checkout."
+                )
+            )
+        }
+
+        if (cartItems.any { it.effectiveStockUnitsForDeduction <= 0L }) {
+            return Result.failure(IllegalArgumentException("Offline sale quantities must be greater than zero."))
+        }
+
+        val itemsArr = JSONArray().apply {
+            cartItems.forEach { ci ->
+                put(JSONObject().apply {
+                    put("lineId", ci.lineId)
+                    put("productId", ci.productId)
+                    put("name", ci.name)
+                    put("sku", ci.sku)
+                    put("barcode", ci.barcode)
+                    put("unit", ci.unit)
+                    put("isService", ci.isService)
+                    put("qty", ci.effectiveStockUnitsForDeduction)
+                    put("fractionalQty", ci.fractionalQty?.stripTrailingZeros()?.toPlainString() ?: "")
+                    put("unitCostMinor", ci.unitCostMinor)
+                    put("unitPriceMinor", ci.unitPriceMinor)
+                    put("originalUnitPriceMinor", ci.originalUnitPriceMinor)
+                    put("isPriceOverridden", ci.isPriceOverridden)
+                    put("lineDiscountMinor", ci.lineDiscountMinor)
+                    put("lineDiscountPercent", ci.lineDiscountPercent)
+                    put("discountAppliedBy", ci.discountAppliedBy.ifBlank { discountAppliedBy })
+                    put("taxRateBps", ci.taxRateBps)
+                    put("taxCalculationType", ci.taxCalculationType.name)
+                    put("fixedTaxMinorPerUnit", ci.fixedTaxMinorPerUnit)
+                    put("taxEnabled", ci.taxEnabled)
+                })
+            }
+        }
+        val payArr = JSONArray().apply {
+            payments.forEach { p ->
+                put(JSONObject().apply {
+                    put("method", p.method.name)
+                    put("amountMinor", p.amountMinor)
+                    put("reference", p.reference)
+                })
+            }
+        }
+
+        val requiresReconciliation = payments.any {
+            it.method.isMobileMoney ||
+                it.method == PaymentMethod.BANK_TRANSFER ||
+                it.method == PaymentMethod.CARD ||
+                it.method == PaymentMethod.CUSTOMER_CREDIT
+        }
+        val requestFingerprint = saleRequestFingerprint(
+            businessId = business.id,
+            branchId = branchId,
+            cashierUid = cashierUid,
+            customer = customer,
+            cartItems = cartItems,
+            totals = totals,
+            cartDiscountMinor = cartDiscountMinor,
+            cartDiscountPercent = cartDiscountPercent,
+            payments = payments,
+            notes = notes,
+            prescriptionRef = prescriptionRef,
+            tableName = tableName
+        )
+        val localId = newDocId("loc")
+        val queueEntry = OfflineSaleQueueEntity(
+            localId = localId,
+            businessId = business.id,
+            branchId = branchId,
+            receiptNumber = receiptNumber,
+            idempotencyKey = idempotencyKey,
+            transactionId = idempotencyKey,
+            terminalId = "POS-01",
+            localSequence = offlineSequence,
+            payloadVersion = 2,
+            cashierUid = cashierUid,
+            cashierName = cashierName,
+            customerId = customer?.id ?: "",
+            customerName = customer?.name ?: "Walk-in Customer",
+            subtotalMinor = totals.subtotalMinor,
+            discountMinor = totals.totalDiscountMinor,
+            cartDiscountMinor = cartDiscountMinor,
+            cartDiscountPercent = cartDiscountPercent,
+            taxMinor = totals.taxMinor,
+            totalMinor = totals.totalMinor,
+            paidMinor = paidMinor,
+            balanceMinor = balanceMinor,
+            costOfGoodsMinor = totals.costOfGoodsMinor,
+            paymentSummary = payments.joinToString(" + ") { it.method.label },
+            itemsJson = itemsArr.toString(),
+            paymentsJson = payArr.toString(),
+            notes = notes.take(300),
+            prescriptionRef = prescriptionRef.take(120),
+            tableName = tableName.take(80),
+            syncStatus = OfflineSyncStates.QUEUED,
+            lastError = if (requiresReconciliation) {
+                "External payment or customer credit requires provider/manual reconciliation"
+            } else {
+                reason
+            },
+            requestFingerprint = requestFingerprint
+        )
+
+        return try {
+            // Stock reservation and queue persistence are one local transaction.
+            // A missing cache row, wrong branch, quarantined item or insufficient stock
+            // rolls back the entire queue write.
+            val (persistedQueueEntry, created) = database.withTransaction {
+                val existing = dao.findByIdempotencyKey(business.id, idempotencyKey)
+                if (existing != null) {
+                    if (existing.requestFingerprint.isBlank() ||
+                        existing.requestFingerprint != requestFingerprint
+                    ) {
+                        throw IllegalStateException(
+                            "Offline sale idempotency key was reused for a different checkout request."
+                        )
+                    }
+                    existing to false
+                } else {
+                    cartItems.forEach { item ->
+                        if (item.isService) return@forEach
+                        val deductUnits = item.effectiveStockUnitsForDeduction
+                        val updatedRows = if (business.allowNegativeStock) {
+                            productDao.decrementLocalStockAllowNegative(
+                                businessId = business.id,
+                                branchId = branchId,
+                                productId = item.productId,
+                                qty = deductUnits
+                            )
+                        } else {
+                            productDao.decrementLocalStock(
+                                businessId = business.id,
+                                branchId = branchId,
+                                productId = item.productId,
+                                qty = deductUnits
+                            )
+                        }
+                        if (updatedRows != 1) {
+                            throw IllegalStateException(
+                                "Offline stock unavailable for ${item.name} in the active branch. " +
+                                    "Refresh inventory or resolve quarantine/stock conflicts before checkout."
+                            )
+                        }
+                    }
+                    dao.upsert(queueEntry)
+                    queueEntry to true
+                }
+            }
+
+            if (created) {
+                enqueueAutomationOutbox(
+                    event = PosDomainEvent(
+                    eventType = AutomationEventTypes.SALE_QUEUED_OFFLINE,
+                    organizationId = business.id,
+                    branchId = branchId,
+                    correlationId = "sale_offline_$idempotencyKey",
+                    idempotencyKey = idempotencyKey,
+                    entityType = "OFFLINE_SALE_QUEUE",
+                    entityId = localId,
+                    minimalPayload = mapOf(
+                        "receiptNumber" to receiptNumber,
+                        "totalMinor" to totals.totalMinor.toString(),
+                        "taxMinor" to totals.taxMinor.toString(),
+                        "currencyCode" to business.currency,
+                        "paymentMethods" to payments.joinToString(",") { it.method.name },
+                        "requiresReconciliation" to requiresReconciliation.toString(),
+                        "offlineMode" to "true"
+                    )
+                    ),
+                    webhookSlug = "upos-sale-queued-offline"
+                )
+            }
+
+            Result.success(
+                SaleSubmissionResult.QueuedOffline(
+                    localId = persistedQueueEntry.localId,
+                    receiptNumber = persistedQueueEntry.receiptNumber,
+                    reason = if (created) reason else persistedQueueEntry.lastError,
+                    isReplay = !created
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncPendingOfflineSales(
+        business: Business,
+        cashierName: String,
+        cashierRole: String
+    ): SyncRunSummary {
+        val queueDao = localDb?.offlineSaleQueueDao() ?: return SyncRunSummary(0, 0, 0)
+        val pending = queueDao.getPendingItems(business.id)
+        if (pending.isEmpty()) return SyncRunSummary(0, 0, 0)
+        var synced = 0
+        var failed = 0
+        var reconciliation = 0
+
+        val uid = runCatching { requireUserId() }.getOrDefault("")
+        val salePrefix = business.prefixFor("SALE")
+        var nextInvoiceSeq = runCatching {
+            val existingDocs = db.collection("businesses").document(business.id)
+                .collection("sales")
+                .memberScopedQuery(uid, platformAdminAllowed)
+                .get()
+                .await()
+                .documents
+            val maxExisting = existingDocs.mapNotNull { doc ->
+                val rec = doc.getString("receiptNumber").orEmpty()
+                if (rec.startsWith("$salePrefix-")) {
+                    rec.removePrefix("$salePrefix-").toLongOrNull()
+                } else null
+            }.maxOrNull() ?: 0L
+            maxExisting + 1L
+        }.getOrElse { (System.currentTimeMillis() % 900_000L) + 1L }
+
+        val acceptNegativeOnSync = business.offlineConflictPolicy == "ACCEPT_NEGATIVE"
+
+        for (entry in pending) {
+            try {
+                val items = parseCartItemsJson(entry.itemsJson)
+                val payments = parsePaymentsJson(entry.paymentsJson)
+                val customer = if (entry.customerId.isNotBlank()) {
+                    Customer(id = entry.customerId, name = entry.customerName)
+                } else null
+
+                val hasUnverifiedExternalPayment = payments.any {
+                    (it.method.isMobileMoney ||
+                        it.method == PaymentMethod.BANK_TRANSFER ||
+                        it.method == PaymentMethod.CARD) && it.reference.isBlank()
+                }
+                val serverReceiptNumber = if (entry.receiptNumber.startsWith("OFF-")) {
+                    val assigned = "$salePrefix-${nextInvoiceSeq.toString().padStart(6, '0')}"
+                    nextInvoiceSeq += 1L
+                    assigned
+                } else {
+                    entry.receiptNumber
+                }
+                val syncNote = listOfNotNull(
+                    entry.notes.takeIf { it.isNotBlank() },
+                    "Synced from offline queue (${entry.receiptNumber} / ${entry.localId})"
+                ).joinToString(" | ")
+                val result = completeSaleAtomic(
+                    business = business,
+                    branchId = entry.branchId,
+                    cashierName = entry.cashierName.ifBlank { cashierName },
+                    cashierRole = cashierRole,
+                    customer = customer,
+                    cartItems = items,
+                    cartDiscountMinor = entry.cartDiscountMinor,
+                    cartDiscountPercent = entry.cartDiscountPercent,
+                    payments = payments,
+                    activeCashSessionId = null,
+                    idempotencyKey = entry.idempotencyKey,
+                    notes = syncNote,
+                    isOfflineMode = false,
+                    receiptNumberOverride = serverReceiptNumber,
+                    prescriptionRef = entry.prescriptionRef,
+                    tableName = entry.tableName,
+                    managerPinOverrideAuthorized = true,
+                    acceptNegativeConflict = acceptNegativeOnSync
+                )
+
+                if (result.isSuccess) {
+                    val committedReceipt = (result.getOrNull() as? SaleSubmissionResult.Synchronized)?.receiptNumber
+                        ?: serverReceiptNumber
+                    queueDao.markSynchronized(entry.localId, committedReceipt, entry.retryCount + 1)
+                    synced++
+                } else {
+                    val msg = result.exceptionOrNull()?.message ?: "Conflict during sync"
+                    val isConflict = msg.contains("Insufficient stock", ignoreCase = true)
+                    val paymentNeedsVerification =
+                        hasUnverifiedExternalPayment ||
+                            msg.contains("payment verification", ignoreCase = true) ||
+                            msg.contains("PENDING_VERIFICATION", ignoreCase = true)
+                    val requiresReconciliation = isConflict || paymentNeedsVerification
+                    val nextStatus = if (requiresReconciliation) "RECONCILIATION_REQUIRED" else "FAILED"
+                    queueDao.updateSyncState(entry.localId, nextStatus, entry.retryCount + 1, msg)
+                    if (requiresReconciliation) reconciliation++ else failed++
+                }
+            } catch (e: Exception) {
+                queueDao.updateSyncState(
+                    entry.localId,
+                    "FAILED",
+                    entry.retryCount + 1,
+                    e.message ?: "Sync error"
+                )
+                failed++
+            }
+        }
+        return SyncRunSummary(synced, failed, reconciliation)
+    }
+
+    suspend fun requeueOfflineSale(localId: String): Result<Unit> = runCatching {
+        val queueDao = localDb?.offlineSaleQueueDao()
+            ?: throw IllegalStateException("Local offline database is not initialized.")
+        queueDao.updateSyncState(
+            localId = localId,
+            status = OfflineSyncStates.QUEUED,
+            retryCount = 0,
+            error = "Queued manually for retry"
+        )
+    }
+
+    suspend fun dismissOfflineQueueItem(localId: String): Result<Unit> = runCatching {
+        val queueDao = localDb?.offlineSaleQueueDao()
+            ?: throw IllegalStateException("Local offline database is not initialized.")
+        queueDao.deleteById(localId)
+    }
+
+    suspend fun parkCartLocally(
+        businessId: String,
+        branchId: String,
+        customer: Customer?,
+        cartItems: List<CartItem>,
+        discountMinor: Long,
+        discountPercent: Int,
+        note: String,
+        cashierUid: String = "",
+        cashierName: String = "",
+        taxEnabled: Boolean = true,
+        additionalChargeLabel: String = "",
+        additionalChargeMinor: Long = 0L,
+        roundOffStepMinor: Long = 0L,
+        totalMinor: Long = 0L,
+        stockReserved: Boolean = false
+    ) {
+        val dao = localDb?.parkedCartDao() ?: return
+        val itemsArr = JSONArray().apply {
+            cartItems.forEach { ci ->
+                put(JSONObject().apply {
+                    put("lineId", ci.lineId)
+                    put("productId", ci.productId)
+                    put("name", ci.name)
+                    put("sku", ci.sku)
+                    put("barcode", ci.barcode)
+                    put("unit", ci.unit)
+                    put("qty", ci.qty)
+                    put("fractionalQty", ci.fractionalQty?.stripTrailingZeros()?.toPlainString() ?: "")
+                    put("availableStock", ci.availableStock)
+                    put("unitCostMinor", ci.unitCostMinor)
+                    put("unitPriceMinor", ci.unitPriceMinor)
+                    put("originalUnitPriceMinor", ci.originalUnitPriceMinor)
+                    put("isPriceOverridden", ci.isPriceOverridden)
+                    put("lineDiscountMinor", ci.lineDiscountMinor)
+                    put("lineDiscountPercent", ci.lineDiscountPercent)
+                    put("discountAppliedBy", ci.discountAppliedBy)
+                    put("taxRateBps", ci.taxRateBps)
+                    put("taxCalculationType", ci.taxCalculationType.name)
+                    put("fixedTaxMinorPerUnit", ci.fixedTaxMinorPerUnit)
+                    put("taxEnabled", ci.taxEnabled)
+                    put("isSecondaryUnit", ci.isSecondaryUnit)
+                    put("unitConversionFactor", ci.unitConversionFactor)
+                    put("secondaryUnitName", ci.secondaryUnitName)
+                    put("isService", ci.isService)
+                    put("requiresPrescription", ci.requiresPrescription)
+                    put("expiryDateIso", ci.expiryDateIso)
+                })
+            }
+        }
+        dao.upsert(
+            ParkedCartEntity(
+                localId = newDocId("park"),
+                businessId = businessId,
+                branchId = branchId,
+                customerId = customer?.id ?: "",
+                customerName = customer?.name ?: "Walk-in Customer",
+                discountMinor = discountMinor,
+                discountPercent = discountPercent,
+                itemsJson = itemsArr.toString(),
+                note = note,
+                cashierUid = cashierUid,
+                cashierName = cashierName,
+                taxEnabled = taxEnabled,
+                additionalChargeLabel = additionalChargeLabel,
+                additionalChargeMinor = additionalChargeMinor,
+                roundOffStepMinor = roundOffStepMinor,
+                totalMinor = totalMinor,
+                itemCount = cartItems.size,
+                stockReserved = stockReserved
+            )
+        )
+    }
+
+    suspend fun removeParkedCart(localId: String) {
+        localDb?.parkedCartDao()?.deleteById(localId)
+    }
+
+    fun parseCartItemsJson(json: String): List<CartItem> {
+        val arr = JSONArray(json)
+        return (0 until arr.length()).map { idx ->
+            val obj = arr.getJSONObject(idx)
+            val prodId = obj.getString("productId")
+            val fracStr = obj.optString("fractionalQty", "")
+            val fracBd = fracStr.takeIf { it.isNotBlank() }?.toBigDecimalOrNull()
+            val price = obj.getLong("unitPriceMinor")
+            CartItem(
+                productId = prodId,
+                name = obj.getString("name"),
+                sku = obj.optString("sku", ""),
+                unit = obj.optString("unit", "Pcs"),
+                qty = obj.getLong("qty"),
+                availableStock = obj.optLong("availableStock", obj.getLong("qty")),
+                unitCostMinor = obj.optLong("unitCostMinor", 0L),
+                unitPriceMinor = price,
+                lineDiscountMinor = obj.optLong("lineDiscountMinor", 0L),
+                taxRateBps = obj.optLong("taxRateBps", 1800L),
+                taxCalculationType = runCatching { TaxCalculationType.valueOf(obj.optString("taxCalculationType", "PERCENTAGE")) }.getOrDefault(TaxCalculationType.PERCENTAGE),
+                fixedTaxMinorPerUnit = obj.optLong("fixedTaxMinorPerUnit", 0L),
+                taxEnabled = obj.optBoolean("taxEnabled", true),
+                isSecondaryUnit = obj.optBoolean("isSecondaryUnit", false),
+                unitConversionFactor = obj.optLong("unitConversionFactor", 1L),
+                secondaryUnitName = obj.optString("secondaryUnitName", ""),
+                isService = obj.optBoolean("isService", false),
+                requiresPrescription = obj.optBoolean("requiresPrescription", false),
+                expiryDateIso = obj.optString("expiryDateIso", ""),
+                barcode = obj.optString("barcode", ""),
+                fractionalQty = fracBd,
+                lineDiscountPercent = obj.optInt("lineDiscountPercent", 0),
+                discountAppliedBy = obj.optString("discountAppliedBy", ""),
+                isPriceOverridden = obj.optBoolean("isPriceOverridden", false),
+                originalUnitPriceMinor = obj.optLong("originalUnitPriceMinor", price),
+                lineId = obj.optString("lineId", prodId).ifBlank { prodId }
+            )
+        }
+    }
+
+    private fun parsePaymentsJson(json: String): List<SplitPaymentEntry> {
+        val arr = JSONArray(json)
+        return (0 until arr.length()).map { idx ->
+            val obj = arr.getJSONObject(idx)
+            SplitPaymentEntry(
+                method = PaymentMethod.valueOf(obj.getString("method")),
+                amountMinor = obj.getLong("amountMinor"),
+                reference = obj.optString("reference", "")
+            )
+        }
+    }
+
+    suspend fun voidSaleAtomic(
+        business: Business,
+        sale: Sale,
+        reason: String,
+        actorName: String,
+        actorRole: String,
+        actorMember: BusinessMember? = null
+    ): Result<Unit> {
+        val cleanReason = reason.trim().take(240)
+        if (cleanReason.length < 3) {
+            return Result.failure(IllegalArgumentException("Void reason (at least 3 characters) is required."))
+        }
+        if (actorMember != null && !RolePermissionMatrix.hasPermission(actorMember, PosPermission.VOID_SALE)) {
+            return Result.failure(SecurityException("Permission denied: VOID_SALE required."))
+        }
+        return try {
+            val uid = requireUserId()
+            val bizRef = db.collection("businesses").document(business.id)
+            val saleRef = bizRef.collection("sales").document(sale.id)
+            val paymentDocs = bizRef.collection("payments")
+                .memberScopedQuery(uid, platformAdminAllowed)
+                .get()
+                .await()
+                .documents
+                .filter { it.getString("saleId") == sale.id }
+            val creditAmountToReverse = paymentDocs
+                .filter { it.getString("method") == PaymentMethod.CUSTOMER_CREDIT.name }
+                .sumOf { it.getLong("amountMinor") ?: 0L }
+
+            db.runTransaction { tx ->
+                val snap = tx.get(saleRef)
+                if (!snap.exists()) {
+                    throw IllegalStateException("Sale ${sale.receiptNumber} not found.")
+                }
+                val currentStatus = snap.getString("status").orEmpty()
+                if (currentStatus != "COMPLETED") {
+                    throw IllegalStateException("Only COMPLETED sales without refunds can be voided (current status: $currentStatus).")
+                }
+                val authBranchId = snap.getString("branchId") ?: sale.branchId
+                val authReceiptNumber = snap.getString("receiptNumber") ?: sale.receiptNumber
+                val totalMinor = snap.getLong("totalMinor") ?: sale.totalMinor
+                val taxMinor = snap.getLong("taxMinor") ?: sale.taxMinor
+                val cogsMinor = snap.getLong("costOfGoodsMinor") ?: sale.costOfGoodsMinor
+                val customerId = snap.getString("customerId").orEmpty()
+
+                @Suppress("UNCHECKED_CAST")
+                val authItems = (snap.get("items") as? List<Map<String, Any>>) ?: sale.items
+                val productReads = authItems.mapNotNull { m ->
+                    val pid = m["productId"] as? String ?: return@mapNotNull null
+                    if (pid.startsWith("local_room_")) return@mapNotNull null
+                    val qty = (m["qty"] as? Number)?.toLong() ?: 0L
+                    val name = m["name"] as? String ?: "Item"
+                    val pRef = bizRef.collection("products").document(pid)
+                    Triple(pRef, qty, name) to tx.get(pRef)
+                }
+                val custRef = customerId.takeIf { it.isNotBlank() && creditAmountToReverse > 0L }?.let {
+                    bizRef.collection("customers").document(it)
+                }
+                val custSnap = custRef?.let { tx.get(it) }
+
+                tx.update(
+                    saleRef,
+                    mapOf(
+                        "status" to "CANCELLED",
+                        "voidReason" to cleanReason,
+                        "voidedByUid" to uid,
+                        "voidedByName" to actorName.take(100),
+                        "notes" to "VOIDED: $cleanReason".take(300),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                for ((triple, prodSnap) in productReads) {
+                    val (pRef, qty, name) = triple
+                    if (prodSnap.exists() && qty > 0L) {
+                        val prevQty = prodSnap.getLong("stockQty") ?: 0L
+                        val nextQty = prevQty + qty
+                        tx.update(pRef, mapOf("stockQty" to nextQty, "updatedAt" to FieldValue.serverTimestamp()))
+                        tx.set(
+                            bizRef.collection("stock_movements").document(newDocId("mov")),
+                            mapOf(
+                                "businessId" to business.id,
+                                "ownerId" to business.ownerId,
+                                "memberUids" to business.memberUids,
+                                "productId" to pRef.id,
+                                "productName" to name,
+                                "branchId" to authBranchId,
+                                "warehouseId" to (prodSnap.getString("warehouseId") ?: ""),
+                                "targetBranchId" to "",
+                                "type" to "REFUND",
+                                "quantityDelta" to qty,
+                                "previousQty" to prevQty,
+                                "newQty" to nextQty,
+                                "reason" to "Voided $authReceiptNumber: $cleanReason".take(240),
+                                "referenceId" to sale.id,
+                                "batchNumber" to (prodSnap.getString("batchNumber") ?: ""),
+                                "performedByUid" to uid,
+                                "performedByName" to actorName.take(100),
+                                "createdAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                }
+
+                if (custRef != null && custSnap != null && custSnap.exists() && creditAmountToReverse > 0L) {
+                    val curBal = custSnap.getLong("outstandingBalanceMinor") ?: 0L
+                    tx.update(
+                        custRef,
+                        mapOf(
+                            "outstandingBalanceMinor" to (curBal - creditAmountToReverse).coerceAtLeast(0L),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+
+                if (totalMinor > 0L) {
+                    val (creditCode, creditName) = if (creditAmountToReverse >= totalMinor) {
+                        "1200" to "Accounts Receivable"
+                    } else if ((snap.getString("paymentSummary") ?: sale.paymentSummary).contains("Cash", ignoreCase = true)) {
+                        "1010" to "Cash on Hand & Drawer"
+                    } else {
+                        "1020" to "Bank & Mobile Money Clearing"
+                    }
+                    val voidJournal = AccountingEngine.buildRefundJournal(
+                        refundId = "void_${sale.id}",
+                        receiptNumber = authReceiptNumber,
+                        refundAmountMinor = totalMinor,
+                        saleTotalMinor = totalMinor,
+                        saleTaxMinor = taxMinor,
+                        cogsRestoreMinor = cogsMinor,
+                        creditAccountCode = creditCode,
+                        creditAccountName = creditName
+                    )
+                    tx.set(
+                        bizRef.collection("journal_entries").document(newDocId("jrn")),
+                        mapOf(
+                            "businessId" to business.id,
+                            "ownerId" to business.ownerId,
+                            "memberUids" to business.memberUids,
+                            "branchId" to authBranchId,
+                            "entryNumber" to voidJournal.entryNumber,
+                            "sourceType" to "REFUND",
+                            "sourceId" to voidJournal.sourceId,
+                            "description" to "VOID $authReceiptNumber: $cleanReason".take(240),
+                            "totalDebitMinor" to voidJournal.totalDebitMinor,
+                            "totalCreditMinor" to voidJournal.totalCreditMinor,
+                            "lines" to voidJournal.lines,
+                            "createdByUid" to uid,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+
+                tx.set(
+                    bizRef.collection("audit_logs").document(newDocId("aud")),
+                    auditMap(
+                        business, uid, actorName, actorRole,
+                        "VOID_SALE", "SALE", sale.id,
+                        "oldStatus=COMPLETED oldTotal=$totalMinor -> newStatus=CANCELLED newTotal=0 reason=$cleanReason",
+                        authBranchId
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/sales/${sale.id}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun processRefundAtomic(
+        business: Business,
+        sale: Sale,
+        refundAmountMinor: Long,
+        reason: String,
+        isExchange: Boolean,
+        restoreInventory: Boolean,
+        actorName: String,
+        actorRole: String,
+        activeCashSessionId: String? = null,
+        idempotencyKey: String = UUID.randomUUID().toString(),
+        returnedItems: List<ReturnLineItem> = emptyList()
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            require(idempotencyKey.isNotBlank()) { "Refund idempotency key is required." }
+            require(refundAmountMinor > 0L) { "Refund amount must be greater than zero." }
+            val bizRef = db.collection("businesses").document(business.id)
+            val saleRef = bizRef.collection("sales").document(sale.id)
+            val refundId = "ref_${sanitizeId(idempotencyKey)}"
+            val refundRef = bizRef.collection("refunds").document(refundId)
+            val normalizedReason = reason.ifBlank { "Customer return" }.take(240)
+            val activeReturnLines = returnedItems.filter { it.returnedQty > 0L }
+
+            val refundCreated = db.runTransaction { tx ->
+                val snap = tx.get(saleRef)
+                if (!snap.exists()) {
+                    throw IllegalStateException("Sale ${sale.receiptNumber} not found.")
+                }
+
+                // A repeated request with the same key must not apply stock, cash or ledger effects twice.
+                val existingRefund = tx.get(refundRef)
+                if (existingRefund.exists()) {
+                    val sameRequest =
+                        existingRefund.getString("businessId") == business.id &&
+                            existingRefund.getString("saleId") == sale.id &&
+                            existingRefund.getLong("amountMinor") == refundAmountMinor &&
+                            existingRefund.getBoolean("isExchange") == isExchange &&
+                            existingRefund.getBoolean("restoreInventory") == restoreInventory &&
+                            existingRefund.getString("reason") == normalizedReason
+                    if (!sameRequest) {
+                        throw IllegalStateException("Refund idempotency key was reused for a different request.")
+                    }
+                    return@runTransaction false
+                }
+
+                val totalMinor = snap.getLong("totalMinor") ?: 0L
+                val taxMinor = snap.getLong("taxMinor") ?: 0L
+                val cogsMinor = snap.getLong("costOfGoodsMinor") ?: 0L
+                val alreadyRefunded = snap.getLong("refundedMinor") ?: 0L
+
+                if (activeReturnLines.isEmpty() && restoreInventory && (alreadyRefunded > 0L || refundAmountMinor != totalMinor)) {
+                    throw IllegalArgumentException(
+                        "Select returned item quantities to restore stock on a partial refund, or process a first full-sale refund."
+                    )
+                }
+
+                val authBranchId = snap.getString("branchId") ?: sale.branchId
+                val authReceiptNumber = snap.getString("receiptNumber") ?: sale.receiptNumber
+                val authPaymentSummary = snap.getString("paymentSummary") ?: sale.paymentSummary
+                val recordedPaymentMethods = authPaymentSummary
+                    .split("+")
+                    .map { it.trim().uppercase() }
+                    .filter { it.isNotBlank() }
+                if (recordedPaymentMethods.isEmpty()) {
+                    throw IllegalArgumentException(
+                        "Refund is blocked because the original sale payment method is missing."
+                    )
+                }
+                if (recordedPaymentMethods.size > 1) {
+                    throw IllegalArgumentException(
+                        "Refund is blocked for split-payment sales until tender allocation is supported."
+                    )
+                }
+                if (!PosCalculator.isRefundValid(refundAmountMinor, totalMinor, alreadyRefunded)) {
+                    throw IllegalStateException("Refund exceeds refundable amount.")
+                }
+
+                @Suppress("UNCHECKED_CAST")
+                val authItems = (snap.get("items") as? List<Map<String, Any>>) ?: sale.items
+
+                val newRefunded = alreadyRefunded + refundAmountMinor
+                val newStatus = if (newRefunded >= totalMinor) "REFUNDED" else "PARTIALLY_REFUNDED"
+
+                // Read products first before any writes
+                val itemLevelReads = if (activeReturnLines.isNotEmpty()) {
+                    activeReturnLines.map { line ->
+                        val pRef = bizRef.collection("products").document(line.productId)
+                        line to (pRef to tx.get(pRef))
+                    }
+                } else emptyList()
+
+                val fullBasketReads = if (activeReturnLines.isEmpty() && restoreInventory) {
+                    authItems.mapNotNull { itemMap ->
+                        if (itemMap["isService"] == true) return@mapNotNull null
+                        val pid = itemMap["productId"] as? String ?: return@mapNotNull null
+                        val qty = (itemMap["qty"] as? Number)?.toLong() ?: 0L
+                        val name = itemMap["name"] as? String ?: "Item"
+                        val pRef = bizRef.collection("products").document(pid)
+                        Triple(pRef, qty, name) to tx.get(pRef)
+                    }
+                } else emptyList()
+
+                val singleMethod = recordedPaymentMethods.singleOrNull()
+                val isCashRefund = singleMethod == PaymentMethod.CASH.name ||
+                    singleMethod == PaymentMethod.CASH.label.uppercase()
+                val isCreditRefund = singleMethod?.contains("CREDIT") == true
+                val sessionRef = activeCashSessionId?.takeIf { it.isNotBlank() && isCashRefund }?.let {
+                    bizRef.collection("cash_sessions").document(it)
+                }
+                val sessionSnap = sessionRef?.let { tx.get(it) }
+
+                tx.update(
+                    saleRef,
+                    mapOf(
+                        "refundedMinor" to newRefunded,
+                        "status" to newStatus,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                tx.set(
+                    refundRef,
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "saleId" to sale.id,
+                        "receiptNumber" to authReceiptNumber,
+                        "branchId" to authBranchId,
+                        "processedByUid" to uid,
+                        "reason" to normalizedReason,
+                        "amountMinor" to refundAmountMinor,
+                        "isExchange" to isExchange,
+                        "restoreInventory" to (restoreInventory || activeReturnLines.any { it.disposition == "SELLABLE" }),
+                        "idempotencyKey" to idempotencyKey,
+                        "returnedItems" to activeReturnLines.map { it.toMap() },
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                if (activeReturnLines.isNotEmpty()) {
+                    for ((line, pair) in itemLevelReads) {
+                        val (pRef, prodSnap) = pair
+                        if (!prodSnap.exists() || line.returnedQty <= 0L) continue
+                        if (prodSnap.getString("itemType")?.equals("SERVICE", ignoreCase = true) == true) continue
+                        val prevStock = prodSnap.getLong("stockQty") ?: 0L
+                        val prevDamaged = prodSnap.getLong("damagedQty") ?: 0L
+                        val prevExpired = prodSnap.getLong("expiredQty") ?: 0L
+                        when (line.disposition) {
+                            "SELLABLE" -> {
+                                val nextStock = prevStock + line.returnedQty
+                                tx.update(pRef, mapOf("stockQty" to nextStock, "updatedAt" to FieldValue.serverTimestamp()))
+                                tx.set(
+                                    bizRef.collection("stock_movements").document(newDocId("mov")),
+                                    mapOf(
+                                        "businessId" to business.id,
+                                        "ownerId" to business.ownerId,
+                                        "memberUids" to business.memberUids,
+                                        "productId" to pRef.id,
+                                        "productName" to line.name.take(160),
+                                        "branchId" to authBranchId,
+                                        "warehouseId" to (prodSnap.getString("warehouseId") ?: ""),
+                                        "targetBranchId" to "",
+                                        "type" to "REFUND",
+                                        "quantityDelta" to line.returnedQty,
+                                        "previousQty" to prevStock,
+                                        "newQty" to nextStock,
+                                        "reason" to "Credit Note $authReceiptNumber (Sellable): $normalizedReason".take(240),
+                                        "referenceId" to refundId,
+                                        "batchNumber" to (prodSnap.getString("batchNumber") ?: ""),
+                                        "performedByUid" to uid,
+                                        "performedByName" to actorName.take(100),
+                                        "createdAt" to FieldValue.serverTimestamp()
+                                    )
+                                )
+                            }
+                            "DAMAGED" -> {
+                                val nextDamaged = prevDamaged + line.returnedQty
+                                tx.update(pRef, mapOf("damagedQty" to nextDamaged, "updatedAt" to FieldValue.serverTimestamp()))
+                                tx.set(
+                                    bizRef.collection("stock_movements").document(newDocId("mov")),
+                                    mapOf(
+                                        "businessId" to business.id,
+                                        "ownerId" to business.ownerId,
+                                        "memberUids" to business.memberUids,
+                                        "productId" to pRef.id,
+                                        "productName" to line.name.take(160),
+                                        "branchId" to authBranchId,
+                                        "warehouseId" to (prodSnap.getString("warehouseId") ?: ""),
+                                        "targetBranchId" to "",
+                                        "type" to "DAMAGED",
+                                        "quantityDelta" to line.returnedQty,
+                                        "previousQty" to prevDamaged,
+                                        "newQty" to nextDamaged,
+                                        "reason" to "Credit Note $authReceiptNumber (Damaged): $normalizedReason".take(240),
+                                        "referenceId" to refundId,
+                                        "batchNumber" to (prodSnap.getString("batchNumber") ?: ""),
+                                        "performedByUid" to uid,
+                                        "performedByName" to actorName.take(100),
+                                        "createdAt" to FieldValue.serverTimestamp()
+                                    )
+                                )
+                            }
+                            "EXPIRED" -> {
+                                val nextExpired = prevExpired + line.returnedQty
+                                tx.update(pRef, mapOf("expiredQty" to nextExpired, "updatedAt" to FieldValue.serverTimestamp()))
+                                tx.set(
+                                    bizRef.collection("stock_movements").document(newDocId("mov")),
+                                    mapOf(
+                                        "businessId" to business.id,
+                                        "ownerId" to business.ownerId,
+                                        "memberUids" to business.memberUids,
+                                        "productId" to pRef.id,
+                                        "productName" to line.name.take(160),
+                                        "branchId" to authBranchId,
+                                        "warehouseId" to (prodSnap.getString("warehouseId") ?: ""),
+                                        "targetBranchId" to "",
+                                        "type" to "EXPIRED",
+                                        "quantityDelta" to line.returnedQty,
+                                        "previousQty" to prevExpired,
+                                        "newQty" to nextExpired,
+                                        "reason" to "Credit Note $authReceiptNumber (Expired): $normalizedReason".take(240),
+                                        "referenceId" to refundId,
+                                        "batchNumber" to (prodSnap.getString("batchNumber") ?: ""),
+                                        "performedByUid" to uid,
+                                        "performedByName" to actorName.take(100),
+                                        "createdAt" to FieldValue.serverTimestamp()
+                                    )
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    for ((triple, prodSnap) in fullBasketReads) {
+                        val (pRef, qty, name) = triple
+                        val isService = prodSnap.getString("itemType")?.equals("SERVICE", ignoreCase = true) == true
+                        if (prodSnap.exists() && !isService && qty > 0L) {
+                            val prevQty = prodSnap.getLong("stockQty") ?: 0L
+                            val nextQty = prevQty + qty
+                            tx.update(pRef, mapOf("stockQty" to nextQty, "updatedAt" to FieldValue.serverTimestamp()))
+                            tx.set(
+                                bizRef.collection("stock_movements").document(newDocId("mov")),
+                                mapOf(
+                                    "businessId" to business.id,
+                                    "ownerId" to business.ownerId,
+                                    "memberUids" to business.memberUids,
+                                    "productId" to pRef.id,
+                                    "productName" to name,
+                                    "branchId" to authBranchId,
+                                    "warehouseId" to (prodSnap.getString("warehouseId") ?: ""),
+                                    "targetBranchId" to "",
+                                    "type" to "REFUND",
+                                    "quantityDelta" to qty,
+                                    "previousQty" to prevQty,
+                                    "newQty" to nextQty,
+                                    "reason" to "Refund for $authReceiptNumber: $reason".take(240),
+                                    "referenceId" to refundId,
+                                    "batchNumber" to (prodSnap.getString("batchNumber") ?: ""),
+                                    "performedByUid" to uid,
+                                    "performedByName" to actorName.take(100),
+                                    "createdAt" to FieldValue.serverTimestamp()
+                                )
+                            )
+                        }
+                    }
+                }
+
+                if (sessionRef != null && sessionSnap != null && sessionSnap.exists() && sessionSnap.getString("status") == "OPEN") {
+                    val openBal = sessionSnap.getLong("openingBalanceMinor") ?: 0L
+                    val cashSales = sessionSnap.getLong("cashSalesMinor") ?: 0L
+                    val cashIn = sessionSnap.getLong("cashInMinor") ?: 0L
+                    val nextOut = (sessionSnap.getLong("cashOutMinor") ?: 0L) + refundAmountMinor
+                    tx.update(
+                        sessionRef,
+                        mapOf(
+                            "cashOutMinor" to nextOut,
+                            "expectedClosingMinor" to (openBal + cashSales + cashIn - nextOut),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+
+                val cogsRestore = if (activeReturnLines.isNotEmpty()) {
+                    activeReturnLines.sumOf { it.lineCogsRestoreMinor }
+                } else if (restoreInventory && totalMinor > 0L) {
+                    ((cogsMinor.toDouble() * refundAmountMinor.toDouble()) / totalMinor.toDouble()).toLong().coerceAtLeast(0L)
+                } else 0L
+                val (creditCode, creditName) = when {
+                    isCashRefund -> "1010" to "Cash on Hand & Drawer"
+                    isCreditRefund -> "1200" to "Accounts Receivable"
+                    else -> "1020" to "Bank & Mobile Money Clearing"
+                }
+                val refundJournal = AccountingEngine.buildRefundJournal(
+                    refundId = refundId,
+                    receiptNumber = authReceiptNumber,
+                    refundAmountMinor = refundAmountMinor,
+                    saleTotalMinor = totalMinor,
+                    saleTaxMinor = taxMinor,
+                    cogsRestoreMinor = cogsRestore,
+                    creditAccountCode = creditCode,
+                    creditAccountName = creditName
+                )
+                tx.set(
+                    bizRef.collection("journal_entries").document(newDocId("jrn")),
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "branchId" to authBranchId,
+                        "entryNumber" to refundJournal.entryNumber,
+                        "sourceType" to refundJournal.sourceType,
+                        "sourceId" to refundJournal.sourceId,
+                        "description" to refundJournal.description,
+                        "totalDebitMinor" to refundJournal.totalDebitMinor,
+                        "totalCreditMinor" to refundJournal.totalCreditMinor,
+                        "lines" to refundJournal.lines,
+                        "createdByUid" to uid,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                tx.set(
+                    bizRef.collection("audit_logs").document(newDocId("aud")),
+                    auditMap(
+                        business, uid, actorName, actorRole,
+                        if (isExchange) "PROCESS_EXCHANGE" else "PROCESS_REFUND",
+                        "REFUND", refundId,
+                        "Refunded $refundAmountMinor on $authReceiptNumber: $reason (request=$idempotencyKey)",
+                        authBranchId
+                    )
+                )
+                true
+            }.await()
+            if (refundCreated) {
+                enqueueAutomationOutbox(
+                    event = PosDomainEvent(
+                        eventType = AutomationEventTypes.REFUND_APPROVED,
+                        organizationId = business.id,
+                        branchId = sale.branchId,
+                        correlationId = "refund_$refundId",
+                        idempotencyKey = "idem_refund_$refundId",
+                        entityType = "REFUND",
+                        entityId = refundId,
+                        minimalPayload = mapOf(
+                            "receiptNumber" to sale.receiptNumber,
+                            "refundAmountMinor" to refundAmountMinor.toString(),
+                            "isExchange" to isExchange.toString(),
+                            "restoreInventory" to restoreInventory.toString()
+                        )
+                    ),
+                    webhookSlug = "upos-refund-approval"
+                )
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/refunds")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun verifyPaymentReconciliation(
+        business: Business,
+        payment: PaymentRecord,
+        newStatus: String,
+        providerTxId: String,
+        actorName: String,
+        actorRole: String
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val normalizedStatus = newStatus.trim().uppercase()
+            val allowedFinalStatuses = setOf("CONFIRMED", "FAILED", "CANCELLED")
+            if (normalizedStatus !in allowedFinalStatuses) {
+                throw IllegalArgumentException(
+                    "Unsupported reconciliation status '$newStatus'. Use CONFIRMED, FAILED or CANCELLED."
+                )
+            }
+            val normalizedProviderTxId = providerTxId.trim().take(128)
+            if (normalizedStatus == "CONFIRMED" && normalizedProviderTxId.isBlank()) {
+                throw IllegalArgumentException("A provider transaction/reference ID is required to confirm payment.")
+            }
+
+            val bizRef = db.collection("businesses").document(business.id)
+            val paymentRef = bizRef.collection("payments").document(payment.id)
+            val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
+
+            val candidateDuplicateRefs = if (normalizedProviderTxId.isNotBlank()) {
+                bizRef.collection("payments")
+                    .memberScopedQuery(uid, platformAdminAllowed)
+                    .get()
+                    .await()
+                    .documents
+                    .filter { it.id != payment.id && it.getString("providerTxId") == normalizedProviderTxId }
+                    .map { it.reference }
+            } else {
+                emptyList()
+            }
+
+            db.runTransaction { tx ->
+                val paymentSnap = tx.get(paymentRef)
+                val duplicateCandidates = candidateDuplicateRefs.map { tx.get(it) }
+                if (!paymentSnap.exists()) {
+                    throw IllegalStateException("Payment ${payment.id} was not found.")
+                }
+                val storedBusinessId = paymentSnap.getString("businessId").orEmpty()
+                if (storedBusinessId != business.id || payment.businessId != business.id) {
+                    throw SecurityException("Payment does not belong to the active business.")
+                }
+
+                val currentStatus = paymentSnap.getString("status").orEmpty().uppercase()
+                val currentProviderTxId = paymentSnap.getString("providerTxId").orEmpty()
+                val paymentMethod = paymentSnap.getString("method").orEmpty()
+
+                // Replaying the exact same confirmation is idempotent.
+                if (currentStatus == normalizedStatus &&
+                    currentProviderTxId == normalizedProviderTxId
+                ) {
+                    return@runTransaction false
+                }
+
+                val pendingStatuses = setOf(
+                    "PENDING",
+                    "PROCESSING",
+                    "PENDING_VERIFICATION",
+                    "RECONCILIATION_REQUIRED"
+                )
+                if (currentStatus !in pendingStatuses) {
+                    throw IllegalStateException(
+                        "Payment cannot transition from $currentStatus to $normalizedStatus."
+                    )
+                }
+
+                if (normalizedProviderTxId.isNotBlank()) {
+                    val duplicate = duplicateCandidates.firstOrNull {
+                        it.exists() &&
+                            it.getString("method").orEmpty() == paymentMethod &&
+                            it.getString("providerTxId").orEmpty() == normalizedProviderTxId
+                    }
+                    if (duplicate != null) {
+                        throw IllegalStateException(
+                            "Provider transaction ID is already linked to another payment."
+                        )
+                    }
+                }
+
+                tx.update(
+                    paymentRef,
+                    mapOf(
+                        "status" to normalizedStatus,
+                        "providerTxId" to normalizedProviderTxId,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    auditRef,
+                    auditMap(
+                        business, uid, actorName, actorRole,
+                        "RECONCILE_PAYMENT", "PAYMENT", payment.id,
+                        "Payment ${payment.method} (${payment.receiptNumber}) -> $normalizedStatus tx=$normalizedProviderTxId",
+                        payment.branchId
+                    )
+                )
+                true
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/payments/${payment.id}")
+            Result.failure(e)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // CRM Customers, Suppliers, Purchases, Finance, Staff
+    // -------------------------------------------------------------------------
+    suspend fun saveCustomer(business: Business, customer: Customer): Result<String> {
+        return try {
+            requireUserId()
+            val bizRef = db.collection("businesses").document(business.id)
+            val isNew = customer.id.isBlank()
+            val docId = if (isNew) newDocId("cust") else sanitizeId(customer.id)
+            val ref = bizRef.collection("customers").document(docId)
+            if (isNew) {
+                ref.set(
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "name" to customer.name.take(120),
+                        "phone" to customer.phone.take(40),
+                        "email" to customer.email.take(150),
+                        "category" to customer.category.ifBlank { "Retail" }.take(60),
+                        "priceTier" to customer.priceTier,
+                        "creditLimitMinor" to customer.creditLimitMinor.coerceAtLeast(0L),
+                        "outstandingBalanceMinor" to customer.outstandingBalanceMinor.coerceAtLeast(0L),
+                        "loyaltyPoints" to customer.loyaltyPoints.coerceAtLeast(0L),
+                        "totalSpentMinor" to customer.totalSpentMinor.coerceAtLeast(0L),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                ref.update(
+                    mapOf(
+                        "name" to customer.name.take(120),
+                        "phone" to customer.phone.take(40),
+                        "email" to customer.email.take(150),
+                        "category" to customer.category.ifBlank { "Retail" }.take(60),
+                        "priceTier" to customer.priceTier,
+                        "creditLimitMinor" to customer.creditLimitMinor.coerceAtLeast(0L),
+                        "outstandingBalanceMinor" to customer.outstandingBalanceMinor.coerceAtLeast(0L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            if (isNew) {
+                enqueueAutomationOutbox(
+                    event = PosDomainEvent(
+                        eventType = AutomationEventTypes.CUSTOMER_REGISTERED,
+                        organizationId = business.id,
+                        branchId = "",
+                        correlationId = "cust_reg_$docId",
+                        idempotencyKey = "idem_cust_$docId",
+                        entityType = "CUSTOMER",
+                        entityId = docId,
+                        minimalPayload = mapOf(
+                            "category" to customer.category.ifBlank { "Retail" },
+                            "priceTier" to customer.priceTier.toString()
+                        )
+                    ),
+                    webhookSlug = "upos-customer-loyalty"
+                )
+            }
+            Result.success(docId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/customers")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCustomer(
+        business: Business,
+        customerId: String,
+        actorName: String,
+        actorRole: String
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val cleanId = sanitizeId(customerId)
+            val bizRef = db.collection("businesses").document(business.id)
+            bizRef.collection("customers").document(cleanId).delete().await()
+            bizRef.collection("audit_logs").document(newDocId("aud")).set(
+                auditMap(
+                    business, uid, actorName, actorRole,
+                    "DELETE_CUSTOMER", "CUSTOMER", cleanId,
+                    "Deleted customer $cleanId", ""
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "businesses/${business.id}/customers/$customerId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun recordCustomerCreditPayment(
+        business: Business,
+        customer: Customer,
+        paymentMinor: Long,
+        actorName: String,
+        actorRole: String
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            require(paymentMinor > 0L) { "Payment must be positive" }
+            val bizRef = db.collection("businesses").document(business.id)
+            val custRef = bizRef.collection("customers").document(customer.id)
+            val settlementRefId = newDocId("crp")
+
+            db.runTransaction { tx ->
+                val snap = tx.get(custRef)
+                if (!snap.exists()) {
+                    throw IllegalStateException("Customer ${customer.name} not found.")
+                }
+                val curBalance = snap.getLong("outstandingBalanceMinor") ?: 0L
+                if (curBalance <= 0L) {
+                    throw IllegalStateException("${customer.name} has no outstanding credit balance.")
+                }
+                val applied = paymentMinor.coerceAtMost(curBalance)
+                val newBal = curBalance - applied
+
+                tx.update(
+                    custRef,
+                    mapOf(
+                        "outstandingBalanceMinor" to newBal,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                val creditJournal = AccountingEngine.buildCustomerCreditPaymentJournal(
+                    paymentRefId = settlementRefId,
+                    customerName = snap.getString("name") ?: customer.name,
+                    amountMinor = applied
+                )
+                tx.set(
+                    bizRef.collection("journal_entries").document(newDocId("jrn")),
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "branchId" to "",
+                        "entryNumber" to creditJournal.entryNumber,
+                        "sourceType" to creditJournal.sourceType,
+                        "sourceId" to creditJournal.sourceId,
+                        "description" to creditJournal.description,
+                        "totalDebitMinor" to creditJournal.totalDebitMinor,
+                        "totalCreditMinor" to creditJournal.totalCreditMinor,
+                        "lines" to creditJournal.lines,
+                        "createdByUid" to uid,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                tx.set(
+                    bizRef.collection("audit_logs").document(newDocId("aud")),
+                    auditMap(
+                        business, uid, actorName, actorRole,
+                        "CUSTOMER_CREDIT_PAYMENT", "CUSTOMER", customer.id,
+                        "${customer.name} paid $applied; remaining balance $newBal",
+                        ""
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/customers/${customer.id}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveSupplier(business: Business, supplier: Supplier): Result<String> {
+        return try {
+            requireUserId()
+            val bizRef = db.collection("businesses").document(business.id)
+            val isNew = supplier.id.isBlank()
+            val docId = if (isNew) newDocId("sup") else sanitizeId(supplier.id)
+            val ref = bizRef.collection("suppliers").document(docId)
+            if (isNew) {
+                ref.set(
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "name" to supplier.name.take(120),
+                        "contactPerson" to supplier.contactPerson.take(100),
+                        "phone" to supplier.phone.take(40),
+                        "email" to supplier.email.take(150),
+                        "address" to supplier.address.take(240),
+                        "outstandingBalanceMinor" to 0L,
+                        "totalPurchasedMinor" to 0L,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                ref.update(
+                    mapOf(
+                        "name" to supplier.name.take(120),
+                        "contactPerson" to supplier.contactPerson.take(100),
+                        "phone" to supplier.phone.take(40),
+                        "email" to supplier.email.take(150),
+                        "address" to supplier.address.take(240),
+                        "outstandingBalanceMinor" to supplier.outstandingBalanceMinor.coerceAtLeast(0L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(docId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/suppliers")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteSupplier(
+        business: Business,
+        supplierId: String,
+        actorName: String,
+        actorRole: String
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val cleanId = sanitizeId(supplierId)
+            val bizRef = db.collection("businesses").document(business.id)
+            bizRef.collection("suppliers").document(cleanId).delete().await()
+            bizRef.collection("audit_logs").document(newDocId("aud")).set(
+                auditMap(
+                    business, uid, actorName, actorRole,
+                    "DELETE_SUPPLIER", "SUPPLIER", cleanId,
+                    "Deleted supplier $cleanId", ""
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "businesses/${business.id}/suppliers/$supplierId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun createPurchaseOrder(
+        business: Business,
+        supplier: Supplier,
+        branchId: String,
+        product: Product,
+        orderedQty: Long,
+        unitCostMinor: Long,
+        paidMinor: Long,
+        invoiceNumber: String,
+        receiveImmediately: Boolean,
+        actorName: String,
+        actorRole: String
+    ): Result<String> {
+        return try {
+            val uid = requireUserId()
+            require(orderedQty > 0L) { "Order quantity must be positive." }
+            val totalCost = orderedQty * unitCostMinor
+            val cappedPaid = paidMinor.coerceIn(0L, totalCost)
+            val poId = newDocId("po")
+            val poNum = "PO-${System.currentTimeMillis().toString().takeLast(6)}"
+            val bizRef = db.collection("businesses").document(business.id)
+            val poRef = bizRef.collection("purchases").document(poId)
+            val prodRef = bizRef.collection("products").document(product.id)
+            val supRef = bizRef.collection("suppliers").document(supplier.id)
+
+            db.runTransaction { tx ->
+                val prodSnap = tx.get(prodRef)
+                val supSnap = tx.get(supRef)
+                val prevQty = prodSnap.getLong("stockQty") ?: 0L
+                val receivedQty = if (receiveImmediately) orderedQty else 0L
+                val status = if (receiveImmediately) "RECEIVED" else "ORDERED"
+
+                if (receiveImmediately) {
+                    val newQty = prevQty + receivedQty
+                    tx.update(
+                        prodRef,
+                        mapOf(
+                            "stockQty" to newQty,
+                            "purchasePriceMinor" to unitCostMinor,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    tx.set(
+                        bizRef.collection("stock_movements").document(newDocId("mov")),
+                        mapOf(
+                            "businessId" to business.id,
+                            "ownerId" to business.ownerId,
+                            "memberUids" to business.memberUids,
+                            "productId" to product.id,
+                            "productName" to product.name,
+                            "branchId" to branchId,
+                            "warehouseId" to product.warehouseId,
+                            "targetBranchId" to "",
+                            "type" to "PURCHASE_RECEIVE",
+                            "quantityDelta" to receivedQty,
+                            "previousQty" to prevQty,
+                            "newQty" to newQty,
+                            "reason" to "GRN for $poNum (${supplier.name})".take(240),
+                            "referenceId" to poId,
+                            "batchNumber" to product.batchNumber,
+                            "performedByUid" to uid,
+                            "performedByName" to actorName.take(100),
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+
+                if (supSnap.exists()) {
+                    val curTotal = supSnap.getLong("totalPurchasedMinor") ?: 0L
+                    val curBal = supSnap.getLong("outstandingBalanceMinor") ?: 0L
+                    val balanceAdd = if (receiveImmediately) (totalCost - cappedPaid) else 0L
+                    tx.update(
+                        supRef,
+                        mapOf(
+                            "totalPurchasedMinor" to (curTotal + if (receiveImmediately) totalCost else 0L),
+                            "outstandingBalanceMinor" to (curBal + balanceAdd),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+
+                val itemMap = mapOf(
+                    "productId" to product.id,
+                    "productName" to product.name,
+                    "orderedQty" to orderedQty,
+                    "receivedQty" to receivedQty,
+                    "unitCostMinor" to unitCostMinor
+                )
+                tx.set(
+                    poRef,
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "poNumber" to poNum,
+                        "supplierId" to supplier.id,
+                        "supplierName" to supplier.name,
+                        "branchId" to branchId,
+                        "warehouseId" to product.warehouseId,
+                        "status" to status,
+                        "totalCostMinor" to totalCost,
+                        "paidAmountMinor" to cappedPaid,
+                        "invoiceNumber" to invoiceNumber.take(80),
+                        "notes" to "",
+                        "items" to listOf(itemMap),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                if (receiveImmediately && totalCost > 0L) {
+                    val poJournal = AccountingEngine.buildPurchaseReceiveJournal(
+                        purchaseId = poId,
+                        poNumber = poNum,
+                        totalCostMinor = totalCost,
+                        paidMinor = cappedPaid
+                    )
+                    tx.set(
+                        bizRef.collection("journal_entries").document(newDocId("jrn")),
+                        mapOf(
+                            "businessId" to business.id,
+                            "ownerId" to business.ownerId,
+                            "memberUids" to business.memberUids,
+                            "branchId" to branchId,
+                            "entryNumber" to poJournal.entryNumber,
+                            "sourceType" to poJournal.sourceType,
+                            "sourceId" to poJournal.sourceId,
+                            "description" to poJournal.description,
+                            "totalDebitMinor" to poJournal.totalDebitMinor,
+                            "totalCreditMinor" to poJournal.totalCreditMinor,
+                            "lines" to poJournal.lines,
+                            "createdByUid" to uid,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+
+                tx.set(
+                    bizRef.collection("audit_logs").document(newDocId("aud")),
+                    auditMap(
+                        business, uid, actorName, actorRole,
+                        if (receiveImmediately) "RECEIVE_PURCHASE" else "CREATE_PURCHASE",
+                        "PURCHASE", poId,
+                        "$poNum (${supplier.name}) qty=$orderedQty total=$totalCost status=$status",
+                        branchId
+                    )
+                )
+            }.await()
+            Result.success(poId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/purchases")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun receivePendingPurchaseAtomic(
+        business: Business,
+        purchase: PurchaseOrder,
+        actorName: String,
+        actorRole: String
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val bizRef = db.collection("businesses").document(business.id)
+            val poRef = bizRef.collection("purchases").document(purchase.id)
+            val supRef = bizRef.collection("suppliers").document(purchase.supplierId)
+
+            db.runTransaction { tx ->
+                val poSnap = tx.get(poRef)
+                val status = poSnap.getString("status") ?: "ORDERED"
+                if (status == "RECEIVED" || status == "CANCELLED") {
+                    throw IllegalStateException("Purchase order is already $status.")
+                }
+
+                val prodReads = purchase.items.mapNotNull { item ->
+                    val pid = item["productId"] as? String ?: return@mapNotNull null
+                    val ordered = (item["orderedQty"] as? Number)?.toLong() ?: 0L
+                    val received = (item["receivedQty"] as? Number)?.toLong() ?: 0L
+                    val remaining = (ordered - received).coerceAtLeast(0L)
+                    val pRef = bizRef.collection("products").document(pid)
+                    Triple(pRef, remaining, item["productName"] as? String ?: "Item") to tx.get(pRef)
+                }
+                val supSnap = tx.get(supRef)
+
+                val updatedItems = purchase.items.map { item ->
+                    val ordered = (item["orderedQty"] as? Number)?.toLong() ?: 0L
+                    item.toMutableMap().apply { put("receivedQty", ordered) }
+                }
+
+                tx.update(
+                    poRef,
+                    mapOf(
+                        "status" to "RECEIVED",
+                        "items" to updatedItems,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                for ((triple, prodSnap) in prodReads) {
+                    val (pRef, remaining, name) = triple
+                    if (prodSnap.exists() && remaining > 0L) {
+                        val prevQty = prodSnap.getLong("stockQty") ?: 0L
+                        val nextQty = prevQty + remaining
+                        tx.update(pRef, mapOf("stockQty" to nextQty, "updatedAt" to FieldValue.serverTimestamp()))
+                        tx.set(
+                            bizRef.collection("stock_movements").document(newDocId("mov")),
+                            mapOf(
+                                "businessId" to business.id,
+                                "ownerId" to business.ownerId,
+                                "memberUids" to business.memberUids,
+                                "productId" to pRef.id,
+                                "productName" to name,
+                                "branchId" to purchase.branchId,
+                                "warehouseId" to purchase.warehouseId,
+                                "targetBranchId" to "",
+                                "type" to "PURCHASE_RECEIVE",
+                                "quantityDelta" to remaining,
+                                "previousQty" to prevQty,
+                                "newQty" to nextQty,
+                                "reason" to "Received PO ${purchase.poNumber}",
+                                "referenceId" to purchase.id,
+                                "batchNumber" to "",
+                                "performedByUid" to uid,
+                                "performedByName" to actorName.take(100),
+                                "createdAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                }
+
+                if (supSnap.exists()) {
+                    val curTotal = supSnap.getLong("totalPurchasedMinor") ?: 0L
+                    val curBal = supSnap.getLong("outstandingBalanceMinor") ?: 0L
+                    val owed = (purchase.totalCostMinor - purchase.paidAmountMinor).coerceAtLeast(0L)
+                    tx.update(
+                        supRef,
+                        mapOf(
+                            "totalPurchasedMinor" to (curTotal + purchase.totalCostMinor),
+                            "outstandingBalanceMinor" to (curBal + owed),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+
+                if (purchase.totalCostMinor > 0L) {
+                    val poJournal = AccountingEngine.buildPurchaseReceiveJournal(
+                        purchaseId = purchase.id,
+                        poNumber = purchase.poNumber,
+                        totalCostMinor = purchase.totalCostMinor,
+                        paidMinor = purchase.paidAmountMinor
+                    )
+                    tx.set(
+                        bizRef.collection("journal_entries").document(newDocId("jrn")),
+                        mapOf(
+                            "businessId" to business.id,
+                            "ownerId" to business.ownerId,
+                            "memberUids" to business.memberUids,
+                            "branchId" to purchase.branchId,
+                            "entryNumber" to poJournal.entryNumber,
+                            "sourceType" to poJournal.sourceType,
+                            "sourceId" to poJournal.sourceId,
+                            "description" to poJournal.description,
+                            "totalDebitMinor" to poJournal.totalDebitMinor,
+                            "totalCreditMinor" to poJournal.totalCreditMinor,
+                            "lines" to poJournal.lines,
+                            "createdByUid" to uid,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+
+                tx.set(
+                    bizRef.collection("audit_logs").document(newDocId("aud")),
+                    auditMap(
+                        business, uid, actorName, actorRole,
+                        "RECEIVE_PURCHASE", "PURCHASE", purchase.id,
+                        "Received GRN for ${purchase.poNumber}",
+                        purchase.branchId
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/purchases/${purchase.id}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun recordExpense(
+        business: Business,
+        branchId: String,
+        title: String,
+        category: String,
+        amountMinor: Long,
+        paymentMethod: String,
+        notes: String,
+        actorName: String = "",
+        actorRole: String = "",
+        idempotencyKey: String? = null,
+        expenseNumber: String = "",
+        expenseDateIso: String = "",
+        expenseTimeLabel: String = "",
+        firmName: String = "",
+        taxEnabled: Boolean = false,
+        taxMinor: Long = 0L,
+        billedItems: List<Map<String, Any>> = emptyList(),
+        isOfflineMode: Boolean = false
+    ): Result<String> {
+        val uid = try {
+            requireUserId()
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+        val input = try {
+            ExpenseValidationEngine.validate(title, category, amountMinor, paymentMethod, notes)
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+        if (isOfflineMode) {
+            val localId = newDocId("oexp")
+            val dao = localDb?.offlineExpenseQueueDao()
+                ?: return Result.failure(IllegalStateException("Offline expense queue unavailable"))
+            val itemsJson = JSONArray().apply {
+                billedItems.forEach { m -> put(JSONObject(m)) }
+            }.toString()
+            dao.upsert(
+                OfflineExpenseQueueEntity(
+                    localId = localId,
+                    businessId = business.id,
+                    branchId = branchId,
+                    expenseNumber = expenseNumber.ifBlank { "${business.prefixFor("EXPENSE")}-${System.currentTimeMillis().toString().takeLast(5)}" },
+                    expenseDateIso = expenseDateIso,
+                    expenseTimeLabel = expenseTimeLabel,
+                    firmName = firmName.take(120),
+                    title = input.title,
+                    category = input.category,
+                    taxEnabled = taxEnabled,
+                    taxMinor = taxMinor.coerceAtLeast(0L),
+                    amountMinor = input.amountMinor,
+                    paymentMethod = input.paymentMethod,
+                    billedItemsJson = itemsJson,
+                    notes = input.notes,
+                    recordedByUid = uid,
+                    syncStatus = OfflineSyncStates.QUEUED
+                )
+            )
+            return Result.success(localId)
+        }
+        return try {
+            val expId = idempotencyKey?.takeIf { it.isNotBlank() }?.let {
+                ExpenseValidationEngine.stableExpenseId(business.id, branchId, it)
+            } ?: newDocId("exp")
+            val bizRef = db.collection("businesses").document(business.id)
+            val expJournal = AccountingEngine.buildExpenseJournal(
+                expenseId = expId,
+                title = input.title,
+                amountMinor = input.amountMinor,
+                paymentMethod = input.paymentMethod
+            )
+            db.runTransaction { tx ->
+                tx.set(
+                    bizRef.collection("expenses").document(expId),
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "expenseNumber" to expenseNumber.trim().take(48),
+                        "expenseDateIso" to expenseDateIso.trim().take(32),
+                        "expenseTimeLabel" to expenseTimeLabel.trim().take(32),
+                        "firmName" to firmName.trim().take(120),
+                        "title" to input.title,
+                        "category" to input.category,
+                        "taxEnabled" to taxEnabled,
+                        "taxMinor" to taxMinor.coerceAtLeast(0L),
+                        "amountMinor" to input.amountMinor,
+                        "balanceMinor" to 0L,
+                        "paymentMethod" to input.paymentMethod,
+                        "branchId" to branchId,
+                        "recordedByUid" to uid,
+                        "billedItems" to billedItems.take(100),
+                        "notes" to input.notes,
+                        "idempotencyKey" to idempotencyKey?.trim().orEmpty(),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    bizRef.collection("journal_entries").document("jrn_$expId"),
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "branchId" to branchId,
+                        "entryNumber" to expJournal.entryNumber,
+                        "sourceType" to expJournal.sourceType,
+                        "sourceId" to expJournal.sourceId,
+                        "description" to expJournal.description,
+                        "totalDebitMinor" to expJournal.totalDebitMinor,
+                        "totalCreditMinor" to expJournal.totalCreditMinor,
+                        "lines" to expJournal.lines,
+                        "createdByUid" to uid,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    bizRef.collection("audit_logs").document("aud_$expId"),
+                    auditMap(
+                        business,
+                        uid,
+                        actorName.ifBlank { "Finance User" },
+                        actorRole.ifBlank { "FINANCE" },
+                        "RECORD_EXPENSE",
+                        "EXPENSE",
+                        expId,
+                        "Recorded ${input.category} expense: ${input.title}; amount=${input.amountMinor}; method=${input.paymentMethod}",
+                        branchId
+                    )
+                )
+            }.await()
+            Result.success(expId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "businesses/${business.id}/expenses")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncPendingOfflineExpenses(
+        business: Business,
+        actorName: String,
+        actorRole: String
+    ): Int {
+        val dao = localDb?.offlineExpenseQueueDao() ?: return 0
+        val pending = dao.getPendingExpenses(business.id)
+        var synced = 0
+        for (entry in pending) {
+            val itemsList = runCatching {
+                val arr = JSONArray(entry.billedItemsJson)
+                (0 until arr.length()).map { i ->
+                    val obj = arr.getJSONObject(i)
+                    mapOf<String, Any>(
+                        "name" to obj.optString("name", ""),
+                        "qty" to obj.optLong("qty", 1L),
+                        "rateMinor" to obj.optLong("rateMinor", 0L),
+                        "amountMinor" to obj.optLong("amountMinor", 0L)
+                    )
+                }
+            }.getOrDefault(emptyList())
+            val res = recordExpense(
+                business = business,
+                branchId = entry.branchId,
+                title = entry.title,
+                category = entry.category,
+                amountMinor = entry.amountMinor,
+                paymentMethod = entry.paymentMethod,
+                notes = entry.notes,
+                actorName = actorName,
+                actorRole = actorRole,
+                idempotencyKey = entry.localId,
+                expenseNumber = entry.expenseNumber,
+                expenseDateIso = entry.expenseDateIso,
+                expenseTimeLabel = entry.expenseTimeLabel,
+                firmName = entry.firmName,
+                taxEnabled = entry.taxEnabled,
+                taxMinor = entry.taxMinor,
+                billedItems = itemsList,
+                isOfflineMode = false
+            )
+            if (res.isSuccess) {
+                dao.updateSyncState(entry.localId, OfflineSyncStates.SYNCHRONIZED, entry.retryCount + 1, "")
+                synced++
+            } else {
+                dao.updateSyncState(
+                    entry.localId,
+                    OfflineSyncStates.FAILED_RETRYABLE,
+                    entry.retryCount + 1,
+                    res.exceptionOrNull()?.message ?: "Sync failed"
+                )
+            }
+        }
+        return synced
+    }
+
+    suspend fun openCashSession(
+        business: Business,
+        branchId: String,
+        terminalName: String,
+        cashierName: String,
+        openingBalanceMinor: Long,
+        actorRole: String = ""
+    ): Result<String> {
+        return try {
+            val uid = requireUserId()
+            require(openingBalanceMinor >= 0L) { "Opening float cannot be negative." }
+            val sessionId = newDocId("cs")
+            val businessRef = db.collection("businesses").document(business.id)
+            val sessionRef = businessRef.collection("cash_sessions").document(sessionId)
+            val batch = db.batch()
+            batch.set(
+                sessionRef,
+                mapOf(
+                    "businessId" to business.id,
+                    "ownerId" to business.ownerId,
+                    "memberUids" to business.memberUids,
+                    "branchId" to branchId,
+                    "terminalName" to terminalName.ifBlank { "POS-01" }.take(60),
+                    "cashierUid" to uid,
+                    "cashierName" to cashierName.take(100),
+                    "status" to "OPEN",
+                    "openingBalanceMinor" to openingBalanceMinor,
+                    "cashSalesMinor" to 0L,
+                    "cashInMinor" to 0L,
+                    "cashOutMinor" to 0L,
+                    "expectedClosingMinor" to openingBalanceMinor,
+                    "actualClosingMinor" to 0L,
+                    "varianceMinor" to 0L,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.set(
+                businessRef.collection("audit_logs").document(newDocId("aud")),
+                auditMap(
+                    business,
+                    uid,
+                    cashierName.ifBlank { "Cashier" },
+                    actorRole.ifBlank { "CASHIER" },
+                    "OPEN_CASH_SESSION",
+                    "CASH_SESSION",
+                    sessionId,
+                    "Opened drawer ${terminalName.ifBlank { "POS-01" }} with opening float=$openingBalanceMinor",
+                    branchId
+                )
+            )
+            batch.commit().await()
+            Result.success(sessionId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "businesses/${business.id}/cash_sessions")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun cashInOutSession(
+        business: Business,
+        session: CashSession,
+        isCashIn: Boolean,
+        amountMinor: Long,
+        actorName: String = "",
+        actorRole: String = ""
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            require(amountMinor > 0L) { "Amount must be positive." }
+            val sessionRef = db.collection("businesses").document(business.id)
+                .collection("cash_sessions").document(session.id)
+            db.runTransaction { tx ->
+                val snap = tx.get(sessionRef)
+                if (!snap.exists() || snap.getString("status") != "OPEN") {
+                    throw IllegalStateException("Cash session is no longer OPEN.")
+                }
+                val openBal = snap.getLong("openingBalanceMinor") ?: 0L
+                val cashSales = snap.getLong("cashSalesMinor") ?: 0L
+                val curIn = snap.getLong("cashInMinor") ?: 0L
+                val curOut = snap.getLong("cashOutMinor") ?: 0L
+                val nextIn = if (isCashIn) Math.addExact(curIn, amountMinor) else curIn
+                val nextOut = if (!isCashIn) Math.addExact(curOut, amountMinor) else curOut
+                val expected = CashDrawerReconciliationEngine.calculate(
+                    openBal, cashSales, nextIn, nextOut, openBal
+                ).let { reconciliation ->
+                    // The engine validates the drawer movement; calculate the new expected
+                    // balance from the validated values without unchecked Long arithmetic.
+                    reconciliation.expectedClosingMinor
+                }
+                tx.update(
+                    sessionRef,
+                    mapOf(
+                        "cashInMinor" to nextIn,
+                        "cashOutMinor" to nextOut,
+                        "expectedClosingMinor" to expected,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    db.collection("businesses").document(business.id)
+                        .collection("audit_logs").document(newDocId("aud")),
+                    auditMap(
+                        business,
+                        uid,
+                        actorName.ifBlank { "Cashier" },
+                        actorRole.ifBlank { "CASHIER" },
+                        if (isCashIn) "CASH_IN" else "CASH_OUT",
+                        "CASH_SESSION",
+                        session.id,
+                        "${if (isCashIn) "Cash In" else "Cash Out"} recorded for ${session.terminalName}: amount=$amountMinor; expected=$expected",
+                        session.branchId
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/cash_sessions/${session.id}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun closeCashSession(
+        business: Business,
+        session: CashSession,
+        actualClosingMinor: Long,
+        actorName: String,
+        actorRole: String
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val bizRef = db.collection("businesses").document(business.id)
+            val sessionRef = bizRef.collection("cash_sessions").document(session.id)
+            db.runTransaction { tx ->
+                val snap = tx.get(sessionRef)
+                if (!snap.exists() || snap.getString("status") != "OPEN") {
+                    throw IllegalStateException("Cash session is already closed.")
+                }
+                val openBal = snap.getLong("openingBalanceMinor") ?: 0L
+                val cashSales = snap.getLong("cashSalesMinor") ?: 0L
+                val cashIn = snap.getLong("cashInMinor") ?: 0L
+                val cashOut = snap.getLong("cashOutMinor") ?: 0L
+                val reconciliation = CashDrawerReconciliationEngine.calculate(
+                    openBal, cashSales, cashIn, cashOut, actualClosingMinor
+                )
+                val expected = reconciliation.expectedClosingMinor
+                val variance = reconciliation.varianceMinor
+                tx.update(
+                    sessionRef,
+                    mapOf(
+                        "status" to "CLOSED",
+                        "expectedClosingMinor" to expected,
+                        "actualClosingMinor" to actualClosingMinor,
+                        "varianceMinor" to variance,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    bizRef.collection("audit_logs").document(newDocId("aud")),
+                    auditMap(
+                        business, uid, actorName, actorRole,
+                        "CLOSE_CASH_SESSION", "CASH_SESSION", session.id,
+                        "Closed drawer ${session.terminalName}: expected=$expected actual=$actualClosingMinor variance=$variance",
+                        session.branchId
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/cash_sessions/${session.id}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveStaffMember(
+        business: Business,
+        memberUserId: String,
+        displayName: String,
+        email: String,
+        role: PosRole,
+        branchId: String,
+        permissions: List<String>,
+        isActive: Boolean
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val cleanStaffUid = sanitizeId(memberUserId.ifBlank { newDocId("staff") })
+            if (cleanStaffUid == business.ownerId && (role != PosRole.BUSINESS_OWNER || !isActive)) {
+                return Result.failure(IllegalArgumentException("Workspace owner cannot be demoted or deactivated."))
+            }
+            val bizRef = db.collection("businesses").document(business.id)
+            val memberRef = bizRef.collection("members").document(cleanStaffUid)
+            val existingSnap = bizRef.collection("members")
+                .memberScopedQuery(uid, platformAdminAllowed)
+                .get()
+                .await()
+                .documents
+                .firstOrNull { it.id == cleanStaffUid }
+
+            val updatedMembersList = when {
+                !isActive && cleanStaffUid != business.ownerId ->
+                    business.memberUids.filterNot { it == cleanStaffUid }
+                business.memberUids.contains(cleanStaffUid) ->
+                    business.memberUids
+                business.memberUids.size < 50 ->
+                    business.memberUids + cleanStaffUid
+                else ->
+                    business.memberUids
+            }
+
+            val actorRole = if (uid == business.ownerId) PosRole.BUSINESS_OWNER.name else PosRole.ADMIN.name
+            val batch = db.batch()
+            if (updatedMembersList != business.memberUids) {
+                batch.update(
+                    bizRef,
+                    mapOf(
+                        "memberUids" to updatedMembersList,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            if (existingSnap == null) {
+                batch.set(
+                    memberRef,
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to updatedMembersList,
+                        "userId" to cleanStaffUid,
+                        "displayName" to displayName.take(100),
+                        "email" to email.take(150),
+                        "role" to role.name,
+                        "branchId" to branchId,
+                        "permissions" to permissions,
+                        "isActive" to isActive,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            } else {
+                batch.update(
+                    memberRef,
+                    mapOf(
+                        "displayName" to displayName.take(100),
+                        "email" to email.take(150),
+                        "role" to role.name,
+                        "branchId" to branchId,
+                        "permissions" to permissions,
+                        "isActive" to isActive,
+                        "memberUids" to updatedMembersList,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.set(
+                bizRef.collection("audit_logs").document(newDocId("aud")),
+                auditMap(
+                    business, uid, auth.currentUser?.displayName ?: "Owner", actorRole,
+                    "UPDATE_STAFF_ROLE", "MEMBER", cleanStaffUid,
+                    "Assigned role ${role.label} (active=$isActive) to $displayName",
+                    branchId
+                )
+            )
+            batch.commit().await()
+
+            if (updatedMembersList != business.memberUids) {
+                propagateMemberUids(bizRef, uid, updatedMembersList, skipRef = memberRef)
+            }
+
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/members")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteStaffMember(
+        business: Business,
+        memberUserId: String
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val cleanStaffUid = sanitizeId(memberUserId)
+            if (cleanStaffUid == business.ownerId) {
+                return Result.failure(IllegalArgumentException("Cannot remove workspace owner."))
+            }
+            val bizRef = db.collection("businesses").document(business.id)
+            val memberRef = bizRef.collection("members").document(cleanStaffUid)
+            val updatedMembersList = business.memberUids.filterNot { it == cleanStaffUid }
+            val actorRole = if (uid == business.ownerId) PosRole.BUSINESS_OWNER.name else PosRole.ADMIN.name
+
+            val batch = db.batch()
+            batch.delete(memberRef)
+            if (updatedMembersList != business.memberUids) {
+                batch.update(
+                    bizRef,
+                    mapOf(
+                        "memberUids" to updatedMembersList,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.set(
+                bizRef.collection("audit_logs").document(newDocId("aud")),
+                auditMap(
+                    business, uid, auth.currentUser?.displayName ?: "Owner", actorRole,
+                    "DELETE_STAFF_ROLE", "MEMBER", cleanStaffUid,
+                    "Removed staff member $cleanStaffUid from workspace",
+                    ""
+                )
+            )
+            batch.commit().await()
+
+            if (updatedMembersList != business.memberUids) {
+                propagateMemberUids(bizRef, uid, updatedMembersList, skipRef = memberRef)
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "businesses/${business.id}/members/$memberUserId")
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun propagateMemberUids(
+        bizRef: com.google.firebase.firestore.DocumentReference,
+        callerUid: String,
+        updatedMembersList: List<String>,
+        skipRef: com.google.firebase.firestore.DocumentReference? = null
+    ) {
+        val mutableCollections = listOf(
+            "branches", "warehouses", "members", "products",
+            "customers", "suppliers", "accounts", "tables",
+            "sale_documents", "bank_accounts", "cheque_entries",
+            "store_orders", "loan_accounts"
+        )
+        val refsToUpdate = mutableListOf<com.google.firebase.firestore.DocumentReference>()
+        for (col in mutableCollections) {
+            val docs = bizRef.collection(col)
+                .memberScopedQuery(callerUid, platformAdminAllowed)
+                .get()
+                .await()
+                .documents
+            docs.forEach { d ->
+                if (d.reference != skipRef) {
+                    refsToUpdate.add(d.reference)
+                }
+            }
+        }
+        refsToUpdate.chunked(400).forEach { chunk ->
+            val propBatch = db.batch()
+            chunk.forEach { ref ->
+                propBatch.update(
+                    ref,
+                    mapOf(
+                        "memberUids" to updatedMembersList,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            propBatch.commit().await()
+        }
+    }
+
+    private fun auditMap(
+        business: Business,
+        actorUid: String,
+        actorName: String,
+        actorRole: String,
+        action: String,
+        entityType: String,
+        entityId: String,
+        details: String,
+        branchId: String
+    ): Map<String, Any> = mapOf(
+        "businessId" to business.id,
+        "ownerId" to business.ownerId,
+        "memberUids" to business.memberUids,
+        "actorUid" to actorUid,
+        "actorName" to actorName.take(100),
+        "actorRole" to actorRole.take(60),
+        "action" to action.take(80),
+        "entityType" to entityType.take(60),
+        "entityId" to entityId.take(128),
+        "details" to details.take(500),
+        "branchId" to branchId.take(128),
+        "createdAt" to FieldValue.serverTimestamp()
+    )
+
+    // -------------------------------------------------------------------------
+    // Quotations, Pharmacy FEFO Quarantine & Restaurant Tables/KDS
+    // -------------------------------------------------------------------------
+    suspend fun saveQuotation(
+        business: Business,
+        branchId: String,
+        cashierName: String,
+        customer: Customer?,
+        cartItems: List<CartItem>,
+        cartDiscountMinor: Long,
+        cartDiscountPercent: Int,
+        notes: String
+    ): Result<String> {
+        return try {
+            val uid = requireUserId()
+            require(cartItems.isNotEmpty()) { "Quotation requires at least one product." }
+            val totals = PosCalculator.calculateSaleTotals(
+                items = cartItems,
+                cartDiscountMinor = cartDiscountMinor,
+                cartDiscountPercent = cartDiscountPercent,
+                taxInclusivePricing = business.taxInclusivePricing
+            )
+            val quoteId = newDocId("qt")
+            val quoteNum = "QT-${System.currentTimeMillis().toString().takeLast(6)}"
+            val bizRef = db.collection("businesses").document(business.id)
+            val itemMaps = cartItems.map { ci ->
+                mapOf(
+                    "productId" to ci.productId,
+                    "name" to ci.name,
+                    "sku" to ci.sku,
+                    "qty" to ci.qty,
+                    "unitPriceMinor" to ci.unitPriceMinor,
+                    "unitCostMinor" to ci.unitCostMinor,
+                    "lineDiscountMinor" to ci.lineDiscountMinor,
+                        "taxRateBps" to ci.taxRateBps,
+                        "taxCalculationType" to ci.taxCalculationType.name,
+                        "fixedTaxMinorPerUnit" to ci.fixedTaxMinorPerUnit,
+                        "taxEnabled" to ci.taxEnabled,
+                        "netLineMinor" to ci.netLineMinor
+                )
+            }
+            bizRef.collection("sales").document(quoteId).set(
+                mapOf(
+                    "businessId" to business.id,
+                    "ownerId" to business.ownerId,
+                    "memberUids" to business.memberUids,
+                    "receiptNumber" to quoteNum,
+                    "idempotencyKey" to quoteId,
+                    "branchId" to branchId,
+                    "cashierUid" to uid,
+                    "cashierName" to cashierName.take(100),
+                    "customerId" to (customer?.id ?: ""),
+                    "customerName" to (customer?.name ?: "Walk-in Customer"),
+                    "status" to "QUOTATION",
+                    "subtotalMinor" to totals.subtotalMinor,
+                    "discountMinor" to totals.totalDiscountMinor,
+                    "taxMinor" to totals.taxMinor,
+                    "totalMinor" to totals.totalMinor,
+                    "paidMinor" to 0L,
+                    "balanceMinor" to totals.totalMinor,
+                    "refundedMinor" to 0L,
+                    "costOfGoodsMinor" to totals.costOfGoodsMinor,
+                    "paymentSummary" to "Quotation",
+                    "syncStatus" to "SYNCHRONIZED",
+                    "items" to itemMaps,
+                    "notes" to notes.take(300),
+                    "prescriptionRef" to "",
+                    "tableName" to "",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(quoteNum)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "businesses/${business.id}/sales")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markQuotationConverted(businessId: String, quoteId: String): Result<Unit> {
+        return try {
+            requireUserId()
+            db.collection("businesses").document(businessId)
+                .collection("sales").document(quoteId)
+                .update(
+                    mapOf(
+                        "status" to "CANCELLED",
+                        "notes" to "Converted to POS sale",
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveDiningTable(
+        business: Business,
+        branchId: String,
+        table: DiningTable
+    ): Result<String> {
+        return try {
+            requireUserId()
+            val bizRef = db.collection("businesses").document(business.id)
+            val isNew = table.id.isBlank()
+            val tableId = if (isNew) newDocId("tbl") else sanitizeId(table.id)
+            val ref = bizRef.collection("tables").document(tableId)
+            if (isNew) {
+                ref.set(
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "branchId" to branchId,
+                        "name" to table.name.take(60),
+                        "seats" to table.seats.coerceIn(1L, 40L),
+                        "status" to table.status.ifBlank { "AVAILABLE" },
+                        "activeOrderSummary" to table.activeOrderSummary.take(300),
+                        "waiterName" to table.waiterName.take(100),
+                        "kitchenStatus" to table.kitchenStatus.ifBlank { "SERVED" },
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                ref.update(
+                    mapOf(
+                        "name" to table.name.take(60),
+                        "seats" to table.seats.coerceIn(1L, 40L),
+                        "status" to table.status.ifBlank { "AVAILABLE" },
+                        "activeOrderSummary" to table.activeOrderSummary.take(300),
+                        "waiterName" to table.waiterName.take(100),
+                        "kitchenStatus" to table.kitchenStatus.ifBlank { "SERVED" },
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(tableId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/tables")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleProductQuarantine(
+        business: Business,
+        product: Product,
+        quarantine: Boolean,
+        reason: String,
+        actorName: String,
+        actorRole: String
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val bizRef = db.collection("businesses").document(business.id)
+            val batch = db.batch()
+            batch.update(
+                bizRef.collection("products").document(product.id),
+                mapOf(
+                    "isQuarantined" to quarantine,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.set(
+                bizRef.collection("audit_logs").document(newDocId("aud")),
+                auditMap(
+                    business, uid, actorName, actorRole,
+                    if (quarantine) "PHARMACY_QUARANTINE" else "PHARMACY_RELEASE",
+                    "PRODUCT", product.id,
+                    "${product.name} (${product.batchNumber}): $reason",
+                    product.branchId
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/products/${product.id}")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * High-security cascading user account & workspace purge across Firestore,
+     * Room SQLite caches/outbox, WorkManager sync jobs, AndroidKeystore vaults,
+     * DataStore preferences, and Firebase Authentication.
+     */
+    suspend fun deleteUserAccountCascade(): Result<Unit> {
+        return try {
+            val currentUser = auth.currentUser
+                ?: return Result.failure(IllegalStateException("No authenticated user session found."))
+            val uid = currentUser.uid
+
+            // 1. Discover all businesses associated with this user
+            val bizDocs = runCatching {
+                db.collection("businesses")
+                    .memberScopedQuery(uid, platformAdminAllowed)
+                    .get()
+                    .await()
+                    .documents
+            }.getOrElse { emptyList() }
+
+            val ownedBizIds = mutableListOf<String>()
+            val sharedBizIds = mutableListOf<String>()
+            bizDocs.forEach { doc ->
+                val ownerId = doc.getString("ownerId").orEmpty()
+                if (ownerId == uid) ownedBizIds += doc.id else sharedBizIds += doc.id
+            }
+
+            // Mutable owner-deletable subcollections per firestore.rules
+            val ownerDeletableSubcollections = listOf(
+                "branches",
+                "warehouses",
+                "products",
+                "customers",
+                "suppliers",
+                "tables",
+                "risk_alerts",
+                "simulation_scenarios",
+                "boms",
+                "conversations",
+                "marketplace_connections",
+                "members",
+                "warranties",
+                "kpi_snapshots"
+            )
+
+            // 2. Cascade delete owned businesses & their deletable subcollections
+            for (bizId in ownedBizIds) {
+                val bizRef = db.collection("businesses").document(bizId)
+                for (sub in ownerDeletableSubcollections) {
+                    runCatching {
+                        val subDocs = bizRef.collection(sub)
+                            .memberScopedQuery(uid, platformAdminAllowed)
+                            .get()
+                            .await()
+                            .documents
+                        subDocs.chunked(400).forEach { chunk ->
+                            val batch = db.batch()
+                            chunk.forEach { batch.delete(it.reference) }
+                            batch.commit().await()
+                        }
+                    }
+                }
+                runCatching { bizRef.delete().await() }
+            }
+
+            // 3. Remove membership from shared businesses not owned by uid
+            for (bizId in sharedBizIds) {
+                val bizRef = db.collection("businesses").document(bizId)
+                runCatching {
+                    bizRef.update("memberUids", FieldValue.arrayRemove(uid)).await()
+                }
+                runCatching {
+                    val memberDocs = bizRef.collection("members")
+                        .memberScopedQuery(uid, platformAdminAllowed)
+                        .get()
+                        .await()
+                        .documents
+                        .filter { it.getString("userId") == uid }
+                    memberDocs.forEach { it.reference.delete().await() }
+                }
+            }
+
+            // 4. Remove the private profile photo and profile document
+            try {
+                val profileRef = db.collection("users").document(uid)
+                val photoPath = profileRef.get().await().getString("photoPath").orEmpty()
+                deleteManagedUserProfilePhoto(uid, photoPath)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Account deletion continues if an orphaned profile image cannot be cleaned up.
+            }
+            runCatching {
+                db.collection("users").document(uid).delete().await()
+            }
+
+            // 5. Cancel WorkManager background jobs & wipe local Room SQLite, DataStore & vaults
+            appContext?.let { ctx ->
+                val syncService = space.altavox.nativebridge.services.BackgroundSyncService(ctx)
+                (ownedBizIds + sharedBizIds).forEach { bizId ->
+                    runCatching { syncService.cancelSync(bizId) }
+                }
+                runCatching {
+                    ctx.filesDir?.listFiles()?.forEach { file ->
+                        if (file.name.startsWith("n8n_vault_") && file.name.endsWith(".enc")) {
+                            file.delete()
+                        }
+                    }
+                }
+                runCatching {
+                    space.altavox.data.security.PosPreferencesStore(ctx).clearAll()
+                }
+            }
+
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { localDb?.clearAllTables() }
+            }
+
+            // 6. Delete Firebase Authentication user record (enforces recent authentication)
+            currentUser.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+}

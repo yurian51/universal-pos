@@ -67,7 +67,7 @@ Install **Gradle 9.3.1** and JDK 17 (or run `./build_release.sh` where Gradle Wr
 
 ```bash
 # Run all 74 non-emulator unit & Robolectric tests (PosRepositoryRuleTest requires Firebase Emulators on 127.0.0.1:8085/9099)
-gradle :app:testDebugUnitTest --tests "com.example.ExampleUnitTest" --tests "com.example.ExampleRobolectricTest" --tests "com.example.automation.*" --tests "com.example.data.local.*" --tests "com.example.di.*" --tests "com.example.domain.*" --tests "com.example.nativebridge.*" --tests "com.example.platform.*" --tests "com.example.ui.*"
+gradle :app:testDebugUnitTest --tests "space.altavox.ExampleUnitTest" --tests "space.altavox.ExampleRobolectricTest" --tests "space.altavox.automation.*" --tests "space.altavox.data.local.*" --tests "space.altavox.di.*" --tests "space.altavox.domain.*" --tests "space.altavox.nativebridge.*" --tests "space.altavox.platform.*" --tests "space.altavox.ui.*"
 
 # Build debug APK
 gradle :app:assembleDebug
@@ -104,10 +104,10 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`SECURITY.md`](SECURITY.md).
 ---
 
 ## Project Structure
-- `app/src/main/java/com/example/domain/` — `AppBrand`, models, RBAC matrix, `PosCalculator`, `MoneyFormatter`, `AccountingEngine`, `CurrencyExchangeEngine`, `TraFiscalEngine`, `PaymentGatewayRegistry`, `AiOrchestrator`, and 10 engines
-- `app/src/main/java/com/example/data/` — Room v8 `AppDatabase` (`ProductDao`, `EventDao`, `ProductRepository`, `BackgroundSyncService`), `AndroidKeystoreVault` + `PosPreferencesStore`, `PosRepository`, `EngineRepository`
-- `app/src/main/java/com/example/automation/` — `LocalEventBus`, `N8nClientManager` (OkHttp), n8n models & catalog templates
-- `app/src/main/java/com/example/ui/` — Splash, Auth, `PosViewModel`, `EngineViewModelDelegate`, M3 themes, `PosScaffold`, `ThermalPrinterManager`, `BarcodeScannerDialog`, `ReceiptAndExportHelper`, Settings/About/Engine screens
+- `app/src/main/java/space/altavox/domain/` — `AppBrand`, models, RBAC matrix, `PosCalculator`, `MoneyFormatter`, `AccountingEngine`, `CurrencyExchangeEngine`, `TraFiscalEngine`, `PaymentGatewayRegistry`, `AiOrchestrator`, and 10 engines
+- `app/src/main/java/space/altavox/data/` — Room v8 `AppDatabase` (`ProductDao`, `EventDao`, `ProductRepository`, `BackgroundSyncService`), `AndroidKeystoreVault` + `PosPreferencesStore`, `PosRepository`, `EngineRepository`
+- `app/src/main/java/space/altavox/automation/` — `LocalEventBus`, `N8nClientManager` (OkHttp), n8n models & catalog templates
+- `app/src/main/java/space/altavox/ui/` — Splash, Auth, `PosViewModel`, `EngineViewModelDelegate`, M3 themes, `PosScaffold`, `ThermalPrinterManager`, `BarcodeScannerDialog`, `ReceiptAndExportHelper`, Settings/About/Engine screens
 - `.github/workflows/android-release.yml` & `build_release.sh` — CI/CD and release build/checksum scripts
 - `firestore.rules`, `firebase-blueprint.json`, `firestore.test.js` — Security rules, schema contract, and emulator rule test suite
 - `infra/` — PostgreSQL RLS schema, Docker Compose, OpenAPI 3.0 spec, and Cloud Run/backup scripts

@@ -42,7 +42,7 @@
     @androidx.room.* <fields>;
     @androidx.room.* <methods>;
 }
--keep class com.example.data.local.**_Impl { *; }
+-keep class space.altavox.data.local.**_Impl { *; }
 -keep class * extends androidx.room.migration.Migration { *; }
 -dontwarn androidx.room.paging.**
 
@@ -90,7 +90,7 @@
     @com.google.firebase.firestore.Exclude <methods>;
 }
 -keep @com.google.firebase.firestore.IgnoreExtraProperties class * { *; }
--keep class com.example.domain.model.** { *; }
+-keep class space.altavox.domain.model.** { *; }
 
 # Keep Firebase runtime entry points & Credential Manager Google Sign-In options
 -keep @androidx.annotation.Keep class * { *; }
@@ -121,12 +121,12 @@
 -keep public class * extends androidx.work.ListenableWorker {
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
--keep public class com.example.nativebridge.services.PosSyncWorker {
+-keep public class space.altavox.nativebridge.services.PosSyncWorker {
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
 
 # Keep Pigeon/Native bridge contract DTOs and enumerations
--keep class com.example.nativebridge.pigeon.** { *; }
+-keep class space.altavox.nativebridge.pigeon.** { *; }
 
 # Kotlin Coroutines reflection/ServiceLoader hooks
 -keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}

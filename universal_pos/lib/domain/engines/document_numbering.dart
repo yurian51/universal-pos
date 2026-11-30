@@ -1,6 +1,6 @@
 /// Gap-controlled sequential document numbering per
 /// business + branch + document type + financial year.
-/// Mirrors `com.example.domain.numbering` on the Android side.
+/// Mirrors `space.altavox.domain.numbering` on the Android side.
 enum DocumentType {
   sale('SALE', 'INV'),
   receipt('RECEIPT', 'RCP'),
