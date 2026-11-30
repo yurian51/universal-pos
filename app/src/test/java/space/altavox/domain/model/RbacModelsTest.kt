@@ -38,6 +38,9 @@ class RbacModelsTest {
         assertFalse(RolePermissionMatrix.hasPermission(cashier, PosPermission.APPLY_DISCOUNTS))
         assertFalse(RolePermissionMatrix.hasPermission(cashier, PosPermission.PROCESS_REFUNDS))
         assertFalse(RolePermissionMatrix.hasPermission(cashier, PosPermission.MANAGE_EMPLOYEES))
+        assertTrue(RolePermissionMatrix.hasPermission(cashier, PosPermission.REPORT_QHSE))
+        assertFalse(RolePermissionMatrix.hasPermission(cashier, PosPermission.VIEW_QHSE))
+        assertFalse(RolePermissionMatrix.hasPermission(cashier, PosPermission.MANAGE_QHSE))
 
         val salesperson = BusinessMember(userId = "s1", role = PosRole.SALESPERSON.name, isActive = true)
         assertTrue(RolePermissionMatrix.hasPermission(salesperson, PosPermission.CREATE_SALES))
@@ -55,6 +58,9 @@ class RbacModelsTest {
         val inventoryMgr = BusinessMember(userId = "i1", role = PosRole.INVENTORY_MANAGER.name, isActive = true)
         assertTrue(RolePermissionMatrix.hasPermission(inventoryMgr, PosPermission.MANAGE_INVENTORY))
         assertTrue(RolePermissionMatrix.hasPermission(inventoryMgr, PosPermission.VIEW_REPORTS))
+        assertTrue(RolePermissionMatrix.hasPermission(inventoryMgr, PosPermission.REPORT_QHSE))
+        assertTrue(RolePermissionMatrix.hasPermission(inventoryMgr, PosPermission.VIEW_QHSE))
+        assertTrue(RolePermissionMatrix.hasPermission(inventoryMgr, PosPermission.MANAGE_QHSE))
         assertFalse(RolePermissionMatrix.hasPermission(inventoryMgr, PosPermission.CREATE_SALES))
         assertFalse(RolePermissionMatrix.hasPermission(inventoryMgr, PosPermission.PROCESS_REFUNDS))
 
@@ -67,6 +73,9 @@ class RbacModelsTest {
         assertTrue(RolePermissionMatrix.hasPermission(auditor, PosPermission.VIEW_SALES))
         assertTrue(RolePermissionMatrix.hasPermission(auditor, PosPermission.VIEW_REPORTS))
         assertTrue(RolePermissionMatrix.hasPermission(auditor, PosPermission.ACCESS_FINANCIALS))
+        assertTrue(RolePermissionMatrix.hasPermission(auditor, PosPermission.VIEW_QHSE))
+        assertFalse(RolePermissionMatrix.hasPermission(auditor, PosPermission.REPORT_QHSE))
+        assertFalse(RolePermissionMatrix.hasPermission(auditor, PosPermission.MANAGE_QHSE))
         assertFalse(RolePermissionMatrix.hasPermission(auditor, PosPermission.CREATE_SALES))
         assertFalse(RolePermissionMatrix.hasPermission(auditor, PosPermission.MANAGE_INVENTORY))
     }

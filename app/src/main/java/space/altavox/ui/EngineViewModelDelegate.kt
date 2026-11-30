@@ -36,6 +36,7 @@ import space.altavox.domain.model.PosRole
 import space.altavox.domain.model.Product
 import space.altavox.domain.model.ProductionBom
 import space.altavox.domain.model.ProductionOrder
+import space.altavox.domain.model.QhseEvent
 import space.altavox.domain.model.ReplenishmentRecommendation
 import space.altavox.domain.model.RiskAlert
 import space.altavox.domain.model.SimulationComparisonResult
@@ -53,6 +54,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
@@ -91,7 +94,8 @@ data class EngineRemoteBundle(
     val teamMessages: List<TeamMessage> = emptyList(),
     val healthSnapshots: List<BusinessHealthSnapshot> = emptyList(),
     val integrationConnections: List<IntegrationConnection> = emptyList(),
-    val outboxEvents: List<OutboxEventEntity> = emptyList()
+    val outboxEvents: List<OutboxEventEntity> = emptyList(),
+    val qhseEvents: List<QhseEvent> = emptyList()
 )
 
 data class EngineUiState(
@@ -110,6 +114,7 @@ data class EngineUiState(
     val voiceIntent: VoiceIntentResult? = null,
     val isVoiceAiProcessing: Boolean = false,
     val warranties: List<WarrantyRecord> = emptyList(),
+    val qhseEvents: List<QhseEvent> = emptyList(),
     val replenishmentSuggestions: List<ReplenishmentRecommendation> = emptyList(),
     val transferSuggestions: List<BranchTransferSuggestion> = emptyList(),
     val conversations: List<ConversationChannel> = emptyList(),
@@ -145,11 +150,20 @@ class EngineViewModelDelegate(
 ) {
     private val engineRepo = repository.engineRepo
     private val localEngineState = MutableStateFlow(EngineLocalState())
+    private val pendingConversationById = mutableMapOf<String, ConversationChannel>()
 
     private fun <T> safe(default: T, block: () -> Flow<T>): Flow<T> =
         block().catch { emit(default) }
 
-    private val remoteBundleFlow: Flow<EngineRemoteBundle> = activeBizIdFlow.flatMapLatest { bizId ->
+    private val remoteBundleFlow: Flow<EngineRemoteBundle> = combine(
+        activeBizIdFlow,
+        baseStateFlow.map { pos ->
+            (pos.hasPermission(PosPermission.VIEW_QHSE) || pos.hasPermission(PosPermission.MANAGE_QHSE)) to
+                (pos.hasPermission(PosPermission.REPORT_QHSE) || pos.hasPermission(PosPermission.MANAGE_QHSE))
+        }.distinctUntilChanged()
+    ) { bizId, qhseAccess -> bizId to qhseAccess }
+        .flatMapLatest { (bizId, qhseAccess) ->
+        val (canViewAllQhse, canReportQhse) = qhseAccess
         if (bizId.isBlank()) {
             flowOf(EngineRemoteBundle())
         } else {
@@ -160,12 +174,18 @@ class EngineViewModelDelegate(
                 safe(emptyList()) { engineRepo.observeProductionOrders(bizId) },
                 safe(emptyList()) { engineRepo.observeWarranties(bizId) }
             ) { arr -> arr }
+            val qhseEventsFlow: Flow<List<QhseEvent>> = if (canViewAllQhse || canReportQhse) {
+                safe(emptyList()) { engineRepo.observeQhseEvents(bizId, canViewAllQhse) }
+            } else {
+                flowOf(emptyList())
+            }
             val partB = combine(
                 safe(emptyList()) { engineRepo.observeConversations(bizId) },
                 safe(emptyList()) { engineRepo.observeTeamMessages(bizId) },
                 safe(emptyList()) { engineRepo.observeHealthSnapshots(bizId) },
                 safe(emptyList()) { engineRepo.observeIntegrationConnections(bizId) },
-                safe(emptyList()) { repository.observeOutboxEvents(bizId) }
+                safe(emptyList()) { repository.observeOutboxEvents(bizId) },
+                qhseEventsFlow
             ) { arr -> arr }
             combine(partA, partB) { a, b ->
                 @Suppress("UNCHECKED_CAST")
@@ -179,7 +199,8 @@ class EngineViewModelDelegate(
                     teamMessages = b[1] as List<TeamMessage>,
                     healthSnapshots = b[2] as List<BusinessHealthSnapshot>,
                     integrationConnections = b[3] as List<IntegrationConnection>,
-                    outboxEvents = b[4] as List<OutboxEventEntity>
+                    outboxEvents = b[4] as List<OutboxEventEntity>,
+                    qhseEvents = b[5] as List<QhseEvent>
                 )
             }
         }
@@ -250,6 +271,7 @@ class EngineViewModelDelegate(
             voiceIntent = loc.voiceIntent,
             isVoiceAiProcessing = loc.isVoiceAiProcessing,
             warranties = remote.warranties,
+            qhseEvents = remote.qhseEvents,
             replenishmentSuggestions = replenish,
             transferSuggestions = transfers,
             conversations = remote.conversations,
@@ -271,6 +293,53 @@ class EngineViewModelDelegate(
             analystActivityLog = loc.analystActivityLog
         )
     }.stateIn(scope, SharingStarted.WhileSubscribed(5000L), EngineUiState())
+
+    fun reportQhseEvent(draft: QhseEvent) {
+        val pos = baseStateFlow.value
+        val business = pos.activeBusiness ?: return notifyFn("Select a business before reporting a QHSE event.")
+        if (!pos.hasPermission(PosPermission.REPORT_QHSE) && !pos.hasPermission(PosPermission.MANAGE_QHSE)) {
+            notifyFn("Permission denied: REPORT_QHSE required")
+            return
+        }
+        val actorName = pos.activeMember?.displayName?.takeIf { it.isNotBlank() }
+            ?: pos.userProfile?.displayName.orEmpty()
+        val actorRole = pos.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+        scope.launch {
+            engineRepo.createQhseEvent(business, draft, actorName, actorRole)
+                .onSuccess {
+                    notifyFn(if (pos.language == "sw") "Ripoti ya usalama imehifadhiwa" else "Safety report saved")
+                }
+                .onFailure { error ->
+                    notifyFn(error.message ?: if (pos.language == "sw") "Ripoti haikuhifadhiwa" else "Safety report could not be saved")
+                }
+        }
+    }
+
+    fun updateQhseEventStatus(event: QhseEvent, newStatus: String, resolutionNote: String) {
+        val pos = baseStateFlow.value
+        val business = pos.activeBusiness ?: return notifyFn("Select a business before updating a QHSE event.")
+        if (!pos.hasPermission(PosPermission.MANAGE_QHSE)) {
+            notifyFn("Permission denied: MANAGE_QHSE required")
+            return
+        }
+        val actorName = pos.activeMember?.displayName?.takeIf { it.isNotBlank() }
+            ?: pos.userProfile?.displayName.orEmpty()
+        val actorRole = pos.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+        scope.launch {
+            engineRepo.updateQhseEventStatus(
+                business = business,
+                event = event,
+                newStatus = newStatus,
+                resolutionNote = resolutionNote,
+                actorName = actorName,
+                actorRole = actorRole
+            ).onSuccess {
+                notifyFn(if (pos.language == "sw") "Hali ya hatua ya QHSE imesasishwa" else "QHSE action status updated")
+            }.onFailure { error ->
+                notifyFn(error.message ?: if (pos.language == "sw") "Hatua haikubadilishwa" else "QHSE action could not be updated")
+            }
+        }
+    }
 
     // -------------------------------------------------------------------------
     // Engine 01: Business Intelligence Q&A (Grounded + Firebase AI Logic)
@@ -533,6 +602,7 @@ class EngineViewModelDelegate(
         val pos = baseStateFlow.value
         val biz = pos.activeBusiness ?: return
         val br = pos.activeBranch ?: return
+        if (!pos.hasPermission(PosPermission.USE_COMMAND_CENTER)) return
         scope.launch { engineRepo.ensureDefaultChannels(biz, br.id) }
     }
 
@@ -540,15 +610,85 @@ class EngineViewModelDelegate(
         localEngineState.update { it.copy(activeConversationId = conversationId) }
     }
 
-    fun createChannel(name: String, type: String, topic: String) {
+    fun markConversationRead(conversationId: String) {
+        val pos = baseStateFlow.value
+        val businessId = pos.activeBusiness?.id ?: return
+        val currentUid = pos.userProfile?.userId ?: pos.activeMember?.userId.orEmpty()
+        if (currentUid.isBlank()) return
+        val unreadIds = state.value.teamMessages
+            .filter { message ->
+                message.conversationId == conversationId &&
+                    message.senderUid != currentUid &&
+                    message.readByUids.isNotEmpty() &&
+                    currentUid !in message.readByUids
+            }
+            .map { it.id }
+        if (unreadIds.isEmpty()) return
+        scope.launch { engineRepo.markTeamMessagesRead(businessId, unreadIds) }
+    }
+
+    fun createChannel(
+        name: String,
+        type: String,
+        topic: String,
+        directMemberUid: String? = null,
+        onChannelSelected: (String) -> Unit = {}
+    ) {
         val pos = baseStateFlow.value
         val biz = pos.activeBusiness ?: return
         val br = pos.activeBranch ?: return
+        if (!pos.hasPermission(PosPermission.USE_COMMAND_CENTER)) {
+            notifyFn("Permission denied: USE_COMMAND_CENTER required")
+            return
+        }
+        val creatorUid = pos.userProfile?.userId ?: pos.activeMember?.userId.orEmpty()
+        if (type == "DM") {
+            val peerUid = directMemberUid?.takeIf { it.isNotBlank() }
+            val isActivePeer = peerUid != null && (
+                peerUid == biz.ownerId || pos.members.any { member ->
+                    member.userId == peerUid && member.isActive && (
+                        member.role in setOf("PLATFORM_SUPER_ADMIN", "ORGANIZATION_OWNER", "BUSINESS_OWNER", "SUPER_ADMIN") ||
+                            PosPermission.USE_COMMAND_CENTER.name in member.permissions
+                        )
+                }
+            )
+            if (creatorUid.isBlank() || peerUid == null || peerUid == creatorUid || !isActivePeer) {
+                notifyFn("Choose an active teammate to start a private chat.")
+                return
+            }
+            val participantUids = setOf(creatorUid, peerUid)
+            state.value.conversations.firstOrNull { channel ->
+                channel.channelType == "DM" && channel.memberUids.toSet() == participantUids
+            }?.let { existing ->
+                pendingConversationById[existing.id] = existing
+                localEngineState.update { it.copy(activeConversationId = existing.id) }
+                onChannelSelected(existing.id)
+                notifyFn("Opened existing direct chat.")
+                return
+            }
+        }
+        pendingConversationById.entries.removeAll { it.value.businessId != biz.id }
         scope.launch {
-            engineRepo.createChannel(biz, name, type, br.id, topic)
+            engineRepo.createChannel(biz, name, type, br.id, topic, directMemberUid)
                 .onSuccess { id ->
+                    val channelMembers = if (type == "DM") {
+                        listOfNotNull(creatorUid, directMemberUid).distinct().sorted()
+                    } else {
+                        biz.memberUids.filter(String::isNotBlank).distinct().sorted()
+                    }
+                    pendingConversationById[id] = ConversationChannel(
+                        id = id,
+                        businessId = biz.id,
+                        ownerId = biz.ownerId,
+                        memberUids = channelMembers,
+                        name = name.take(100),
+                        channelType = type,
+                        branchId = br.id,
+                        topic = topic.take(180)
+                    )
                     localEngineState.update { it.copy(activeConversationId = id) }
-                    notifyFn("Created channel #$name")
+                    onChannelSelected(id)
+                    notifyFn(if (type == "DM") "Opened private direct chat." else "Created channel #$name")
                 }
                 .onFailure { notifyFn(it.message ?: "Failed to create channel") }
         }
@@ -563,9 +703,24 @@ class EngineViewModelDelegate(
     ) {
         val pos = baseStateFlow.value
         val biz = pos.activeBusiness ?: return
+        if (!pos.hasPermission(PosPermission.USE_COMMAND_CENTER)) {
+            notifyFn("Permission denied: USE_COMMAND_CENTER required")
+            return
+        }
         val convId = state.value.activeConversationId
         val senderName = pos.activeMember?.displayName ?: pos.userProfile?.displayName ?: "Staff"
         val senderRole = pos.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+        val currentUid = pos.userProfile?.userId ?: pos.activeMember?.userId.orEmpty()
+        val activeConversation = state.value.conversations.firstOrNull { it.id == convId }
+            ?: pendingConversationById[convId]?.takeIf { it.businessId == biz.id }
+        val conversationType = activeConversation?.channelType ?: "GROUP"
+        val conversationMemberUids = activeConversation?.memberUids
+            ?.takeIf { it.isNotEmpty() }
+            ?: biz.memberUids
+        if (currentUid.isBlank() || currentUid !in conversationMemberUids) {
+            notifyFn("You are not a participant in this conversation.")
+            return
+        }
 
         scope.launch {
             engineRepo.ensureDefaultChannels(biz, pos.activeBranch?.id ?: "")
@@ -578,49 +733,81 @@ class EngineViewModelDelegate(
                 replyToId = replyToId,
                 replyPreview = replyPreview,
                 linkedEntityType = linkedEntityType,
-                linkedEntityId = linkedEntityId
+                linkedEntityId = linkedEntityId,
+                conversationType = conversationType,
+                conversationMemberUids = conversationMemberUids
             )
 
-            // Read-only @PosBot trigger citing real tenant state via Gemini AI with deterministic fallback
             if (body.contains("@PosBot", ignoreCase = true) || body.startsWith("/bot", ignoreCase = true)) {
-                val snap = state.value.biSnapshot
-                val currency = biz.currency
-                val healthScore = state.value.healthEvaluation.overallScore?.toString() ?: "Insufficient data"
-                val groundedContext = buildString {
-                    appendLine(BusinessIntelligenceEngine.buildGroundedPromptContext(snap, currency, biz.name))
-                    appendLine("Open Risk Alerts: ${state.value.evaluatedRiskAlerts.size}")
-                    appendLine("Replenishment Suggestions: ${state.value.replenishmentSuggestions.size}")
-                    appendLine("Business Health Score: $healthScore/100")
-                }
-                val aiBotRes = aiOrchestrator.answerCommandCenterBot(
-                    staffPrompt = body,
-                    groundedDataContext = groundedContext,
-                    language = pos.language
+                val requiredBriefPermissions = setOf(
+                    PosPermission.VIEW_INTELLIGENCE.name,
+                    PosPermission.VIEW_REPORTS.name,
+                    PosPermission.ACCESS_FINANCIALS.name
                 )
-                val botReply = aiBotRes.fold(
-                    onSuccess = { aiAns ->
-                        "${aiAns.answer} [Basis: ${aiAns.calculationNote}]"
-                    },
-                    onFailure = {
-                        "PosBot Summary (${biz.name}): ${snap.completedSalesCount} sales = ${MoneyFormatter.format(snap.totalRevenueMinor, currency)}, Net Profit = ${MoneyFormatter.format(snap.netProfitMinor, currency)}, Open Alerts = ${state.value.evaluatedRiskAlerts.size}, Health Score = $healthScore."
+                val elevatedRoles = setOf("PLATFORM_SUPER_ADMIN", "ORGANIZATION_OWNER", "BUSINESS_OWNER", "SUPER_ADMIN")
+                val allParticipantsMayViewBrief = conversationMemberUids.all { participantUid ->
+                    if (participantUid == biz.ownerId) {
+                        true
+                    } else {
+                        val participant = pos.members.firstOrNull { it.userId == participantUid && it.isActive }
+                        participant != null && (
+                            participant.role in elevatedRoles ||
+                                requiredBriefPermissions.all { it in participant.permissions }
+                            )
                     }
-                )
+                }
+                val botRole: String
+                val botReply: String
+                if (!allParticipantsMayViewBrief) {
+                    botRole = "PERMISSION_GUARDED_BOT"
+                    botReply = if (pos.language == "sw") {
+                        "Muhtasari wa biashara umefichwa: kila mshiriki anahitaji ruhusa za BI, ripoti na fedha."
+                    } else {
+                        "Business brief hidden: every participant needs BI, reports, and financial access."
+                    }
+                } else {
+                    val snap = state.value.biSnapshot
+                    val currency = biz.currency
+                    val healthScore = state.value.healthEvaluation.overallScore?.toString() ?: "Insufficient data"
+                    val groundedContext = buildString {
+                        appendLine(BusinessIntelligenceEngine.buildGroundedPromptContext(snap, currency, biz.name))
+                        appendLine("Open Risk Alerts: ${state.value.evaluatedRiskAlerts.size}")
+                        appendLine("Replenishment Suggestions: ${state.value.replenishmentSuggestions.size}")
+                        appendLine("Business Health Score: $healthScore/100")
+                    }
+                    val aiBotRes = aiOrchestrator.answerCommandCenterBot(
+                        staffPrompt = body,
+                        groundedDataContext = groundedContext,
+                        language = pos.language
+                    )
+                    botRole = if (aiBotRes.isSuccess) "GEMINI_GROUNDED_BOT" else "READ_ONLY_BOT"
+                    botReply = aiBotRes.fold(
+                        onSuccess = { aiAns -> "${aiAns.answer} [Basis: ${aiAns.calculationNote}]" },
+                        onFailure = {
+                            "PosBot Summary (${biz.name}): ${snap.completedSalesCount} sales = ${MoneyFormatter.format(snap.totalRevenueMinor, currency)}, Net Profit = ${MoneyFormatter.format(snap.netProfitMinor, currency)}, Open Alerts = ${state.value.evaluatedRiskAlerts.size}, Health Score = $healthScore."
+                        }
+                    )
+                }
                 engineRepo.sendTeamMessage(
                     business = biz,
                     conversationId = convId,
                     senderName = "@PosBot Assistant",
-                    senderRole = if (aiBotRes.isSuccess) "GEMINI_GROUNDED_BOT" else "READ_ONLY_BOT",
+                    senderRole = botRole,
                     body = botReply,
-                    linkedEntityType = "REPORT",
-                    linkedEntityId = biz.id,
-                    isBotResponse = true
+                    linkedEntityType = if (allParticipantsMayViewBrief) "REPORT" else "",
+                    linkedEntityId = if (allParticipantsMayViewBrief) biz.id else "",
+                    isBotResponse = true,
+                    conversationType = conversationType,
+                    conversationMemberUids = conversationMemberUids
                 )
             }
         }
     }
 
     fun toggleMessageReaction(message: TeamMessage, reaction: String?, togglePin: Boolean) {
-        val bizId = baseStateFlow.value.activeBusiness?.id ?: return
+        val pos = baseStateFlow.value
+        val bizId = pos.activeBusiness?.id ?: return
+        if (!pos.hasPermission(PosPermission.USE_COMMAND_CENTER)) return
         scope.launch {
             engineRepo.toggleMessageReactionOrPin(bizId, message, reaction, togglePin)
         }

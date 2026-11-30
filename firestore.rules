@@ -97,6 +97,66 @@ service cloud.firestore {
       );
     }
 
+    function memberPathForUid(businessId, userId) {
+      return /databases/$(database)/documents/businesses/$(businessId)/members/$(userId);
+    }
+
+    function canUseCommandCenterForUid(businessId, userId) {
+      return isSignedIn() && businessExists(businessId) && (
+        businessDoc(businessId).data.ownerId == userId || (
+          userId in businessDoc(businessId).data.memberUids &&
+          exists(memberPathForUid(businessId, userId)) &&
+          get(memberPathForUid(businessId, userId)).data.isActive == true &&
+          (get(memberPathForUid(businessId, userId)).data.get('role', '') in ['PLATFORM_SUPER_ADMIN', 'ORGANIZATION_OWNER', 'BUSINESS_OWNER', 'SUPER_ADMIN'] ||
+           (get(memberPathForUid(businessId, userId)).data.get('permissions', []) is list &&
+            get(memberPathForUid(businessId, userId)).data.get('permissions', []).hasAny(['USE_COMMAND_CENTER'])))
+        )
+      );
+    }
+
+    function isPrivateDirectConversation(data) {
+      return data.get('channelType', '') == 'DM' &&
+             data.get('memberUids', []) is list &&
+             data.memberUids.size() == 2;
+    }
+
+    function hasPrivateConversationTenantFields(data, businessId) {
+      return businessExists(businessId) &&
+             data.businessId == businessId &&
+             data.ownerId == businessDoc(businessId).data.ownerId &&
+             isValidMemberList(data.memberUids) &&
+             data.memberUids.size() == 2 &&
+             isValidId(data.memberUids[0]) &&
+             isValidId(data.memberUids[1]) &&
+             data.memberUids[0] != data.memberUids[1] &&
+             request.auth.uid in data.memberUids &&
+             canUseCommandCenterForUid(businessId, data.memberUids[0]) &&
+             canUseCommandCenterForUid(businessId, data.memberUids[1]);
+    }
+
+    function messageMatchesConversation(businessId, messageData) {
+      let conversationRef = /databases/$(database)/documents/businesses/$(businessId)/conversations/$(messageData.conversationId);
+      let conversation = get(conversationRef).data;
+      let messageType = messageData.get('conversationType', '');
+      return conversation != null &&
+             conversation.businessId == businessId &&
+             (isPrivateDirectConversation(conversation)
+               ? messageType == 'DM'
+               : (messageType == '' || messageType == conversation.channelType)) &&
+             messageData.memberUids is list &&
+             conversation.memberUids is list &&
+             messageData.memberUids.size() == conversation.memberUids.size() &&
+             messageData.memberUids.hasAll(conversation.memberUids) &&
+             conversation.memberUids.hasAll(messageData.memberUids) &&
+             request.auth.uid in conversation.memberUids;
+    }
+
+    function messageIsPrivateDirectConversation(businessId, messageData) {
+      let conversationRef = /databases/$(database)/documents/businesses/$(businessId)/conversations/$(messageData.conversationId);
+      let conversation = get(conversationRef).data;
+      return conversation != null && isPrivateDirectConversation(conversation);
+    }
+
     function subdocHasAnyPerm(businessId, prev, perms) {
       return prev.ownerId == request.auth.uid || (
         request.auth.uid in prev.memberUids &&
@@ -118,6 +178,45 @@ service cloud.firestore {
 
     function hasPermission(businessId, perm) {
       return hasAnyPermission(businessId, [perm]);
+    }
+
+    function canReadConversation(businessId, data) {
+      return isActiveMember(businessId) && hasPermission(businessId, 'USE_COMMAND_CENTER') && (
+        isPrivateDirectConversation(data)
+          ? request.auth.uid in data.memberUids
+          : isMemberOfDoc(data)
+      );
+    }
+
+    function canReadTeamMessage(businessId, data) {
+      let privateDm = data.get('conversationType', '') == 'DM' &&
+                      data.get('memberUids', []) is list &&
+                      data.memberUids.size() == 2;
+      return isActiveMember(businessId) && hasPermission(businessId, 'USE_COMMAND_CENTER') && (
+        privateDm
+          ? request.auth.uid in data.memberUids
+          : isMemberOfDoc(data)
+      );
+    }
+
+    function canViewQhseEvent(businessId, eventData) {
+      let eventExists = eventData != null;
+      return isActiveMember(businessId) && (
+        hasAnyPermission(businessId, ['VIEW_QHSE', 'MANAGE_QHSE']) ||
+        (hasPermission(businessId, 'REPORT_QHSE') &&
+          (!eventExists || eventData.reportedByUid == request.auth.uid))
+      );
+    }
+
+    function canAppendOwnReadReceipt(existingData, incomingData) {
+      let previousReads = existingData.get('readByUids', []);
+      let nextReads = incomingData.get('readByUids', []);
+      return previousReads is list && nextReads is list &&
+             nextReads.hasAll(previousReads) &&
+             nextReads.size() == previousReads.size() + 1 &&
+             request.auth.uid in nextReads &&
+             !(request.auth.uid in previousReads) &&
+             nextReads.size() <= existingData.memberUids.size();
     }
 
     function hasBusinessTenantFields(data, businessId) {
@@ -470,6 +569,25 @@ service cloud.firestore {
              data.details is string && data.details.size() >= 1 && data.details.size() <= 500 &&
              optStr(data, 'branchId', 128) &&
              isValidTimestamp(data.createdAt);
+    }
+
+    function isValidQhseEvent(data) {
+      return (data.branchId == '' || isValidId(data.branchId)) &&
+             optStr(data, 'worksiteName', 120) &&
+             data.eventType in ['HAZARD', 'NEAR_MISS', 'INCIDENT', 'AUDIT_FINDING'] &&
+             data.severity in ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] &&
+             data.title is string && data.title.size() >= 3 && data.title.size() <= 120 &&
+             data.description is string && data.description.size() >= 5 && data.description.size() <= 1200 &&
+             data.status in ['OPEN', 'IN_PROGRESS', 'RESOLVED'] &&
+             optStr(data, 'correctiveAction', 1000) &&
+             data.dueDateIso is string && data.dueDateIso.size() <= 10 &&
+             (data.dueDateIso == '' || data.dueDateIso.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')) &&
+             optStr(data, 'resolutionNote', 500) &&
+             isValidId(data.reportedByUid) && optStr(data, 'reportedByName', 100) &&
+             (data.assignedToUid == '' || (isValidId(data.assignedToUid) && data.assignedToUid in data.memberUids)) &&
+             optStr(data, 'assignedToName', 100) &&
+             isValidId(data.updatedByUid) && optStr(data, 'updatedByName', 100) &&
+             isValidTimestamp(data.createdAt) && isValidTimestamp(data.updatedAt);
     }
 
     function isValidLedgerAccount(data) {
@@ -1383,6 +1501,39 @@ service cloud.firestore {
         allow delete: if isSignedIn() && isValidId(businessId) && isValidId(tableId) && isBusinessOwner(businessId);
       }
 
+      // QHSE Field Safety Reports and Corrective Actions
+      match /qhse_events/{eventId} {
+        allow get: if isValidId(businessId) && isValidId(eventId) &&
+                      canViewQhseEvent(businessId, resource == null ? null : resource.data);
+        allow list: if isValidId(businessId) && canViewQhseEvent(businessId, resource.data);
+        allow create: if isSignedIn() && isValidId(businessId) && isValidId(eventId) &&
+                         isValidQhseEvent(incoming()) &&
+                         incoming().reportedByUid == request.auth.uid &&
+                         incoming().updatedByUid == request.auth.uid &&
+                         incoming().assignedToUid == '' && incoming().status == 'OPEN' &&
+                         isActiveMember(businessId) &&
+                         hasAnyPermission(businessId, ['REPORT_QHSE', 'MANAGE_QHSE']) &&
+                         incoming().reportedByUid in incoming().memberUids &&
+                         hasBusinessTenantFields(incoming(), businessId);
+        allow update: if isSignedIn() && isValidId(businessId) && isValidId(eventId) &&
+                         isValidQhseEvent(incoming()) &&
+                         isMemberOfDoc(existing()) && immutableTenantFields() &&
+                         incoming().memberUids == existing().memberUids &&
+                         incoming().reportedByUid == existing().reportedByUid &&
+                         incoming().updatedByUid == request.auth.uid &&
+                         hasPermission(businessId, 'MANAGE_QHSE') &&
+                         ((existing().status == 'OPEN' && incoming().status == 'IN_PROGRESS' &&
+                           incoming().assignedToUid == request.auth.uid) ||
+                          (existing().status == 'IN_PROGRESS' && incoming().status == 'RESOLVED' &&
+                           incoming().resolutionNote.size() >= 3 &&
+                           incoming().assignedToUid == existing().assignedToUid)) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'status', 'assignedToUid', 'assignedToName', 'resolutionNote',
+                           'updatedByUid', 'updatedByName', 'updatedAt'
+                         ]);
+        allow delete: if isSignedIn() && isValidId(businessId) && isValidId(eventId) && isBusinessOwner(businessId);
+      }
+
       // Engine 03: Profit Protection Risk Alerts
       match /risk_alerts/{alertId} {
         allow get: if isValidId(businessId) && isValidId(alertId) && canGetBusinessSubdoc(businessId);
@@ -1476,35 +1627,58 @@ service cloud.firestore {
 
       // Engine 08: Business Command Center Conversations & Messages
       match /conversations/{conversationId} {
-        allow get: if isValidId(businessId) && isValidId(conversationId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow get: if isValidId(businessId) && isValidId(conversationId) &&
+                      ((resource == null || resource.data == null)
+                        ? isBusinessMember(businessId)
+                        : canReadConversation(businessId, existing()));
+        allow list: if canReadConversation(businessId, existing());
         allow create: if isSignedIn() && isValidId(businessId) && isValidId(conversationId) &&
                          incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 100 &&
                          incoming().channelType in ['DM', 'GROUP', 'BRANCH', 'CHANNEL', 'ALERTS'] &&
                          isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
                          isActiveMember(businessId) &&
-                         hasBusinessTenantFields(incoming(), businessId);
+                         hasPermission(businessId, 'USE_COMMAND_CENTER') &&
+                         (incoming().channelType == 'DM'
+                           ? hasPrivateConversationTenantFields(incoming(), businessId)
+                           : hasBusinessTenantFields(incoming(), businessId));
         allow update: if isSignedIn() && isValidId(businessId) && isValidId(conversationId) &&
-                         isMemberOfDoc(existing()) && immutableTenantFields() &&
-                         isActiveMember(businessId) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['topic', 'pinnedMessagePreview', 'lastMessagePreview', 'memberUids', 'updatedAt']);
-        allow delete: if isSignedIn() && isValidId(businessId) && isValidId(conversationId) && isBusinessOwner(businessId);
+                         canReadConversation(businessId, existing()) && immutableTenantFields() &&
+                         hasPermission(businessId, 'USE_COMMAND_CENTER') &&
+                         incoming().memberUids == existing().memberUids &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['topic', 'pinnedMessagePreview', 'lastMessagePreview', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(businessId) && isValidId(conversationId) &&
+                         isBusinessOwner(businessId) && !isPrivateDirectConversation(existing());
       }
 
       match /team_messages/{messageId} {
-        allow get: if isValidId(businessId) && isValidId(messageId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow get: if isValidId(businessId) && isValidId(messageId) &&
+                      ((resource == null || resource.data == null)
+                        ? isBusinessMember(businessId)
+                        : canReadTeamMessage(businessId, existing()));
+        allow list: if canReadTeamMessage(businessId, existing());
         allow create: if isSignedIn() && isValidId(businessId) && isValidId(messageId) &&
                          isValidId(incoming().conversationId) &&
+                         incoming().get('conversationType', 'GROUP') in ['DM', 'GROUP', 'BRANCH', 'CHANNEL', 'ALERTS'] &&
+                         messageMatchesConversation(businessId, incoming()) &&
                          incoming().senderUid == request.auth.uid &&
                          incoming().body is string && incoming().body.size() >= 1 && incoming().body.size() <= 1000 &&
+                         incoming().readByUids is list && incoming().readByUids.size() == 1 &&
+                         incoming().readByUids.hasOnly([request.auth.uid]) &&
+                         request.auth.uid in incoming().memberUids &&
                          isValidTimestamp(incoming().createdAt) &&
                          isActiveMember(businessId) &&
-                         hasBusinessTenantFields(incoming(), businessId);
+                         hasPermission(businessId, 'USE_COMMAND_CENTER') &&
+                         (messageIsPrivateDirectConversation(businessId, incoming())
+                           ? hasPrivateConversationTenantFields(incoming(), businessId)
+                           : hasBusinessTenantFields(incoming(), businessId));
         allow update: if isSignedIn() && isValidId(businessId) && isValidId(messageId) &&
-                         isMemberOfDoc(existing()) && immutableTenantFields() &&
-                         isActiveMember(businessId) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['reactionsSummary', 'isPinned', 'memberUids']);
+                         canReadTeamMessage(businessId, existing()) && immutableTenantFields() &&
+                         hasPermission(businessId, 'USE_COMMAND_CENTER') &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['reactionsSummary', 'isPinned', 'readByUids']) &&
+                         ((hasPermission(businessId, 'USE_COMMAND_CENTER') &&
+                           !incoming().diff(existing()).affectedKeys().hasAny(['readByUids'])) ||
+                          (incoming().diff(existing()).affectedKeys().hasOnly(['readByUids']) &&
+                           addsOwnReadReceipt(existing(), incoming())));
         allow delete: if false;
       }
 

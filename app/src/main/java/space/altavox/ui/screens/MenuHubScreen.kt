@@ -101,6 +101,13 @@ fun MenuHubScreen(
             MenuModuleEntry("Inventory & Items", "Products, services, units & barcodes", "INVENTORY", Icons.Filled.Inventory2, "Inventory & Parties"),
             MenuModuleEntry("BOM & Manufacturing", "Production recipes & restocking", "OPERATIONS_HUB", Icons.Filled.Factory, "Inventory & Parties"),
             MenuModuleEntry("Parties & Transfers", "Customers, suppliers, item rates", "CRM_SUPPLY", Icons.Filled.Groups, "Inventory & Parties"),
+            MenuModuleEntry(
+                if (state.language == "sw") "QHSE na Usalama" else "QHSE & Field Safety",
+                if (state.language == "sw") "Ripoti hatari na fuatilia hatua za usalama" else "Report hazards and track corrective actions",
+                "QHSE_CENTER",
+                Icons.Filled.Shield,
+                if (state.language == "sw") "Uendeshaji & Usalama" else "Operations & Safety"
+            ),
 
             MenuModuleEntry("Cash, Bank & Loans", "Reconciliation, cheques & EMIs", "FINANCE", Icons.Filled.AccountBalance, "Cash, Bank & Reports"),
             MenuModuleEntry("Expense Template & Bulk Log", "CSV/Excel fill-in, bulk upload & export", "EXPENSE_TEMPLATES", Icons.Filled.TableChart, "Cash, Bank & Reports"),

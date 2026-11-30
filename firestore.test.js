@@ -3,6 +3,7 @@ const {
   assertFails,
   assertSucceeds,
 } = require("@firebase/rules-unit-testing");
+const assert = require("node:assert/strict");
 const { test, before, after, beforeEach } = require("node:test");
 const fs = require("node:fs");
 const nowTs = () => new Date(Date.now() - 1000);
@@ -12,6 +13,8 @@ const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
 const ALICE_UID = "alice_owner_123";
 const BOB_UID = "bob_rival_456";
 const CASHIER_UID = "carol_cashier_789";
+const DM_MANAGER_UID = "dm_manager_321";
+const NO_CHAT_UID = "no_chat_staff_654";
 
 const [emulatorHost, emulatorPortStr] = (
   process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
@@ -87,6 +90,104 @@ async function seedBusiness(bizId = "biz_1", members = [ALICE_UID]) {
     }
   });
 }
+
+function qhseEventData(reporterUid, memberUids) {
+  return {
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids,
+    branchId: "br_1",
+    worksiteName: "Warehouse loading bay",
+    eventType: "NEAR_MISS",
+    severity: "HIGH",
+    title: "Unsecured ladder",
+    description: "A ladder was left unsecured near the loading area.",
+    status: "OPEN",
+    correctiveAction: "Secure the ladder and inspect storage points.",
+    dueDateIso: "2026-12-15",
+    resolutionNote: "",
+    reportedByUid: reporterUid,
+    reportedByName: reporterUid === ALICE_UID ? "Alice Owner" : "Carol Cashier",
+    assignedToUid: "",
+    assignedToName: "",
+    updatedByUid: reporterUid,
+    updatedByName: reporterUid === ALICE_UID ? "Alice Owner" : "Carol Cashier",
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  };
+}
+
+test("QHSE reporters can submit and read their own reports while only managers resolve actions", async () => {
+  await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore()
+      .collection("businesses")
+      .doc("biz_1")
+      .collection("members")
+      .doc(CASHIER_UID)
+      .update({ permissions: ["VIEW_SALES", "CREATE_SALES"] });
+  });
+
+  const ownerDb = verifiedAuthContext(ALICE_UID).firestore();
+  const reporterDb = verifiedAuthContext(CASHIER_UID).firestore();
+  const qhseCollection = (db) => db.collection("businesses").doc("biz_1").collection("qhse_events");
+  const reporterEvent = qhseCollection(reporterDb).doc("qhse_reporter_1");
+  const ownerEvent = qhseCollection(ownerDb).doc("qhse_owner_1");
+
+  await assertFails(reporterEvent.set(qhseEventData(CASHIER_UID, [ALICE_UID, CASHIER_UID])));
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore()
+      .collection("businesses")
+      .doc("biz_1")
+      .collection("members")
+      .doc(CASHIER_UID)
+      .update({ permissions: ["VIEW_SALES", "CREATE_SALES", "REPORT_QHSE"] });
+  });
+  await assertSucceeds(reporterEvent.set(qhseEventData(CASHIER_UID, [ALICE_UID, CASHIER_UID])));
+  await assertSucceeds(ownerEvent.set(qhseEventData(ALICE_UID, [ALICE_UID, CASHIER_UID])));
+
+  const reporterResults = await assertSucceeds(
+    qhseCollection(reporterDb).where("reportedByUid", "==", CASHIER_UID).get()
+  );
+  assert.equal(reporterResults.size, 1);
+  await assertFails(qhseCollection(reporterDb).get());
+  await assertFails(qhseCollection(reporterDb).doc("qhse_owner_1").get());
+  await assertFails(reporterEvent.update({
+    status: "IN_PROGRESS",
+    assignedToUid: CASHIER_UID,
+    assignedToName: "Carol Cashier",
+    updatedByUid: CASHIER_UID,
+    updatedByName: "Carol Cashier",
+    updatedAt: nowTs(),
+  }));
+
+  await assertFails(ownerEvent.update({
+    status: "RESOLVED",
+    assignedToUid: ALICE_UID,
+    assignedToName: "Alice Owner",
+    resolutionNote: "Resolved before investigation",
+    updatedByUid: ALICE_UID,
+    updatedByName: "Alice Owner",
+    updatedAt: nowTs(),
+  }));
+  await assertSucceeds(ownerEvent.update({
+    status: "IN_PROGRESS",
+    assignedToUid: ALICE_UID,
+    assignedToName: "Alice Owner",
+    updatedByUid: ALICE_UID,
+    updatedByName: "Alice Owner",
+    updatedAt: nowTs(),
+  }));
+  await assertSucceeds(ownerEvent.update({
+    status: "RESOLVED",
+    resolutionNote: "Barrier secured and verified.",
+    updatedByUid: ALICE_UID,
+    updatedByName: "Alice Owner",
+    updatedAt: nowTs(),
+  }));
+  await assertFails(reporterEvent.delete());
+  await assertSucceeds(ownerEvent.delete());
+});
 
 // 1. Unauthenticated access rejection
 test("Unauthenticated user cannot read or write businesses, products, or sales", async () => {
@@ -875,6 +976,10 @@ test("Engine collections enforce tenant isolation, RBAC permissions, and immutab
   const aliceDb = verifiedAuthContext(ALICE_UID).firestore();
   const bobDb = verifiedAuthContext(BOB_UID).firestore();
   const cashierDb = verifiedAuthContext(CASHIER_UID).firestore();
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("businesses").doc("biz_1").collection("members").doc(CASHIER_UID)
+      .update({ permissions: ["VIEW_SALES", "CREATE_SALES", "USE_COMMAND_CENTER"] });
+  });
 
   // Digital Twin simulation (cashier lacks RUN_SIMULATIONS -> fails; owner succeeds and cannot update/delete)
   const simData = {
@@ -933,7 +1038,7 @@ test("Engine collections enforce tenant isolation, RBAC permissions, and immutab
     alertRef.update({ status: "RESOLVED", resolutionNote: "Verified by owner", updatedAt: nowTs() })
   );
 
-  // Command Center channels & team messages (append-only except reactions/pinning)
+  // Command Center messages keep bodies immutable while reactions, pins and personal read receipts remain scoped.
   const convRef = aliceDb.collection("businesses").doc("biz_1").collection("conversations").doc("ch_general");
   await assertSucceeds(
     convRef.set({
@@ -955,16 +1060,21 @@ test("Engine collections enforce tenant isolation, RBAC permissions, and immutab
       ownerId: ALICE_UID,
       memberUids: [ALICE_UID, CASHIER_UID],
       conversationId: "ch_general",
+      conversationType: "GROUP",
       senderUid: ALICE_UID,
       senderName: "Alice",
       senderRole: "BUSINESS_OWNER",
       body: "Drawer opened for morning shift",
       isPinned: false,
       isBotResponse: false,
+      readByUids: [ALICE_UID],
       createdAt: nowTs(),
     })
   );
-  // Cannot mutate message body after sending, only reactions/pin
+  // Receipts can append the authenticated member's own ID, but cannot forge another reader.
+  await assertSucceeds(msgRef.update({ readByUids: [ALICE_UID, CASHIER_UID] }));
+  await assertFails(msgRef.update({ readByUids: [ALICE_UID, CASHIER_UID, BOB_UID] }));
+  // Cannot mutate message body after sending, only reactions, pinning or one's own read receipt.
   await assertFails(msgRef.update({ body: "Tampered history" }));
   await assertSucceeds(msgRef.update({ isPinned: true, reactionsSummary: "👍 1" }));
 
@@ -1040,6 +1150,145 @@ test("Engine collections enforce tenant isolation, RBAC permissions, and immutab
   await assertFails(bobDb.collection("businesses").doc("biz_1").collection("risk_alerts").doc("alert_1").get());
   await assertFails(bobDb.collection("businesses").doc("biz_1").collection("team_messages").doc("msg_1").get());
   await assertFails(bobDb.collection("businesses").doc("biz_1").collection("integration_connections").doc("mpesa_daraja").get());
+});
+
+test("private DM channels and messages are readable only by their two active participants", async () => {
+  await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID, DM_MANAGER_UID, NO_CHAT_UID]);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("businesses").doc("biz_1").collection("members").doc(CASHIER_UID).update({
+      permissions: ["VIEW_SALES", "CREATE_SALES", "USE_COMMAND_CENTER"],
+    });
+    await db.collection("businesses").doc("biz_1").collection("members").doc(DM_MANAGER_UID).set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID, DM_MANAGER_UID, NO_CHAT_UID],
+      userId: DM_MANAGER_UID,
+      displayName: "Grace Manager",
+      email: "grace@karibu.co.tz",
+      role: "BRANCH_MANAGER",
+      branchId: "br_1",
+      permissions: ["USE_COMMAND_CENTER"],
+      isActive: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    await db.collection("businesses").doc("biz_1").collection("members").doc(NO_CHAT_UID).set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID, DM_MANAGER_UID, NO_CHAT_UID],
+      userId: NO_CHAT_UID,
+      displayName: "No Chat Staff",
+      email: "staff@karibu.co.tz",
+      role: "CASHIER",
+      branchId: "br_1",
+      permissions: ["VIEW_SALES"],
+      isActive: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+  });
+
+  const ownerDb = verifiedAuthContext(ALICE_UID).firestore();
+  const cashierDb = verifiedAuthContext(CASHIER_UID).firestore();
+  const managerDb = verifiedAuthContext(DM_MANAGER_UID).firestore();
+  const bobDb = verifiedAuthContext(BOB_UID).firestore();
+  const noChatDb = verifiedAuthContext(NO_CHAT_UID).firestore();
+  const businessRef = (db) => db.collection("businesses").doc("biz_1");
+  const restrictedGroupRef = businessRef(cashierDb).collection("conversations").doc("ch_restricted");
+  await assertSucceeds(restrictedGroupRef.set({
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID, CASHIER_UID, NO_CHAT_UID],
+    name: "Restricted group",
+    channelType: "GROUP",
+    branchId: "br_1",
+    topic: "",
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+  await assertFails(businessRef(noChatDb).collection("conversations").doc("ch_restricted").get());
+  const restrictedMessageRef = businessRef(cashierDb).collection("team_messages").doc("msg_restricted");
+  await assertSucceeds(restrictedMessageRef.set({
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID, CASHIER_UID, NO_CHAT_UID],
+    conversationId: "ch_restricted",
+    conversationType: "GROUP",
+    senderUid: CASHIER_UID,
+    senderName: "Carol Cashier",
+    senderRole: "CASHIER",
+    body: "Restricted group message",
+    readByUids: [CASHIER_UID],
+    createdAt: nowTs(),
+  }));
+  await assertFails(businessRef(noChatDb).collection("team_messages").doc("msg_restricted").get());
+
+  const dmRef = businessRef(cashierDb).collection("conversations").doc("dm_private_1");
+
+  await assertSucceeds(dmRef.set({
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [CASHIER_UID, DM_MANAGER_UID],
+    name: "Direct message",
+    channelType: "DM",
+    branchId: "br_1",
+    topic: "Private direct chat",
+    pinnedMessagePreview: "",
+    lastMessagePreview: "",
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+  await assertFails(businessRef(cashierDb).collection("conversations").doc("dm_with_rival").set({
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [CASHIER_UID, BOB_UID],
+    name: "Forged DM",
+    channelType: "DM",
+    branchId: "br_1",
+    topic: "",
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+  await assertFails(businessRef(cashierDb).collection("conversations").doc("dm_without_chat_permission").set({
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [CASHIER_UID, NO_CHAT_UID],
+    name: "Blocked DM",
+    channelType: "DM",
+    branchId: "br_1",
+    topic: "",
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+
+  const dmMessageRef = businessRef(cashierDb).collection("team_messages").doc("dm_message_1");
+  await assertSucceeds(dmMessageRef.set({
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [CASHIER_UID, DM_MANAGER_UID],
+    conversationId: "dm_private_1",
+    conversationType: "DM",
+    senderUid: CASHIER_UID,
+    senderName: "Carol Cashier",
+    senderRole: "CASHIER",
+    body: "Please review the morning handoff.",
+    readByUids: [CASHIER_UID],
+    createdAt: nowTs(),
+  }));
+  await assertSucceeds(businessRef(managerDb).collection("conversations").doc("dm_private_1").get());
+  await assertSucceeds(businessRef(managerDb).collection("team_messages").doc("dm_message_1").get());
+  await assertSucceeds(dmMessageRef.update({ readByUids: [CASHIER_UID, DM_MANAGER_UID] }));
+  await assertFails(businessRef(ownerDb).collection("conversations").doc("dm_private_1").get());
+  await assertFails(businessRef(ownerDb).collection("conversations").doc("dm_private_1").delete());
+  await assertFails(businessRef(ownerDb).collection("team_messages").doc("dm_message_1").get());
+  await assertFails(
+    businessRef(ownerDb).collection("team_messages").where("conversationId", "==", "dm_private_1").get()
+  );
+  await assertFails(businessRef(bobDb).collection("conversations").doc("dm_private_1").get());
+  await assertFails(businessRef(managerDb).collection("conversations").doc("dm_private_1").update({
+    memberUids: [ALICE_UID, CASHIER_UID, DM_MANAGER_UID],
+  }));
 });
 
 test("Business suite collections enforce tenant isolation and role/schema invariants", async () => {

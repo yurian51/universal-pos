@@ -12,6 +12,7 @@ import space.altavox.domain.model.IntegrationConnection
 import space.altavox.domain.model.MarketplaceAppSpec
 import space.altavox.domain.model.PosRole
 import space.altavox.domain.model.Product
+import space.altavox.domain.model.QhseEvent
 import space.altavox.domain.model.ProductionBom
 import space.altavox.domain.model.ProductionOrder
 import space.altavox.domain.model.RiskAlert
@@ -84,6 +85,18 @@ class EngineRepository(
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(RiskAlert::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+        }
+    }
+
+    fun observeQhseEvents(businessId: String, canViewAll: Boolean): Flow<List<QhseEvent>> {
+        val path = "businesses/$businessId/qhse_events"
+        return safeFlow(path) { uid ->
+            val collection = db.collection("businesses").document(businessId).collection("qhse_events")
+            val query = if (canViewAll) collection else collection.whereEqualTo("reportedByUid", uid)
+            query.snapshots().map { snapshot ->
+                snapshot.toObjects(QhseEvent::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+            }
         }
     }
 
@@ -407,6 +420,177 @@ class EngineRepository(
         }
     }
 
+    suspend fun createQhseEvent(
+        business: Business,
+        draft: QhseEvent,
+        actorName: String,
+        actorRole: String
+    ): Result<String> {
+        val path = "businesses/${business.id}/qhse_events"
+        return try {
+            val uid = requireUid()
+            val cleanTitle = draft.title.trim()
+            val cleanDescription = draft.description.trim()
+            val dueDate = draft.dueDateIso.trim()
+            require(cleanTitle.length in 3..120) { "Title must contain 3-120 characters." }
+            require(cleanDescription.length in 5..1200) { "Description must contain 5-1200 characters." }
+            require(draft.eventType in setOf("HAZARD", "NEAR_MISS", "INCIDENT", "AUDIT_FINDING")) {
+                "Select a valid QHSE event type."
+            }
+            require(draft.severity in setOf("LOW", "MEDIUM", "HIGH", "CRITICAL")) {
+                "Select a valid severity."
+            }
+            require(draft.branchId.isBlank() || draft.branchId.matches(Regex("^[A-Za-z0-9_-]{1,128}$"))) {
+                "Branch ID is invalid."
+            }
+            require(dueDate.isBlank() || runCatching { java.time.LocalDate.parse(dueDate) }.isSuccess) {
+                "Due date must use a valid YYYY-MM-DD date."
+            }
+
+            val eventId = newDocId("qhse")
+            val bizRef = db.collection("businesses").document(business.id)
+            val eventRef = bizRef.collection("qhse_events").document(eventId)
+            val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
+            val cleanActorName = actorName.trim().ifBlank { "Staff" }.take(100)
+            val cleanRole = actorRole.trim().take(60)
+            val batch = db.batch()
+            batch.set(
+                eventRef,
+                mapOf(
+                    "businessId" to business.id,
+                    "ownerId" to business.ownerId,
+                    "memberUids" to business.memberUids,
+                    "branchId" to draft.branchId,
+                    "worksiteName" to draft.worksiteName.trim().take(120),
+                    "eventType" to draft.eventType,
+                    "severity" to draft.severity,
+                    "title" to cleanTitle,
+                    "description" to cleanDescription,
+                    "status" to "OPEN",
+                    "correctiveAction" to draft.correctiveAction.trim().take(1000),
+                    "dueDateIso" to dueDate,
+                    "resolutionNote" to "",
+                    "reportedByUid" to uid,
+                    "reportedByName" to cleanActorName,
+                    "assignedToUid" to "",
+                    "assignedToName" to "",
+                    "updatedByUid" to uid,
+                    "updatedByName" to cleanActorName,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.set(
+                auditRef,
+                qhseAuditMap(
+                    business = business,
+                    actorUid = uid,
+                    actorName = cleanActorName,
+                    actorRole = cleanRole,
+                    action = "REPORT_QHSE_EVENT",
+                    eventId = eventId,
+                    details = "${draft.severity} ${draft.eventType}: $cleanTitle",
+                    branchId = draft.branchId
+                )
+            )
+            batch.commit().await()
+            Result.success(eventId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateQhseEventStatus(
+        business: Business,
+        event: QhseEvent,
+        newStatus: String,
+        resolutionNote: String,
+        actorName: String,
+        actorRole: String
+    ): Result<Unit> {
+        val path = "businesses/${business.id}/qhse_events/${event.id}"
+        return try {
+            val uid = requireUid()
+            require(event.businessId == business.id && event.id.isNotBlank()) { "QHSE event does not belong to this business." }
+            require(
+                (event.status == "OPEN" && newStatus == "IN_PROGRESS") ||
+                    (event.status == "IN_PROGRESS" && newStatus == "RESOLVED")
+            ) { "QHSE action has an invalid status transition." }
+            val cleanResolution = resolutionNote.trim().take(500)
+            if (newStatus == "RESOLVED") {
+                require(cleanResolution.length >= 3) { "Add a resolution note before closing this action." }
+            }
+
+            val cleanActorName = actorName.trim().ifBlank { "Staff" }.take(100)
+            val cleanRole = actorRole.trim().take(60)
+            val assignedUid = if (newStatus == "IN_PROGRESS") uid else event.assignedToUid
+            val assignedName = if (newStatus == "IN_PROGRESS") cleanActorName else event.assignedToName
+            val bizRef = db.collection("businesses").document(business.id)
+            val eventRef = bizRef.collection("qhse_events").document(event.id)
+            val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
+            val batch = db.batch()
+            batch.update(
+                eventRef,
+                mapOf(
+                    "status" to newStatus,
+                    "assignedToUid" to assignedUid,
+                    "assignedToName" to assignedName,
+                    "resolutionNote" to cleanResolution,
+                    "updatedByUid" to uid,
+                    "updatedByName" to cleanActorName,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.set(
+                auditRef,
+                qhseAuditMap(
+                    business = business,
+                    actorUid = uid,
+                    actorName = cleanActorName,
+                    actorRole = cleanRole,
+                    action = if (newStatus == "RESOLVED") "RESOLVE_QHSE_ACTION" else "START_QHSE_ACTION",
+                    eventId = event.id,
+                    details = "${event.title.take(120)} → $newStatus",
+                    branchId = event.branchId
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    private fun qhseAuditMap(
+        business: Business,
+        actorUid: String,
+        actorName: String,
+        actorRole: String,
+        action: String,
+        eventId: String,
+        details: String,
+        branchId: String
+    ): Map<String, Any> = mapOf(
+        "businessId" to business.id,
+        "ownerId" to business.ownerId,
+        "memberUids" to business.memberUids,
+        "actorUid" to actorUid,
+        "actorName" to actorName.take(100),
+        "actorRole" to actorRole.take(60),
+        "action" to action.take(80),
+        "entityType" to "QHSE_EVENT",
+        "entityId" to eventId.take(128),
+        "details" to details.take(500),
+        "branchId" to branchId.take(128),
+        "createdAt" to FieldValue.serverTimestamp()
+    )
+
     // -------------------------------------------------------------------------
     // Engine 04: Manufacturing BOMs & Production Orders
     // -------------------------------------------------------------------------
@@ -583,12 +767,13 @@ class EngineRepository(
             requireUid()
             val col = db.collection("businesses").document(business.id).collection("conversations")
             val existing = col.memberScopedQuery(auth.currentUser?.uid.orEmpty(), platformAdminAllowed).get().await()
-            if (!existing.isEmpty) return Result.success(Unit)
+            val existingIds = existing.documents.map { it.id }.toSet()
             val defaults = listOf(
                 Triple("ch_general", "General Operations", "GROUP"),
                 Triple("ch_alerts", "Operational Alerts & Audits", "ALERTS"),
                 Triple("ch_branch", "Branch Floor Dispatch", "BRANCH")
-            )
+            ).filterNot { it.first in existingIds }
+            if (defaults.isEmpty()) return Result.success(Unit)
             val batch = db.batch()
             defaults.forEach { (id, name, type) ->
                 batch.set(
@@ -617,27 +802,65 @@ class EngineRepository(
         }
     }
 
-    suspend fun createChannel(business: Business, name: String, channelType: String, branchId: String, topic: String): Result<String> {
+    suspend fun createChannel(
+        business: Business,
+        name: String,
+        channelType: String,
+        branchId: String,
+        topic: String,
+        directMemberUid: String? = null
+    ): Result<String> {
         return try {
-            requireUid()
-            val chId = newDocId("ch")
-            db.collection("businesses").document(business.id)
+            val creatorUid = requireUid()
+            require(channelType in setOf("DM", "GROUP", "BRANCH", "CHANNEL", "ALERTS")) { "Unsupported conversation type." }
+            val conversationMembers = if (channelType == "DM") {
+                val peerUid = directMemberUid?.trim().orEmpty()
+                val businessMemberUids = (business.memberUids + business.ownerId).filter(String::isNotBlank).toSet()
+                require(peerUid.isNotBlank() && peerUid != creatorUid) { "Choose another active teammate for a direct message." }
+                require(creatorUid in businessMemberUids && peerUid in businessMemberUids) { "Direct messages are limited to this business's active members." }
+                listOf(creatorUid, peerUid).sorted()
+            } else {
+                business.memberUids.filter(String::isNotBlank).distinct().sorted()
+            }
+            val chId = if (channelType == "DM") {
+                "dm_${CommerceIdentityEngine.sha256Hex("${business.id}|${conversationMembers.joinToString("|")}")}"
+            } else {
+                newDocId("ch")
+            }
+            val channelRef = db.collection("businesses").document(business.id)
                 .collection("conversations").document(chId)
-                .set(
-                    mapOf(
-                        "businessId" to business.id,
-                        "ownerId" to business.ownerId,
-                        "memberUids" to business.memberUids,
-                        "name" to name.take(100),
-                        "channelType" to channelType,
-                        "branchId" to branchId,
-                        "topic" to topic.take(180),
-                        "pinnedMessagePreview" to "",
-                        "lastMessagePreview" to "",
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+            val channelData = mapOf(
+                "businessId" to business.id,
+                "ownerId" to business.ownerId,
+                "memberUids" to conversationMembers,
+                "name" to name.take(100),
+                "channelType" to channelType,
+                "branchId" to branchId,
+                "topic" to topic.take(180),
+                "pinnedMessagePreview" to "",
+                "lastMessagePreview" to "",
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (channelType == "DM") {
+                db.runTransaction { transaction ->
+                    val existing = transaction.get(channelRef)
+                    if (existing.exists()) {
+                        val existingMembers = (existing.get("memberUids") as? List<*>)
+                            ?.filterIsInstance<String>()
+                            ?.toSet()
+                            .orEmpty()
+                        require(existing.getString("channelType") == "DM" && existingMembers == conversationMembers.toSet()) {
+                            "A direct-message conversation already exists with incompatible participants."
+                        }
+                    } else {
+                        transaction.set(channelRef, channelData)
+                    }
+                    chId
+                }.await()
+            } else {
+                channelRef.set(channelData).await()
+            }
             Result.success(chId)
         } catch (e: CancellationException) {
             throw e
@@ -657,10 +880,18 @@ class EngineRepository(
         replyPreview: String = "",
         linkedEntityType: String = "",
         linkedEntityId: String = "",
-        isBotResponse: Boolean = false
+        isBotResponse: Boolean = false,
+        conversationType: String = "GROUP",
+        conversationMemberUids: List<String>? = null
     ): Result<String> {
         return try {
             val uid = requireUid()
+            val messageMemberUids = (conversationMemberUids?.takeIf { it.isNotEmpty() } ?: business.memberUids)
+                .filter(String::isNotBlank)
+                .distinct()
+                .sorted()
+            require(uid in messageMemberUids) { "You are not a participant in this conversation." }
+            require(conversationType in setOf("DM", "GROUP", "BRANCH", "CHANNEL", "ALERTS")) { "Unsupported conversation type." }
             val msgId = newDocId("msg")
             val bizRef = db.collection("businesses").document(business.id)
             val batch = db.batch()
@@ -669,8 +900,9 @@ class EngineRepository(
                 mapOf(
                     "businessId" to business.id,
                     "ownerId" to business.ownerId,
-                    "memberUids" to business.memberUids,
+                    "memberUids" to messageMemberUids,
                     "conversationId" to conversationId,
+                    "conversationType" to conversationType,
                     "senderUid" to uid,
                     "senderName" to senderName.take(100),
                     "senderRole" to senderRole.take(60),
@@ -682,6 +914,7 @@ class EngineRepository(
                     "reactionsSummary" to "",
                     "isPinned" to false,
                     "isBotResponse" to isBotResponse,
+                    "readByUids" to listOf(uid),
                     "createdAt" to FieldValue.serverTimestamp()
                 )
             )
@@ -726,6 +959,33 @@ class EngineRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markTeamMessagesRead(businessId: String, messageIds: List<String>): Result<Int> {
+        return try {
+            val uid = requireUid()
+            val validIds = messageIds.filter { it.isNotBlank() }.distinct()
+            var updatedCount = 0
+            for (chunk in validIds.chunked(450)) {
+                val batch = db.batch()
+                chunk.forEach { messageId ->
+                    batch.update(
+                        db.collection("businesses").document(businessId)
+                            .collection("team_messages").document(messageId),
+                        "readByUids",
+                        FieldValue.arrayUnion(uid)
+                    )
+                }
+                batch.commit().await()
+                updatedCount += chunk.size
+            }
+            Result.success(updatedCount)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/$businessId/team_messages")
             Result.failure(e)
         }
     }
