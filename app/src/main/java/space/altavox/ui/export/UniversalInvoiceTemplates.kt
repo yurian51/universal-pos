@@ -385,7 +385,7 @@ object UniversalInvoiceTemplateEngine {
             return buildThermalHtml(thermalBusiness, branch, payload)
         }
 
-        val showSerial = printOptions.optBoolean("showSerial", true); val showItemTax = printOptions.optBoolean("showItemTax", true); val showItemDiscount = printOptions.optBoolean("showItemDiscount", true); val showReceived = printOptions.optBoolean("showReceived", true); val showBalance = printOptions.optBoolean("showBalance", true); val showPaymentMode = printOptions.optBoolean("showPaymentMode", true); val repeatHeader = printOptions.optBoolean("repeatHeader", true); val showPageNumbers = printOptions.optBoolean("pageNumbers", true); val showAcknowledgement = printOptions.optBoolean("acknowledgement", false)
+        val showAddress = printOptions.optBoolean("showAddress", true); val showEmail = printOptions.optBoolean("showEmail", true); val showPhone = printOptions.optBoolean("showPhone", true); val showTaxId = printOptions.optBoolean("showTaxId", true); val showSerial = printOptions.optBoolean("showSerial", true); val showItemTax = printOptions.optBoolean("showItemTax", true); val showItemDiscount = printOptions.optBoolean("showItemDiscount", true); val showReceived = printOptions.optBoolean("showReceived", true); val showBalance = printOptions.optBoolean("showBalance", true); val showPaymentMode = printOptions.optBoolean("showPaymentMode", true); val repeatHeader = printOptions.optBoolean("repeatHeader", true); val showPageNumbers = printOptions.optBoolean("pageNumbers", true); val showAcknowledgement = printOptions.optBoolean("acknowledgement", false)
         val currency = business.currency.ifBlank { "TZS" }
         val accent = safeColorHex(business.invoiceAccentColorHex, style.defaultAccentHex)
         val pageRuleCss = when (style) {
@@ -413,7 +413,7 @@ object UniversalInvoiceTemplateEngine {
             else -> "border: 1px solid #CBD5E1; border-radius: 8px; overflow: hidden;"
         }
 
-        val printCss = buildString { if (!showSerial) append(".col-serial{display:none!important;}"); if (!showItemTax) append(".col-tax{display:none!important;}"); if (!showItemDiscount) append(".col-discount{display:none!important;}"); if (!showReceived) append(".paid-row{display:none!important;}"); if (!showBalance) append(".balance-row{display:none!important;}"); if (!showPaymentMode) append(".payment-row{display:none!important;}"); if (!repeatHeader) append("table.items thead{display:table-row-group;}"); if (!showPageNumbers) append(".page-number{display:none!important;}"); if (showAcknowledgement) append(".acknowledgement{display:block!important;}") }
+        val printCss = buildString { if (!showAddress) append(".business-address{display:none!important;}"); if (!showEmail) append(".business-email{display:none!important;}"); if (!showPhone) append(".business-phone{display:none!important;}"); if (!showTaxId) append(".business-tax-id{display:none!important;}"); if (!showSerial) append(".col-serial{display:none!important;}"); if (!showItemTax) append(".col-tax{display:none!important;}"); if (!showItemDiscount) append(".col-discount{display:none!important;}"); if (!showReceived) append(".paid-row{display:none!important;}"); if (!showBalance) append(".balance-row{display:none!important;}"); if (!showPaymentMode) append(".payment-row{display:none!important;}"); if (!repeatHeader) append("table.items thead{display:table-row-group;}"); if (!showPageNumbers) append(".page-number{display:none!important;}"); if (showAcknowledgement) append(".acknowledgement{display:block!important;}") }
         val logoHtml = buildSafeLogoImgHtml(
             business = business,
             inlineStyle = "width:44px;height:44px;object-fit:cover;border-radius:50%;background:#FFFFFF;border:1px solid #CBD5E1;"
@@ -594,8 +594,8 @@ object UniversalInvoiceTemplateEngine {
                     $logoHtml
                     <div>
                       <div style="font-size:18px;font-weight:700;">${escapeHtml(business.name)}</div>
-                      <div style="font-size:11px;opacity:0.9;">${escapeHtml(branch?.name ?: "")} ${if (business.address.isNotBlank()) "&bull; ${escapeHtml(business.address)}" else ""}</div>
-                      <div style="font-size:10px;opacity:0.85;">Tel: ${escapeHtml(business.phone)} | TIN: ${escapeHtml(business.tinNumber)} | VRN: ${escapeHtml(business.vatNumber)}</div>
+                      <div class="business-address" style="font-size:11px;opacity:0.9;">${escapeHtml(branch?.name ?: "")} ${if (business.address.isNotBlank()) "&bull; ${escapeHtml(business.address)}" else ""}</div>
+                      <div style="font-size:10px;opacity:0.85;"><span class="business-phone">Tel: ${escapeHtml(business.phone)}</span><span class="business-email"> | ${escapeHtml(business.email)}</span><span class="business-tax-id"> | TIN: ${escapeHtml(business.tinNumber)} | VRN: ${escapeHtml(business.vatNumber)}</span></div>
                     </div>
                   </div>
                   <div style="text-align:right;">
@@ -613,8 +613,8 @@ object UniversalInvoiceTemplateEngine {
                     $logoHtml
                     <div>
                       <div style="font-size:18px;font-weight:700;color:$accent;">${escapeHtml(business.name)}</div>
-                      <div style="font-size:11px;color:#334155;">${escapeHtml(branch?.name ?: "")} | ${escapeHtml(business.address)}</div>
-                      <div style="font-size:10px;color:#475569;">Tel: ${escapeHtml(business.phone)} | TIN: ${escapeHtml(business.tinNumber)} | VAT: ${escapeHtml(business.vatNumber)}</div>
+                      <div class="business-address" style="font-size:11px;color:#334155;">${escapeHtml(branch?.name ?: "")} | ${escapeHtml(business.address)}</div>
+                      <div style="font-size:10px;color:#475569;"><span class="business-phone">Tel: ${escapeHtml(business.phone)}</span><span class="business-email"> | ${escapeHtml(business.email)}</span><span class="business-tax-id"> | TIN: ${escapeHtml(business.tinNumber)} | VAT: ${escapeHtml(business.vatNumber)}</span></div>
                     </div>
                   </div>
                   <div style="text-align:right;">
