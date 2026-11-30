@@ -167,6 +167,7 @@ import space.altavox.ui.screens.engines.HealthAndMarketplaceScreen
 import space.altavox.ui.screens.engines.IdentityHubScreen
 import space.altavox.ui.screens.engines.IntelligenceScreen
 import space.altavox.ui.screens.engines.OperationsHubScreen
+import space.altavox.ui.screens.engines.QhseCenterScreen
 import space.altavox.ui.screens.engines.ProfitProtectionScreen
 import space.altavox.ui.screens.engines.VoiceCommerceDialog
 import space.altavox.ui.theme.LocalPosColors
@@ -198,6 +199,7 @@ enum class PosNavDestination(
     INVENTORY(Icons.Filled.Inventory2, NavGroup.OPERATIONS, "Items"),
     SERVICE_ORDERS(Icons.Filled.Print, NavGroup.OPERATIONS, "Service Orders"),
     OPERATIONS_HUB(Icons.Filled.Factory, NavGroup.OPERATIONS, "BOM & Restock"),
+    QHSE_CENTER(Icons.Filled.Shield, NavGroup.OPERATIONS, "QHSE & Safety"),
     CRM_SUPPLY(Icons.Filled.Groups, NavGroup.OPERATIONS, "CRM & Supply"),
     FINANCE(Icons.Filled.AccountBalance, NavGroup.FINANCE, "Finance"),
     EXPENSE_TEMPLATES(Icons.Filled.TableChart, NavGroup.FINANCE, "Expense Templates"),
@@ -330,6 +332,7 @@ fun PosAppScaffold(
         PosNavDestination.INVENTORY -> state.strings.inventory
         PosNavDestination.SERVICE_ORDERS -> if (state.language == "sw") "Oda za Huduma" else "Service Orders"
         PosNavDestination.CRM_SUPPLY -> state.strings.contacts
+        PosNavDestination.QHSE_CENTER -> if (state.language == "sw") "QHSE na Usalama" else "QHSE & Safety"
         PosNavDestination.FINANCE -> state.strings.finance
         PosNavDestination.EXPENSE_TEMPLATES -> if (state.language == "sw") "Template za Matumizi" else "Expense Templates"
         PosNavDestination.REPORTS -> state.strings.reports
@@ -359,6 +362,7 @@ fun PosAppScaffold(
             "INVENTORY", "ITEMS" -> PosNavDestination.INVENTORY
             "SERVICE_ORDERS", "PRINT_ORDERS", "SERVICE_JOBS" -> PosNavDestination.SERVICE_ORDERS
             "OPERATIONS_HUB" -> PosNavDestination.OPERATIONS_HUB
+            "QHSE_CENTER", "FIELD_SAFETY" -> PosNavDestination.QHSE_CENTER
             "CRM_SUPPLY" -> PosNavDestination.CRM_SUPPLY
             "FINANCE" -> PosNavDestination.FINANCE
             "EXPENSE_TEMPLATES", "EXPENSE_BULK" -> PosNavDestination.EXPENSE_TEMPLATES
@@ -974,6 +978,12 @@ fun PosAppScaffold(
                                 engineState = engineState,
                                 viewModel = viewModel,
                                 engineDelegate = viewModel.engines
+                            )
+                            PosNavDestination.QHSE_CENTER -> QhseCenterScreen(
+                                posState = state,
+                                engineState = engineState,
+                                onCreateReport = viewModel.engines::reportQhseEvent,
+                                onUpdateEventStatus = viewModel.engines::updateQhseEventStatus
                             )
                             PosNavDestination.CRM_SUPPLY -> CrmSupplyScreen(state = state, viewModel = viewModel)
                             PosNavDestination.FINANCE -> FinanceScreen(

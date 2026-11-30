@@ -453,3 +453,29 @@ data class IntegrationConnection(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+@IgnoreExtraProperties
+data class QhseEvent(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val branchId: String = "",
+    val worksiteName: String = "",
+    val eventType: String = "HAZARD",
+    val severity: String = "MEDIUM",
+    val title: String = "",
+    val description: String = "",
+    val status: String = "OPEN",
+    val correctiveAction: String = "",
+    val dueDateIso: String = "",
+    val resolutionNote: String = "",
+    val reportedByUid: String = "",
+    val reportedByName: String = "",
+    val assignedToUid: String = "",
+    val assignedToName: String = "",
+    val updatedByUid: String = "",
+    val updatedByName: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)

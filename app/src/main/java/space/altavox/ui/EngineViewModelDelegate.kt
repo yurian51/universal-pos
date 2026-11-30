@@ -36,6 +36,7 @@ import space.altavox.domain.model.PosRole
 import space.altavox.domain.model.Product
 import space.altavox.domain.model.ProductionBom
 import space.altavox.domain.model.ProductionOrder
+import space.altavox.domain.model.QhseEvent
 import space.altavox.domain.model.ReplenishmentRecommendation
 import space.altavox.domain.model.RiskAlert
 import space.altavox.domain.model.SimulationComparisonResult
@@ -53,6 +54,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
@@ -91,7 +94,8 @@ data class EngineRemoteBundle(
     val teamMessages: List<TeamMessage> = emptyList(),
     val healthSnapshots: List<BusinessHealthSnapshot> = emptyList(),
     val integrationConnections: List<IntegrationConnection> = emptyList(),
-    val outboxEvents: List<OutboxEventEntity> = emptyList()
+    val outboxEvents: List<OutboxEventEntity> = emptyList(),
+    val qhseEvents: List<QhseEvent> = emptyList()
 )
 
 data class EngineUiState(
@@ -110,6 +114,7 @@ data class EngineUiState(
     val voiceIntent: VoiceIntentResult? = null,
     val isVoiceAiProcessing: Boolean = false,
     val warranties: List<WarrantyRecord> = emptyList(),
+    val qhseEvents: List<QhseEvent> = emptyList(),
     val replenishmentSuggestions: List<ReplenishmentRecommendation> = emptyList(),
     val transferSuggestions: List<BranchTransferSuggestion> = emptyList(),
     val conversations: List<ConversationChannel> = emptyList(),
@@ -149,7 +154,15 @@ class EngineViewModelDelegate(
     private fun <T> safe(default: T, block: () -> Flow<T>): Flow<T> =
         block().catch { emit(default) }
 
-    private val remoteBundleFlow: Flow<EngineRemoteBundle> = activeBizIdFlow.flatMapLatest { bizId ->
+    private val remoteBundleFlow: Flow<EngineRemoteBundle> = combine(
+        activeBizIdFlow,
+        baseStateFlow.map { pos ->
+            (pos.hasPermission(PosPermission.VIEW_QHSE) || pos.hasPermission(PosPermission.MANAGE_QHSE)) to
+                (pos.hasPermission(PosPermission.REPORT_QHSE) || pos.hasPermission(PosPermission.MANAGE_QHSE))
+        }.distinctUntilChanged()
+    ) { bizId, qhseAccess -> bizId to qhseAccess }
+        .flatMapLatest { (bizId, qhseAccess) ->
+        val (canViewAllQhse, canReportQhse) = qhseAccess
         if (bizId.isBlank()) {
             flowOf(EngineRemoteBundle())
         } else {
@@ -160,12 +173,18 @@ class EngineViewModelDelegate(
                 safe(emptyList()) { engineRepo.observeProductionOrders(bizId) },
                 safe(emptyList()) { engineRepo.observeWarranties(bizId) }
             ) { arr -> arr }
+            val qhseEventsFlow: Flow<List<QhseEvent>> = if (canViewAllQhse || canReportQhse) {
+                safe(emptyList()) { engineRepo.observeQhseEvents(bizId, canViewAllQhse) }
+            } else {
+                flowOf(emptyList())
+            }
             val partB = combine(
                 safe(emptyList()) { engineRepo.observeConversations(bizId) },
                 safe(emptyList()) { engineRepo.observeTeamMessages(bizId) },
                 safe(emptyList()) { engineRepo.observeHealthSnapshots(bizId) },
                 safe(emptyList()) { engineRepo.observeIntegrationConnections(bizId) },
-                safe(emptyList()) { repository.observeOutboxEvents(bizId) }
+                safe(emptyList()) { repository.observeOutboxEvents(bizId) },
+                qhseEventsFlow
             ) { arr -> arr }
             combine(partA, partB) { a, b ->
                 @Suppress("UNCHECKED_CAST")
@@ -179,7 +198,8 @@ class EngineViewModelDelegate(
                     teamMessages = b[1] as List<TeamMessage>,
                     healthSnapshots = b[2] as List<BusinessHealthSnapshot>,
                     integrationConnections = b[3] as List<IntegrationConnection>,
-                    outboxEvents = b[4] as List<OutboxEventEntity>
+                    outboxEvents = b[4] as List<OutboxEventEntity>,
+                    qhseEvents = b[5] as List<QhseEvent>
                 )
             }
         }
@@ -250,6 +270,7 @@ class EngineViewModelDelegate(
             voiceIntent = loc.voiceIntent,
             isVoiceAiProcessing = loc.isVoiceAiProcessing,
             warranties = remote.warranties,
+            qhseEvents = remote.qhseEvents,
             replenishmentSuggestions = replenish,
             transferSuggestions = transfers,
             conversations = remote.conversations,
@@ -271,6 +292,53 @@ class EngineViewModelDelegate(
             analystActivityLog = loc.analystActivityLog
         )
     }.stateIn(scope, SharingStarted.WhileSubscribed(5000L), EngineUiState())
+
+    fun reportQhseEvent(draft: QhseEvent) {
+        val pos = baseStateFlow.value
+        val business = pos.activeBusiness ?: return notifyFn("Select a business before reporting a QHSE event.")
+        if (!pos.hasPermission(PosPermission.REPORT_QHSE) && !pos.hasPermission(PosPermission.MANAGE_QHSE)) {
+            notifyFn("Permission denied: REPORT_QHSE required")
+            return
+        }
+        val actorName = pos.activeMember?.displayName?.takeIf { it.isNotBlank() }
+            ?: pos.userProfile?.displayName.orEmpty()
+        val actorRole = pos.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+        scope.launch {
+            engineRepo.createQhseEvent(business, draft, actorName, actorRole)
+                .onSuccess {
+                    notifyFn(if (pos.language == "sw") "Ripoti ya usalama imehifadhiwa" else "Safety report saved")
+                }
+                .onFailure { error ->
+                    notifyFn(error.message ?: if (pos.language == "sw") "Ripoti haikuhifadhiwa" else "Safety report could not be saved")
+                }
+        }
+    }
+
+    fun updateQhseEventStatus(event: QhseEvent, newStatus: String, resolutionNote: String) {
+        val pos = baseStateFlow.value
+        val business = pos.activeBusiness ?: return notifyFn("Select a business before updating a QHSE event.")
+        if (!pos.hasPermission(PosPermission.MANAGE_QHSE)) {
+            notifyFn("Permission denied: MANAGE_QHSE required")
+            return
+        }
+        val actorName = pos.activeMember?.displayName?.takeIf { it.isNotBlank() }
+            ?: pos.userProfile?.displayName.orEmpty()
+        val actorRole = pos.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+        scope.launch {
+            engineRepo.updateQhseEventStatus(
+                business = business,
+                event = event,
+                newStatus = newStatus,
+                resolutionNote = resolutionNote,
+                actorName = actorName,
+                actorRole = actorRole
+            ).onSuccess {
+                notifyFn(if (pos.language == "sw") "Hali ya hatua ya QHSE imesasishwa" else "QHSE action status updated")
+            }.onFailure { error ->
+                notifyFn(error.message ?: if (pos.language == "sw") "Hatua haikubadilishwa" else "QHSE action could not be updated")
+            }
+        }
+    }
 
     // -------------------------------------------------------------------------
     // Engine 01: Business Intelligence Q&A (Grounded + Firebase AI Logic)

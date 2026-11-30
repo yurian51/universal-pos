@@ -120,6 +120,15 @@ service cloud.firestore {
       return hasAnyPermission(businessId, [perm]);
     }
 
+    function canViewQhseEvent(businessId, eventData) {
+      let eventExists = eventData != null;
+      return isActiveMember(businessId) && (
+        hasAnyPermission(businessId, ['VIEW_QHSE', 'MANAGE_QHSE']) ||
+        (hasPermission(businessId, 'REPORT_QHSE') &&
+          (!eventExists || eventData.reportedByUid == request.auth.uid))
+      );
+    }
+
     function hasBusinessTenantFields(data, businessId) {
       return data.businessId == businessId &&
              isValidId(data.ownerId) &&
@@ -470,6 +479,25 @@ service cloud.firestore {
              data.details is string && data.details.size() >= 1 && data.details.size() <= 500 &&
              optStr(data, 'branchId', 128) &&
              isValidTimestamp(data.createdAt);
+    }
+
+    function isValidQhseEvent(data) {
+      return (data.branchId == '' || isValidId(data.branchId)) &&
+             optStr(data, 'worksiteName', 120) &&
+             data.eventType in ['HAZARD', 'NEAR_MISS', 'INCIDENT', 'AUDIT_FINDING'] &&
+             data.severity in ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] &&
+             data.title is string && data.title.size() >= 3 && data.title.size() <= 120 &&
+             data.description is string && data.description.size() >= 5 && data.description.size() <= 1200 &&
+             data.status in ['OPEN', 'IN_PROGRESS', 'RESOLVED'] &&
+             optStr(data, 'correctiveAction', 1000) &&
+             data.dueDateIso is string && data.dueDateIso.size() <= 10 &&
+             (data.dueDateIso == '' || data.dueDateIso.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')) &&
+             optStr(data, 'resolutionNote', 500) &&
+             isValidId(data.reportedByUid) && optStr(data, 'reportedByName', 100) &&
+             (data.assignedToUid == '' || (isValidId(data.assignedToUid) && data.assignedToUid in data.memberUids)) &&
+             optStr(data, 'assignedToName', 100) &&
+             isValidId(data.updatedByUid) && optStr(data, 'updatedByName', 100) &&
+             isValidTimestamp(data.createdAt) && isValidTimestamp(data.updatedAt);
     }
 
     function isValidLedgerAccount(data) {
@@ -1381,6 +1409,39 @@ service cloud.firestore {
                          isActiveMember(businessId) &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'seats', 'status', 'activeOrderSummary', 'waiterName', 'kitchenStatus', 'memberUids', 'updatedAt']);
         allow delete: if isSignedIn() && isValidId(businessId) && isValidId(tableId) && isBusinessOwner(businessId);
+      }
+
+      // QHSE Field Safety Reports and Corrective Actions
+      match /qhse_events/{eventId} {
+        allow get: if isValidId(businessId) && isValidId(eventId) &&
+                      canViewQhseEvent(businessId, resource == null ? null : resource.data);
+        allow list: if isValidId(businessId) && canViewQhseEvent(businessId, resource.data);
+        allow create: if isSignedIn() && isValidId(businessId) && isValidId(eventId) &&
+                         isValidQhseEvent(incoming()) &&
+                         incoming().reportedByUid == request.auth.uid &&
+                         incoming().updatedByUid == request.auth.uid &&
+                         incoming().assignedToUid == '' && incoming().status == 'OPEN' &&
+                         isActiveMember(businessId) &&
+                         hasAnyPermission(businessId, ['REPORT_QHSE', 'MANAGE_QHSE']) &&
+                         incoming().reportedByUid in incoming().memberUids &&
+                         hasBusinessTenantFields(incoming(), businessId);
+        allow update: if isSignedIn() && isValidId(businessId) && isValidId(eventId) &&
+                         isValidQhseEvent(incoming()) &&
+                         isMemberOfDoc(existing()) && immutableTenantFields() &&
+                         incoming().memberUids == existing().memberUids &&
+                         incoming().reportedByUid == existing().reportedByUid &&
+                         incoming().updatedByUid == request.auth.uid &&
+                         hasPermission(businessId, 'MANAGE_QHSE') &&
+                         ((existing().status == 'OPEN' && incoming().status == 'IN_PROGRESS' &&
+                           incoming().assignedToUid == request.auth.uid) ||
+                          (existing().status == 'IN_PROGRESS' && incoming().status == 'RESOLVED' &&
+                           incoming().resolutionNote.size() >= 3 &&
+                           incoming().assignedToUid == existing().assignedToUid)) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'status', 'assignedToUid', 'assignedToName', 'resolutionNote',
+                           'updatedByUid', 'updatedByName', 'updatedAt'
+                         ]);
+        allow delete: if isSignedIn() && isValidId(businessId) && isValidId(eventId) && isBusinessOwner(businessId);
       }
 
       // Engine 03: Profit Protection Risk Alerts

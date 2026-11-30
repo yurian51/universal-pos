@@ -3,6 +3,7 @@ const {
   assertFails,
   assertSucceeds,
 } = require("@firebase/rules-unit-testing");
+const assert = require("node:assert/strict");
 const { test, before, after, beforeEach } = require("node:test");
 const fs = require("node:fs");
 const nowTs = () => new Date(Date.now() - 1000);
@@ -87,6 +88,104 @@ async function seedBusiness(bizId = "biz_1", members = [ALICE_UID]) {
     }
   });
 }
+
+function qhseEventData(reporterUid, memberUids) {
+  return {
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids,
+    branchId: "br_1",
+    worksiteName: "Warehouse loading bay",
+    eventType: "NEAR_MISS",
+    severity: "HIGH",
+    title: "Unsecured ladder",
+    description: "A ladder was left unsecured near the loading area.",
+    status: "OPEN",
+    correctiveAction: "Secure the ladder and inspect storage points.",
+    dueDateIso: "2026-12-15",
+    resolutionNote: "",
+    reportedByUid: reporterUid,
+    reportedByName: reporterUid === ALICE_UID ? "Alice Owner" : "Carol Cashier",
+    assignedToUid: "",
+    assignedToName: "",
+    updatedByUid: reporterUid,
+    updatedByName: reporterUid === ALICE_UID ? "Alice Owner" : "Carol Cashier",
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  };
+}
+
+test("QHSE reporters can submit and read their own reports while only managers resolve actions", async () => {
+  await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore()
+      .collection("businesses")
+      .doc("biz_1")
+      .collection("members")
+      .doc(CASHIER_UID)
+      .update({ permissions: ["VIEW_SALES", "CREATE_SALES"] });
+  });
+
+  const ownerDb = verifiedAuthContext(ALICE_UID).firestore();
+  const reporterDb = verifiedAuthContext(CASHIER_UID).firestore();
+  const qhseCollection = (db) => db.collection("businesses").doc("biz_1").collection("qhse_events");
+  const reporterEvent = qhseCollection(reporterDb).doc("qhse_reporter_1");
+  const ownerEvent = qhseCollection(ownerDb).doc("qhse_owner_1");
+
+  await assertFails(reporterEvent.set(qhseEventData(CASHIER_UID, [ALICE_UID, CASHIER_UID])));
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore()
+      .collection("businesses")
+      .doc("biz_1")
+      .collection("members")
+      .doc(CASHIER_UID)
+      .update({ permissions: ["VIEW_SALES", "CREATE_SALES", "REPORT_QHSE"] });
+  });
+  await assertSucceeds(reporterEvent.set(qhseEventData(CASHIER_UID, [ALICE_UID, CASHIER_UID])));
+  await assertSucceeds(ownerEvent.set(qhseEventData(ALICE_UID, [ALICE_UID, CASHIER_UID])));
+
+  const reporterResults = await assertSucceeds(
+    qhseCollection(reporterDb).where("reportedByUid", "==", CASHIER_UID).get()
+  );
+  assert.equal(reporterResults.size, 1);
+  await assertFails(qhseCollection(reporterDb).get());
+  await assertFails(qhseCollection(reporterDb).doc("qhse_owner_1").get());
+  await assertFails(reporterEvent.update({
+    status: "IN_PROGRESS",
+    assignedToUid: CASHIER_UID,
+    assignedToName: "Carol Cashier",
+    updatedByUid: CASHIER_UID,
+    updatedByName: "Carol Cashier",
+    updatedAt: nowTs(),
+  }));
+
+  await assertFails(ownerEvent.update({
+    status: "RESOLVED",
+    assignedToUid: ALICE_UID,
+    assignedToName: "Alice Owner",
+    resolutionNote: "Resolved before investigation",
+    updatedByUid: ALICE_UID,
+    updatedByName: "Alice Owner",
+    updatedAt: nowTs(),
+  }));
+  await assertSucceeds(ownerEvent.update({
+    status: "IN_PROGRESS",
+    assignedToUid: ALICE_UID,
+    assignedToName: "Alice Owner",
+    updatedByUid: ALICE_UID,
+    updatedByName: "Alice Owner",
+    updatedAt: nowTs(),
+  }));
+  await assertSucceeds(ownerEvent.update({
+    status: "RESOLVED",
+    resolutionNote: "Barrier secured and verified.",
+    updatedByUid: ALICE_UID,
+    updatedByName: "Alice Owner",
+    updatedAt: nowTs(),
+  }));
+  await assertFails(reporterEvent.delete());
+  await assertSucceeds(ownerEvent.delete());
+});
 
 // 1. Unauthenticated access rejection
 test("Unauthenticated user cannot read or write businesses, products, or sales", async () => {

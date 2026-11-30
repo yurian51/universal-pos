@@ -5858,6 +5858,7 @@ class PosRepository(
                 "suppliers",
                 "tables",
                 "risk_alerts",
+                "qhse_events",
                 "simulation_scenarios",
                 "boms",
                 "conversations",

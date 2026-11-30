@@ -95,6 +95,9 @@ enum class PosPermission(val label: String) {
     VIEW_INTELLIGENCE("View BI Analytics & Health Score"),
     RUN_SIMULATIONS("Run Digital Twin Simulations"),
     MANAGE_RISK_ALERTS("Investigate & Resolve Profit Protection Alerts"),
+    REPORT_QHSE("Report Workplace Safety Events"),
+    VIEW_QHSE("View QHSE Events & Actions"),
+    MANAGE_QHSE("Manage QHSE Corrective Actions"),
     USE_COMMAND_CENTER("Use Team Command Center & Channels"),
     MANAGE_MARKETPLACE("Configure Marketplace Integrations"),
     MANAGE_PRODUCTION("Manage BOMs & Production Orders"),
@@ -130,6 +133,9 @@ object RolePermissionMatrix {
             PosPermission.VIEW_INTELLIGENCE,
             PosPermission.RUN_SIMULATIONS,
             PosPermission.MANAGE_RISK_ALERTS,
+            PosPermission.REPORT_QHSE,
+            PosPermission.VIEW_QHSE,
+            PosPermission.MANAGE_QHSE,
             PosPermission.USE_COMMAND_CENTER,
             PosPermission.MANAGE_PRODUCTION,
             PosPermission.APPROVE_REPLENISHMENT,
@@ -148,6 +154,7 @@ object RolePermissionMatrix {
             PosPermission.VIEW_INTELLIGENCE,
             PosPermission.RUN_SIMULATIONS,
             PosPermission.MANAGE_RISK_ALERTS,
+            PosPermission.VIEW_QHSE,
             PosPermission.USE_COMMAND_CENTER
         )
 
@@ -156,6 +163,9 @@ object RolePermissionMatrix {
             PosPermission.MANAGE_INVENTORY,
             PosPermission.VIEW_REPORTS,
             PosPermission.VIEW_INTELLIGENCE,
+            PosPermission.REPORT_QHSE,
+            PosPermission.VIEW_QHSE,
+            PosPermission.MANAGE_QHSE,
             PosPermission.USE_COMMAND_CENTER,
             PosPermission.MANAGE_PRODUCTION,
             PosPermission.APPROVE_REPLENISHMENT
@@ -166,6 +176,8 @@ object RolePermissionMatrix {
             PosPermission.VIEW_REPORTS,
             PosPermission.ACCESS_FINANCIALS,
             PosPermission.VIEW_INTELLIGENCE,
+            PosPermission.REPORT_QHSE,
+            PosPermission.VIEW_QHSE,
             PosPermission.USE_COMMAND_CENTER,
             PosPermission.APPROVE_REPLENISHMENT
         )
@@ -173,6 +185,7 @@ object RolePermissionMatrix {
         PosRole.CASHIER -> setOf(
             PosPermission.VIEW_SALES,
             PosPermission.CREATE_SALES,
+            PosPermission.REPORT_QHSE,
             PosPermission.ACCESS_FINANCIALS,
             PosPermission.USE_COMMAND_CENTER,
             PosPermission.APPLY_CREDIT,
@@ -182,6 +195,7 @@ object RolePermissionMatrix {
         PosRole.SALESPERSON -> setOf(
             PosPermission.VIEW_SALES,
             PosPermission.CREATE_SALES,
+            PosPermission.REPORT_QHSE,
             PosPermission.APPLY_DISCOUNTS,
             PosPermission.APPLY_CREDIT,
             PosPermission.REOPEN_HELD_BILL,
@@ -190,6 +204,7 @@ object RolePermissionMatrix {
 
         PosRole.AUDITOR -> setOf(
             PosPermission.VIEW_SALES,
+            PosPermission.VIEW_QHSE,
             PosPermission.VIEW_REPORTS,
             PosPermission.ACCESS_FINANCIALS,
             PosPermission.VIEW_INTELLIGENCE,
@@ -199,6 +214,7 @@ object RolePermissionMatrix {
 
         PosRole.CUSTOMER_SUPPORT -> setOf(
             PosPermission.VIEW_SALES,
+            PosPermission.REPORT_QHSE,
             PosPermission.PROCESS_REFUNDS,
             PosPermission.USE_COMMAND_CENTER
         )

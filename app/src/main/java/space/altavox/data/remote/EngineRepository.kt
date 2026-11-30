@@ -12,6 +12,7 @@ import space.altavox.domain.model.IntegrationConnection
 import space.altavox.domain.model.MarketplaceAppSpec
 import space.altavox.domain.model.PosRole
 import space.altavox.domain.model.Product
+import space.altavox.domain.model.QhseEvent
 import space.altavox.domain.model.ProductionBom
 import space.altavox.domain.model.ProductionOrder
 import space.altavox.domain.model.RiskAlert
@@ -84,6 +85,18 @@ class EngineRepository(
                 .memberScopedQuery(uid, platformAdminAllowed)
                 .snapshots()
                 .map { it.toObjects(RiskAlert::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+        }
+    }
+
+    fun observeQhseEvents(businessId: String, canViewAll: Boolean): Flow<List<QhseEvent>> {
+        val path = "businesses/$businessId/qhse_events"
+        return safeFlow(path) { uid ->
+            val collection = db.collection("businesses").document(businessId).collection("qhse_events")
+            val query = if (canViewAll) collection else collection.whereEqualTo("reportedByUid", uid)
+            query.snapshots().map { snapshot ->
+                snapshot.toObjects(QhseEvent::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+            }
         }
     }
 
@@ -406,6 +419,177 @@ class EngineRepository(
             Result.failure(e)
         }
     }
+
+    suspend fun createQhseEvent(
+        business: Business,
+        draft: QhseEvent,
+        actorName: String,
+        actorRole: String
+    ): Result<String> {
+        val path = "businesses/${business.id}/qhse_events"
+        return try {
+            val uid = requireUid()
+            val cleanTitle = draft.title.trim()
+            val cleanDescription = draft.description.trim()
+            val dueDate = draft.dueDateIso.trim()
+            require(cleanTitle.length in 3..120) { "Title must contain 3-120 characters." }
+            require(cleanDescription.length in 5..1200) { "Description must contain 5-1200 characters." }
+            require(draft.eventType in setOf("HAZARD", "NEAR_MISS", "INCIDENT", "AUDIT_FINDING")) {
+                "Select a valid QHSE event type."
+            }
+            require(draft.severity in setOf("LOW", "MEDIUM", "HIGH", "CRITICAL")) {
+                "Select a valid severity."
+            }
+            require(draft.branchId.isBlank() || draft.branchId.matches(Regex("^[A-Za-z0-9_-]{1,128}$"))) {
+                "Branch ID is invalid."
+            }
+            require(dueDate.isBlank() || runCatching { java.time.LocalDate.parse(dueDate) }.isSuccess) {
+                "Due date must use a valid YYYY-MM-DD date."
+            }
+
+            val eventId = newDocId("qhse")
+            val bizRef = db.collection("businesses").document(business.id)
+            val eventRef = bizRef.collection("qhse_events").document(eventId)
+            val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
+            val cleanActorName = actorName.trim().ifBlank { "Staff" }.take(100)
+            val cleanRole = actorRole.trim().take(60)
+            val batch = db.batch()
+            batch.set(
+                eventRef,
+                mapOf(
+                    "businessId" to business.id,
+                    "ownerId" to business.ownerId,
+                    "memberUids" to business.memberUids,
+                    "branchId" to draft.branchId,
+                    "worksiteName" to draft.worksiteName.trim().take(120),
+                    "eventType" to draft.eventType,
+                    "severity" to draft.severity,
+                    "title" to cleanTitle,
+                    "description" to cleanDescription,
+                    "status" to "OPEN",
+                    "correctiveAction" to draft.correctiveAction.trim().take(1000),
+                    "dueDateIso" to dueDate,
+                    "resolutionNote" to "",
+                    "reportedByUid" to uid,
+                    "reportedByName" to cleanActorName,
+                    "assignedToUid" to "",
+                    "assignedToName" to "",
+                    "updatedByUid" to uid,
+                    "updatedByName" to cleanActorName,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.set(
+                auditRef,
+                qhseAuditMap(
+                    business = business,
+                    actorUid = uid,
+                    actorName = cleanActorName,
+                    actorRole = cleanRole,
+                    action = "REPORT_QHSE_EVENT",
+                    eventId = eventId,
+                    details = "${draft.severity} ${draft.eventType}: $cleanTitle",
+                    branchId = draft.branchId
+                )
+            )
+            batch.commit().await()
+            Result.success(eventId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateQhseEventStatus(
+        business: Business,
+        event: QhseEvent,
+        newStatus: String,
+        resolutionNote: String,
+        actorName: String,
+        actorRole: String
+    ): Result<Unit> {
+        val path = "businesses/${business.id}/qhse_events/${event.id}"
+        return try {
+            val uid = requireUid()
+            require(event.businessId == business.id && event.id.isNotBlank()) { "QHSE event does not belong to this business." }
+            require(
+                (event.status == "OPEN" && newStatus == "IN_PROGRESS") ||
+                    (event.status == "IN_PROGRESS" && newStatus == "RESOLVED")
+            ) { "QHSE action has an invalid status transition." }
+            val cleanResolution = resolutionNote.trim().take(500)
+            if (newStatus == "RESOLVED") {
+                require(cleanResolution.length >= 3) { "Add a resolution note before closing this action." }
+            }
+
+            val cleanActorName = actorName.trim().ifBlank { "Staff" }.take(100)
+            val cleanRole = actorRole.trim().take(60)
+            val assignedUid = if (newStatus == "IN_PROGRESS") uid else event.assignedToUid
+            val assignedName = if (newStatus == "IN_PROGRESS") cleanActorName else event.assignedToName
+            val bizRef = db.collection("businesses").document(business.id)
+            val eventRef = bizRef.collection("qhse_events").document(event.id)
+            val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
+            val batch = db.batch()
+            batch.update(
+                eventRef,
+                mapOf(
+                    "status" to newStatus,
+                    "assignedToUid" to assignedUid,
+                    "assignedToName" to assignedName,
+                    "resolutionNote" to cleanResolution,
+                    "updatedByUid" to uid,
+                    "updatedByName" to cleanActorName,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.set(
+                auditRef,
+                qhseAuditMap(
+                    business = business,
+                    actorUid = uid,
+                    actorName = cleanActorName,
+                    actorRole = cleanRole,
+                    action = if (newStatus == "RESOLVED") "RESOLVE_QHSE_ACTION" else "START_QHSE_ACTION",
+                    eventId = event.id,
+                    details = "${event.title.take(120)} → $newStatus",
+                    branchId = event.branchId
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    private fun qhseAuditMap(
+        business: Business,
+        actorUid: String,
+        actorName: String,
+        actorRole: String,
+        action: String,
+        eventId: String,
+        details: String,
+        branchId: String
+    ): Map<String, Any> = mapOf(
+        "businessId" to business.id,
+        "ownerId" to business.ownerId,
+        "memberUids" to business.memberUids,
+        "actorUid" to actorUid,
+        "actorName" to actorName.take(100),
+        "actorRole" to actorRole.take(60),
+        "action" to action.take(80),
+        "entityType" to "QHSE_EVENT",
+        "entityId" to eventId.take(128),
+        "details" to details.take(500),
+        "branchId" to branchId.take(128),
+        "createdAt" to FieldValue.serverTimestamp()
+    )
 
     // -------------------------------------------------------------------------
     // Engine 04: Manufacturing BOMs & Production Orders
