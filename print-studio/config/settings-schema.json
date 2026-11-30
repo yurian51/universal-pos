@@ -294,6 +294,11 @@
       "type": "boolean",
       "default": false,
       "controls": "settings.cess"
+    },
+    "taxInclusive": {
+      "type": "boolean",
+      "default": false,
+      "controls": "settings.taxInclusive"
     }
   }
 }
