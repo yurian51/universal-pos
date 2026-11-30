@@ -117,6 +117,7 @@ data class Business(
     val invoiceShowTaxTable: Boolean = true,
     val invoiceShowAmountInWords: Boolean = true,
     val invoiceShowPartyBalance: Boolean = true,
+    val invoicePrintSettingsJson: String = "{}",
     val enableRestaurantModule: Boolean = false,
     val enablePharmacyModule: Boolean = false,
     val taxInclusivePricing: Boolean = false,
