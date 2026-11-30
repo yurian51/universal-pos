@@ -1108,6 +1108,7 @@ private fun LiveInvoicePaperPreview(
                         when (style) {
                             UniversalInvoiceTemplateStyle.MODERN_ACCENT,
                             UniversalInvoiceTemplateStyle.PREMIUM_GRADIENT,
+                            UniversalInvoiceTemplateStyle.PREMIUM_ACK,
                             UniversalInvoiceTemplateStyle.EXECUTIVE_DARK -> {
                                 Surface(
                                     color = accentColor,
