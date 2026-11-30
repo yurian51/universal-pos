@@ -413,7 +413,7 @@ object UniversalInvoiceTemplateEngine {
             else -> "border: 1px solid #CBD5E1; border-radius: 8px; overflow: hidden;"
         }
 
-        val printCss = buildString { if (!showAddress) append(".business-address{display:none!important;}"); if (!showEmail) append(".business-email{display:none!important;}"); if (!showPhone) append(".business-phone{display:none!important;}"); if (!showTaxId) append(".business-tax-id{display:none!important;}"); if (!showSerial) append(".col-serial{display:none!important;}"); if (!showItemTax) append(".col-tax{display:none!important;}"); if (!showItemDiscount) append(".col-discount{display:none!important;}"); if (!showReceived) append(".paid-row{display:none!important;}"); if (!showBalance) append(".balance-row{display:none!important;}"); if (!showPaymentMode) append(".payment-row{display:none!important;}"); if (!repeatHeader) append("table.items thead{display:table-row-group;}"); if (!showPageNumbers) append(".page-number{display:none!important;}"); if (showAcknowledgement) append(".acknowledgement{display:block!important;}") }
+        val printCss = buildString { if (!showAddress) append(".business-address{display:none!important;}"); if (!showEmail) append(".business-email{display:none!important;}"); if (!showPhone) append(".business-phone{display:none!important;}"); if (!showTaxId) append(".business-tax-id{display:none!important;}"); if (!showSerial) append(".col-serial{display:none!important;}"); if (!showItemTax) append(".col-tax{display:none!important;}"); if (!showItemDiscount) append(".col-discount{display:none!important;}"); if (!showReceived) append(".paid-row{display:none!important;}"); if (!showBalance) append(".balance-row{display:none!important;}"); if (!showPaymentMode) append(".payment-row{display:none!important;}"); if (!repeatHeader) append("table.items thead{display:table-row-group;}"); if (!showPageNumbers) append(".page-number{display:none!important;}"); else append(".page-number-value:before{content:counter(page);}"); if (showAcknowledgement) append(".acknowledgement{display:block!important;}") }
         val logoHtml = buildSafeLogoImgHtml(
             business = business,
             inlineStyle = "width:44px;height:44px;object-fit:cover;border-radius:50%;background:#FFFFFF;border:1px solid #CBD5E1;"
@@ -716,7 +716,7 @@ object UniversalInvoiceTemplateEngine {
                         <th style="text-align:right;width:44px;">Qty</th>
                         <th style="text-align:right;">Rate</th>
                         <th class="col-discount" style="text-align:right;">Disc</th>
-                        <th class="col-tax" style="text-align:right;">Tax</th>
+                        <th class="col-tax" style="text-align:right;">Tax</th>${if (style == UniversalInvoiceTemplateStyle.TAX_REGISTER) "<th style='text-align:right;'>Taxable Value</th>" else ""}
                         <th style="text-align:right;">Amount</th>
                       </tr>
                     </thead>
@@ -755,7 +755,7 @@ object UniversalInvoiceTemplateEngine {
                   </div>
                 </div>
               </div>
-            </body></html>
+            ${if (showPageNumbers) "<div class='page-number' style='text-align:center;font-size:9px;margin-top:8px;'>Page <span class='page-number-value'></span></div>" else ""}</body></html>
         """.trimIndent()
     }
 
