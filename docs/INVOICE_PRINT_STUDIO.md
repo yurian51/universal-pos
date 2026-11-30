@@ -22,7 +22,7 @@ Supported preference keys: showAddress, showEmail, showPhone, showTaxId, showSer
 ## Rendering
 
 - HTML printing uses the existing UniversalInvoiceTemplateEngine buildStyledHtml / buildThermalHtml paths.
-- PDF export remains on the existing native PdfDocument renderer.
+- PDF export remains on the existing native PdfDocument renderer. The new visibility JSON preferences are currently applied to the HTML print path; matching every preference in the native PDF drawing path is still pending.
 - Thermal 58mm forces 58mm output; Thermal 80mm respects the configured printer width.
 - Landscape A4 and A5 use separate page dimensions.
 - HTML print output requests repeated table headers and avoids splitting table rows.
@@ -32,4 +32,4 @@ Supported preference keys: showAddress, showEmail, showPhone, showTaxId, showSer
 
 UniversalInvoiceTemplateCatalogTest checks the 18-style registry, required theme-family counts, case-insensitive style lookup, safe fallback, and amount-in-words handling for zero and large values. Run Android unit tests with: ./gradlew :app:testDebugUnitTest
 
-A full Android build and device/printer validation are still required to verify WebView pagination, native PDF parity, and ESC/POS hardware-specific cutter / drawer behaviour.
+A full Android build and device/printer validation are still required. The Android/quality workflows reported failure on the draft PR, but the job-log endpoint returned unavailable logs, so the exact failure cause could not be confirmed. Verify WebView pagination, finish native PDF parity for the new preferences, and test ESC/POS cutter / drawer behaviour on supported hardware.
