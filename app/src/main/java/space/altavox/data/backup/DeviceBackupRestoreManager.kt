@@ -24,6 +24,7 @@ import java.util.UUID
 object DeviceBackupRestoreManager {
     private const val DATABASE_NAME = "universal_pos_offline.db"
     const val EXPECTED_SCHEMA_VERSION = space.altavox.data.local.APP_DATABASE_VERSION
+    const val MIN_RESTORABLE_SCHEMA_VERSION = EXPECTED_SCHEMA_VERSION - 1
     private const val RESTORE_PACKAGE_VERSION = 1
     private const val PENDING_NAME = "pending-device-restore.pkg"
     private const val ROLLBACK_NAME = "universal_pos_offline.pre-restore.db"
@@ -285,10 +286,12 @@ object DeviceBackupRestoreManager {
                     "SQLite integrity check failed."
                 }
             }
-            database.rawQuery("PRAGMA user_version", null).use { cursor ->
-                require(cursor.moveToFirst() && cursor.getInt(0) == EXPECTED_SCHEMA_VERSION) {
-                    "Backup schema does not match this app version."
-                }
+            val backupVersion = database.rawQuery("PRAGMA user_version", null).use { cursor ->
+                require(cursor.moveToFirst()) { "Backup schema version is unavailable." }
+                cursor.getInt(0)
+            }
+            require(backupVersion in MIN_RESTORABLE_SCHEMA_VERSION..EXPECTED_SCHEMA_VERSION) {
+                "Backup schema does not match this app version."
             }
             val requiredTables = setOf(
                 "cached_products", "cached_customers", "offline_sale_queue",
@@ -296,12 +299,20 @@ object DeviceBackupRestoreManager {
                 "simulation_scenarios", "bi_csv_datasets", "service_orders",
                 "products", "room_master_table"
             )
-            val expectedIdentity = resolveExpectedRoomIdentityHash(context)
+            // Older backups carry an older identity hash; Room migrates and re-validates them on first open.
+            val expectedIdentity = if (backupVersion == EXPECTED_SCHEMA_VERSION) {
+                resolveExpectedRoomIdentityHash(context)
+            } else {
+                null
+            }
             database.rawQuery(
                 "SELECT identity_hash FROM room_master_table WHERE id = 42",
                 null
             ).use { cursor ->
-                require(cursor.moveToFirst() && cursor.getString(0) == expectedIdentity) {
+                require(cursor.moveToFirst() && cursor.getString(0).isNotBlank()) {
+                    "Backup Room identity hash is missing."
+                }
+                require(expectedIdentity == null || cursor.getString(0) == expectedIdentity) {
                     "Backup Room identity hash does not match this application schema."
                 }
             }

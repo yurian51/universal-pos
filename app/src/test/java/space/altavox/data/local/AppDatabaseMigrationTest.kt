@@ -57,6 +57,31 @@ class AppDatabaseMigrationTest {
     }
 
     @Test
+    fun migration12To13CreatesHotPathIndicesAndIsIdempotent() {
+        withRawDatabase { db ->
+            listOf(
+                "cached_products (id TEXT PRIMARY KEY, businessId TEXT, isActive INTEGER)",
+                "cached_customers (id TEXT PRIMARY KEY, businessId TEXT)",
+                "offline_sale_queue (localId TEXT PRIMARY KEY, businessId TEXT, syncStatus TEXT, idempotencyKey TEXT)",
+                "offline_expense_queue (localId TEXT PRIMARY KEY, businessId TEXT, syncStatus TEXT)",
+                "parked_carts (localId TEXT PRIMARY KEY, businessId TEXT, createdEpochMs INTEGER)",
+                "outbox_events (id TEXT PRIMARY KEY, businessId TEXT, status TEXT, correlationId TEXT, createdEpochMs INTEGER)",
+                "simulation_scenarios (id TEXT PRIMARY KEY, businessId TEXT, createdEpochMs INTEGER)"
+            ).forEach { db.execSQL("CREATE TABLE $it") }
+
+            AppDatabase.MIGRATION_12_13.migrate(db)
+            AppDatabase.MIGRATION_12_13.migrate(db)
+
+            val indices = db.query("SELECT name FROM sqlite_master WHERE type='index' AND name LIKE 'index_%'").use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+            }
+            assertTrue(indices.contains("index_outbox_events_businessId_status_createdEpochMs"))
+            assertTrue(indices.contains("index_offline_sale_queue_businessId_syncStatus"))
+            assertEquals(10, indices.size)
+        }
+    }
+
+    @Test
     fun migration10To11CreatesServiceOrdersWithIndex() {
         withRawDatabase { db ->
             AppDatabase.MIGRATION_10_11.migrate(db)

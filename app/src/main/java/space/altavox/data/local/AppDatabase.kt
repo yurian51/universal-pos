@@ -8,7 +8,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 /** Single source of truth for the Room schema version; backups validate against it. */
-const val APP_DATABASE_VERSION = 12
+const val APP_DATABASE_VERSION = 13
 
 @Database(
     entities = [
@@ -191,11 +191,27 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** Adds covering indices for the hottest tenant/status lookups; purely additive and idempotent. */
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_cached_products_businessId_isActive ON cached_products (businessId, isActive)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_cached_customers_businessId ON cached_customers (businessId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_offline_sale_queue_businessId_syncStatus ON offline_sale_queue (businessId, syncStatus)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_offline_sale_queue_businessId_idempotencyKey ON offline_sale_queue (businessId, idempotencyKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_offline_expense_queue_businessId_syncStatus ON offline_expense_queue (businessId, syncStatus)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_parked_carts_businessId_createdEpochMs ON parked_carts (businessId, createdEpochMs)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_outbox_events_businessId_status_createdEpochMs ON outbox_events (businessId, status, createdEpochMs)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_outbox_events_businessId_correlationId ON outbox_events (businessId, correlationId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_outbox_events_status_createdEpochMs ON outbox_events (status, createdEpochMs)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_simulation_scenarios_businessId_createdEpochMs ON simulation_scenarios (businessId, createdEpochMs)")
+            }
+        }
+
         /** Ordered, contiguous chain of migrations; add new ones here when bumping [APP_DATABASE_VERSION]. */
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
             MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10,
-            MIGRATION_10_11, MIGRATION_11_12
+            MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13
         )
 
         fun getInstance(context: Context): AppDatabase {

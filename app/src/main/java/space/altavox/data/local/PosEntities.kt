@@ -2,6 +2,7 @@ package space.altavox.data.local
 
 import androidx.room.ColumnInfo
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 object OfflineSyncStates {
@@ -18,7 +19,10 @@ object OfflineSyncStates {
     const val FAILED = "FAILED"
 }
 
-@Entity(tableName = "cached_products")
+@Entity(
+    tableName = "cached_products",
+    indices = [Index(value = ["businessId", "isActive"])]
+)
 data class CachedProductEntity(
     @PrimaryKey val id: String,
     val businessId: String,
@@ -63,7 +67,10 @@ data class CachedProductEntity(
     val updatedEpochMs: Long = System.currentTimeMillis()
 )
 
-@Entity(tableName = "cached_customers")
+@Entity(
+    tableName = "cached_customers",
+    indices = [Index(value = ["businessId"])]
+)
 data class CachedCustomerEntity(
     @PrimaryKey val id: String,
     val businessId: String,
@@ -76,7 +83,13 @@ data class CachedCustomerEntity(
     val loyaltyPoints: Long
 )
 
-@Entity(tableName = "offline_sale_queue")
+@Entity(
+    tableName = "offline_sale_queue",
+    indices = [
+        Index(value = ["businessId", "syncStatus"]),
+        Index(value = ["businessId", "idempotencyKey"])
+    ]
+)
 data class OfflineSaleQueueEntity(
     @PrimaryKey val localId: String,
     val businessId: String,
@@ -119,7 +132,10 @@ data class OfflineSaleQueueEntity(
     val createdEpochMs: Long = System.currentTimeMillis()
 )
 
-@Entity(tableName = "offline_expense_queue")
+@Entity(
+    tableName = "offline_expense_queue",
+    indices = [Index(value = ["businessId", "syncStatus"])]
+)
 data class OfflineExpenseQueueEntity(
     @PrimaryKey val localId: String,
     val businessId: String,
@@ -143,7 +159,10 @@ data class OfflineExpenseQueueEntity(
     val createdEpochMs: Long = System.currentTimeMillis()
 )
 
-@Entity(tableName = "parked_carts")
+@Entity(
+    tableName = "parked_carts",
+    indices = [Index(value = ["businessId", "createdEpochMs"])]
+)
 data class ParkedCartEntity(
     @PrimaryKey val localId: String,
     val businessId: String,
@@ -166,7 +185,14 @@ data class ParkedCartEntity(
     val createdEpochMs: Long = System.currentTimeMillis()
 )
 
-@Entity(tableName = "outbox_events")
+@Entity(
+    tableName = "outbox_events",
+    indices = [
+        Index(value = ["businessId", "status", "createdEpochMs"]),
+        Index(value = ["businessId", "correlationId"]),
+        Index(value = ["status", "createdEpochMs"])
+    ]
+)
 data class OutboxEventEntity(
     @PrimaryKey val id: String,
     val businessId: String,
@@ -181,7 +207,10 @@ data class OutboxEventEntity(
     val createdEpochMs: Long = System.currentTimeMillis()
 )
 
-@Entity(tableName = "simulation_scenarios")
+@Entity(
+    tableName = "simulation_scenarios",
+    indices = [Index(value = ["businessId", "createdEpochMs"])]
+)
 data class SimulationScenarioEntity(
     @PrimaryKey val id: String,
     val businessId: String,
