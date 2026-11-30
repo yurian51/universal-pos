@@ -2,6 +2,7 @@ package space.altavox.ui.screens.engines
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -10,14 +11,26 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -28,7 +41,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import space.altavox.domain.engines.ReplenishmentEngine
@@ -37,6 +54,8 @@ import space.altavox.domain.model.PosPermission
 import space.altavox.domain.model.ReplenishmentRecommendation
 import space.altavox.ui.PosUiState
 import space.altavox.ui.theme.LocalPosColors
+import java.math.BigDecimal
+import java.math.BigInteger
 import java.util.Locale
 
 @Composable
@@ -50,6 +69,11 @@ fun ReplenishmentPlannerPanel(
     val posColors = LocalPosColors.current
     var targetCoverDays by rememberSaveable(businessId) { mutableIntStateOf(14) }
     var urgencyFilter by rememberSaveable(businessId) { mutableStateOf("ALL") }
+    var searchQuery by rememberSaveable(businessId) { mutableStateOf("") }
+    var categoryFilter by rememberSaveable(businessId) { mutableStateOf("ALL") }
+    var supplierFilter by rememberSaveable(businessId) { mutableStateOf("ALL") }
+    var sortMode by rememberSaveable(businessId) { mutableStateOf("PRIORITY") }
+    var selectedProductIds by rememberSaveable(businessId) { mutableStateOf<Set<String>>(emptySet()) }
 
     val recommendations = remember(
         posState.products,
@@ -68,9 +92,65 @@ fun ReplenishmentPlannerPanel(
             targetCoverDays = targetCoverDays
         ).first
     }
-    val filteredRecommendations = remember(recommendations, urgencyFilter) {
-        if (urgencyFilter == "ALL") recommendations
-        else recommendations.filter { it.urgency == urgencyFilter }
+    val productById = remember(posState.products) { posState.products.associateBy { it.id } }
+    val categoryChoices = remember(posState.products, isSw) {
+        listOf("ALL" to if (isSw) "Makundi yote" else "All categories") +
+            posState.products.map { it.category.trim() }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .sorted()
+                .map { it to it }
+    }
+    val supplierChoices = remember(recommendations, isSw) {
+        val choices = recommendations.mapNotNull { recommendation ->
+            recommendation.recommendedSupplierId?.let { it to recommendation.recommendedSupplierName }
+        }.distinctBy { it.first }.sortedBy { it.second }
+        buildList {
+            add("ALL" to if (isSw) "Wasambazaji wote" else "All suppliers")
+            addAll(choices)
+            if (recommendations.any { it.recommendedSupplierId == null }) {
+                add("UNASSIGNED" to if (isSw) "Bila msambazaji" else "Unassigned supplier")
+            }
+        }
+    }
+    val matchingRecommendations = remember(
+        recommendations,
+        urgencyFilter,
+        searchQuery,
+        categoryFilter,
+        supplierFilter,
+        productById
+    ) {
+        recommendations.filter { recommendation ->
+            val product = productById[recommendation.productId]
+            val queryMatches = searchQuery.isBlank() ||
+                recommendation.productName.contains(searchQuery, ignoreCase = true) ||
+                recommendation.sku.contains(searchQuery, ignoreCase = true) ||
+                recommendation.recommendedSupplierName.contains(searchQuery, ignoreCase = true)
+            val categoryMatches = categoryFilter == "ALL" || product?.category?.trim() == categoryFilter
+            val supplierMatches = when (supplierFilter) {
+                "ALL" -> true
+                "UNASSIGNED" -> recommendation.recommendedSupplierId == null
+                else -> recommendation.recommendedSupplierId == supplierFilter
+            }
+            val urgencyMatches = urgencyFilter == "ALL" || recommendation.urgency == urgencyFilter
+            queryMatches && categoryMatches && supplierMatches && urgencyMatches
+        }
+    }
+    val filteredRecommendations = remember(matchingRecommendations, sortMode) {
+        when (sortMode) {
+            "LOW_COVER" -> matchingRecommendations.sortedBy { it.daysOfCover }
+            "HIGH_COST" -> matchingRecommendations.sortedByDescending { it.estimatedTotalCostMinor }
+            else -> matchingRecommendations
+        }
+    }
+    val visibleProductIds = filteredRecommendations.map { it.productId }.toSet()
+    val allVisibleSelected = visibleProductIds.isNotEmpty() && selectedProductIds.containsAll(visibleProductIds)
+    val selectedRecommendations = remember(recommendations, selectedProductIds) {
+        recommendations.filter { it.productId in selectedProductIds }
+    }
+    val selectedEstimate = remember(selectedRecommendations, currency, isSw) {
+        formatSelectedEstimate(selectedRecommendations, currency, isSw)
     }
     val urgencyCounts = remember(recommendations) { recommendations.groupingBy { it.urgency }.eachCount() }
     val criticalCount = urgencyCounts["CRITICAL"] ?: 0
@@ -175,6 +255,129 @@ fun ReplenishmentPlannerPanel(
             }
         }
 
+        item {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                modifier = Modifier.fillMaxWidth().testTag("replenishment_search_field"),
+                singleLine = true,
+                label = { Text(if (isSw) "Tafuta bidhaa, SKU au msambazaji" else "Search product, SKU or supplier") },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                trailingIcon = if (searchQuery.isNotBlank()) {
+                    {
+                        IconButton(
+                            onClick = { searchQuery = "" },
+                            modifier = Modifier.testTag("replenishment_clear_search")
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = if (isSw) "Futa utafutaji" else "Clear search")
+                        }
+                    }
+                } else null,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Search)
+            )
+        }
+
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PlannerChoiceDropdown(
+                    label = if (isSw) "Kategoria" else "Category",
+                    choices = categoryChoices,
+                    selectedValue = categoryFilter,
+                    onSelected = { categoryFilter = it },
+                    modifier = Modifier.weight(1f),
+                    testTag = "replenishment_category_filter"
+                )
+                PlannerChoiceDropdown(
+                    label = if (isSw) "Msambazaji" else "Supplier",
+                    choices = supplierChoices,
+                    selectedValue = supplierFilter,
+                    onSelected = { supplierFilter = it },
+                    modifier = Modifier.weight(1f),
+                    testTag = "replenishment_supplier_filter"
+                )
+            }
+        }
+
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    if (isSw) "Panga matokeo" else "Sort results",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(listOf("PRIORITY", "LOW_COVER", "HIGH_COST")) { mode ->
+                        FilterChip(
+                            selected = sortMode == mode,
+                            onClick = { sortMode = mode },
+                            label = {
+                                Text(
+                                    when (mode) {
+                                        "LOW_COVER" -> if (isSw) "Stoo inayokaribia kuisha" else "Lowest cover"
+                                        "HIGH_COST" -> if (isSw) "Gharama kubwa" else "Highest cost"
+                                        else -> if (isSw) "Uharaka" else "Priority"
+                                    }
+                                )
+                            },
+                            modifier = Modifier.testTag("replenishment_sort_${mode.lowercase(Locale.ROOT)}")
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (isSw) "Matokeo ${filteredRecommendations.size}" else "${filteredRecommendations.size} results",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(
+                        onClick = {
+                            selectedProductIds = if (allVisibleSelected) {
+                                selectedProductIds - visibleProductIds
+                            } else {
+                                selectedProductIds + visibleProductIds
+                            }
+                        },
+                        enabled = filteredRecommendations.isNotEmpty(),
+                        modifier = Modifier.testTag("replenishment_toggle_select_visible")
+                    ) {
+                        Text(if (allVisibleSelected) {
+                            if (isSw) "Ondoa zinazoonekana" else "Deselect visible"
+                        } else {
+                            if (isSw) "Chagua zinazoonekana" else "Select visible"
+                        })
+                    }
+                    TextButton(
+                        onClick = {
+                            searchQuery = ""
+                            categoryFilter = "ALL"
+                            supplierFilter = "ALL"
+                            urgencyFilter = "ALL"
+                            sortMode = "PRIORITY"
+                        },
+                        modifier = Modifier.testTag("replenishment_reset_filters")
+                    ) {
+                        Text(if (isSw) "Weka upya" else "Reset")
+                    }
+                }
+            }
+        }
+
+        if (selectedRecommendations.isNotEmpty()) {
+            item {
+                SelectionSummary(
+                    selectedCount = selectedRecommendations.size,
+                    estimatedTotal = selectedEstimate,
+                    isSw = isSw,
+                    onClear = { selectedProductIds = emptySet() }
+                )
+            }
+        }
+
         if (recommendations.isEmpty()) {
             item {
                 PlannerMessageCard(
@@ -186,7 +389,7 @@ fun ReplenishmentPlannerPanel(
             item {
                 PlannerMessageCard(
                     title = if (isSw) "Hakuna bidhaa kwenye kundi hili" else "No products in this urgency group",
-                    message = if (isSw) "Badilisha kichujio cha uharaka ili kuona mapendekezo mengine." else "Choose another urgency filter to see the remaining recommendations."
+                    message = if (isSw) "Jaribu utafutaji au vichujio vingine ili kuona mapendekezo." else "Try a different search or filter to see recommendations."
                 )
             }
         } else {
@@ -198,6 +401,11 @@ fun ReplenishmentPlannerPanel(
                     targetCoverDays = targetCoverDays,
                     unitLabel = posState.products.firstOrNull { it.id == recommendation.productId }
                         ?.unit?.takeIf { it.isNotBlank() } ?: if (isSw) "vitengo" else "units",
+                    isSelected = recommendation.productId in selectedProductIds,
+                    onSelectionChange = { selected ->
+                        selectedProductIds = if (selected) selectedProductIds + recommendation.productId
+                        else selectedProductIds - recommendation.productId
+                    },
                     canCreateDraft = posState.hasPermission(PosPermission.APPROVE_REPLENISHMENT) &&
                         posState.products.any { it.id == recommendation.productId } &&
                         (posState.suppliers.any { it.id == recommendation.recommendedSupplierId } || posState.suppliers.isNotEmpty()),
@@ -206,6 +414,96 @@ fun ReplenishmentPlannerPanel(
             }
         }
     }
+}
+
+@Composable
+private fun PlannerChoiceDropdown(
+    label: String,
+    choices: List<Pair<String, String>>,
+    selectedValue: String,
+    onSelected: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    testTag: String
+) {
+    var expanded by rememberSaveable(testTag) { mutableStateOf(false) }
+    val selectedLabel = choices.firstOrNull { it.first == selectedValue }?.second ?: choices.first().second
+
+    Box(modifier) {
+        OutlinedButton(
+            onClick = { expanded = true },
+            modifier = Modifier.fillMaxWidth().testTag("${testTag}_button")
+        ) {
+            Text("$label · $selectedLabel", maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            choices.forEach { (value, choiceLabel) ->
+                DropdownMenuItem(
+                    text = { Text(choiceLabel) },
+                    onClick = {
+                        onSelected(value)
+                        expanded = false
+                    },
+                    modifier = Modifier.testTag("${testTag}_option_${value.lowercase(Locale.ROOT)}")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SelectionSummary(
+    selectedCount: Int,
+    estimatedTotal: String,
+    isSw: Boolean,
+    onClear: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().testTag("replenishment_selection_summary"),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.tertiaryContainer
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    if (isSw) "Bidhaa $selectedCount zimechaguliwa" else "$selectedCount selected for comparison",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    if (isSw) "Makadirio ya jumla: $estimatedTotal" else "Estimated total: $estimatedTotal",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            TextButton(onClick = onClear, modifier = Modifier.testTag("replenishment_clear_selection")) {
+                Text(if (isSw) "Futa" else "Clear")
+            }
+        }
+    }
+}
+
+private fun formatSelectedEstimate(
+    recommendations: List<ReplenishmentRecommendation>,
+    currency: String,
+    isSw: Boolean
+): String {
+    val fractionDigits = MoneyFormatter.currencyFractionDigits(currency)
+    val totalMinor = recommendations.fold(BigInteger.ZERO) { total, recommendation ->
+        total + BigInteger.valueOf(recommendation.estimatedTotalCostMinor)
+    }
+    val majorAmount = BigDecimal(totalMinor, fractionDigits)
+    val localeTag = if (isSw) "sw-TZ" else "en-US"
+    val formattedAmount = MoneyFormatter.formatLocalizedNumber(
+        value = majorAmount,
+        localeTag = localeTag,
+        minimumFractionDigits = fractionDigits,
+        maximumFractionDigits = fractionDigits
+    )
+    return "${currency.uppercase(Locale.ROOT)} $formattedAmount"
 }
 
 @Composable
@@ -239,6 +537,8 @@ private fun RecommendationCard(
     isSw: Boolean,
     targetCoverDays: Int,
     unitLabel: String,
+    isSelected: Boolean,
+    onSelectionChange: (Boolean) -> Unit,
     canCreateDraft: Boolean,
     onCreateDraft: () -> Unit
 ) {
@@ -268,6 +568,19 @@ private fun RecommendationCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.Top
             ) {
+                Checkbox(
+                    checked = isSelected,
+                    onCheckedChange = onSelectionChange,
+                    modifier = Modifier
+                        .testTag("replenishment_select_${recommendation.productId}")
+                        .semantics {
+                            contentDescription = if (isSelected) {
+                                if (isSw) "Ondoa ${recommendation.productName} kwenye ulinganisho" else "Remove ${recommendation.productName} from comparison"
+                            } else {
+                                if (isSw) "Chagua ${recommendation.productName} kwa kulinganisha" else "Select ${recommendation.productName} for comparison"
+                            }
+                        }
+                )
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
                         recommendation.productName,
