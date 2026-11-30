@@ -63,72 +63,43 @@ fun OperationsHubScreen(
             subtitle = if (posState.language == "sw") "Ujazaji upya, uhamishaji wa stoo na uzalishaji" else "Replenishment, stock rebalancing and production"
         )
         TabRow(selectedTabIndex = selectedTab) {
-            Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Auto-Replenishment (${engineState.replenishmentSuggestions.size})") })
-            Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Rebalancing (${engineState.transferSuggestions.size})") })
-            Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Production & BOM (${engineState.boms.size})") })
+            Tab(
+                selected = selectedTab == 0,
+                onClick = { selectedTab = 0 },
+                text = { Text(if (posState.language == "sw") "Jaza stoo" else "Restock") }
+            )
+            Tab(
+                selected = selectedTab == 1,
+                onClick = { selectedTab = 1 },
+                text = { Text(if (posState.language == "sw") "Hamisha" else "Transfers") }
+            )
+            Tab(
+                selected = selectedTab == 2,
+                onClick = { selectedTab = 2 },
+                text = { Text(if (posState.language == "sw") "Uzalishaji" else "Production") }
+            )
         }
 
         when (selectedTab) {
-            0 -> {
-                if (engineState.replenishmentSuggestions.isEmpty()) {
-                    Card(shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                        Text(
-                            "All active SKUs exceed safety stock and target days-of-cover.",
-                            modifier = Modifier.padding(20.dp),
-                            style = MaterialTheme.typography.bodyMedium
+            0 -> ReplenishmentPlannerPanel(
+                posState = posState,
+                onCreateDraft = { recommendation ->
+                    val supplier = posState.suppliers.firstOrNull { it.id == recommendation.recommendedSupplierId }
+                        ?: posState.suppliers.firstOrNull()
+                    val product = posState.products.firstOrNull { it.id == recommendation.productId }
+                    if (supplier != null && product != null) {
+                        viewModel.createPurchaseOrder(
+                            supplier = supplier,
+                            product = product,
+                            qty = recommendation.suggestedOrderQty,
+                            unitCostMinor = recommendation.estimatedUnitCostMinor,
+                            paidMinor = 0L,
+                            invoiceNumber = "AUTO-${recommendation.sku.take(6)}",
+                            receiveImmediately = false
                         )
                     }
-                } else {
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(engineState.replenishmentSuggestions, key = { it.productId }) { rec ->
-                            val urgencyColor = when (rec.urgency) {
-                                "CRITICAL" -> posColors.danger
-                                "HIGH" -> posColors.warning
-                                else -> posColors.accentBlue
-                            }
-                            Card(shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text("${rec.productName} (${rec.sku})", fontWeight = FontWeight.Bold)
-                                        Text(rec.urgency, color = urgencyColor, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
-                                    }
-                                    Text(
-                                        "Stock: ${rec.currentStock} • Safety: ${rec.safetyStock} • Cover: ${if (rec.daysOfCover >= 900) "N/A" else "${String.format("%.1f", rec.daysOfCover)}d"} • Supplier: ${rec.recommendedSupplierName}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = posColors.mutedText
-                                    )
-                                    Text(rec.rationale, style = MaterialTheme.typography.bodySmall)
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            "Suggest Order: ${rec.suggestedOrderQty} units (${MoneyFormatter.format(rec.estimatedTotalCostMinor, currency)})",
-                                            fontWeight = FontWeight.SemiBold,
-                                            style = MaterialTheme.typography.labelMedium
-                                        )
-                                        val supplier = posState.suppliers.firstOrNull { it.id == rec.recommendedSupplierId } ?: posState.suppliers.firstOrNull()
-                                        val product = posState.products.firstOrNull { it.id == rec.productId }
-                                        if (supplier != null && product != null && posState.hasPermission(PosPermission.APPROVE_REPLENISHMENT)) {
-                                            Button(
-                                                onClick = {
-                                                    viewModel.createPurchaseOrder(
-                                                        supplier = supplier,
-                                                        product = product,
-                                                        qty = rec.suggestedOrderQty,
-                                                        unitCostMinor = rec.estimatedUnitCostMinor,
-                                                        paidMinor = 0L,
-                                                        invoiceNumber = "AUTO-${rec.sku.take(6)}",
-                                                        receiveImmediately = false
-                                                    )
-                                                },
-                                                modifier = Modifier.testTag("draft_po_${rec.productId}")
-                                            ) { Text("Create Draft PO") }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
                 }
-            }
+            )
             1 -> {
                 if (engineState.transferSuggestions.isEmpty()) {
                     Card(shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
