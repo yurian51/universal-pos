@@ -324,7 +324,8 @@ data class ReplenishmentRecommendation(
     val recommendedSupplierId: String?,
     val recommendedSupplierName: String,
     val urgency: String, // CRITICAL, HIGH, MEDIUM
-    val rationale: String
+    val rationale: String,
+    val observedSoldUnits30d: Long = 0L
 )
 
 data class BranchTransferSuggestion(

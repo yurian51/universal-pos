@@ -31,6 +31,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -243,27 +245,48 @@ fun PeakHoursCard(metrics: DashboardMetrics, currency: String, isSw: Boolean, mo
     val posColors = LocalPosColors.current
     val hourly = metrics.hourlySalesToday
     val maxHour = (hourly.maxOrNull() ?: 0L).coerceAtLeast(1L)
+    val peakHour = metrics.peakHourToday.takeIf { it in hourly.indices }
+    val hourlySalesDescription = buildString {
+        append(if (isSw) "Mauzo kwa saa." else "Sales by hour.")
+        val salesByHour = hourly.mapIndexedNotNull { hour, amount ->
+            amount.takeIf { it > 0L }?.let { "${formatHour(hour)}: ${MoneyFormatter.format(it, currency)}" }
+        }
+        if (salesByHour.isEmpty()) {
+            append(if (isSw) " Hakuna mauzo yaliyorekodiwa." else " No sales recorded.")
+        } else {
+            append(" ")
+            append(salesByHour.joinToString(separator = ". "))
+            if (peakHour != null) {
+                append(if (isSw) ". Saa yenye mauzo mengi: " else ". Peak hour: ")
+                append(formatHour(peakHour))
+            }
+        }
+    }
 
     InsightCardShell(
         title = if (isSw) "Saa za Kilele Leo" else "Today's Peak Hours",
-        subtitle = if (metrics.peakHourToday >= 0) {
-            if (isSw) {
-                "Saa yenye mauzo mengi: ${formatHour(metrics.peakHourToday)} (${MoneyFormatter.format(hourly[metrics.peakHourToday], currency)})"
+        subtitle = when {
+            peakHour != null -> if (isSw) {
+                "Saa yenye mauzo mengi: ${formatHour(peakHour)} (${MoneyFormatter.format(hourly[peakHour], currency)})"
             } else {
-                "Busiest hour: ${formatHour(metrics.peakHourToday)} (${MoneyFormatter.format(hourly[metrics.peakHourToday], currency)})"
+                "Busiest hour: ${formatHour(peakHour)} (${MoneyFormatter.format(hourly[peakHour], currency)})"
             }
-        } else {
-            if (isSw) "Hakuna mauzo yaliyorekodiwa leo" else "No sales recorded yet today"
+            hourly.any { it > 0L } -> if (isSw) "Mauzo yapo; saa ya kilele haipatikani" else "Sales recorded; peak hour unavailable"
+            else -> if (isSw) "Hakuna mauzo yaliyorekodiwa leo" else "No sales recorded yet today"
         },
         modifier = modifier.testTag("dashboard_peak_hours_card")
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().height(84.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(84.dp)
+                .semantics { contentDescription = hourlySalesDescription }
+                .testTag("dashboard_peak_hours_chart"),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.Bottom
         ) {
             hourly.forEachIndexed { hour, amount ->
-                val isPeak = hour == metrics.peakHourToday
+                val isPeak = hour == peakHour
                 val fraction = (amount.toFloat() / maxHour.toFloat()).coerceIn(0f, 1f)
                 Box(
                     modifier = Modifier.weight(1f).fillMaxHeight(),

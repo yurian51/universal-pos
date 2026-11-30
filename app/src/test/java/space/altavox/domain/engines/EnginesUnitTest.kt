@@ -1,5 +1,6 @@
 package space.altavox.domain.engines
 
+import com.google.firebase.Timestamp
 import space.altavox.domain.finance.PaymentMethod
 import space.altavox.domain.model.Branch
 import space.altavox.domain.model.Business
@@ -11,6 +12,7 @@ import space.altavox.domain.model.JournalEntry
 import space.altavox.domain.model.PaymentRecord
 import space.altavox.domain.model.Product
 import space.altavox.domain.model.ProductionBom
+import space.altavox.domain.model.RefundRecord
 import space.altavox.domain.model.Sale
 import space.altavox.domain.model.SimulationInput
 import space.altavox.domain.model.SimulationType
@@ -23,6 +25,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Date
 
 class EnginesUnitTest {
 
@@ -375,6 +378,162 @@ class EnginesUnitTest {
         assertEquals(1, transfers.size)
         assertEquals("br_2", transfers.first().fromBranchId)
         assertEquals("br_1", transfers.first().toBranchId)
+    }
+
+    @Test
+    fun engine07_replenishmentUsesOnlyTimestampedSalesInsideRolling30DayWindow() {
+        val nowMillis = 1_700_000_000_000L
+        val dayMillis = 86_400_000L
+        val products = listOf(
+            Product(id = "recent", name = "Recent", stockQty = 2L, minStockLevel = 10L),
+            Product(id = "stale", name = "Stale", stockQty = 100L, minStockLevel = 10L),
+            Product(id = "future", name = "Future", stockQty = 100L, minStockLevel = 10L),
+            Product(id = "undated", name = "Undated", stockQty = 100L, minStockLevel = 10L)
+        )
+        val sales = listOf(
+            Sale(
+                id = "recent-sale",
+                items = listOf(mapOf("productId" to "recent", "qty" to 30L)),
+                createdAt = Timestamp(Date(nowMillis - 7L * dayMillis))
+            ),
+            Sale(
+                id = "window-boundary-sale",
+                items = listOf(mapOf("productId" to "recent", "qty" to 30L)),
+                createdAt = Timestamp(Date(nowMillis - 30L * dayMillis))
+            ),
+            Sale(
+                id = "stale-sale",
+                items = listOf(mapOf("productId" to "stale", "qty" to 3_000L)),
+                createdAt = Timestamp(Date(nowMillis - 31L * dayMillis))
+            ),
+            Sale(
+                id = "future-sale",
+                items = listOf(mapOf("productId" to "future", "qty" to 3_000L)),
+                createdAt = Timestamp(Date(nowMillis + dayMillis))
+            ),
+            Sale(id = "undated-sale", items = listOf(mapOf("productId" to "undated", "qty" to 3_000L)))
+        )
+
+        val (recommendations, _) = ReplenishmentEngine.generateRecommendations(
+            products = products,
+            sales = sales,
+            purchases = emptyList(),
+            suppliers = emptyList(),
+            branches = emptyList(),
+            nowMillis = nowMillis
+        )
+
+        assertEquals(listOf("recent"), recommendations.map { it.productId })
+        assertEquals(60L, recommendations.single().observedSoldUnits30d)
+        assertEquals(2.0, recommendations.single().avgDailySales, 0.0001)
+    }
+
+    @Test
+    fun engine07_replenishmentNetsReturnedUnitsAndLeavesCashOnlyRefundsAsDemand() {
+        val nowMillis = 1_700_000_000_000L
+        val createdAt = Timestamp(Date(nowMillis - 86_400_000L))
+        val products = listOf(
+            Product(id = "partial", name = "Partial return", stockQty = 2L, minStockLevel = 10L),
+            Product(id = "full", name = "Full return", stockQty = 2L, minStockLevel = 10L),
+            Product(id = "cash", name = "Cash-only refund", stockQty = 2L, minStockLevel = 10L),
+            Product(id = "service", name = "Consultation", itemType = "SERVICE", stockQty = 0L, minStockLevel = 10L)
+        )
+        val sales = listOf(
+            Sale(
+                id = "partial-sale",
+                status = "PARTIALLY_REFUNDED",
+                items = listOf(mapOf("productId" to "partial", "qty" to 60L)),
+                createdAt = createdAt
+            ),
+            Sale(
+                id = "full-sale",
+                status = "REFUNDED",
+                items = listOf(mapOf("productId" to "full", "qty" to 40L)),
+                createdAt = createdAt
+            ),
+            Sale(
+                id = "cash-sale",
+                status = "REFUNDED",
+                items = listOf(mapOf("productId" to "cash", "qty" to 80L)),
+                createdAt = createdAt
+            )
+        )
+        val refunds = listOf(
+            RefundRecord(
+                id = "partial-return",
+                saleId = "partial-sale",
+                returnedItems = listOf(mapOf("productId" to "partial", "returnedQty" to 50L, "disposition" to "DAMAGED")),
+                createdAt = Timestamp(Date(nowMillis))
+            ),
+            RefundRecord(
+                id = "full-return",
+                saleId = "full-sale",
+                restoreInventory = true,
+                createdAt = Timestamp(Date(nowMillis))
+            ),
+            RefundRecord(
+                id = "cash-only-refund",
+                saleId = "cash-sale",
+                restoreInventory = false,
+                createdAt = Timestamp(Date(nowMillis))
+            )
+        )
+
+        val (recommendations, _) = ReplenishmentEngine.generateRecommendations(
+            products = products,
+            sales = sales,
+            purchases = emptyList(),
+            suppliers = emptyList(),
+            branches = emptyList(),
+            nowMillis = nowMillis,
+            refunds = refunds
+        )
+        val observedDemandByProduct = recommendations.associate { it.productId to it.observedSoldUnits30d }
+
+        assertEquals(3, recommendations.size)
+        assertEquals(10L, observedDemandByProduct["partial"])
+        assertEquals(0L, observedDemandByProduct["full"])
+        assertEquals(80L, observedDemandByProduct["cash"])
+        assertFalse(observedDemandByProduct.containsKey("service"))
+    }
+
+    @Test
+    fun engine07_replenishmentSaturatesExtremeInventoryEstimatesInsteadOfWrappingNegative() {
+        val nowMillis = 1_700_000_000_000L
+        val product = Product(
+            id = "extreme",
+            name = "Extreme quantity",
+            purchasePriceMinor = 100L,
+            stockQty = 1L,
+            minStockLevel = 1L
+        )
+        val sale = Sale(
+            id = "extreme-sale",
+            items = listOf(mapOf("productId" to product.id, "qty" to Long.MAX_VALUE)),
+            createdAt = Timestamp(Date(nowMillis))
+        )
+
+        val (recommendations, _) = ReplenishmentEngine.generateRecommendations(
+            products = listOf(product),
+            sales = listOf(
+                sale,
+                Sale(
+                    id = "extreme-sale-extra",
+                    items = listOf(mapOf("productId" to product.id, "qty" to 10L)),
+                    createdAt = Timestamp(Date(nowMillis))
+                )
+            ),
+            purchases = emptyList(),
+            suppliers = emptyList(),
+            branches = emptyList(),
+            targetCoverDays = 30,
+            nowMillis = nowMillis
+        )
+
+        val recommendation = recommendations.single()
+        assertEquals(Long.MAX_VALUE, recommendation.observedSoldUnits30d)
+        assertTrue(recommendation.suggestedOrderQty > 0L)
+        assertEquals(Long.MAX_VALUE, recommendation.estimatedTotalCostMinor)
     }
 
     @Test
