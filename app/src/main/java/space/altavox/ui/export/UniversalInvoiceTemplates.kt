@@ -153,6 +153,51 @@ enum class UniversalInvoiceTemplateStyle(
         paperLabel = "A4 / PDF",
         defaultAccentHex = "#047857",
         category = InvoiceTemplateCategory.TAX_FOCUSED
+    ),
+    LANDSCAPE_A5(
+        code = "LANDSCAPE_A5",
+        displayName = "Compact Landscape A5",
+        swahiliName = "A5 ya Upana",
+        description = "Compact A5 landscape invoice for short item lists and counter dispatch",
+        paperLabel = "A5 Wide",
+        defaultAccentHex = "#315B72",
+        category = InvoiceTemplateCategory.PROFESSIONAL
+    ),
+    TAX_SPLIT(
+        code = "TAX_SPLIT",
+        displayName = "Dual Tax Ledger",
+        swahiliName = "Kodi ya Sehemu Mbili",
+        description = "Separate Tax 1 and Tax 2 lines with a clean tax reconciliation block",
+        paperLabel = "A4 Tax",
+        defaultAccentHex = "#285C55",
+        category = InvoiceTemplateCategory.TAX_FOCUSED
+    ),
+    TAX_REGISTER(
+        code = "TAX_REGISTER",
+        displayName = "Taxable Value Register",
+        swahiliName = "Rejesta ya Kodi",
+        description = "Item-level taxable amount column and structured tax summary",
+        paperLabel = "A4 Tax",
+        defaultAccentHex = "#48566A",
+        category = InvoiceTemplateCategory.TAX_FOCUSED
+    ),
+    PREMIUM_ACK(
+        code = "PREMIUM_ACK",
+        displayName = "Signature & Acknowledgement",
+        swahiliName = "Sahihi na Uthibitisho",
+        description = "Premium header band with a detachable customer acknowledgement panel",
+        paperLabel = "A4 Premium",
+        defaultAccentHex = "#765A2B",
+        category = InvoiceTemplateCategory.PREMIUM
+    ),
+    THERMAL_58MM(
+        code = "THERMAL_58MM",
+        displayName = "Counter Receipt 58",
+        swahiliName = "Risiti ya Kaunta 58",
+        description = "Narrow monochrome receipt layout optimised for 58mm paper",
+        paperLabel = "58mm Roll",
+        defaultAccentHex = "#202A33",
+        category = InvoiceTemplateCategory.MINIMAL
     );
 
     companion object {
