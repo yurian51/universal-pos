@@ -20,6 +20,7 @@ import java.math.BigDecimal
 import java.math.BigInteger
 import java.math.RoundingMode
 import java.util.Locale
+import org.json.JSONObject
 
 enum class InvoiceTemplateCategory(val label: String, val swLabel: String) {
     PROFESSIONAL("Professional", "Kitaalamu"),
@@ -378,11 +379,13 @@ object UniversalInvoiceTemplateEngine {
         bankAccounts: List<BankAccount> = emptyList()
     ): String {
         val style = overrideStyle ?: UniversalInvoiceTemplateStyle.fromCode(business.invoiceTemplateStyle)
+        val printOptions = readInvoicePrintOptions(business)
         if (style == UniversalInvoiceTemplateStyle.THERMAL_80MM || style == UniversalInvoiceTemplateStyle.THERMAL_58MM) {
             val thermalBusiness = if (style == UniversalInvoiceTemplateStyle.THERMAL_58MM) business.copy(printerWidthMm = 58L) else business
             return buildThermalHtml(thermalBusiness, branch, payload)
         }
 
+        val showSerial = printOptions.optBoolean("showSerial", true); val showItemTax = printOptions.optBoolean("showItemTax", true); val showItemDiscount = printOptions.optBoolean("showItemDiscount", true); val showReceived = printOptions.optBoolean("showReceived", true); val showBalance = printOptions.optBoolean("showBalance", true); val showPaymentMode = printOptions.optBoolean("showPaymentMode", true); val repeatHeader = printOptions.optBoolean("repeatHeader", true); val showPageNumbers = printOptions.optBoolean("pageNumbers", true); val showAcknowledgement = printOptions.optBoolean("acknowledgement", false)
         val currency = business.currency.ifBlank { "TZS" }
         val accent = safeColorHex(business.invoiceAccentColorHex, style.defaultAccentHex)
         val pageRuleCss = when (style) {
@@ -410,6 +413,7 @@ object UniversalInvoiceTemplateEngine {
             else -> "border: 1px solid #CBD5E1; border-radius: 8px; overflow: hidden;"
         }
 
+        val printCss = buildString { if (!showSerial) append(".col-serial{display:none!important;}"); if (!showItemTax) append(".col-tax{display:none!important;}"); if (!showItemDiscount) append(".col-discount{display:none!important;}"); if (!showReceived) append(".paid-row{display:none!important;}"); if (!showBalance) append(".balance-row{display:none!important;}"); if (!showPaymentMode) append(".payment-row{display:none!important;}"); if (!repeatHeader) append("table.items thead{display:table-row-group;}"); if (!showPageNumbers) append(".page-number{display:none!important;}"); if (showAcknowledgement) append(".acknowledgement{display:block!important;}") }
         val logoHtml = buildSafeLogoImgHtml(
             business = business,
             inlineStyle = "width:44px;height:44px;object-fit:cover;border-radius:50%;background:#FFFFFF;border:1px solid #CBD5E1;"
@@ -466,12 +470,12 @@ object UniversalInvoiceTemplateEngine {
             }
             """
             <tr style="$zebra">
-              <td style="text-align:center;">${idx + 1}</td>
+              <td class="col-serial" style="text-align:center;">${idx + 1}</td>
               <td><strong>$name</strong>$skuSub</td>
               <td style="text-align:right;">$qty</td>
               <td style="text-align:right;">${MoneyFormatter.format(price, currency)}</td>
-              <td style="text-align:right;">${if (disc > 0L) MoneyFormatter.format(disc, currency) else "-"}</td>
-              <td style="text-align:right;">$taxCell</td>
+              <td class="col-discount" style="text-align:right;">${if (disc > 0L) MoneyFormatter.format(disc, currency) else "-"}</td>
+              <td class="col-tax" style="text-align:right;">$taxCell</td>
               $taxableCell
               <td style="text-align:right;font-weight:600;">${MoneyFormatter.format(net, currency)}</td>
             </tr>
@@ -661,6 +665,7 @@ object UniversalInvoiceTemplateEngine {
         return """
             <html><head><style>
               $pageRuleCss
+              $printCss
               body { font-family: 'Helvetica Neue', Arial, sans-serif; color: #0F172A; margin: 0 auto; max-width: $maxWidth; padding: 12px; font-size: 12px; }
               .frame { $outerBorderCss background: #FFFFFF; }
               .grid-2 { display: flex; gap: 10px; margin-bottom: 10px; }
@@ -696,7 +701,7 @@ object UniversalInvoiceTemplateEngine {
                     <div class="box">
                       <div class="box-title">Document & Dispatch Metadata</div>
                       <div>Invoice / Doc #: <strong>${escapeHtml(payload.docNumber)}</strong></div>
-                      <div>Payment / Mode: ${escapeHtml(payload.paymentSummary)}</div>
+                      <div class="payment-row">Payment / Mode: ${escapeHtml(payload.paymentSummary)}</div>
                       ${if (payload.cashierOrActor.isNotBlank()) "<div>Cashier: ${escapeHtml(payload.cashierOrActor)}</div>" else ""}
                       ${if (payload.validUntilText.isNotBlank()) "<div>Valid Until: ${escapeHtml(payload.validUntilText)}</div>" else ""}
                       ${if (payload.vehicleNumber.isNotBlank()) "<div>Vehicle / Waybill: ${escapeHtml(payload.vehicleNumber)}</div>" else ""}
@@ -706,12 +711,12 @@ object UniversalInvoiceTemplateEngine {
                   <table class="items">
                     <thead>
                       <tr>
-                        <th style="width:28px;text-align:center;">#</th>
+                        <th class="col-serial" style="width:28px;text-align:center;">#</th>
                         <th>Item / Description</th>
                         <th style="text-align:right;width:44px;">Qty</th>
                         <th style="text-align:right;">Rate</th>
-                        <th style="text-align:right;">Disc</th>
-                        <th style="text-align:right;">Tax</th>
+                        <th class="col-discount" style="text-align:right;">Disc</th>
+                        <th class="col-tax" style="text-align:right;">Tax</th>
                         <th style="text-align:right;">Amount</th>
                       </tr>
                     </thead>
@@ -732,8 +737,8 @@ object UniversalInvoiceTemplateEngine {
                       <div class="tot-row"><span>$taxTotalLabel</span><span>${MoneyFormatter.format(payload.taxMinor, currency)}</span></div>
                       <div style="font-size:9px;color:#64748B;margin-top:2px;">${escapeHtml(taxModeText)}</div>
                       <div class="tot-grand"><span>TOTAL</span><span>${MoneyFormatter.format(payload.totalMinor, currency)}</span></div>
-                      <div class="tot-row" style="margin-top:4px;"><span>Paid</span><span>${MoneyFormatter.format(payload.paidMinor, currency)}</span></div>
-                      <div class="tot-row"><span>Balance</span><span>${MoneyFormatter.format(payload.balanceMinor, currency)}</span></div>
+                      <div class="tot-row paid-row" style="margin-top:4px;"><span>Paid</span><span>${MoneyFormatter.format(payload.paidMinor, currency)}</span></div>
+                      <div class="tot-row balance-row"><span>Balance</span><span>${MoneyFormatter.format(payload.balanceMinor, currency)}</span></div>
                     </div>
                   </div>
 
