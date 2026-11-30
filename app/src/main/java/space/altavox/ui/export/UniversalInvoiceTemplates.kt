@@ -788,7 +788,7 @@ object UniversalInvoiceTemplateEngine {
                   </div>
 
                   ${if (payload.notes.isNotBlank()) "<div style='margin-top:8px;font-size:11px;'><strong>Notes:</strong> ${escapeHtml(payload.notes)}</div>" else ""}
-                  ${if (style == UniversalInvoiceTemplateStyle.PREMIUM_ACK) "<div style='margin-top:18px;padding:12px;border:1px dashed $accent;border-radius:6px;break-inside:avoid;'><strong>CUSTOMER ACKNOWLEDGEMENT</strong><div style='margin-top:5px;font-size:10px;'>Received the goods / services listed in this document in acceptable condition.</div><div style='display:flex;justify-content:space-between;margin-top:24px;font-size:10px;'><span>Received by: __________________</span><span>Date: ______________</span></div></div>" else ""}
+                  ${if (style == UniversalInvoiceTemplateStyle.PREMIUM_ACK && showAcknowledgement) "<div style='margin-top:18px;padding:12px;border:1px dashed $accent;border-radius:6px;break-inside:avoid;'><strong>CUSTOMER ACKNOWLEDGEMENT</strong><div style='margin-top:5px;font-size:10px;'>Received the goods / services listed in this document in acceptable condition.</div><div style='display:flex;justify-content:space-between;margin-top:24px;font-size:10px;'><span>Received by: __________________</span><span>Date: ______________</span></div></div>" else ""}
 
                   <div class="footer-grid">
                     <div style="flex:1;">
