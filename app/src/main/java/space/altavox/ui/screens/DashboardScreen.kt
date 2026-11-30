@@ -1,7 +1,15 @@
 package space.altavox.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -19,17 +27,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.automirrored.filled.TrendingDown
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Store
@@ -59,6 +72,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -75,12 +90,17 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import space.altavox.data.security.PosLocalPreferences
+import space.altavox.domain.engines.BusinessPulseEngine
+import space.altavox.domain.engines.TreasuryAndRunwayEngine
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.model.Sale
 import space.altavox.ui.DailyChartPoint
 import space.altavox.ui.PosUiState
 import space.altavox.ui.BusinessSuiteUiState
 import space.altavox.ui.components.BusinessLogoBadge
+import space.altavox.ui.screens.engines.RadialGoalArcGauge
+import space.altavox.ui.theme.JetBrainsMonoFamily
 import space.altavox.ui.theme.LocalPosColors
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -93,13 +113,15 @@ import kotlin.math.roundToInt
 fun DashboardScreen(
     state: PosUiState,
     suiteState: BusinessSuiteUiState = BusinessSuiteUiState(),
+    prefs: PosLocalPreferences = PosLocalPreferences(),
     hasInternet: Boolean = false,
     onNavigateToPos: () -> Unit,
     onNavigateToInventory: () -> Unit,
     onViewReceipt: (Sale) -> Unit,
     onOpenQrScanner: () -> Unit = {},
     onNavigateRoute: (String) -> Unit = {},
-    onRefreshDashboard: () -> Unit = {}
+    onRefreshDashboard: () -> Unit = {},
+    onMarkAnnouncementRead: (String) -> Unit = {}
 ) {
     val currency = state.activeBusiness?.currency ?: "TZS"
     val metrics = state.dashboard
@@ -108,6 +130,27 @@ fun DashboardScreen(
     val isSw = state.language == "sw"
     var showAllKpis by remember { mutableStateOf(false) }
     var showWhatsNew by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
+    val pulse = remember(
+        state.sales,
+        state.expenses,
+        state.products,
+        metrics.todaySalesMinor,
+        metrics.monthSalesMinor,
+        prefs.dailyRevenueGoalMinor,
+        prefs.monthlyRevenueGoalMinor,
+        state.activeBusiness?.timezone
+    ) {
+        BusinessPulseEngine.compute(
+            sales = state.sales,
+            expenses = state.expenses,
+            products = state.products,
+            todaySalesMinor = metrics.todaySalesMinor,
+            monthSalesMinor = metrics.monthSalesMinor,
+            dailyGoalOverrideMinor = prefs.dailyRevenueGoalMinor,
+            monthlyGoalOverrideMinor = prefs.monthlyRevenueGoalMinor,
+            timezoneId = state.activeBusiness?.timezone ?: "Africa/Dar_es_Salaam"
+        )
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -115,58 +158,97 @@ fun DashboardScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
+            val heroStart = MaterialTheme.colorScheme.primaryContainer
+            val heroEnd = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f)
+            val heroRingColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+            val heroAccentColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.08f)
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.primaryContainer
+                shape = RoundedCornerShape(22.dp),
+                color = Color.Transparent,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
+                tonalElevation = 2.dp
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Brush.linearGradient(listOf(heroStart, heroEnd)))
+                        .drawBehind {
+                            drawCircle(
+                                color = heroRingColor,
+                                radius = size.height * 0.65f,
+                                center = Offset(size.width * 0.92f, size.height * 0.18f)
+                            )
+                            drawCircle(
+                                color = heroAccentColor,
+                                radius = size.height * 0.42f,
+                                center = Offset(size.width * 0.78f, size.height * 0.92f)
+                            )
+                        }
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        val bizLogo = state.activeBusiness?.logoBase64.orEmpty()
-                        val bizLogoUrl = state.activeBusiness?.logoUrl.orEmpty()
-                        if (bizLogo.isNotBlank() || bizLogoUrl.isNotBlank()) {
-                            BusinessLogoBadge(
-                                logoBase64 = bizLogo,
-                                businessName = state.activeBusiness?.name ?: "Universal POS",
-                                logoUrl = bizLogoUrl,
-                                sizeDp = 46.dp
-                            )
-                        }
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = state.activeBusiness?.name ?: "Universal POS",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "${state.activeBranch?.name ?: "Main Branch"} · $currency",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            SyncStatusPill(
-                                isOffline = state.isOfflineMode,
-                                hasInternet = hasInternet,
-                                isRefreshing = state.isDashboardRefreshing,
-                                lastSyncMs = state.lastDashboardSyncEpochMs,
-                                isSw = isSw
-                            )
+                            val bizLogo = state.activeBusiness?.logoBase64.orEmpty()
+                            val bizLogoUrl = state.activeBusiness?.logoUrl.orEmpty()
+                            if (bizLogo.isNotBlank() || bizLogoUrl.isNotBlank()) {
+                                BusinessLogoBadge(
+                                    logoBase64 = bizLogo,
+                                    businessName = state.activeBusiness?.name ?: "Universal POS",
+                                    logoUrl = bizLogoUrl,
+                                    sizeDp = 48.dp
+                                )
+                            } else {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            Icons.Filled.Store,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text(
+                                    text = state.activeBusiness?.name ?: "Universal POS",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${state.activeBranch?.name ?: "Main Branch"} · $currency",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                SyncStatusPill(
+                                    isOffline = state.isOfflineMode,
+                                    hasInternet = hasInternet,
+                                    isRefreshing = state.isDashboardRefreshing,
+                                    lastSyncMs = state.lastDashboardSyncEpochMs,
+                                    isSw = isSw
+                                )
+                            }
                         }
-                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End,
@@ -233,12 +315,142 @@ fun DashboardScreen(
                             }
                         }
                     }
+                        if (state.isPlatformAdmin) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.92f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.4f)),
+                                modifier = Modifier.fillMaxWidth().testTag("dashboard_super_admin_banner")
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.AdminPanelSettings,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Column {
+                                            Text(
+                                                text = if (isSw) {
+                                                    "SUPER ADMIN · Biashara ${state.businesses.size}"
+                                                } else {
+                                                    "SUPER ADMIN · ${state.businesses.size} Workspaces"
+                                                },
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                                            )
+                                            Text(
+                                                text = state.userProfile?.email.orEmpty(),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.8f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    FilledTonalButton(
+                                        onClick = { onNavigateRoute("PLATFORM_ADMIN") },
+                                        modifier = Modifier.minimumInteractiveComponentSize().testTag("dashboard_open_admin_console_button")
+                                    ) {
+                                        Text(if (isSw) "Fungua Admin" else "Admin Console")
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        if (showWhatsNew) {
+        val unreadAnnouncements = state.globalAnnouncements.filter {
+            it.status == "PUBLISHED" && it.id !in state.globalAnnouncementReadIds
+        }
+        if (unreadAnnouncements.isNotEmpty()) {
             item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    unreadAnnouncements.take(3).forEach { ann ->
+                        val accent = when (ann.severity) {
+                            "CRITICAL" -> posColors.danger
+                            "WARNING" -> posColors.warning
+                            else -> posColors.accentBlue
+                        }
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            modifier = Modifier.fillMaxWidth().testTag("dashboard_announcement_card_${ann.id}")
+                        ) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Filled.Campaign, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = ann.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Surface(shape = RoundedCornerShape(6.dp), color = accent.copy(alpha = 0.14f)) {
+                                        Text(
+                                            text = ann.severity,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = accent,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = ann.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    TextButton(
+                                        onClick = { onMarkAnnouncementRead(ann.id) },
+                                        modifier = Modifier.testTag("dismiss_announcement_${ann.id}")
+                                    ) {
+                                        Text(if (isSw) "Ondoa" else "Dismiss")
+                                    }
+                                    FilledTonalButton(
+                                        onClick = {
+                                            onMarkAnnouncementRead(ann.id)
+                                            onNavigateRoute(ann.targetRoute)
+                                        },
+                                        modifier = Modifier.testTag("open_announcement_${ann.id}")
+                                    ) {
+                                        Text(if (isSw) "Fungua" else "Open")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            AnimatedVisibility(
+                visible = showWhatsNew,
+                enter = fadeIn(tween(220)) + expandVertically(spring()),
+                exit = fadeOut(tween(180)) + shrinkVertically(spring())
+            ) {
                 WhatsNewCard(isSw = isSw, onDismiss = { showWhatsNew = false })
             }
         }
@@ -279,6 +491,7 @@ fun DashboardScreen(
                         else -> 2
                     }
                     val totalLowStockCount = metrics.lowStockProducts.size + metrics.outOfStockProducts.size
+                    Column(Modifier.fillMaxWidth()) {
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -325,12 +538,24 @@ fun DashboardScreen(
                             },
                             modifier = Modifier.weight(1f)
                         )
-                        if (showAllKpis) {
+                    }
+                    AnimatedVisibility(
+                        visible = showAllKpis,
+                        enter = fadeIn(tween(220)) + expandVertically(spring()),
+                        exit = fadeOut(tween(180)) + shrinkVertically(spring())
+                    ) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            maxItemsInEachRow = columns
+                        ) {
                             KpiCard(strings.monthSales, MoneyFormatter.format(metrics.monthSalesMinor, currency), Icons.Filled.AttachMoney, posColors.accentBlue, Modifier.weight(1f))
                             KpiCard(strings.grossProfit, MoneyFormatter.format(metrics.grossProfitMinor, currency), Icons.AutoMirrored.Filled.TrendingUp, posColors.success, Modifier.weight(1f))
                             KpiCard(strings.expenses, MoneyFormatter.format(metrics.totalExpensesMinor, currency), Icons.AutoMirrored.Filled.TrendingDown, posColors.warning, Modifier.weight(1f))
                             KpiCard(strings.inventoryValuation, MoneyFormatter.format(metrics.inventoryValuationMinor, currency), Icons.Filled.Inventory2, MaterialTheme.colorScheme.secondary, Modifier.weight(1f))
                         }
+                    }
                     }
                 }
             }
@@ -353,26 +578,56 @@ fun DashboardScreen(
                     Card(
                         onClick = { onNavigateRoute("CRM_SUPPLY") },
                         modifier = Modifier.weight(1f).testTag("dashboard_you_will_get_card"),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = posColors.successContainer.copy(alpha = 0.72f)),
                         border = BorderStroke(1.dp, posColors.success.copy(alpha = 0.25f))
                     ) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(if (isSw) "Utapokea (Madeni)" else "You'll Get", style = MaterialTheme.typography.labelMedium, color = posColors.success, fontWeight = FontWeight.SemiBold)
-                            Text(MoneyFormatter.format(receivablesDue, currency), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = posColors.success, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(if (isSw) "Utapokea (Madeni)" else "You'll Get", style = MaterialTheme.typography.labelMedium, color = posColors.success, fontWeight = FontWeight.SemiBold)
+                                Icon(Icons.AutoMirrored.Filled.TrendingUp, contentDescription = null, tint = posColors.success, modifier = Modifier.size(16.dp))
+                            }
+                            Text(
+                                MoneyFormatter.format(receivablesDue, currency),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontFamily = JetBrainsMonoFamily,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = posColors.success,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                             Text(if (isSw) "Kutoka kwa wateja" else "Customer receivables", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                         }
                     }
                     Card(
                         onClick = { onNavigateRoute("CRM_SUPPLY") },
                         modifier = Modifier.weight(1f).testTag("dashboard_you_will_give_card"),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = posColors.warningContainer.copy(alpha = 0.72f)),
                         border = BorderStroke(1.dp, posColors.warning.copy(alpha = 0.25f))
                     ) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(if (isSw) "Utalipa (Madeni)" else "You'll Give", style = MaterialTheme.typography.labelMedium, color = posColors.warning, fontWeight = FontWeight.SemiBold)
-                            Text(MoneyFormatter.format(payablesDue, currency), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = posColors.warning, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(if (isSw) "Utalipa (Madeni)" else "You'll Give", style = MaterialTheme.typography.labelMedium, color = posColors.warning, fontWeight = FontWeight.SemiBold)
+                                Icon(Icons.AutoMirrored.Filled.TrendingDown, contentDescription = null, tint = posColors.warning, modifier = Modifier.size(16.dp))
+                            }
+                            Text(
+                                MoneyFormatter.format(payablesDue, currency),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontFamily = JetBrainsMonoFamily,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = posColors.warning,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                             Text(if (isSw) "Kwa wasambazaji" else "Supplier payables", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                         }
                     }
@@ -381,7 +636,7 @@ fun DashboardScreen(
                 // Current month sales + MoM growth comparison banner
                 Card(
                     modifier = Modifier.fillMaxWidth().testTag("dashboard_month_sales_overview_card"),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     border = BorderStroke(1.dp, posColors.border)
                 ) {
@@ -392,10 +647,11 @@ fun DashboardScreen(
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(if (isSw) "Mauzo ya Mwezi Huu" else "Sales Overview (This Month)", style = MaterialTheme.typography.labelMedium, color = posColors.mutedText)
-                            Text(MoneyFormatter.format(metrics.monthSalesMinor, currency), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            Text(MoneyFormatter.format(metrics.monthSalesMinor, currency), style = MaterialTheme.typography.titleLarge, fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold)
                             Text(
                                 (if (isSw) "Mwezi uliopita: " else "Prev month: ") + MoneyFormatter.format(metrics.prevMonthSalesMinor, currency),
                                 style = MaterialTheme.typography.labelSmall,
+                                fontFamily = JetBrainsMonoFamily,
                                 color = posColors.mutedText
                             )
                         }
@@ -419,6 +675,139 @@ fun DashboardScreen(
         }
 
         item { TodayVsYesterdayCard(metrics = metrics, currency = currency, isSw = isSw) }
+
+        item {
+            Card(
+                onClick = { onNavigateRoute("PULSE_STUDIO") },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dashboard_pulse_studio_card"),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SectionHeading(
+                            if (isSw) "Studio ya Malengo & Ramani ya Mauzo" else "Goal Arcs & Weekly Pulse",
+                            if (isSw) "Fuatilia malengo ya siku, break-even na saa za kilele" else "Track daily goals, break-even velocity & peak hours"
+                        )
+                        FilledTonalButton(
+                            onClick = { onNavigateRoute("PULSE_STUDIO") },
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("dashboard_open_pulse_studio_button")
+                        ) {
+                            Icon(Icons.Filled.Flag, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (isSw) "Fungua" else "Pulse")
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        RadialGoalArcGauge(
+                            progress = pulse.dailyProgress,
+                            title = if (isSw) "Leo" else "Today",
+                            currentFormatted = MoneyFormatter.format(pulse.todaySalesMinor, currency),
+                            goalFormatted = MoneyFormatter.format(pulse.dailyGoalMinor, currency),
+                            accentStart = MaterialTheme.colorScheme.primary,
+                            accentEnd = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        RadialGoalArcGauge(
+                            progress = pulse.breakEvenRatio,
+                            title = if (isSw) "Break-Even" else "Break-Even",
+                            currentFormatted = MoneyFormatter.format(pulse.monthGrossProfitMinor, currency),
+                            goalFormatted = MoneyFormatter.format(pulse.monthExpensesMinor.coerceAtLeast(1L), currency),
+                            accentStart = if (pulse.isBreakEvenReached) posColors.success else posColors.warning,
+                            accentEnd = posColors.accentBlue,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    val treasuryQuick = remember(
+                        state.products,
+                        state.sales,
+                        state.purchases,
+                        state.expenses,
+                        state.customers,
+                        state.suppliers,
+                        suiteState.bankAccounts,
+                        suiteState.chequeEntries,
+                        suiteState.loanAccounts,
+                        state.payments,
+                        state.openCashSession,
+                        state.trialBalance,
+                        state.balanceSheet
+                    ) {
+                        TreasuryAndRunwayEngine.compute(
+                            products = state.products,
+                            sales = state.sales,
+                            purchases = state.purchases,
+                            expenses = state.expenses,
+                            customers = state.customers,
+                            suppliers = state.suppliers,
+                            bankAccounts = suiteState.bankAccounts,
+                            cheques = suiteState.chequeEntries,
+                            loans = suiteState.loanAccounts,
+                            payments = state.payments,
+                            openCashSession = state.openCashSession,
+                            trialBalance = state.trialBalance,
+                            balanceSheet = state.balanceSheet,
+                            timezoneId = state.activeBusiness?.timezone ?: "Africa/Dar_es_Salaam"
+                        )
+                    }
+                    Surface(
+                        onClick = { onNavigateRoute("TREASURY") },
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)),
+                        modifier = Modifier.fillMaxWidth().testTag("dashboard_treasury_runway_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Filled.Payments, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                Column {
+                                    Text(
+                                        if (isSw) "Hazina, Runway 30d & Kodi (VAT)" else "Treasury 30d Runway & Audit",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        (if (isSw) "Runway: " else "Runway: ") +
+                                            (if (treasuryQuick.runwayDays >= 999) "30d+" else "${treasuryQuick.runwayDays}d") +
+                                            " · " +
+                                            (if (isSw) "Mtaji uliolala: " else "Idle stock: ") +
+                                            MoneyFormatter.format(treasuryQuick.totalDeadStockCapitalMinor, currency),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = posColors.mutedText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Text(
+                                if (isSw) "Fungua →" else "Open →",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            }
+        }
 
         item { WeekOverWeekCard(metrics = metrics, currency = currency, isSw = isSw) }
 
@@ -767,17 +1156,38 @@ private fun KpiCard(
         modifier = modifier,
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = androidx.compose.foundation.BorderStroke(1.dp, LocalPosColors.current.border)
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        border = BorderStroke(1.dp, LocalPosColors.current.border)
     ) {
-        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .drawBehind {
+                    drawCircle(
+                        color = accent.copy(alpha = 0.06f),
+                        radius = size.width * 0.42f,
+                        center = Offset(size.width * 0.92f, 0f)
+                    )
+                }
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(title, style = MaterialTheme.typography.bodySmall, color = LocalPosColors.current.mutedText, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Surface(shape = RoundedCornerShape(12.dp), color = accent.copy(alpha = 0.11f), modifier = Modifier.size(36.dp)) {
-                    Box(contentAlignment = Alignment.Center) { Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(17.dp)) }
+                Surface(shape = RoundedCornerShape(12.dp), color = accent.copy(alpha = 0.13f), modifier = Modifier.size(36.dp)) {
+                    Box(contentAlignment = Alignment.Center) { Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp)) }
                 }
             }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    value,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontFamily = JetBrainsMonoFamily,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
                 if (subtitle != null) {
                     Text(subtitle, style = MaterialTheme.typography.labelSmall, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -904,10 +1314,42 @@ private fun DataListCard(title: String, subtitle: String, modifier: Modifier, em
 }
 
 @Composable
-private fun EmptyState(title: String, subtitle: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = LocalPosColors.current.mutedText)
+private fun EmptyState(
+    title: String,
+    subtitle: String,
+    icon: ImageVector = Icons.AutoMirrored.Filled.TrendingUp
+) {
+    val posColors = LocalPosColors.current
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+        border = BorderStroke(1.dp, posColors.border),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                modifier = Modifier.size(38.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+            }
+        }
     }
 }
 
@@ -1252,12 +1694,13 @@ private fun TrendMiniKpi(
     val posColors = LocalPosColors.current
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
+        border = BorderStroke(1.dp, posColors.border.copy(alpha = 0.65f))
     ) {
         Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(label, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(value, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = valueColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(value, style = MaterialTheme.typography.labelLarge, fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold, color = valueColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

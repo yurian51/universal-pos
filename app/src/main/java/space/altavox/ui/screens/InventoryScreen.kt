@@ -5,16 +5,26 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,6 +32,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -79,6 +90,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -317,8 +330,8 @@ fun InventoryScreen(
             }
         }
     ) { pad ->
-        Column(modifier = Modifier.fillMaxSize().padding(pad).padding(18.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(modifier = Modifier.fillMaxSize().padding(pad).padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("OPERATIONS", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold)
                 PosPageHeader(
                     title = state.strings.inventory,
@@ -728,10 +741,11 @@ fun InventoryScreen(
                 val units = remember(state.products) {
                     state.products.filterNot { it.isService }.map { it.unit.trim() }.filter { it.isNotBlank() }.distinct().sorted()
                 }
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                var unitFilterExpanded by remember { mutableStateOf(false) }
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     listOf("ACTIVE", "ARCHIVED", "ALL").forEach { status ->
                         val count = when (status) {
@@ -755,53 +769,24 @@ fun InventoryScreen(
                                         "ARCHIVED" -> "Archived ($count)"
                                         else -> "All ($count)"
                                     },
+                                    maxLines = 1,
                                     style = MaterialTheme.typography.labelSmall
                                 )
                             }
                         )
                     }
-                    if (
-                        search.isNotBlank() || selectedCategory != "ALL" || selectedUnit != "ALL" || selectedWarehouseId != "ALL" ||
-                        selectedProductStatus != "ACTIVE" || stockHealthFilter != "ALL" || expiryFilter != "ALL"
-                    ) {
-                        FilterChip(
-                            selected = false,
-                            onClick = {
-                                search = ""
-                                selectedCategory = "ALL"
-                                selectedUnit = "ALL"
-                                selectedWarehouseId = "ALL"
-                                selectedProductStatus = "ACTIVE"
-                                stockHealthFilter = "ALL"
-                                expiryFilter = "ALL"
-                            },
-                            label = {
-                                Text(
-                                    if (state.language == "sw") "Safisha vichujio" else "Clear filters",
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                            },
-                            modifier = Modifier.testTag("inventory_clear_filters_chip")
-                        )
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
                     if (branchWarehouses.isNotEmpty()) {
-                        Box(Modifier.weight(1f)) {
+                        Box {
                             FilterChip(
                                 selected = selectedWarehouseId != "ALL",
                                 onClick = { warehouseFilterExpanded = true },
                                 label = {
                                     Text(
                                         if (selectedWarehouseId == "ALL") {
-                                            if (state.language == "sw") "Maghala yote" else "All warehouses"
+                                            if (state.language == "sw") "Maghala yote" else "Warehouses"
                                         } else {
                                             branchWarehouses.firstOrNull { it.id == selectedWarehouseId }?.name
-                                                ?: if (state.language == "sw") "Maghala yote" else "All warehouses"
+                                                ?: if (state.language == "sw") "Maghala yote" else "Warehouses"
                                         },
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -811,7 +796,7 @@ fun InventoryScreen(
                                 trailingIcon = {
                                     Icon(Icons.Filled.ArrowDropDown, contentDescription = null, modifier = Modifier.size(16.dp))
                                 },
-                                modifier = Modifier.fillMaxWidth().testTag("inventory_warehouse_filter")
+                                modifier = Modifier.testTag("inventory_warehouse_filter")
                             )
                             DropdownMenu(
                                 expanded = warehouseFilterExpanded,
@@ -836,7 +821,7 @@ fun InventoryScreen(
                             }
                         }
                     }
-                    Box(Modifier.weight(1f)) {
+                    Box {
                         val selectedCategoryCount = categories.firstOrNull { it.equals(selectedCategory, ignoreCase = true) }
                             ?.let { categoryName -> state.products.count { !it.isService && it.category.equals(categoryName, ignoreCase = true) } }
                         FilterChip(
@@ -845,9 +830,9 @@ fun InventoryScreen(
                             label = {
                                 Text(
                                     if (selectedCategory == "ALL") {
-                                        "All categories (${categories.size})"
+                                        if (state.language == "sw") "Makundi (${categories.size})" else "Categories (${categories.size})"
                                     } else {
-                                        "${selectedCategory} (${selectedCategoryCount ?: 0})"
+                                        "$selectedCategory (${selectedCategoryCount ?: 0})"
                                     },
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -857,7 +842,7 @@ fun InventoryScreen(
                             trailingIcon = {
                                 Icon(Icons.Filled.ArrowDropDown, contentDescription = null, modifier = Modifier.size(16.dp))
                             },
-                            modifier = Modifier.fillMaxWidth().testTag("inventory_category_filter")
+                            modifier = Modifier.testTag("inventory_category_filter")
                         )
                         DropdownMenu(
                             expanded = categoryFilterExpanded,
@@ -882,25 +867,73 @@ fun InventoryScreen(
                             }
                         }
                     }
-                }
-                if (units.size > 1) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    if (units.size > 1) {
+                        Box {
+                            FilterChip(
+                                selected = selectedUnit != "ALL",
+                                onClick = { unitFilterExpanded = true },
+                                label = {
+                                    Text(
+                                        if (selectedUnit == "ALL") {
+                                            if (state.language == "sw") "Vipimo" else "Units"
+                                        } else {
+                                            selectedUnit
+                                        },
+                                        maxLines = 1,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                },
+                                trailingIcon = {
+                                    Icon(Icons.Filled.ArrowDropDown, contentDescription = null, modifier = Modifier.size(16.dp))
+                                }
+                            )
+                            DropdownMenu(
+                                expanded = unitFilterExpanded,
+                                onDismissRequest = { unitFilterExpanded = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("All units") },
+                                    onClick = {
+                                        selectedUnit = "ALL"
+                                        unitFilterExpanded = false
+                                    }
+                                )
+                                units.forEach { unitName ->
+                                    DropdownMenuItem(
+                                        text = { Text(unitName) },
+                                        onClick = {
+                                            selectedUnit = if (selectedUnit.equals(unitName, true)) "ALL" else unitName
+                                            unitFilterExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (
+                        search.isNotBlank() || selectedCategory != "ALL" || selectedUnit != "ALL" || selectedWarehouseId != "ALL" ||
+                        selectedProductStatus != "ACTIVE" || stockHealthFilter != "ALL" || expiryFilter != "ALL"
                     ) {
                         FilterChip(
-                            selected = selectedUnit == "ALL",
-                            onClick = { selectedUnit = "ALL" },
-                            label = { Text("All units", maxLines = 1) }
+                            selected = false,
+                            onClick = {
+                                search = ""
+                                selectedCategory = "ALL"
+                                selectedUnit = "ALL"
+                                selectedWarehouseId = "ALL"
+                                selectedProductStatus = "ACTIVE"
+                                stockHealthFilter = "ALL"
+                                expiryFilter = "ALL"
+                            },
+                            label = {
+                                Text(
+                                    if (state.language == "sw") "Safisha" else "Clear",
+                                    maxLines = 1,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
+                            modifier = Modifier.testTag("inventory_clear_filters_chip")
                         )
-                        units.forEach { unitName ->
-                            FilterChip(
-                                selected = selectedUnit.equals(unitName, ignoreCase = true),
-                                onClick = { selectedUnit = if (selectedUnit.equals(unitName, true)) "ALL" else unitName },
-                                label = { Text(unitName, maxLines = 1) }
-                            )
-                        }
                     }
                 }
                 val filtered = state.products.filter { product ->
@@ -1049,11 +1082,12 @@ fun InventoryScreen(
                             Card(
                             shape = RoundedCornerShape(18.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                             border = BorderStroke(1.dp, posColors.border)
                         ) {
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(
                                             prod.name,
                                             style = MaterialTheme.typography.titleMedium,
@@ -1074,11 +1108,22 @@ fun InventoryScreen(
                                             Text("Warehouse: $productWarehouseName", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue)
                                         }
                                     }
-                                    PosStatusBadge(
-                                        label = "${formatQuantity(prod.stockQty)} ${prod.unit}",
-                                        foreground = if (prod.stockQty <= 0) posColors.danger else if (prod.stockQty <= prod.minStockLevel) posColors.warning else posColors.success,
-                                        container = if (prod.stockQty <= 0) posColors.dangerContainer else if (prod.stockQty <= prod.minStockLevel) posColors.warningContainer else posColors.successContainer
-                                    )
+                                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        PosStatusBadge(
+                                            label = "${formatQuantity(prod.stockQty)} ${prod.unit}",
+                                            foreground = if (prod.stockQty <= 0) posColors.danger else if (prod.stockQty <= prod.minStockLevel) posColors.warning else posColors.success,
+                                            container = if (prod.stockQty <= 0) posColors.dangerContainer else if (prod.stockQty <= prod.minStockLevel) posColors.warningContainer else posColors.successContainer
+                                        )
+                                        if (prod.sellingPriceMinor > 0L) {
+                                            Text(
+                                                text = MoneyFormatter.format(prod.sellingPriceMinor, currency),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontFamily = JetBrainsMonoFamily,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
                                 }
                                 if (canManage && prod.stockQty <= prod.minStockLevel) {
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2977,7 +3022,7 @@ private fun InventoryHealthMetricCard(
     val posColors = LocalPosColors.current
     Card(
         modifier = Modifier
-            .width(116.dp)
+            .width(106.dp)
             .clickable(
                 enabled = enabled,
                 role = Role.Button,
@@ -2985,7 +3030,7 @@ private fun InventoryHealthMetricCard(
                 onClick = onClick
             )
             .testTag(testTag),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(
             containerColor = if (selected) {
                 accentColor.copy(alpha = 0.12f)
@@ -2994,12 +3039,21 @@ private fun InventoryHealthMetricCard(
             }
         ),
         border = BorderStroke(
-            1.dp,
-            if (selected) accentColor.copy(alpha = 0.65f) else posColors.border
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) accentColor.copy(alpha = 0.72f) else posColors.border
         )
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .drawBehind {
+                    drawCircle(
+                        color = accentColor.copy(alpha = if (selected) 0.12f else 0.06f),
+                        radius = size.width * 0.4f,
+                        center = Offset(size.width * 0.9f, 0f)
+                    )
+                }
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
@@ -3011,13 +3065,14 @@ private fun InventoryHealthMetricCard(
             )
             Text(
                 value,
-                style = MaterialTheme.typography.titleLarge,
+                style = MaterialTheme.typography.titleMedium,
+                fontFamily = JetBrainsMonoFamily,
                 fontWeight = FontWeight.Bold,
                 color = accentColor
             )
             Text(
                 detail,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.labelSmall,
                 color = posColors.mutedText,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis

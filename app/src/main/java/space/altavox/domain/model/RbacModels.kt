@@ -7,6 +7,8 @@ object PlatformAdminAccess {
     )
 
     fun isAdminEmail(email: String?): Boolean = email?.trim()?.lowercase()?.let(allowedEmails::contains) == true
+
+    fun allowedEmailsList(): List<String> = allowedEmails.sorted()
 }
 
 enum class PosRole(val label: String) {

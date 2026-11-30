@@ -13,12 +13,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -85,6 +87,7 @@ import space.altavox.ui.export.InvoiceShareFormat
 import space.altavox.ui.export.ReceiptAndExportHelper
 import space.altavox.ui.export.UniversalInvoiceTemplateStyle
 import space.altavox.ui.hardware.rememberSeamlessReceiptPrinter
+import space.altavox.ui.theme.JetBrainsMonoFamily
 import space.altavox.ui.theme.LocalPosColors
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -300,15 +303,35 @@ fun HomeTransactionsScreen(
                         item {
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(18.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                                 border = BorderStroke(1.dp, posColors.border)
                             ) {
-                                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(22.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                Icons.AutoMirrored.Filled.ReceiptLong,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(24.dp)
+                                            )
+                                        }
+                                    }
                                     Text("No matching transactions", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                     Text(
                                         "Tap Add New Sale below or Add Transaction above to record an invoice, purchase, expense, or payment.",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = posColors.mutedText
+                                        color = posColors.mutedText,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
                                     )
                                 }
                             }
@@ -417,9 +440,10 @@ fun HomeTransactionsScreen(
         ExtendedFloatingActionButton(
             onClick = onNavigateToPos,
             icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-            text = { Text("Add New Sale") },
+            text = { Text("Add New Sale", fontWeight = FontWeight.SemiBold) },
             modifier = Modifier
                 .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
                 .padding(16.dp)
                 .testTag("home_fab_add_new_sale")
         )
@@ -672,13 +696,14 @@ private fun SaleTransactionCard(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Column {
                     Text("Total", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
-                    Text(MoneyFormatter.format(sale.totalMinor, currency), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(MoneyFormatter.format(sale.totalMinor, currency), style = MaterialTheme.typography.titleMedium, fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold)
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     Text("Balance Due", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                     Text(
                         MoneyFormatter.format(balanceDueMinor, currency),
                         style = MaterialTheme.typography.titleSmall,
+                        fontFamily = JetBrainsMonoFamily,
                         fontWeight = FontWeight.Bold,
                         color = if (balanceDueMinor > 0L) posColors.danger else posColors.success
                     )
@@ -798,13 +823,14 @@ private fun PurchaseTransactionCard(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Column {
                     Text("Total", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
-                    Text(MoneyFormatter.format(po.totalCostMinor, currency), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(MoneyFormatter.format(po.totalCostMinor, currency), style = MaterialTheme.typography.titleMedium, fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold)
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     Text("Payable Balance", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                     Text(
                         MoneyFormatter.format(po.balanceMinor, currency),
                         style = MaterialTheme.typography.titleSmall,
+                        fontFamily = JetBrainsMonoFamily,
                         fontWeight = FontWeight.Bold,
                         color = if (po.balanceMinor > 0L) posColors.warning else posColors.success
                     )
@@ -876,7 +902,7 @@ private fun ExpenseTransactionCard(
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(expense.title, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                Text(MoneyFormatter.format(expense.amountMinor, currency), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(MoneyFormatter.format(expense.amountMinor, currency), style = MaterialTheme.typography.titleMedium, fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("${expense.paymentMethod}${if (expense.taxEnabled) " · Tax Incl." else ""}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)

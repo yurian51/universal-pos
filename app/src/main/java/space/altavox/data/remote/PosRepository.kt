@@ -72,6 +72,9 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -104,6 +107,17 @@ data class SyncRunSummary(
     val reconciliationCount: Int
 )
 
+data class TenantDiagnosticsSummary(
+    val businessId: String,
+    val branchCount: Int,
+    val memberCount: Int,
+    val productCount: Int,
+    val customerCount: Int,
+    val salesCount: Int,
+    val totalSalesVolumeMinor: Long,
+    val fetchedAtEpochMs: Long = System.currentTimeMillis()
+)
+
 class PosRepository(
     private val db: FirebaseFirestore,
     private val localDb: PosDatabase? = null,
@@ -121,12 +135,24 @@ class PosRepository(
         localEventBus = null
     )
 
+    private val _crossTenantRulesPending = MutableStateFlow(false)
+    val crossTenantRulesPending: StateFlow<Boolean> = _crossTenantRulesPending.asStateFlow()
+
     val engineRepo: EngineRepository by lazy {
-        EngineRepository(db = db, localDb = localDb, auth = auth)
+        EngineRepository(
+            db = db,
+            localDb = localDb,
+            auth = auth,
+            onAdminRulesFallback = { _crossTenantRulesPending.value = true }
+        )
     }
 
     val suiteRepo: BusinessSuiteRepository by lazy {
-        BusinessSuiteRepository(db = db, auth = auth)
+        BusinessSuiteRepository(
+            db = db,
+            auth = auth,
+            onAdminRulesFallback = { _crossTenantRulesPending.value = true }
+        )
     }
 
     private fun requireUserId(): String =
@@ -300,7 +326,7 @@ class PosRepository(
 
             // Check if user already owns/belongs to a business
             val bizSnap = db.collection("businesses")
-                .memberScopedQuery(uid, platformAdminAllowed)
+                .memberScopedQuery(uid, platformAdmin = false)
                 .limit(1)
                 .get()
                 .await()
@@ -313,7 +339,7 @@ class PosRepository(
                 businessId = existingBiz.id
                 val branchesSnap = db.collection("businesses").document(businessId)
                     .collection("branches")
-                    .memberScopedQuery(uid, platformAdminAllowed)
+                    .memberScopedQuery(uid, platformAdmin = false)
                     .limit(1)
                     .get()
                     .await()
@@ -578,28 +604,65 @@ class PosRepository(
     // -------------------------------------------------------------------------
     fun observeBusinesses(): Flow<List<Business>> {
         return safeCollectionFlow("businesses") { uid ->
+            val isAdmin = platformAdminAllowed
             db.collection("businesses")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(Business::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(
+                    uid = uid,
+                    platformAdmin = isAdmin,
+                    onPrimarySuccess = { if (isAdmin) _crossTenantRulesPending.value = false },
+                    onPermissionFallback = { if (isAdmin) _crossTenantRulesPending.value = true }
+                ) { it.toObjects(Business::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
     }
 
-    fun observeGlobalAnnouncements(): Flow<List<GlobalAnnouncement>> = flow {
-        emit(emptyList())
+    fun observeGlobalAnnouncements(): Flow<List<GlobalAnnouncement>> {
+        return safeCollectionFlow("global_announcements") {
+            db.collection("global_announcements")
+                .snapshots()
+                .map { snapshot ->
+                    val list = snapshot.toObjects(
+                        GlobalAnnouncement::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                    val visible = if (platformAdminAllowed) list else list.filter { it.status == "PUBLISHED" }
+                    visible.sortedByDescending {
+                        it.updatedAt?.toDate()?.time ?: it.createdAt?.toDate()?.time ?: 0L
+                    }
+                }
+                .catch { error ->
+                    if (error.isFirestorePermissionDenied()) {
+                        if (platformAdminAllowed) _crossTenantRulesPending.value = true
+                        emit(emptyList())
+                    } else {
+                        throw error
+                    }
+                }
+        }
     }
 
-    fun observeGlobalAnnouncementReadIds(): Flow<List<String>> = flow {
-        emit(emptyList())
+    fun observeGlobalAnnouncementReadIds(): Flow<List<String>> {
+        return safeCollectionFlow("announcement_reads") { uid ->
+            db.collection("users").document(uid)
+                .collection("announcement_reads")
+                .snapshots()
+                .map { snapshot -> snapshot.documents.map { it.id } }
+                .catch { error ->
+                    if (error.isFirestorePermissionDenied()) {
+                        emit(emptyList())
+                    } else {
+                        throw error
+                    }
+                }
+        }
     }
 
     fun observeBranches(businessId: String): Flow<List<Branch>> {
         val path = "businesses/$businessId/branches"
         return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("branches")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(Branch::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true }) {
+                    it.toObjects(Branch::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
@@ -607,9 +670,9 @@ class PosRepository(
         val path = "businesses/$businessId/warehouses"
         return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("warehouses")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(Warehouse::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true }) {
+                    it.toObjects(Warehouse::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
@@ -617,9 +680,7 @@ class PosRepository(
         val path = "businesses/$businessId/invoice_templates"
         return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("invoice_templates")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { snapshot ->
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true }) { snapshot ->
                     snapshot.documents.mapNotNull { doc ->
                         InvoiceTemplateDefinition(
                             id = doc.id,
@@ -642,9 +703,7 @@ class PosRepository(
         val path = "businesses/$businessId/integration_connections"
         return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("integration_connections")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { snapshot ->
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true }) { snapshot ->
                     snapshot.documents.mapNotNull { doc ->
                         IntegrationConnection(
                             id = doc.id,
@@ -667,9 +726,9 @@ class PosRepository(
         val path = "businesses/$businessId/members"
         return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("members")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(BusinessMember::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true }) {
+                    it.toObjects(BusinessMember::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
@@ -682,9 +741,7 @@ class PosRepository(
         return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId)
                 .collection("service_orders")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { snapshot ->
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true }) { snapshot ->
                     snapshot.documents.mapNotNull { doc ->
                         val storedBusinessId = doc.getString("businessId") ?: return@mapNotNull null
                         if (storedBusinessId != businessId) return@mapNotNull null
@@ -734,9 +791,7 @@ class PosRepository(
         val path = "businesses/$businessId/products"
         return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("products")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { snap ->
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true }) { snap ->
                     val list = snap.toObjects(Product::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     localDb?.productCacheDao()?.upsertAll(
                         list.map { p ->
@@ -790,9 +845,7 @@ class PosRepository(
             val uid = requireUserId()
             val bizRef = db.collection("businesses").document(businessId)
             val prodSnap = bizRef.collection("products")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .get()
-                .await()
+                .resilientAdminGet(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true })
             val products = prodSnap.toObjects(Product::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
             localDb?.productCacheDao()?.upsertAll(
                 products.map { p ->
@@ -835,13 +888,9 @@ class PosRepository(
             )
             // Also refresh sales and expenses collections from Firestore so real-time listeners stay warm
             bizRef.collection("sales")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .get()
-                .await()
+                .resilientAdminGet(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true })
             bizRef.collection("expenses")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .get()
-                .await()
+                .resilientAdminGet(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true })
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -870,9 +919,9 @@ class PosRepository(
         val path = "businesses/$businessId/stock_movements"
         return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("stock_movements")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(StockMovement::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true }) {
+                    it.toObjects(StockMovement::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
@@ -880,9 +929,7 @@ class PosRepository(
         val path = "businesses/$businessId/customers"
         return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("customers")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { snap ->
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true }) { snap ->
                     val list = snap.toObjects(Customer::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     localDb?.customerCacheDao()?.upsertAll(
                         list.map { c ->
@@ -908,9 +955,9 @@ class PosRepository(
         val path = "businesses/$businessId/suppliers"
         return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("suppliers")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(Supplier::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true }) {
+                    it.toObjects(Supplier::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
@@ -918,9 +965,9 @@ class PosRepository(
         val path = "businesses/$businessId/purchases"
         return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("purchases")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(PurchaseOrder::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true }) {
+                    it.toObjects(PurchaseOrder::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
@@ -928,9 +975,9 @@ class PosRepository(
         val path = "businesses/$businessId/sales"
         return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("sales")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(Sale::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true }) {
+                    it.toObjects(Sale::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
@@ -938,9 +985,9 @@ class PosRepository(
         val path = "businesses/$businessId/payments"
         return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("payments")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(PaymentRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true }) {
+                    it.toObjects(PaymentRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
@@ -948,9 +995,9 @@ class PosRepository(
         val path = "businesses/$businessId/refunds"
         return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("refunds")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(RefundRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true }) {
+                    it.toObjects(RefundRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
@@ -958,9 +1005,9 @@ class PosRepository(
         val path = "businesses/$businessId/expenses"
         return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("expenses")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(Expense::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true }) {
+                    it.toObjects(Expense::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
@@ -968,9 +1015,9 @@ class PosRepository(
         val path = "businesses/$businessId/cash_sessions"
         return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("cash_sessions")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(CashSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true }) {
+                    it.toObjects(CashSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
@@ -978,9 +1025,9 @@ class PosRepository(
         val path = "businesses/$businessId/audit_logs"
         return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("audit_logs")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(AuditLog::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true }) {
+                    it.toObjects(AuditLog::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
@@ -988,9 +1035,9 @@ class PosRepository(
         val path = "businesses/$businessId/accounts"
         return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("accounts")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(LedgerAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true }) {
+                    it.toObjects(LedgerAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
@@ -998,9 +1045,9 @@ class PosRepository(
         val path = "businesses/$businessId/journal_entries"
         return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("journal_entries")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(JournalEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true }) {
+                    it.toObjects(JournalEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
@@ -1008,9 +1055,9 @@ class PosRepository(
         val path = "businesses/$businessId/tables"
         return safeCollectionFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("tables")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(DiningTable::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true }) {
+                    it.toObjects(DiningTable::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
@@ -1417,9 +1464,7 @@ class PosRepository(
         return try {
             val uid = requireUserId()
             val memberSnap = db.collection("businesses")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .get()
-                .await()
+                .resilientAdminGet(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true })
             val matching = memberSnap.toObjects(Business::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 .firstOrNull { it.syncShareCode.equals(clean, ignoreCase = true) }
             if (matching != null) {
@@ -1695,9 +1740,7 @@ class PosRepository(
             val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
 
             val allMemberTemplates = templatesRef
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .get()
-                .await()
+                .resilientAdminGet(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true })
                 .documents
             val currentDefaultRefs = if (validated.isDefault) {
                 allMemberTemplates
@@ -1839,8 +1882,8 @@ class PosRepository(
             val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
 
             val existingDefaultWarehouseRefs = if (makeDefault) {
-                warehousesRef.memberScopedQuery(uid, platformAdminAllowed)
-                    .get().await().documents
+                warehousesRef.resilientAdminGet(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true })
+                    .documents
                     .filter { it.getString("branchId") == branchId && it.getBoolean("isDefault") == true }
                     .map { it.reference }
             } else {
@@ -1914,8 +1957,8 @@ class PosRepository(
             val warehousesRef = bizRef.collection("warehouses")
             val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
 
-            val peerWarehouseRefs = warehousesRef.memberScopedQuery(uid, platformAdminAllowed)
-                .get().await().documents
+            val peerWarehouseRefs = warehousesRef.resilientAdminGet(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true })
+                .documents
                 .filter { it.getString("branchId") == branchId && it.id != warehouseId }
                 .map { it.reference }
 
@@ -2420,7 +2463,7 @@ class PosRepository(
             require(targetWarehouseId.isNotBlank()) { "Choose a destination warehouse." }
             val bizRef = db.collection("businesses").document(business.id)
             val warehouseDocs = bizRef.collection("warehouses")
-                .memberScopedQuery(uid, platformAdminAllowed).get().await().documents
+                .resilientAdminGet(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true }).documents
             val sourceWarehouseId = sourceProduct.warehouseId.ifBlank {
                 warehouseDocs.firstOrNull {
                     it.getString("branchId") == sourceProduct.branchId && it.getBoolean("isDefault") == true
@@ -2438,7 +2481,7 @@ class PosRepository(
                 "Transfers are limited to warehouses in the same branch."
             }
             val productsRef = bizRef.collection("products")
-            val productDocs = productsRef.memberScopedQuery(uid, platformAdminAllowed).get().await().documents
+            val productDocs = productsRef.resilientAdminGet(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true }).documents
             val existingDestination = productDocs.firstOrNull {
                 it.getString("branchId") == sourceProduct.branchId &&
                     it.getString("warehouseId") == targetWarehouseId &&
@@ -2604,9 +2647,7 @@ class PosRepository(
 
             // Look up matching SKU in destination branch if it already exists (single-filter query, no composite index needed)
             val branchProductsSnap = bizRef.collection("products")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .get()
-                .await()
+                .resilientAdminGet(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true })
             val existingDestDoc = branchProductsSnap.documents.firstOrNull {
                 it.getString("branchId") == targetBranchId && it.getString("sku") == sourceProduct.sku
             }
@@ -3615,9 +3656,7 @@ class PosRepository(
         var nextInvoiceSeq = runCatching {
             val existingDocs = db.collection("businesses").document(business.id)
                 .collection("sales")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .get()
-                .await()
+                .resilientAdminGet(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true })
                 .documents
             val maxExisting = existingDocs.mapNotNull { doc ->
                 val rec = doc.getString("receiptNumber").orEmpty()
@@ -3871,9 +3910,7 @@ class PosRepository(
             val bizRef = db.collection("businesses").document(business.id)
             val saleRef = bizRef.collection("sales").document(sale.id)
             val paymentDocs = bizRef.collection("payments")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .get()
-                .await()
+                .resilientAdminGet(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true })
                 .documents
                 .filter { it.getString("saleId") == sale.id }
             val creditAmountToReverse = paymentDocs
@@ -4414,9 +4451,7 @@ class PosRepository(
 
             val candidateDuplicateRefs = if (normalizedProviderTxId.isNotBlank()) {
                 bizRef.collection("payments")
-                    .memberScopedQuery(uid, platformAdminAllowed)
-                    .get()
-                    .await()
+                    .resilientAdminGet(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true })
                     .documents
                     .filter { it.id != payment.id && it.getString("providerTxId") == normalizedProviderTxId }
                     .map { it.reference }
@@ -5433,9 +5468,7 @@ class PosRepository(
             val bizRef = db.collection("businesses").document(business.id)
             val memberRef = bizRef.collection("members").document(cleanStaffUid)
             val existingSnap = bizRef.collection("members")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .get()
-                .await()
+                .resilientAdminGet(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true })
                 .documents
                 .firstOrNull { it.id == cleanStaffUid }
 
@@ -5582,9 +5615,7 @@ class PosRepository(
         val refsToUpdate = mutableListOf<com.google.firebase.firestore.DocumentReference>()
         for (col in mutableCollections) {
             val docs = bizRef.collection(col)
-                .memberScopedQuery(callerUid, platformAdminAllowed)
-                .get()
-                .await()
+                .resilientAdminGet(callerUid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true })
                 .documents
             docs.forEach { d ->
                 if (d.reference != skipRef) {
@@ -5836,7 +5867,7 @@ class PosRepository(
             // 1. Discover all businesses associated with this user
             val bizDocs = runCatching {
                 db.collection("businesses")
-                    .memberScopedQuery(uid, platformAdminAllowed)
+                    .memberScopedQuery(uid, platformAdmin = false)
                     .get()
                     .await()
                     .documents
@@ -5874,7 +5905,7 @@ class PosRepository(
                 for (sub in ownerDeletableSubcollections) {
                     runCatching {
                         val subDocs = bizRef.collection(sub)
-                            .memberScopedQuery(uid, platformAdminAllowed)
+                            .memberScopedQuery(uid, platformAdmin = false)
                             .get()
                             .await()
                             .documents
@@ -5896,7 +5927,7 @@ class PosRepository(
                 }
                 runCatching {
                     val memberDocs = bizRef.collection("members")
-                        .memberScopedQuery(uid, platformAdminAllowed)
+                        .memberScopedQuery(uid, platformAdmin = false)
                         .get()
                         .await()
                         .documents
@@ -5947,6 +5978,173 @@ class PosRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Platform Super Admin & Global Broadcast Operations
+    // -------------------------------------------------------------------------
+    suspend fun markGlobalAnnouncementRead(announcementId: String): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val cleanId = sanitizeId(announcementId)
+            db.collection("users").document(uid)
+                .collection("announcement_reads").document(cleanId)
+                .set(
+                    mapOf(
+                        "announcementId" to cleanId,
+                        "readAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "users/announcement_reads")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun publishGlobalAnnouncement(
+        title: String,
+        message: String,
+        severity: String,
+        targetRoute: String
+    ): Result<String> {
+        if (!platformAdminAllowed) {
+            return Result.failure(SecurityException("Platform super-admin privileges required."))
+        }
+        return try {
+            val user = auth.currentUser ?: throw IllegalStateException("Authentication required.")
+            val uid = user.uid
+            val email = user.email?.takeIf { it.isNotBlank() }
+                ?: user.providerData.firstNotNullOfOrNull { it.email?.takeIf(String::isNotBlank) }
+                ?: ""
+            val cleanTitle = title.trim().take(120)
+            val cleanMessage = message.trim().take(600)
+            require(cleanTitle.length >= 2) { "Announcement title must be at least 2 characters." }
+            require(cleanMessage.length >= 3) { "Announcement message must be at least 3 characters." }
+            val cleanSeverity = severity.trim().uppercase().takeIf { it in setOf("INFO", "WARNING", "CRITICAL") } ?: "INFO"
+            val cleanRoute = targetRoute.trim().uppercase().ifBlank { "DASHBOARD" }.take(40)
+            val id = newDocId("ann")
+            db.collection("global_announcements").document(id)
+                .set(
+                    mapOf(
+                        "title" to cleanTitle,
+                        "message" to cleanMessage,
+                        "severity" to cleanSeverity,
+                        "targetRoute" to cleanRoute,
+                        "status" to "PUBLISHED",
+                        "createdByUid" to uid,
+                        "createdByEmail" to email.take(160),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "global_announcements")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateGlobalAnnouncementStatus(
+        announcementId: String,
+        status: String
+    ): Result<Unit> {
+        if (!platformAdminAllowed) {
+            return Result.failure(SecurityException("Platform super-admin privileges required."))
+        }
+        return try {
+            requireUserId()
+            val cleanId = sanitizeId(announcementId)
+            val cleanStatus = if (status.trim().equals("ARCHIVED", ignoreCase = true)) "ARCHIVED" else "PUBLISHED"
+            db.collection("global_announcements").document(cleanId)
+                .update(
+                    mapOf(
+                        "status" to cleanStatus,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "global_announcements/$announcementId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteGlobalAnnouncement(announcementId: String): Result<Unit> {
+        if (!platformAdminAllowed) {
+            return Result.failure(SecurityException("Platform super-admin privileges required."))
+        }
+        return try {
+            requireUserId()
+            val cleanId = sanitizeId(announcementId)
+            db.collection("global_announcements").document(cleanId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "global_announcements/$announcementId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchPlatformTenantSnapshot(businessId: String): Result<TenantDiagnosticsSummary> {
+        if (!platformAdminAllowed) {
+            return Result.failure(SecurityException("Platform super-admin privileges required."))
+        }
+        return try {
+            val uid = requireUserId()
+            val cleanBizId = sanitizeId(businessId)
+            val bizRef = db.collection("businesses").document(cleanBizId)
+            var fellBack = false
+            val onFallback = {
+                fellBack = true
+                _crossTenantRulesPending.value = true
+            }
+            val branchesCount = bizRef.collection("branches").resilientAdminGet(uid, true, onPermissionFallback = onFallback).size()
+            val membersCount = bizRef.collection("members").resilientAdminGet(uid, true, onPermissionFallback = onFallback).size()
+            val productsCount = bizRef.collection("products").resilientAdminGet(uid, true, onPermissionFallback = onFallback).size()
+            val customersCount = bizRef.collection("customers").resilientAdminGet(uid, true, onPermissionFallback = onFallback).size()
+            val salesSnap = bizRef.collection("sales").resilientAdminGet(uid, true, onPermissionFallback = onFallback)
+            if (fellBack) {
+                val bizDoc = runCatching { bizRef.get().await() }.getOrNull()
+                val ownerId = bizDoc?.getString("ownerId").orEmpty()
+                val memberUids = (bizDoc?.get("memberUids") as? List<*>)?.filterIsInstance<String>().orEmpty()
+                if (ownerId != uid && uid !in memberUids) {
+                    return Result.failure(
+                        SecurityException("Deploy updated firestore.rules to Firebase Console to inspect external tenant diagnostics.")
+                    )
+                }
+            }
+            val sales = salesSnap.toObjects(Sale::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            val volumeMinor = sales
+                .filter { it.status in setOf("COMPLETED", "PARTIALLY_REFUNDED", "REFUNDED") }
+                .sumOf { (it.totalMinor - it.refundedMinor).coerceAtLeast(0L) }
+            Result.success(
+                TenantDiagnosticsSummary(
+                    businessId = cleanBizId,
+                    branchCount = branchesCount,
+                    memberCount = membersCount,
+                    productCount = productsCount,
+                    customerCount = customersCount,
+                    salesCount = sales.size,
+                    totalSalesVolumeMinor = volumeMinor
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, "businesses/$businessId/diagnostics")
             Result.failure(e)
         }
     }

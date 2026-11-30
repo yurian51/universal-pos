@@ -17,6 +17,7 @@ import space.altavox.data.local.Product as LocalProduct
 import space.altavox.data.local.ProductDao
 import space.altavox.data.remote.PosRepository
 import space.altavox.data.remote.SaleSubmissionResult
+import space.altavox.data.remote.TenantDiagnosticsSummary
 import space.altavox.data.security.PosPreferencesStore
 import space.altavox.ui.export.ExportReportSelection
 import dagger.assisted.Assisted
@@ -40,7 +41,6 @@ import space.altavox.domain.finance.SaleTotals
 import space.altavox.domain.finance.TrialBalanceRow
 import space.altavox.domain.finance.SplitPaymentEntry
 import space.altavox.domain.finance.TaxCalculationType
-import space.altavox.domain.finance.TrialBalanceRow
 import space.altavox.domain.model.AuditLog
 import space.altavox.domain.model.Branch
 import space.altavox.domain.model.Business
@@ -209,8 +209,11 @@ data class PosLocalState(
     val isBootstrapping: Boolean = true,
     val isPlatformAdmin: Boolean = false,
     val userProfile: UserProfile? = null,
+    val personalBusinessId: String = "",
     val activeBusinessId: String = "",
     val activeBranchId: String = "",
+    val tenantDiagnostics: Map<String, TenantDiagnosticsSummary> = emptyMap(),
+    val inspectingDiagnosticsBusinessId: String? = null,
     val language: String = "en",
     val isOfflineMode: Boolean = false,
     val isDashboardRefreshing: Boolean = false,
@@ -246,6 +249,10 @@ data class PosUiState(
     val snackbarMessage: String? = null,
     val userProfile: UserProfile? = null,
     val isPlatformAdmin: Boolean = false,
+    val crossTenantRulesPending: Boolean = false,
+    val personalBusinessId: String = "",
+    val tenantDiagnostics: Map<String, TenantDiagnosticsSummary> = emptyMap(),
+    val inspectingDiagnosticsBusinessId: String? = null,
     val globalAnnouncements: List<GlobalAnnouncement> = emptyList(),
     val globalAnnouncementReadIds: Set<String> = emptySet(),
     val businesses: List<Business> = emptyList(),
@@ -320,6 +327,14 @@ data class PosUiState(
 
     val quotations: List<Sale>
         get() = sales.filter { it.status == "QUOTATION" }
+
+    val isInspectingExternalTenant: Boolean
+        get() {
+            val uid = userProfile?.userId.orEmpty()
+            val biz = activeBusiness ?: return false
+            if (!isPlatformAdmin || uid.isBlank()) return false
+            return biz.ownerId != uid && uid !in biz.memberUids
+        }
 }
 
 private data class CoreBusinessData(
@@ -335,7 +350,8 @@ private data class CoreBusinessData(
 private data class PlatformUiData(
     val businesses: List<Business> = emptyList(),
     val announcements: List<GlobalAnnouncement> = emptyList(),
-    val readAnnouncementIds: Set<String> = emptySet()
+    val readAnnouncementIds: Set<String> = emptySet(),
+    val crossTenantRulesPending: Boolean = false
 )
 
 private data class LedgerBusinessData(
@@ -391,12 +407,14 @@ class PosViewModel @AssistedInject constructor(
     private val platformUiDataFlow = combine(
         safeRepoFlow(emptyList()) { repository.observeBusinesses() },
         safeRepoFlow(emptyList()) { repository.observeGlobalAnnouncements() },
-        safeRepoFlow(emptyList()) { repository.observeGlobalAnnouncementReadIds() }
-    ) { businesses, announcements, readIds ->
+        safeRepoFlow(emptyList()) { repository.observeGlobalAnnouncementReadIds() },
+        repository.crossTenantRulesPending
+    ) { businesses, announcements, readIds, rulesPending ->
         PlatformUiData(
             businesses = businesses,
             announcements = announcements,
-            readAnnouncementIds = readIds.toSet()
+            readAnnouncementIds = readIds.toSet(),
+            crossTenantRulesPending = rulesPending
         )
     }
     val serviceOrders: StateFlow<List<ServiceOrderEntity>> = activeBizIdFlow
@@ -588,6 +606,7 @@ class PosViewModel @AssistedInject constructor(
                         isBootstrapping = false,
                         isPlatformAdmin = isPlatformAdmin,
                         userProfile = profile,
+                        personalBusinessId = initialBusinessId,
                         activeBusinessId = initialBusinessId,
                         activeBranchId = profile.activeBranchId,
                         language = preferredLanguage,
@@ -807,12 +826,20 @@ class PosViewModel @AssistedInject constructor(
                 cashSessions = ledger.cashSessions
             )
         }
+        val resolvedPersonalBusinessId = platform.businesses
+            .firstOrNull { it.ownerId == currentUserId || currentUserId in it.memberUids }
+            ?.id
+            ?: local.personalBusinessId
         PosUiState(
             isBootstrapping = local.isBootstrapping,
             errorMessage = local.errorMessage,
             snackbarMessage = local.snackbarMessage,
             userProfile = local.userProfile,
             isPlatformAdmin = local.isPlatformAdmin,
+            crossTenantRulesPending = platform.crossTenantRulesPending,
+            personalBusinessId = resolvedPersonalBusinessId,
+            tenantDiagnostics = local.tenantDiagnostics,
+            inspectingDiagnosticsBusinessId = local.inspectingDiagnosticsBusinessId,
             globalAnnouncements = platform.announcements,
             globalAnnouncementReadIds = platform.readAnnouncementIds,
             businesses = platform.businesses,
@@ -3790,6 +3817,100 @@ class PosViewModel @AssistedInject constructor(
             )
         }
         return list
+    }
+
+    // -------------------------------------------------------------------------
+    // Platform Super Admin & Global Broadcast Actions
+    // -------------------------------------------------------------------------
+    fun returnToOwnWorkspace() {
+        val current = uiState.value
+        val ownBizId = current.businesses
+            .firstOrNull { it.ownerId == currentUserId || currentUserId in it.memberUids }
+            ?.id
+            ?: current.personalBusinessId
+        if (ownBizId.isBlank()) {
+            notify(if (current.language == "sw") "Biashara yako haikupatikana" else "Own workspace not found")
+            return
+        }
+        switchBusiness(ownBizId)
+    }
+
+    fun inspectTenantDiagnostics(businessId: String) {
+        if (!uiState.value.isPlatformAdmin) return
+        viewModelScope.launch {
+            localState.update { it.copy(inspectingDiagnosticsBusinessId = businessId) }
+            val result = withContext(Dispatchers.IO) {
+                repository.fetchPlatformTenantSnapshot(businessId)
+            }
+            result.onSuccess { summary ->
+                localState.update { cur ->
+                    cur.copy(
+                        inspectingDiagnosticsBusinessId = null,
+                        tenantDiagnostics = cur.tenantDiagnostics + (businessId to summary)
+                    )
+                }
+            }.onFailure { err ->
+                localState.update { it.copy(inspectingDiagnosticsBusinessId = null) }
+                notify(err.message ?: "Failed to inspect tenant telemetry")
+            }
+        }
+    }
+
+    fun publishGlobalAnnouncement(
+        title: String,
+        message: String,
+        severity: String,
+        targetRoute: String
+    ) {
+        if (!uiState.value.isPlatformAdmin) {
+            notify("Platform super-admin privileges required")
+            return
+        }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                repository.publishGlobalAnnouncement(title, message, severity, targetRoute)
+            }
+            result.onSuccess {
+                notify(if (localState.value.language == "sw") "Tangazo limechapishwa kwa watumiaji wote" else "Global announcement published to all workspaces")
+            }.onFailure { err ->
+                notify(err.message ?: "Failed to publish announcement")
+            }
+        }
+    }
+
+    fun toggleGlobalAnnouncementStatus(announcementId: String, currentStatus: String) {
+        if (!uiState.value.isPlatformAdmin) return
+        val nextStatus = if (currentStatus == "PUBLISHED") "ARCHIVED" else "PUBLISHED"
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                repository.updateGlobalAnnouncementStatus(announcementId, nextStatus)
+            }.onSuccess {
+                notify("Announcement marked $nextStatus")
+            }.onFailure { err ->
+                notify(err.message ?: "Failed to update announcement status")
+            }
+        }
+    }
+
+    fun deleteGlobalAnnouncement(announcementId: String) {
+        if (!uiState.value.isPlatformAdmin) return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                repository.deleteGlobalAnnouncement(announcementId)
+            }.onSuccess {
+                notify("Announcement deleted")
+            }.onFailure { err ->
+                notify(err.message ?: "Failed to delete announcement")
+            }
+        }
+    }
+
+    fun markGlobalAnnouncementRead(announcementId: String) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                repository.markGlobalAnnouncementRead(announcementId)
+            }
+        }
     }
 
     private companion object {

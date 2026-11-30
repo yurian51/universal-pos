@@ -2364,4 +2364,120 @@ test("Business suite subcollections enforce tenant isolation, schema validation,
   );
 });
 
+test("Platform Super Admin can read cross-tenant businesses and publish global announcements while private DMs remain private", async () => {
+  await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("businesses").doc("biz_1").collection("products").doc("prod_1").set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID],
+      branchId: "br_1",
+      name: "Thermal Paper 80mm",
+      sku: "TP-80",
+      category: "Supplies",
+      unit: "Roll",
+      purchasePriceMinor: 1500,
+      sellingPriceMinor: 3000,
+      wholesalePriceMinor: 2500,
+      taxRateBps: 1800,
+      stockQty: 40,
+      minStockLevel: 5,
+      isActive: true,
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    });
+    await db.collection("businesses").doc("biz_1").collection("conversations").doc("dm_secret").set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID],
+      name: "Private DM",
+      channelType: "DM",
+      branchId: "br_1",
+      topic: "Confidential",
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    });
+  });
+
+  const adminUid = "super_admin_uid_1";
+  const adminDb = testEnv.authenticatedContext(adminUid, {
+    email: "altavoxtechnologies@gmail.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "google.com" },
+  }).firestore();
+  const unverifiedAdminDb = testEnv.authenticatedContext("super_admin_unverified", {
+    email: "yurianarshad@gmail.com",
+    email_verified: false,
+    firebase: { sign_in_provider: "password" },
+  }).firestore();
+  const regularDb = testEnv.authenticatedContext(BOB_UID, {
+    email: "rival@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  }).firestore();
+
+  // Verified platform admin can list/get businesses and operational subcollections
+  await assertSucceeds(adminDb.collection("businesses").get());
+  await assertSucceeds(adminDb.collection("businesses").doc("biz_1").get());
+  await assertSucceeds(adminDb.collection("businesses").doc("biz_1").collection("products").get());
+  await assertSucceeds(adminDb.collection("businesses").doc("biz_1").collection("products").doc("prod_1").get());
+
+  // Unverified admin email cannot bypass tenant isolation
+  await assertFails(unverifiedAdminDb.collection("businesses").get());
+  await assertFails(unverifiedAdminDb.collection("businesses").doc("biz_1").get());
+
+  // Private DMs remain hidden even from platform admins
+  await assertFails(adminDb.collection("businesses").doc("biz_1").collection("conversations").doc("dm_secret").get());
+
+  // Platform admin can publish, update, and delete global_announcements
+  const annRef = adminDb.collection("global_announcements").doc("ann_1");
+  await assertSucceeds(annRef.set({
+    title: "System Upgrade Notice",
+    message: "Inventory barcode scanner v2 is now live across all branches.",
+    severity: "INFO",
+    targetRoute: "DASHBOARD",
+    status: "PUBLISHED",
+    createdByUid: adminUid,
+    createdByEmail: "altavoxtechnologies@gmail.com",
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+
+  // Regular users can read global announcements & save own read receipts, but cannot publish/edit/delete
+  await assertSucceeds(regularDb.collection("global_announcements").get());
+  await assertFails(regularDb.collection("global_announcements").doc("ann_fake").set({
+    title: "Fake Alert",
+    message: "Unauthorized announcement",
+    severity: "CRITICAL",
+    targetRoute: "DASHBOARD",
+    status: "PUBLISHED",
+    createdByUid: BOB_UID,
+    createdByEmail: "rival@example.com",
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+  await assertFails(regularDb.collection("global_announcements").doc("ann_1").update({
+    status: "ARCHIVED",
+    updatedAt: nowTs(),
+  }));
+  await assertSucceeds(
+    regularDb.collection("users").doc(BOB_UID).collection("announcement_reads").doc("ann_1").set({
+      announcementId: "ann_1",
+      readAt: nowTs(),
+    })
+  );
+  await assertFails(
+    regularDb.collection("users").doc(ALICE_UID).collection("announcement_reads").doc("ann_1").set({
+      announcementId: "ann_1",
+      readAt: nowTs(),
+    })
+  );
+
+  // Admin can archive and delete
+  await assertSucceeds(annRef.update({ status: "ARCHIVED", updatedAt: nowTs() }));
+  await assertSucceeds(annRef.delete());
+});
+
+
 

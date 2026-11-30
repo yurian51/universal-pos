@@ -17,6 +17,12 @@ service cloud.firestore {
       return request.auth != null && request.auth.token.email_verified == true;
     }
 
+    function isPlatformAdmin() {
+      return isSignedIn() &&
+             request.auth.token.email is string &&
+             request.auth.token.email.lower() in ['yurianarshad@gmail.com', 'altavoxtechnologies@gmail.com'];
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -61,11 +67,11 @@ service cloud.firestore {
     }
 
     function canGetBusinessSubdoc(businessId) {
-      return isSignedIn() && (
+      return isPlatformAdmin() || (isSignedIn() && (
         (resource == null || resource.data == null)
           ? isBusinessMember(businessId)
           : isMemberOfDoc(existing())
-      );
+      ));
     }
 
     function memberPath(businessId) {
@@ -845,6 +851,38 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidGlobalAnnouncement(data) {
+      return sMax(data.title, 120) && data.title.size() >= 2 &&
+             sMax(data.message, 600) && data.message.size() >= 3 &&
+             data.severity in ['INFO', 'WARNING', 'CRITICAL'] &&
+             sMax(data.targetRoute, 40) && data.targetRoute.size() >= 1 &&
+             data.status in ['PUBLISHED', 'ARCHIVED'] &&
+             isValidId(data.createdByUid) &&
+             optStr(data, 'createdByEmail', 160) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // -------------------------------------------------------------------------
+    // /global_announcements/{announcementId}
+    // -------------------------------------------------------------------------
+    match /global_announcements/{announcementId} {
+      allow get, list: if isSignedIn();
+      allow create: if isPlatformAdmin() &&
+                       isValidId(announcementId) &&
+                       incoming().createdByUid == request.auth.uid &&
+                       incoming().keys().hasAll(['title', 'message', 'severity', 'targetRoute', 'status', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['title', 'message', 'severity', 'targetRoute', 'status', 'createdByUid', 'createdByEmail', 'createdAt', 'updatedAt']) &&
+                       isValidGlobalAnnouncement(incoming());
+      allow update: if isPlatformAdmin() &&
+                       isValidId(announcementId) &&
+                       incoming().createdByUid == existing().createdByUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidGlobalAnnouncement(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'message', 'severity', 'targetRoute', 'status', 'updatedAt']);
+      allow delete: if isPlatformAdmin() && isValidId(announcementId);
+    }
+
     // -------------------------------------------------------------------------
     // /users/{userId}
     // -------------------------------------------------------------------------
@@ -865,6 +903,17 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'activeBusinessId', 'activeBranchId', 'language', 'photoPath', 'updatedAt']);
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+
+      match /announcement_reads/{announcementId} {
+        allow get, list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+        allow create, update: if isSignedIn() &&
+                                 isValidId(userId) &&
+                                 isValidId(announcementId) &&
+                                 request.auth.uid == userId &&
+                                 incoming().announcementId == announcementId &&
+                                 isValidTimestamp(incoming().readAt);
+        allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      }
     }
 
     // -------------------------------------------------------------------------
@@ -888,8 +937,8 @@ service cloud.firestore {
     // /businesses/{businessId}
     // -------------------------------------------------------------------------
     match /businesses/{businessId} {
-      allow get: if isSignedIn() && isValidId(businessId) && isMemberOfDoc(existing());
-      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+      allow get: if isPlatformAdmin() || (isSignedIn() && isValidId(businessId) && isMemberOfDoc(existing()));
+      allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
       allow create: if isSignedIn() &&
                        isValidId(businessId) &&
                        incoming().ownerId == request.auth.uid &&
@@ -913,7 +962,7 @@ service cloud.firestore {
       // Branches
       match /branches/{branchId} {
         allow get: if isValidId(businessId) && isValidId(branchId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(branchId) &&
                          isValidBranch(incoming()) &&
@@ -931,7 +980,7 @@ service cloud.firestore {
       // Warehouses
       match /warehouses/{warehouseId} {
         allow get: if isValidId(businessId) && isValidId(warehouseId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(warehouseId) &&
                          isValidWarehouse(incoming()) &&
@@ -952,7 +1001,7 @@ service cloud.firestore {
       // adapters must write provider evidence using Admin SDK.
       match /integration_connections/{connectionId} {
         allow get: if isValidId(businessId) && isValidId(connectionId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(connectionId) &&
                          hasPermission(businessId, 'MANAGE_SETTINGS') &&
@@ -1006,7 +1055,7 @@ service cloud.firestore {
       // data must never be fabricated by this template collection.
       match /invoice_templates/{templateId} {
         allow get: if isValidId(businessId) && isValidId(templateId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(templateId) &&
                          hasPermission(businessId, 'MANAGE_SETTINGS') &&
@@ -1049,8 +1098,8 @@ service cloud.firestore {
 
       // Members / RBAC
       match /members/{memberId} {
-        allow get: if isSignedIn() && isValidId(businessId) && isValidId(memberId) && ((resource == null || resource.data == null) ? isBusinessMember(businessId) : isMemberOfDoc(existing()));
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow get: if isPlatformAdmin() || (isSignedIn() && isValidId(businessId) && isValidId(memberId) && ((resource == null || resource.data == null) ? isBusinessMember(businessId) : isMemberOfDoc(existing())));
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(memberId) &&
                          isValidMember(incoming()) &&
@@ -1122,8 +1171,8 @@ service cloud.firestore {
 
       // Products
       match /products/{productId} {
-        allow get: if isSignedIn() && isValidId(businessId) && isValidId(productId) && ((resource == null || resource.data == null) ? isBusinessMember(businessId) : isMemberOfDoc(existing()));
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow get: if isPlatformAdmin() || (isSignedIn() && isValidId(businessId) && isValidId(productId) && ((resource == null || resource.data == null) ? isBusinessMember(businessId) : isMemberOfDoc(existing())));
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(productId) &&
                          isValidProduct(incoming()) &&
@@ -1138,8 +1187,8 @@ service cloud.firestore {
       // Service Orders (stationery, commercial printing and other service jobs)
       match /service_orders/{orderId} {
         allow get: if isValidId(businessId) && isValidId(orderId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() &&
-                       (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow list: if isPlatformAdmin() || (isSignedIn() &&
+                       (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(orderId) &&
                          isValidId(incoming().branchId) &&
@@ -1185,7 +1234,7 @@ service cloud.firestore {
   // Stocktake sessions are immutable after submission except for one approval transition.
   match /stocktakes/{stocktakeId} {
     allow get: if isValidId(businessId) && isValidId(stocktakeId) && canGetBusinessSubdoc(businessId);
-    allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+    allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
     allow create: if isSignedIn() &&
       isValidId(businessId) && isValidId(stocktakeId) &&
       isValidStocktake(incoming()) && incoming().status == 'PENDING_APPROVAL' &&
@@ -1206,7 +1255,7 @@ service cloud.firestore {
   match /stock_movements/{movementId} {
 
         allow get: if isValidId(businessId) && isValidId(movementId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(movementId) &&
                          isValidStockMovement(incoming()) &&
@@ -1224,7 +1273,7 @@ service cloud.firestore {
       // Customers
       match /customers/{customerId} {
         allow get: if isValidId(businessId) && isValidId(customerId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(customerId) &&
                          isValidCustomer(incoming()) &&
@@ -1249,7 +1298,7 @@ service cloud.firestore {
       // Suppliers
       match /suppliers/{supplierId} {
         allow get: if isValidId(businessId) && isValidId(supplierId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(supplierId) &&
                          isValidSupplier(incoming()) &&
@@ -1272,7 +1321,7 @@ service cloud.firestore {
       // Purchase Orders
       match /purchases/{purchaseId} {
         allow get: if isValidId(businessId) && isValidId(purchaseId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(purchaseId) &&
                          isValidPurchase(incoming()) &&
@@ -1340,8 +1389,8 @@ service cloud.firestore {
 
       // Sales (Never silently deletable; terminal states locked)
       match /sales/{saleId} {
-        allow get: if isSignedIn() && isValidId(businessId) && isValidId(saleId) && ((resource == null || resource.data == null) ? isBusinessMember(businessId) : isMemberOfDoc(existing()));
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow get: if isPlatformAdmin() || (isSignedIn() && isValidId(businessId) && isValidId(saleId) && ((resource == null || resource.data == null) ? isBusinessMember(businessId) : isMemberOfDoc(existing())));
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(saleId) &&
                          isValidSale(incoming()) &&
@@ -1356,8 +1405,8 @@ service cloud.firestore {
 
       // Payments (Never silently deletable; reconciliation gated by finance permission)
       match /payments/{paymentId} {
-        allow get: if isSignedIn() && isValidId(businessId) && isValidId(paymentId) && ((resource == null || resource.data == null) ? isBusinessMember(businessId) : isMemberOfDoc(existing()));
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow get: if isPlatformAdmin() || (isSignedIn() && isValidId(businessId) && isValidId(paymentId) && ((resource == null || resource.data == null) ? isBusinessMember(businessId) : isMemberOfDoc(existing())));
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(paymentId) &&
                          isValidPayment(incoming()) &&
@@ -1379,8 +1428,8 @@ service cloud.firestore {
 
       // Refunds (Immutable Ledger)
       match /refunds/{refundId} {
-        allow get: if isSignedIn() && isValidId(businessId) && isValidId(refundId) && ((resource == null || resource.data == null) ? isBusinessMember(businessId) : isMemberOfDoc(existing()));
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow get: if isPlatformAdmin() || (isSignedIn() && isValidId(businessId) && isValidId(refundId) && ((resource == null || resource.data == null) ? isBusinessMember(businessId) : isMemberOfDoc(existing())));
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(refundId) &&
                          isValidRefund(incoming()) &&
@@ -1393,7 +1442,7 @@ service cloud.firestore {
       // Expenses (Immutable once posted to double-entry General Ledger)
       match /expenses/{expenseId} {
         allow get: if isValidId(businessId) && isValidId(expenseId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(expenseId) &&
                          isValidExpense(incoming()) &&
@@ -1406,7 +1455,7 @@ service cloud.firestore {
       // Cash Drawer Sessions
       match /cash_sessions/{sessionId} {
         allow get: if isValidId(businessId) && isValidId(sessionId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(sessionId) &&
                          isValidCashSession(incoming()) &&
@@ -1432,7 +1481,7 @@ service cloud.firestore {
       // Audit Logs (Immutable Append-Only)
       match /audit_logs/{logId} {
         allow get: if isValidId(businessId) && isValidId(logId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(logId) &&
                          isValidAuditLog(incoming()) &&
@@ -1445,7 +1494,7 @@ service cloud.firestore {
       // Double-Entry Chart of Accounts
       match /accounts/{accountId} {
         allow get: if isValidId(businessId) && isValidId(accountId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(accountId) &&
                          isValidLedgerAccount(incoming()) &&
@@ -1466,7 +1515,7 @@ service cloud.firestore {
       // Double-Entry General Ledger Journal Entries (Immutable & Balanced: Debits == Credits)
       match /journal_entries/{entryId} {
         allow get: if isValidId(businessId) && isValidId(entryId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(entryId) &&
                          isValidJournalEntry(incoming()) &&
@@ -1485,7 +1534,7 @@ service cloud.firestore {
       // Restaurant & Hospitality Dining Tables / Kitchen Tickets
       match /tables/{tableId} {
         allow get: if isValidId(businessId) && isValidId(tableId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(tableId) &&
                          isValidDiningTable(incoming()) &&
@@ -1503,9 +1552,9 @@ service cloud.firestore {
 
       // QHSE Field Safety Reports and Corrective Actions
       match /qhse_events/{eventId} {
-        allow get: if isValidId(businessId) && isValidId(eventId) &&
-                      canViewQhseEvent(businessId, resource == null ? null : resource.data);
-        allow list: if isValidId(businessId) && canViewQhseEvent(businessId, resource.data);
+        allow get: if isPlatformAdmin() || (isValidId(businessId) && isValidId(eventId) &&
+                      canViewQhseEvent(businessId, resource == null ? null : resource.data));
+        allow list: if isPlatformAdmin() || (isValidId(businessId) && canViewQhseEvent(businessId, resource.data));
         allow create: if isSignedIn() && isValidId(businessId) && isValidId(eventId) &&
                          isValidQhseEvent(incoming()) &&
                          incoming().reportedByUid == request.auth.uid &&
@@ -1537,7 +1586,7 @@ service cloud.firestore {
       // Engine 03: Profit Protection Risk Alerts
       match /risk_alerts/{alertId} {
         allow get: if isValidId(businessId) && isValidId(alertId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() && isValidId(businessId) && isValidId(alertId) &&
                          incoming().title is string && incoming().title.size() >= 2 && incoming().title.size() <= 160 &&
                          incoming().status in ['OPEN', 'INVESTIGATING', 'RESOLVED', 'FALSE_POSITIVE'] &&
@@ -1557,7 +1606,7 @@ service cloud.firestore {
       // Engine 02: Digital Twin Simulation Scenarios (Non-Authoritative)
       match /simulations/{simulationId} {
         allow get: if isValidId(businessId) && isValidId(simulationId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() && isValidId(businessId) && isValidId(simulationId) &&
                          incoming().name is string && incoming().name.size() >= 2 && incoming().name.size() <= 140 &&
                          incoming().createdByUid == request.auth.uid &&
@@ -1572,7 +1621,7 @@ service cloud.firestore {
       // Engine 04: Manufacturing BOMs & Production Orders
       match /boms/{bomId} {
         allow get: if isValidId(businessId) && isValidId(bomId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() && isValidId(businessId) && isValidId(bomId) &&
                          isValidId(incoming().finishedProductId) &&
                          incoming().outputQtyPerBatch is int && incoming().outputQtyPerBatch >= 1 &&
@@ -1589,7 +1638,7 @@ service cloud.firestore {
 
       match /production_orders/{orderId} {
         allow get: if isValidId(businessId) && isValidId(orderId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() && isValidId(businessId) && isValidId(orderId) &&
                          isValidId(incoming().bomId) && isValidId(incoming().finishedProductId) &&
                          incoming().plannedQty is int && incoming().plannedQty >= 1 &&
@@ -1609,7 +1658,7 @@ service cloud.firestore {
       // Engine 06: Digital Commerce Warranties
       match /warranty_records/{warrantyId} {
         allow get: if isValidId(businessId) && isValidId(warrantyId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() && isValidId(businessId) && isValidId(warrantyId) &&
                          isValidId(incoming().productId) &&
                          incoming().warrantyMonths is int && incoming().warrantyMonths >= 1 &&
@@ -1685,7 +1734,7 @@ service cloud.firestore {
       // Engine 09: Business Health Score Snapshots (Immutable History)
       match /health_snapshots/{snapshotId} {
         allow get: if isValidId(businessId) && isValidId(snapshotId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() && isValidId(businessId) && isValidId(snapshotId) &&
                          incoming().overallScore is int && incoming().overallScore >= 0 && incoming().overallScore <= 100 &&
                          incoming().confidencePct is int && incoming().confidencePct >= 0 && incoming().confidencePct <= 100 &&
@@ -1699,7 +1748,7 @@ service cloud.firestore {
       // Engine 10: Marketplace Integration Connections
       match /integration_connections/{connectionId} {
         allow get: if isValidId(businessId) && isValidId(connectionId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() && isValidId(businessId) && isValidId(connectionId) &&
                          incoming().appKey is string && incoming().appKey.size() >= 2 && incoming().appKey.size() <= 80 &&
                          incoming().status in ['CATALOG_ONLY', 'CONFIGURED', 'SANDBOX_TESTED', 'DISABLED'] &&
@@ -1718,7 +1767,7 @@ service cloud.firestore {
       // Business Suite Sales Documents (Sale Orders, Pro-forma, Delivery Challans, Recurring Invoices)
       match /sale_documents/{docId} {
         allow get: if isValidId(businessId) && isValidId(docId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(docId) &&
                          isValidSaleDocument(incoming()) &&
@@ -1744,7 +1793,7 @@ service cloud.firestore {
       // Business Suite Party Payments (Payment-In & Payment-Out immutable register)
       match /party_payments/{paymentId} {
         allow get: if isValidId(businessId) && isValidId(paymentId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(paymentId) &&
                          isValidPartyPayment(incoming()) &&
@@ -1757,7 +1806,7 @@ service cloud.firestore {
       // Business Suite Purchase Returns / Debit Notes (Immutable ledger)
       match /purchase_returns/{returnId} {
         allow get: if isValidId(businessId) && isValidId(returnId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(returnId) &&
                          isValidPurchaseReturn(incoming()) &&
@@ -1770,7 +1819,7 @@ service cloud.firestore {
       // Business Suite Bank Accounts
       match /bank_accounts/{accountId} {
         allow get: if isValidId(businessId) && isValidId(accountId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(accountId) &&
                          isValidBankAccount(incoming()) &&
@@ -1789,7 +1838,7 @@ service cloud.firestore {
       // Business Suite Bank Transactions
       match /bank_transactions/{txId} {
         allow get: if isValidId(businessId) && isValidId(txId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(txId) &&
                          isValidBankTransaction(incoming()) &&
@@ -1810,7 +1859,7 @@ service cloud.firestore {
       // Business Suite Cheque Register
       match /cheque_entries/{chequeId} {
         allow get: if isValidId(businessId) && isValidId(chequeId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(chequeId) &&
                          isValidChequeEntry(incoming()) &&
@@ -1832,7 +1881,7 @@ service cloud.firestore {
       // Business Suite Other Income (Immutable ledger)
       match /other_incomes/{incomeId} {
         allow get: if isValidId(businessId) && isValidId(incomeId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(incomeId) &&
                          isValidOtherIncome(incoming()) &&
@@ -1845,7 +1894,7 @@ service cloud.firestore {
       // Business Suite Online Store / Digital Catalog Orders
       match /store_orders/{orderId} {
         allow get: if isValidId(businessId) && isValidId(orderId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(orderId) &&
                          isValidStoreOrder(incoming()) &&
@@ -1864,7 +1913,7 @@ service cloud.firestore {
       // Business Suite Business Loans & EMIs
       match /loan_accounts/{loanId} {
         allow get: if isValidId(businessId) && isValidId(loanId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(loanId) &&
                          isValidLoanAccount(incoming()) &&
@@ -1890,7 +1939,7 @@ service cloud.firestore {
       // Business Suite Party-Wise Item Rates
       match /party_item_rates/{rateId} {
         allow get: if isValidId(businessId) && isValidId(rateId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(rateId) &&
                          isValidPartyItemRate(incoming()) &&
@@ -1914,7 +1963,7 @@ service cloud.firestore {
       // Business Suite Party-to-Party Journal Transfers (Immutable ledger)
       match /party_transfers/{transferId} {
         allow get: if isValidId(businessId) && isValidId(transferId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(transferId) &&
                          isValidPartyTransfer(incoming()) &&
@@ -1927,7 +1976,7 @@ service cloud.firestore {
       // Business Suite Tax Rates
       match /tax_rates/{rateId} {
         allow get: if isValidId(businessId) && isValidId(rateId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(rateId) &&
                          isValidTaxRate(incoming()) &&
@@ -1949,7 +1998,7 @@ service cloud.firestore {
       // Business Suite Tax Groups
       match /tax_groups/{groupId} {
         allow get: if isValidId(businessId) && isValidId(groupId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(groupId) &&
                          isValidTaxGroup(incoming()) &&
@@ -1971,7 +2020,7 @@ service cloud.firestore {
       // Business Suite App & Transaction Notifications
       match /notifications/{notificationId} {
         allow get: if isValidId(businessId) && isValidId(notificationId) && canGetBusinessSubdoc(businessId);
-        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(notificationId) &&
                          isValidAppNotification(incoming()) &&

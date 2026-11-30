@@ -796,6 +796,12 @@
     "/businesses/{businessId}/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/AppNotification" },
       "description": "Persisted application and transaction notifications"
+    },
+    "/global_announcements/{announcementId}": {
+      "description": "Platform-wide announcements authored by verified platform admins and readable by signed-in users"
+    },
+    "/users/{userId}/announcement_reads/{announcementId}": {
+      "description": "Per-user dismissal/read receipts for platform announcements"
     }
   }
 }

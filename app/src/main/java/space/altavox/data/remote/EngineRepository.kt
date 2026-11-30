@@ -44,7 +44,8 @@ import java.util.UUID
 class EngineRepository(
     private val db: FirebaseFirestore,
     private val localDb: PosDatabase? = null,
-    private val auth: FirebaseAuth
+    private val auth: FirebaseAuth,
+    private val onAdminRulesFallback: () -> Unit = {}
 ) {
     private fun requireUid(): String =
         auth.currentUser?.uid ?: throw IllegalStateException("Authentication required.")
@@ -82,9 +83,9 @@ class EngineRepository(
         val path = "businesses/$businessId/risk_alerts"
         return safeFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("risk_alerts")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(RiskAlert::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(RiskAlert::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
@@ -92,10 +93,22 @@ class EngineRepository(
         val path = "businesses/$businessId/qhse_events"
         return safeFlow(path) { uid ->
             val collection = db.collection("businesses").document(businessId).collection("qhse_events")
-            val query = if (canViewAll) collection else collection.whereEqualTo("reportedByUid", uid)
-            query.snapshots().map { snapshot ->
-                snapshot.toObjects(QhseEvent::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+            if (canViewAll) {
+                collection.resilientAdminSnapshotsFlow(
+                    uid = uid,
+                    platformAdmin = true,
+                    onPermissionFallback = { if (platformAdminAllowed) onAdminRulesFallback() }
+                ) { snapshot ->
+                    snapshot.toObjects(QhseEvent::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                }
+            } else {
+                collection.whereEqualTo("reportedByUid", uid)
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.toObjects(QhseEvent::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                    }
             }
         }
     }
@@ -104,9 +117,9 @@ class EngineRepository(
         val path = "businesses/$businessId/simulations"
         return safeFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("simulations")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(SimulationScenarioRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(SimulationScenarioRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
@@ -114,9 +127,9 @@ class EngineRepository(
         val path = "businesses/$businessId/boms"
         return safeFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("boms")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(ProductionBom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(ProductionBom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
@@ -124,9 +137,9 @@ class EngineRepository(
         val path = "businesses/$businessId/production_orders"
         return safeFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("production_orders")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(ProductionOrder::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(ProductionOrder::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
@@ -134,9 +147,9 @@ class EngineRepository(
         val path = "businesses/$businessId/warranty_records"
         return safeFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("warranty_records")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(WarrantyRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(WarrantyRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
@@ -144,7 +157,7 @@ class EngineRepository(
         val path = "businesses/$businessId/conversations"
         return safeFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("conversations")
-                .memberScopedQuery(uid, platformAdminAllowed)
+                .memberScopedQuery(uid, platformAdmin = false)
                 .snapshots()
                 .map { it.toObjects(ConversationChannel::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
         }
@@ -154,7 +167,7 @@ class EngineRepository(
         val path = "businesses/$businessId/team_messages"
         return safeFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("team_messages")
-                .memberScopedQuery(uid, platformAdminAllowed)
+                .memberScopedQuery(uid, platformAdmin = false)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(TeamMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -167,9 +180,9 @@ class EngineRepository(
         val path = "businesses/$businessId/health_snapshots"
         return safeFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("health_snapshots")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(BusinessHealthSnapshot::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(BusinessHealthSnapshot::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
@@ -177,9 +190,9 @@ class EngineRepository(
         val path = "businesses/$businessId/integration_connections"
         return safeFlow(path) { uid ->
             db.collection("businesses").document(businessId).collection("integration_connections")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(IntegrationConnection::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(IntegrationConnection::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
@@ -351,10 +364,10 @@ class EngineRepository(
     // -------------------------------------------------------------------------
     suspend fun syncRiskAlerts(business: Business, evaluated: List<RiskAlert>): Result<Int> {
         return try {
-            requireUid()
+            val uid = requireUid()
             val col = db.collection("businesses").document(business.id).collection("risk_alerts")
-            val existingIds = col.memberScopedQuery(auth.currentUser?.uid.orEmpty(), platformAdminAllowed)
-                .get().await().documents.map { it.id }.toSet()
+            val existingIds = col.resilientAdminGet(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback)
+                .documents.map { it.id }.toSet()
             val batch = db.batch()
             var createdCount = 0
             evaluated.filter { !existingIds.contains(sanitizeId(it.id)) }.take(25).forEach { alert ->
@@ -766,7 +779,7 @@ class EngineRepository(
         return try {
             requireUid()
             val col = db.collection("businesses").document(business.id).collection("conversations")
-            val existing = col.memberScopedQuery(auth.currentUser?.uid.orEmpty(), platformAdminAllowed).get().await()
+            val existing = col.memberScopedQuery(auth.currentUser?.uid.orEmpty(), platformAdmin = false).get().await()
             val existingIds = existing.documents.map { it.id }.toSet()
             val defaults = listOf(
                 Triple("ch_general", "General Operations", "GROUP"),

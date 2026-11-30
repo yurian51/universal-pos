@@ -47,7 +47,8 @@ import java.util.UUID
  */
 class BusinessSuiteRepository(
     private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth
+    private val auth: FirebaseAuth,
+    private val onAdminRulesFallback: () -> Unit = {}
 ) {
     private fun requireUid(): String =
         auth.currentUser?.uid ?: throw IllegalStateException("Authentication required.")
@@ -111,135 +112,135 @@ class BusinessSuiteRepository(
     fun observeInventoryStocktakes(businessId: String): Flow<List<InventoryStocktake>> {
         return safeFlow("businesses/$businessId/stocktakes") { uid ->
             db.collection("businesses").document(businessId).collection("stocktakes")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(InventoryStocktake::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(InventoryStocktake::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
     fun observeSaleDocuments(businessId: String): Flow<List<SaleDocument>> {
         return safeFlow("businesses/$businessId/sale_documents") { uid ->
             db.collection("businesses").document(businessId).collection("sale_documents")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(SaleDocument::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(SaleDocument::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
     fun observePartyPayments(businessId: String): Flow<List<PartyPayment>> {
         return safeFlow("businesses/$businessId/party_payments") { uid ->
             db.collection("businesses").document(businessId).collection("party_payments")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(PartyPayment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(PartyPayment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
     fun observePurchaseReturns(businessId: String): Flow<List<PurchaseReturn>> {
         return safeFlow("businesses/$businessId/purchase_returns") { uid ->
             db.collection("businesses").document(businessId).collection("purchase_returns")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(PurchaseReturn::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(PurchaseReturn::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
     fun observeBankAccounts(businessId: String): Flow<List<BankAccount>> {
         return safeFlow("businesses/$businessId/bank_accounts") { uid ->
             db.collection("businesses").document(businessId).collection("bank_accounts")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(BankAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(BankAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
     fun observeChequeEntries(businessId: String): Flow<List<ChequeEntry>> {
         return safeFlow("businesses/$businessId/cheque_entries") { uid ->
             db.collection("businesses").document(businessId).collection("cheque_entries")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(ChequeEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(ChequeEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
     fun observeOtherIncomes(businessId: String): Flow<List<OtherIncome>> {
         return safeFlow("businesses/$businessId/other_incomes") { uid ->
             db.collection("businesses").document(businessId).collection("other_incomes")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(OtherIncome::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(OtherIncome::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
     fun observeStoreOrders(businessId: String): Flow<List<StoreOrder>> {
         return safeFlow("businesses/$businessId/store_orders") { uid ->
             db.collection("businesses").document(businessId).collection("store_orders")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(StoreOrder::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(StoreOrder::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
     fun observeLoanAccounts(businessId: String): Flow<List<LoanAccount>> {
         return safeFlow("businesses/$businessId/loan_accounts") { uid ->
             db.collection("businesses").document(businessId).collection("loan_accounts")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(LoanAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(LoanAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
     fun observeBankTransactions(businessId: String): Flow<List<BankTransaction>> {
         return safeFlow("businesses/$businessId/bank_transactions") { uid ->
             db.collection("businesses").document(businessId).collection("bank_transactions")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(BankTransaction::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(BankTransaction::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
     fun observePartyItemRates(businessId: String): Flow<List<PartyItemRate>> {
         return safeFlow("businesses/$businessId/party_item_rates") { uid ->
             db.collection("businesses").document(businessId).collection("party_item_rates")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(PartyItemRate::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(PartyItemRate::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
     fun observePartyTransfers(businessId: String): Flow<List<PartyTransfer>> {
         return safeFlow("businesses/$businessId/party_transfers") { uid ->
             db.collection("businesses").document(businessId).collection("party_transfers")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(PartyTransfer::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(PartyTransfer::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
     fun observeTaxRates(businessId: String): Flow<List<TaxRate>> {
         return safeFlow("businesses/$businessId/tax_rates") { uid ->
             db.collection("businesses").document(businessId).collection("tax_rates")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(TaxRate::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(TaxRate::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
     fun observeTaxGroups(businessId: String): Flow<List<TaxGroup>> {
         return safeFlow("businesses/$businessId/tax_groups") { uid ->
             db.collection("businesses").document(businessId).collection("tax_groups")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(TaxGroup::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(TaxGroup::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
     fun observeAppNotifications(businessId: String): Flow<List<AppNotificationRecord>> {
         return safeFlow("businesses/$businessId/notifications") { uid ->
             db.collection("businesses").document(businessId).collection("notifications")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(AppNotificationRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(AppNotificationRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
