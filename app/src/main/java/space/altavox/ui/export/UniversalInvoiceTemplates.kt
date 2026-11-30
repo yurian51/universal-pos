@@ -627,6 +627,7 @@ object UniversalInvoiceTemplateEngine {
         val headerHtml = when (style) {
             UniversalInvoiceTemplateStyle.MODERN_ACCENT,
             UniversalInvoiceTemplateStyle.PREMIUM_GRADIENT,
+            UniversalInvoiceTemplateStyle.PREMIUM_ACK,
             UniversalInvoiceTemplateStyle.EXECUTIVE_DARK -> {
                 val bannerBg = when (style) {
                     UniversalInvoiceTemplateStyle.PREMIUM_GRADIENT -> "linear-gradient(135deg, $accent, #0F172A)"
@@ -950,6 +951,7 @@ object UniversalInvoiceTemplateEngine {
 
                     val bannerHeader = templateStyle == UniversalInvoiceTemplateStyle.MODERN_ACCENT ||
                         templateStyle == UniversalInvoiceTemplateStyle.PREMIUM_GRADIENT ||
+                        templateStyle == UniversalInvoiceTemplateStyle.PREMIUM_ACK ||
                         templateStyle == UniversalInvoiceTemplateStyle.EXECUTIVE_DARK
                     if (bannerHeader) {
                         canvas.drawRoundRect(RectF(32f, 32f, rightEdge, 108f), 6f, 6f, accentPaint)
