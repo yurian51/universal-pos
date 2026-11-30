@@ -1,0 +1,299 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Universal POS Print Settings",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "paperSize": {
+      "type": "string",
+      "default": "A4",
+      "enum": [
+        "A4",
+        "A5",
+        "Letter",
+        "80mm",
+        "58mm"
+      ],
+      "controls": "settings.paperSize"
+    },
+    "orientation": {
+      "type": "string",
+      "default": "portrait",
+      "enum": [
+        "portrait",
+        "landscape"
+      ],
+      "controls": "settings.orientation"
+    },
+    "textSize": {
+      "type": "string",
+      "default": "normal",
+      "enum": [
+        "very-small",
+        "small",
+        "normal",
+        "large",
+        "very-large"
+      ],
+      "controls": "settings.textSize"
+    },
+    "topSpacing": {
+      "type": "integer",
+      "default": 0,
+      "minimum": 0,
+      "maximum": 60,
+      "controls": "settings.topSpacing"
+    },
+    "expandTable": {
+      "type": "boolean",
+      "default": false,
+      "controls": "settings.expandTable"
+    },
+    "repeatHeader": {
+      "type": "boolean",
+      "default": true,
+      "controls": "settings.repeatHeader"
+    },
+    "pageNumbers": {
+      "type": "boolean",
+      "default": true,
+      "controls": "settings.pageNumbers"
+    },
+    "copyLabel": {
+      "type": "string",
+      "default": "original",
+      "enum": [
+        "none",
+        "original",
+        "duplicate"
+      ],
+      "controls": "settings.copyLabel"
+    },
+    "companyName": {
+      "type": "boolean",
+      "default": true,
+      "controls": "settings.companyName"
+    },
+    "companyNameSize": {
+      "type": "string",
+      "default": "normal",
+      "enum": [
+        "small",
+        "normal",
+        "large"
+      ],
+      "controls": "settings.companyNameSize"
+    },
+    "logo": {
+      "type": "boolean",
+      "default": false,
+      "controls": "settings.logo"
+    },
+    "address": {
+      "type": "boolean",
+      "default": true,
+      "controls": "settings.address"
+    },
+    "email": {
+      "type": "boolean",
+      "default": true,
+      "controls": "settings.email"
+    },
+    "phone": {
+      "type": "boolean",
+      "default": true,
+      "controls": "settings.phone"
+    },
+    "taxId": {
+      "type": "boolean",
+      "default": true,
+      "controls": "settings.taxId"
+    },
+    "serial": {
+      "type": "boolean",
+      "default": true,
+      "controls": "settings.serial"
+    },
+    "unit": {
+      "type": "boolean",
+      "default": true,
+      "controls": "settings.unit"
+    },
+    "mrp": {
+      "type": "boolean",
+      "default": false,
+      "controls": "settings.mrp"
+    },
+    "description": {
+      "type": "boolean",
+      "default": true,
+      "controls": "settings.description"
+    },
+    "extraDetails": {
+      "type": "boolean",
+      "default": false,
+      "controls": "settings.extraDetails"
+    },
+    "itemTax": {
+      "type": "boolean",
+      "default": true,
+      "controls": "settings.itemTax"
+    },
+    "itemDiscount": {
+      "type": "boolean",
+      "default": true,
+      "controls": "settings.itemDiscount"
+    },
+    "totalQty": {
+      "type": "boolean",
+      "default": true,
+      "controls": "settings.totalQty"
+    },
+    "decimals": {
+      "type": "integer",
+      "default": 2,
+      "minimum": 0,
+      "maximum": 4,
+      "controls": "settings.decimals"
+    },
+    "received": {
+      "type": "boolean",
+      "default": true,
+      "controls": "settings.received"
+    },
+    "balance": {
+      "type": "boolean",
+      "default": true,
+      "controls": "settings.balance"
+    },
+    "partyBalance": {
+      "type": "boolean",
+      "default": false,
+      "controls": "settings.partyBalance"
+    },
+    "taxDetails": {
+      "type": "boolean",
+      "default": true,
+      "controls": "settings.taxDetails"
+    },
+    "grouping": {
+      "type": "boolean",
+      "default": true,
+      "controls": "settings.grouping"
+    },
+    "amountWords": {
+      "type": "boolean",
+      "default": true,
+      "controls": "settings.amountWords"
+    },
+    "youSaved": {
+      "type": "boolean",
+      "default": false,
+      "controls": "settings.youSaved"
+    },
+    "paymentMode": {
+      "type": "boolean",
+      "default": true,
+      "controls": "settings.paymentMode"
+    },
+    "footerDescription": {
+      "type": "boolean",
+      "default": true,
+      "controls": "settings.footerDescription"
+    },
+    "terms": {
+      "type": "boolean",
+      "default": true,
+      "controls": "settings.terms"
+    },
+    "termsText": {
+      "type": "string",
+      "default": "Goods once sold are not returnable unless agreed in writing.",
+      "controls": "settings.termsText"
+    },
+    "receivedBy": {
+      "type": "boolean",
+      "default": true,
+      "controls": "settings.receivedBy"
+    },
+    "deliveredBy": {
+      "type": "boolean",
+      "default": true,
+      "controls": "settings.deliveredBy"
+    },
+    "signatureText": {
+      "type": "boolean",
+      "default": true,
+      "controls": "settings.signatureText"
+    },
+    "customSignature": {
+      "type": "string",
+      "default": "Authorised by",
+      "controls": "settings.customSignature"
+    },
+    "signatureImage": {
+      "type": "boolean",
+      "default": false,
+      "controls": "settings.signatureImage"
+    },
+    "acknowledgement": {
+      "type": "boolean",
+      "default": false,
+      "controls": "settings.acknowledgement"
+    },
+    "autoCut": {
+      "type": "boolean",
+      "default": true,
+      "controls": "settings.autoCut"
+    },
+    "cashDrawer": {
+      "type": "boolean",
+      "default": false,
+      "controls": "settings.cashDrawer"
+    },
+    "extraLines": {
+      "type": "integer",
+      "default": 2,
+      "minimum": 0,
+      "maximum": 10,
+      "controls": "settings.extraLines"
+    },
+    "copies": {
+      "type": "integer",
+      "default": 1,
+      "minimum": 1,
+      "maximum": 5,
+      "controls": "settings.copies"
+    },
+    "bold": {
+      "type": "boolean",
+      "default": false,
+      "controls": "settings.bold"
+    },
+    "italic": {
+      "type": "boolean",
+      "default": false,
+      "controls": "settings.italic"
+    },
+    "defaultPrinter": {
+      "type": "boolean",
+      "default": false,
+      "controls": "settings.defaultPrinter"
+    },
+    "indianWords": {
+      "type": "boolean",
+      "default": false,
+      "controls": "settings.indianWords"
+    },
+    "discountBeforeTax": {
+      "type": "boolean",
+      "default": true,
+      "controls": "settings.discountBeforeTax"
+    },
+    "cess": {
+      "type": "boolean",
+      "default": false,
+      "controls": "settings.cess"
+    }
+  }
+}
