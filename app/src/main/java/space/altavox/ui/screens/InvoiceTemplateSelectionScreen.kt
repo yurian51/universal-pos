@@ -270,7 +270,7 @@ fun InvoiceTemplateSelectionScreen(
                         text = if (isSw) {
                             "Chagua kati ya miundo 13 ya Kitaalamu, Rahisi na Klasiki"
                         } else {
-                            "Choose from 13 professional, minimal and classic invoice layouts"
+                            "Choose from 18 professional, tax, premium and compact invoice layouts"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = posColors.mutedText,
@@ -332,7 +332,7 @@ fun InvoiceTemplateSelectionScreen(
                             context = context,
                             jobName = "${draftBusiness.name} - ${selectedStyle.displayName}",
                             html = html,
-                            isA4 = selectedStyle != UniversalInvoiceTemplateStyle.THERMAL_80MM
+                            isA4 = selectedStyle != UniversalInvoiceTemplateStyle.THERMAL_80MM && selectedStyle != UniversalInvoiceTemplateStyle.THERMAL_58MM
                         )
                     },
                     modifier = Modifier.testTag("invoice_templates_print_button")
@@ -739,7 +739,8 @@ private fun TemplateWireframeCard(
                             Box(
                                 Modifier.fillMaxWidth().height(
                                     if (style == UniversalInvoiceTemplateStyle.PREMIUM_GRADIENT ||
-                                        style == UniversalInvoiceTemplateStyle.EXECUTIVE_DARK) 20.dp else 7.dp
+                                        style == UniversalInvoiceTemplateStyle.EXECUTIVE_DARK ||
+                                        style == UniversalInvoiceTemplateStyle.PREMIUM_ACK) 20.dp else 7.dp
                                 ).background(effectiveAccent, RoundedCornerShape(3.dp))
                             )
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -759,7 +760,7 @@ private fun TemplateWireframeCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = style.category.label.uppercase(),
+                        text = if (style.category == InvoiceTemplateCategory.PREMIUM) "♛ PREMIUM" else style.category.label.uppercase(),
                         style = MaterialTheme.typography.labelSmall,
                         fontSize = 9.sp,
                         color = effectiveAccent,
@@ -977,7 +978,7 @@ private fun LiveInvoicePaperPreview(
 ) {
     val currency = business.currency.ifBlank { "TZS" }
     val posColors = LocalPosColors.current
-    val isThermal = style == UniversalInvoiceTemplateStyle.THERMAL_80MM
+    val isThermal = style == UniversalInvoiceTemplateStyle.THERMAL_80MM || style == UniversalInvoiceTemplateStyle.THERMAL_58MM
     val qrSizeDp = BusinessLogoUtils.resolveReceiptQrSizeDp(business.receiptQrSize)
         .let { if (isThermal) (it * 0.85f).coerceAtLeast(48.dp) else it }
 
@@ -1005,10 +1006,12 @@ private fun LiveInvoicePaperPreview(
 
         // Paper Container respecting template framing & paper width
         val paperWidthCap = when {
+            style == UniversalInvoiceTemplateStyle.THERMAL_58MM -> 220.dp
             isThermal && business.printerWidthMm == 58L -> 250.dp
             isThermal -> 320.dp
             style == UniversalInvoiceTemplateStyle.COMPACT_HALF_PAGE -> 440.dp
             style == UniversalInvoiceTemplateStyle.LANDSCAPE_PRO -> 760.dp
+            style == UniversalInvoiceTemplateStyle.LANDSCAPE_A5 -> 640.dp
             else -> 600.dp
         }
         val paperBorder = when (style) {
@@ -1077,7 +1080,7 @@ private fun LiveInvoicePaperPreview(
                             if (business.receiptHeaderNote.isNotBlank()) {
                                 Text(business.receiptHeaderNote, fontSize = 10.sp, color = Color(0xFF475569), fontFamily = FontFamily.Monospace)
                             }
-                            Text("${business.printerWidthMm}mm THERMAL • #${payload.docNumber}", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = Color(0xFF475569))
+                            Text("${if (style == UniversalInvoiceTemplateStyle.THERMAL_58MM) 58 else business.printerWidthMm}mm THERMAL • #${payload.docNumber}", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = Color(0xFF475569))
                         }
                         HorizontalDivider(color = Color(0xFFCBD5E1))
                     } else {
