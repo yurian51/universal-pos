@@ -359,7 +359,8 @@ data class ConversationChannel(
     val pinnedMessagePreview: String = "",
     val lastMessagePreview: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+    val mutedByUids: List<String> = emptyList()
 )
 
 @IgnoreExtraProperties

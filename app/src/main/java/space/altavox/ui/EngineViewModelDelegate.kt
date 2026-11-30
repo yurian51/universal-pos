@@ -627,6 +627,17 @@ class EngineViewModelDelegate(
         scope.launch { engineRepo.markTeamMessagesRead(businessId, unreadIds) }
     }
 
+    fun setConversationMuted(channel: ConversationChannel, muted: Boolean) {
+        val pos = baseStateFlow.value
+        val businessId = pos.activeBusiness?.id ?: return
+        val currentUid = pos.userProfile?.userId ?: pos.activeMember?.userId.orEmpty()
+        if (!pos.hasPermission(PosPermission.USE_COMMAND_CENTER) || currentUid !in channel.memberUids) return
+        scope.launch {
+            engineRepo.setConversationMuted(businessId, channel.id, muted)
+                .onFailure { notifyFn(it.message ?: "Failed to update conversation notifications") }
+        }
+    }
+
     fun createChannel(
         name: String,
         type: String,

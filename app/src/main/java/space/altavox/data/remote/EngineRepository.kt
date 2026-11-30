@@ -788,6 +788,7 @@ class EngineRepository(
                         "topic" to "Tenant workspace coordination & @PosBot links",
                         "pinnedMessagePreview" to "",
                         "lastMessagePreview" to "Channel initialized",
+                        "mutedByUids" to emptyList<String>(),
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -839,6 +840,7 @@ class EngineRepository(
                 "topic" to topic.take(180),
                 "pinnedMessagePreview" to "",
                 "lastMessagePreview" to "",
+                "mutedByUids" to emptyList<String>(),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -931,6 +933,24 @@ class EngineRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, "businesses/${business.id}/team_messages")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setConversationMuted(businessId: String, conversationId: String, muted: Boolean): Result<Unit> {
+        return try {
+            val uid = requireUid()
+            require(businessId.isNotBlank() && conversationId.isNotBlank()) { "A business and conversation are required." }
+            val mutation = if (muted) FieldValue.arrayUnion(uid) else FieldValue.arrayRemove(uid)
+            db.collection("businesses").document(businessId)
+                .collection("conversations").document(conversationId)
+                .update("mutedByUids", mutation)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/$businessId/conversations")
             Result.failure(e)
         }
     }
