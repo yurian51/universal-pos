@@ -80,7 +80,7 @@ enum class UniversalInvoiceTemplateStyle(
         description = "Rich dual-tone gradient banner with executive summary cards",
         paperLabel = "A4 / PDF",
         defaultAccentHex = "#2563EB",
-        category = InvoiceTemplateCategory.PROFESSIONAL
+        category = InvoiceTemplateCategory.PREMIUM
     ),
     EXECUTIVE_DARK(
         code = "EXECUTIVE_DARK",
@@ -107,7 +107,7 @@ enum class UniversalInvoiceTemplateStyle(
         description = "Warm cream & brushed gold header framing for signature invoices",
         paperLabel = "A4 / PDF",
         defaultAccentHex = "#A66B16",
-        category = InvoiceTemplateCategory.PROFESSIONAL
+        category = InvoiceTemplateCategory.PREMIUM
     ),
     MINIMAL_ELEGANT(
         code = "MINIMAL_ELEGANT",
@@ -143,7 +143,7 @@ enum class UniversalInvoiceTemplateStyle(
         description = "Boxed Seller/Buyer grid, itemized VAT slabs, bank block & signatory",
         paperLabel = "A4 / PDF",
         defaultAccentHex = "#1E293B",
-        category = InvoiceTemplateCategory.CLASSIC
+        category = InvoiceTemplateCategory.TAX_FOCUSED
     ),
     TALLY_DOUBLE_BORDER(
         code = "TALLY_DOUBLE_BORDER",
@@ -152,7 +152,7 @@ enum class UniversalInvoiceTemplateStyle(
         description = "Traditional double-ruled wholesale ledger layout with party balance",
         paperLabel = "A4 / PDF",
         defaultAccentHex = "#047857",
-        category = InvoiceTemplateCategory.CLASSIC
+        category = InvoiceTemplateCategory.TAX_FOCUSED
     );
 
     companion object {
