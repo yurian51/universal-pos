@@ -3,7 +3,7 @@
 **Architecture:** Hybrid Flutter (UI, POS Domain Engine, Offline SQLite, Cross-Platform Apps) + Kotlin (Android Native Hardware, Security Vault, Background Sync & Diagnostics) bridged by **9 Type-Safe Pigeon Channels**.
 
 ## Target Platforms
-- **Android**: Flutter Application Engine + Kotlin Native Hardware & Services (`universal_pos/android/` & live compiled `:app` Android module `com.example.nativebridge`)
+- **Android**: Flutter Application Engine + Kotlin Native Hardware & Services (`universal_pos/android/` & live compiled `:app` Android module `space.altavox.nativebridge`)
 - **iOS**: Flutter + Swift `UniversalPosBridgePlugin`
 - **Windows**: Flutter + C++/Win32 `UniversalPosWindowsBridge` (Win32 TCP/Spooler + DPAPI)
 - **macOS**: Flutter + Swift `UniversalPosMacBridgePlugin` (POSIX TCP/Keychain)

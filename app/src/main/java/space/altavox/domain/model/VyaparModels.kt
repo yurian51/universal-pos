@@ -1,0 +1,224 @@
+package space.altavox.domain.model
+
+import androidx.annotation.Keep
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+
+@Keep
+@IgnoreExtraProperties
+data class SaleDocument(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val docType: String = "SALE_ORDER", // SALE_ORDER, PROFORMA, DELIVERY_CHALLAN, RECURRING_INVOICE
+    val docNumber: String = "",
+    val branchId: String = "",
+    val createdByUid: String = "",
+    val createdByName: String = "",
+    val customerId: String = "",
+    val customerName: String = "",
+    val customerPhone: String = "",
+    val shippingAddress: String = "",
+    val driverName: String = "",
+    val vehicleNumber: String = "",
+    val dueDateIso: String = "",
+    val recurrenceDays: Long = 0L,
+    val status: String = "OPEN", // OPEN, DELIVERED, CONVERTED, CANCELLED
+    val convertedSaleId: String = "",
+    val subtotalMinor: Long = 0L,
+    val discountMinor: Long = 0L,
+    val taxMinor: Long = 0L,
+    val totalMinor: Long = 0L,
+    val advancePaidMinor: Long = 0L,
+    val items: List<Map<String, Any>> = emptyList(),
+    val notes: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PartyPayment(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val direction: String = "IN", // IN (Payment-In from customer), OUT (Payment-Out to supplier)
+    val partyType: String = "CUSTOMER", // CUSTOMER, SUPPLIER
+    val partyId: String = "",
+    val partyName: String = "",
+    val branchId: String = "",
+    val receiptNumber: String = "",
+    val method: String = "CASH", // CASH, BANK_TRANSFER, MPESA, CHEQUE
+    val bankAccountId: String = "",
+    val referenceNo: String = "",
+    val linkedDocId: String = "",
+    val amountMinor: Long = 0L,
+    val notes: String = "",
+    val recordedByUid: String = "",
+    val recordedByName: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PurchaseReturn(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val returnNumber: String = "",
+    val purchaseId: String = "",
+    val poNumber: String = "",
+    val supplierId: String = "",
+    val supplierName: String = "",
+    val branchId: String = "",
+    val reason: String = "",
+    val totalAmountMinor: Long = 0L,
+    val refundReceivedMinor: Long = 0L,
+    val items: List<Map<String, Any>> = emptyList(),
+    val recordedByUid: String = "",
+    val recordedByName: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class BankAccount(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val bankName: String = "",
+    val accountName: String = "",
+    val accountNumber: String = "",
+    val branchName: String = "",
+    val balanceMinor: Long = 0L,
+    val isDefault: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ChequeEntry(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val chequeNumber: String = "",
+    val direction: String = "RECEIVED", // RECEIVED, ISSUED
+    val partyName: String = "",
+    val partyId: String = "",
+    val bankName: String = "",
+    val bankAccountId: String = "",
+    val amountMinor: Long = 0L,
+    val dueDateIso: String = "",
+    val status: String = "PENDING", // PENDING, CLEARED, BOUNCED
+    val notes: String = "",
+    val recordedByUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class OtherIncome(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val title: String = "",
+    val category: String = "Commission",
+    val amountMinor: Long = 0L,
+    val paymentMethod: String = "CASH",
+    val bankAccountId: String = "",
+    val branchId: String = "",
+    val notes: String = "",
+    val recordedByUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class StoreOrder(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val orderNumber: String = "",
+    val branchId: String = "",
+    val customerName: String = "",
+    val customerPhone: String = "",
+    val deliveryAddress: String = "",
+    val fulfilmentType: String = "DELIVERY", // PICKUP, DELIVERY
+    val status: String = "NEW", // NEW, CONFIRMED, PACKED, DISPATCHED, DELIVERED, CONVERTED, CANCELLED
+    val convertedSaleId: String = "",
+    val items: List<Map<String, Any>> = emptyList(),
+    val totalMinor: Long = 0L,
+    val paymentNote: String = "",
+    val notes: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class LoanAccount(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val lenderName: String = "",
+    val accountName: String = "",
+    val principalMinor: Long = 0L,
+    val outstandingMinor: Long = 0L,
+    val interestRateBps: Long = 0L,
+    val emiMinor: Long = 0L,
+    val dueDateIso: String = "",
+    val status: String = "ACTIVE", // ACTIVE, CLOSED
+    val notes: String = "",
+    val recordedByUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+data class ReturnLineItem(
+    val productId: String,
+    val name: String,
+    val sku: String = "",
+    val soldQty: Long,
+    val returnedQty: Long,
+    val unitPriceMinor: Long,
+    val unitCostMinor: Long,
+    val disposition: String = "SELLABLE" // SELLABLE, DAMAGED, EXPIRED, NO_RESTOCK
+) {
+    val lineRefundMinor: Long get() = (unitPriceMinor * returnedQty).coerceAtLeast(0L)
+    val lineCogsRestoreMinor: Long
+        get() = if (disposition == "SELLABLE") (unitCostMinor * returnedQty).coerceAtLeast(0L) else 0L
+
+    fun toMap(): Map<String, Any> = mapOf(
+        "productId" to productId,
+        "name" to name.take(140),
+        "sku" to sku.take(64),
+        "soldQty" to soldQty,
+        "returnedQty" to returnedQty,
+        "unitPriceMinor" to unitPriceMinor,
+        "unitCostMinor" to unitCostMinor,
+        "disposition" to disposition
+    )
+}
+
+data class PurchaseLineInput(
+    val product: Product,
+    val orderedQty: Long,
+    val unitCostMinor: Long
+)
+
+data class StockCountLineInput(
+    val productId: String,
+    val countedQty: Long
+)

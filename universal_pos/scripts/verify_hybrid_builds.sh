@@ -6,9 +6,9 @@ echo "=== UNIVERSAL POS Hybrid Build & Verification Matrix ==="
 if command -v gradle >/dev/null 2>&1; then
   echo "[1/4] Verifying Kotlin/Android Native Engine (:app)..."
   gradle :app:compileDebugKotlin :app:testDebugUnitTest \
-    --tests "com.example.ExampleUnitTest" \
-    --tests "com.example.ExampleRobolectricTest" \
-    --tests "com.example.nativebridge.*"
+    --tests "space.altavox.ExampleUnitTest" \
+    --tests "space.altavox.ExampleRobolectricTest" \
+    --tests "space.altavox.nativebridge.*"
 else
   echo "[SKIP] Gradle not found on PATH."
 fi

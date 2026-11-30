@@ -12,7 +12,7 @@ An AI analytics service for Universal POS. Upload CSV exports from the POS apps,
 | `universal_pos/` | Dart (Flutter) | Toleo la Flutter |
 | `services/ai-data-analyst/` | TypeScript (Express + React) na Python (agent skills) | Uchambuzi wa kina kwa AI upande wa server |
 
-The Android on-device analyst (`app/src/main/java/com/example/domain/analyst`) stays the offline path. This service is the online, deep-analysis path. The Gemini API key lives only on this server, never in the mobile apps.
+The Android on-device analyst (`app/src/main/java/space/altavox/domain/analyst`) stays the offline path. This service is the online, deep-analysis path. The Gemini API key lives only on this server, never in the mobile apps.
 
 ## Kuendesha / Run locally
 

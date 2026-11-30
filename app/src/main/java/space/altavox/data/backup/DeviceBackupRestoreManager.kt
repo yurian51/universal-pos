@@ -1,0 +1,333 @@
+package space.altavox.data.backup
+
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.util.Base64
+import androidx.room.Room
+import space.altavox.data.local.AppDatabase
+import space.altavox.data.security.AndroidKeystoreVault
+import space.altavox.data.security.PortableBackupArchive
+import org.json.JSONObject
+import java.io.File
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.security.MessageDigest
+import java.util.UUID
+
+/**
+ * Stages and installs authenticated same-device or password-protected portable Room snapshots.
+ * Installation is deferred until the next process start so no live Room handle
+ * is replaced underneath ViewModels or repositories.
+ */
+object DeviceBackupRestoreManager {
+    private const val DATABASE_NAME = "universal_pos_offline.db"
+    const val EXPECTED_SCHEMA_VERSION = space.altavox.data.local.APP_DATABASE_VERSION
+    const val MIN_RESTORABLE_SCHEMA_VERSION = 12
+    private const val RESTORE_PACKAGE_VERSION = 1
+    private const val PENDING_NAME = "pending-device-restore.pkg"
+    private const val ROLLBACK_NAME = "universal_pos_offline.pre-restore.db"
+
+    @Volatile
+    private var expectedRoomIdentityHash: String? = null
+
+    fun stageRestore(context: Context, encryptedEnvelope: String, ownerUid: String): Result<File> = runCatching {
+        require(encryptedEnvelope.length <= 180 * 1024 * 1024) { "Backup envelope exceeds the supported 180 MiB limit." }
+        val metadata = JSONObject(encryptedEnvelope)
+        require(metadata.optString("businessId") == PortableBackupArchive.ownerScopeId(ownerUid)) {
+            "Backup belongs to a different account."
+        }
+        val base64Payload = AndroidKeystoreVault.unsealBackupEnvelope(encryptedEnvelope).getOrThrow()
+        val bytes = Base64.decode(base64Payload, Base64.DEFAULT)
+        require(bytes.isNotEmpty()) { "Backup database is empty." }
+        require(bytes.size <= 128 * 1024 * 1024) { "Backup exceeds the supported 128 MiB restore limit." }
+
+        stageDatabaseBytes(context, bytes, PortableBackupArchive.ownerScopeId(ownerUid))
+    }
+
+    fun stagePortableRestore(
+        context: Context,
+        archive: ByteArray,
+        password: CharArray,
+        ownerUid: String
+    ): Result<File> = runCatching {
+        require(archive.size in 1..(128 * 1024 * 1024 + 4096)) {
+            "Portable backup archive exceeds the supported size limit."
+        }
+        val ownerScope = PortableBackupArchive.ownerScopeId(ownerUid)
+        val restored = PortableBackupArchive.open(
+            archive = archive,
+            expectedBusinessId = ownerScope,
+            supportedSchemaVersion = EXPECTED_SCHEMA_VERSION,
+            password = password
+        )
+        stageDatabaseBytes(context, restored.payload, ownerScope)
+    }
+
+    @Synchronized
+    private fun stageDatabaseBytes(context: Context, bytes: ByteArray, ownerScope: String): File {
+        require(bytes.isNotEmpty() && bytes.size <= 128 * 1024 * 1024) {
+            "Backup database is empty or exceeds the supported 128 MiB limit."
+        }
+        val pending = File(context.noBackupFilesDir, PENDING_NAME)
+        val candidate = File(context.noBackupFilesDir, "$PENDING_NAME.validate")
+        val packageTemp = File(context.noBackupFilesDir, "$PENDING_NAME.tmp")
+
+        try {
+            FileOutputStream(candidate).use { output ->
+                output.write(bytes)
+                output.fd.sync()
+            }
+            validateDatabase(context, candidate)
+
+            FileOutputStream(packageTemp).use { fileOutput ->
+                DataOutputStream(fileOutput).use { output ->
+                    output.writeUTF(ownerScope)
+                    output.writeInt(RESTORE_PACKAGE_VERSION)
+                    val checksum = MessageDigest.getInstance("SHA-256").digest(bytes)
+                    output.writeInt(checksum.size)
+                    output.write(checksum)
+                    output.writeInt(bytes.size)
+                    output.write(bytes)
+                    output.flush()
+                    fileOutput.fd.sync()
+                }
+            }
+
+            if (pending.exists()) check(pending.delete()) {
+                "Unable to replace the previous staged restore package."
+            }
+            check(packageTemp.renameTo(pending)) {
+                "Unable to atomically stage the validated restore package."
+            }
+            return pending
+        } finally {
+            candidate.delete()
+            packageTemp.delete()
+        }
+    }
+
+    fun stageLatestScheduledBackup(context: Context, ownerUid: String): Result<File> = runCatching {
+        val directory = File(context.noBackupFilesDir, "device-operational-backups")
+        val candidates = directory.listFiles { file ->
+            file.isFile && file.name.endsWith(".upos.enc")
+        }.orEmpty().sortedByDescending(File::lastModified)
+        require(candidates.isNotEmpty()) { "No scheduled device backup is available on this device." }
+
+        var lastFailure: Throwable? = null
+        for (candidate in candidates) {
+            val attempt = runCatching {
+                require(candidate.length() in 1..(180L * 1024L * 1024L)) {
+                    "Scheduled backup envelope exceeds the supported size limit."
+                }
+                stageRestore(context, candidate.readText(Charsets.UTF_8), ownerUid).getOrThrow()
+            }
+            if (attempt.isSuccess) return@runCatching attempt.getOrThrow()
+            lastFailure = attempt.exceptionOrNull()
+        }
+        throw lastFailure ?: IllegalStateException("No valid scheduled device backup could be restored.")
+    }
+
+    fun hasPendingOrRollback(context: Context): Boolean {
+        val pending = File(context.noBackupFilesDir, PENDING_NAME)
+        val database = context.getDatabasePath(DATABASE_NAME)
+        val rollback = database.parentFile?.let { File(it, ROLLBACK_NAME) }
+        return pending.isFile || (rollback?.exists() == true && !database.exists())
+    }
+
+    /**
+     * Must be called from Application.onCreate before any code opens Room.
+     * Returns false when no restore is waiting.
+     */
+    @Synchronized
+    fun installPendingRestore(context: Context, ownerUid: String?): Boolean {
+        val pending = File(context.noBackupFilesDir, PENDING_NAME)
+        val database = context.getDatabasePath(DATABASE_NAME)
+        val parent = database.parentFile ?: error("Database directory is unavailable.")
+        val rollback = File(parent, ROLLBACK_NAME)
+        if (!pending.isFile && !(rollback.exists() && !database.exists())) return false
+        check(parent.isDirectory || parent.mkdirs()) { "Unable to access database directory." }
+        val replacement = File(parent, "$DATABASE_NAME.restore-tmp")
+
+        // Recover an interrupted prior install before attempting another restore.
+        if (!database.exists() && rollback.exists()) {
+            check(rollback.renameTo(database)) {
+                "The previous database could not be recovered after an interrupted restore."
+            }
+        }
+        if (!pending.isFile) return false
+        require(!ownerUid.isNullOrBlank()) {
+            "Sign in to the account that owns this staged backup before restoring it."
+        }
+        val expectedOwnerScope = PortableBackupArchive.ownerScopeId(ownerUid)
+
+        return try {
+            DataInputStream(FileInputStream(pending)).use { input ->
+                val stagedOwnerScope = input.readUTF()
+                require(stagedOwnerScope == expectedOwnerScope) {
+                    "Staged backup belongs to a different account; current database was not changed."
+                }
+                require(input.readInt() == RESTORE_PACKAGE_VERSION) {
+                    "Unsupported staged restore package version."
+                }
+                val checksumSize = input.readInt()
+                require(checksumSize == 32) { "Staged restore checksum is invalid." }
+                val expectedChecksum = ByteArray(checksumSize).also(input::readFully)
+                val payloadSize = input.readInt()
+                require(payloadSize in 1..(128 * 1024 * 1024)) {
+                    "Staged database payload is empty or exceeds the supported size limit."
+                }
+                val digest = MessageDigest.getInstance("SHA-256")
+                FileOutputStream(replacement).use { output ->
+                    val buffer = ByteArray(8 * 1024)
+                    var remaining = payloadSize
+                    while (remaining > 0) {
+                        val count = input.read(buffer, 0, minOf(buffer.size, remaining))
+                        require(count > 0) { "Staged restore package is truncated." }
+                        output.write(buffer, 0, count)
+                        digest.update(buffer, 0, count)
+                        remaining -= count
+                    }
+                    output.fd.sync()
+                }
+                require(MessageDigest.isEqual(expectedChecksum, digest.digest())) {
+                    "Staged restore package checksum mismatch."
+                }
+                require(input.read() == -1) { "Staged restore package contains unexpected trailing bytes." }
+            }
+            validateDatabase(context, replacement)
+
+            if (rollback.exists()) check(rollback.delete()) { "Unable to clear old restore rollback file." }
+            val hadDatabase = database.exists()
+            if (hadDatabase) {
+                checkpointExistingDatabase(database)
+                listOf("-wal", "-shm", "-journal").forEach { suffix ->
+                    File(parent, "$DATABASE_NAME$suffix").delete()
+                }
+                check(database.renameTo(rollback)) {
+                    "Unable to preserve the current database before restore."
+                }
+            }
+
+            return try {
+                check(replacement.renameTo(database)) { "Unable to install the restored database." }
+                validateDatabase(context, database)
+                check(pending.delete()) { "Restore was installed but the staging package could not be removed." }
+                true
+            } catch (error: Exception) {
+                database.delete()
+                if (hadDatabase && rollback.exists()) {
+                    check(rollback.renameTo(database)) {
+                        "Restore failed and the previous database could not be recovered."
+                    }
+                }
+                throw error
+            }
+        } finally {
+            replacement.delete()
+        }
+    }
+
+    private fun checkpointExistingDatabase(file: File) {
+        val current = SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READWRITE)
+        try {
+            current.rawQuery("PRAGMA wal_checkpoint(FULL)", null).use { cursor ->
+                require(cursor.moveToFirst()) {
+                    "Current database WAL checkpoint returned no status."
+                }
+                val busy = cursor.getInt(0)
+                val logFrames = cursor.getInt(1)
+                val checkpointedFrames = cursor.getInt(2)
+                require(busy == 0 && (logFrames < 0 || checkpointedFrames >= logFrames)) {
+                    "Current database is busy; restore cannot safely replace it yet."
+                }
+            }
+        } finally {
+            current.close()
+        }
+    }
+
+
+    private fun resolveExpectedRoomIdentityHash(context: Context): String {
+        expectedRoomIdentityHash?.let { return it }
+        return synchronized(this) {
+            expectedRoomIdentityHash?.let { return@synchronized it }
+            val temporaryName = "upos-room-schema-${UUID.randomUUID()}.db"
+            val schemaDatabase = Room.databaseBuilder(
+                context.applicationContext,
+                AppDatabase::class.java,
+                temporaryName
+            )
+                .allowMainThreadQueries()
+                .build()
+            try {
+                val identity = schemaDatabase.openHelper.readableDatabase.query(
+                    "SELECT identity_hash FROM room_master_table WHERE id = 42"
+                ).use { cursor ->
+                    require(cursor.moveToFirst()) { "Current Room schema identity is unavailable." }
+                    cursor.getString(0)
+                }
+                expectedRoomIdentityHash = identity
+                identity
+            } finally {
+                schemaDatabase.close()
+                context.deleteDatabase(temporaryName)
+            }
+        }
+    }
+
+    private fun validateDatabase(context: Context, file: File) {
+        require(file.isFile && file.length() > 0L) { "Backup database file is missing or empty." }
+        val database = SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
+        try {
+            database.rawQuery("PRAGMA integrity_check", null).use { cursor ->
+                require(cursor.moveToFirst() && cursor.getString(0) == "ok") {
+                    "SQLite integrity check failed."
+                }
+            }
+            val backupVersion = database.rawQuery("PRAGMA user_version", null).use { cursor ->
+                require(cursor.moveToFirst()) { "Backup schema version is unavailable." }
+                cursor.getInt(0)
+            }
+            require(backupVersion in MIN_RESTORABLE_SCHEMA_VERSION..EXPECTED_SCHEMA_VERSION) {
+                "Backup schema does not match this app version."
+            }
+            val requiredTables = setOf(
+                "cached_products", "cached_customers", "offline_sale_queue",
+                "offline_expense_queue", "parked_carts", "outbox_events",
+                "simulation_scenarios", "bi_csv_datasets", "service_orders",
+                "products", "room_master_table"
+            )
+            // Older backups carry an older identity hash; Room migrates and re-validates them on first open.
+            val expectedIdentity = if (backupVersion == EXPECTED_SCHEMA_VERSION) {
+                resolveExpectedRoomIdentityHash(context)
+            } else {
+                null
+            }
+            database.rawQuery(
+                "SELECT identity_hash FROM room_master_table WHERE id = 42",
+                null
+            ).use { cursor ->
+                require(cursor.moveToFirst() && cursor.getString(0).isNotBlank()) {
+                    "Backup Room identity hash is missing."
+                }
+                require(expectedIdentity == null || cursor.getString(0) == expectedIdentity) {
+                    "Backup Room identity hash does not match this application schema."
+                }
+            }
+            val actualTables = mutableSetOf<String>()
+            database.rawQuery(
+                "SELECT name FROM sqlite_master WHERE type = 'table'",
+                null
+            ).use { cursor ->
+                while (cursor.moveToNext()) actualTables += cursor.getString(0)
+            }
+            require(actualTables.containsAll(requiredTables)) {
+                "Backup is missing one or more required POS tables."
+            }
+        } finally {
+            database.close()
+        }
+    }
+}
