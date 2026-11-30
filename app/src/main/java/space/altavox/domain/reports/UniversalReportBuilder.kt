@@ -3,7 +3,12 @@ package space.altavox.domain.reports
 import space.altavox.domain.finance.ExpenseCategoryCatalog
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.finance.PosCalculator
+import space.altavox.domain.finance.BusinessRatioEngine
+import space.altavox.domain.finance.CreditControlEngine
+import space.altavox.domain.finance.CreditStatus
+import space.altavox.domain.finance.OpenBill
 import space.altavox.domain.finance.PurchaseCostCalculator
+import space.altavox.domain.finance.RatioInputs
 import space.altavox.domain.model.Customer
 import space.altavox.domain.model.Expense
 import space.altavox.domain.model.JournalEntry
@@ -36,6 +41,8 @@ enum class BusinessReportType(
     PARTY_STATEMENT("Party Statement", "Leja ya Mteja/Msambazaji", "Party"),
     PARTY_REPORT_BY_ITEMS("Party Report by Items", "Ripoti ya Mteja kwa Bidhaa", "Party"),
     AGEING_REPORT("Receivable / Payable Ageing", "Umri wa Madeni (Ageing)", "Party"),
+    BILLS_OUTSTANDING("Bills Outstanding (Bill-wise)", "Madeni kwa Kila Bili", "Party"),
+    CREDIT_LIMIT_WATCH("Credit Limit Watch", "Ufuatiliaji wa Kikomo cha Deni", "Party"),
     PARTY_WISE_PL("Party-wise Profit & Loss", "Faida kwa Kila Mteja", "Party"),
     VAT_TAX_SUMMARY("Tax / VAT Summary", "Muhtasari wa Kodi (VAT)", "Tax"),
     TAX_INPUT_OUTPUT_REGISTER("VAT Input vs Output", "Kodi ya Mauzo vs Manunuzi", "Tax"),
@@ -49,6 +56,7 @@ enum class BusinessReportType(
     CASH_BANK_FLOW("Cash, Bank & Cheques", "Mtiririko wa Fedha & Benki", "Finance"),
     BALANCE_SHEET("Balance Sheet", "Mizania ya Biashara", "Finance"),
     TRIAL_BALANCE("Trial Balance", "Mizania ya Majaribio", "Finance"),
+    RATIO_ANALYSIS("Ratio Analysis", "Uchambuzi wa Viwango (Ratios)", "Finance"),
     CASH_FLOW("Cash Flow", "Mzunguko wa Fedha", "Finance"),
     LOAN_EMI_REPORT("Loan & EMI Summary", "Ripoti ya Mikopo & EMI", "Finance")
 }
@@ -1133,8 +1141,158 @@ object UniversalReportBuilder {
                     printableLines = rows.map { it.joinToString(" | ") }
                 )
             }
+
+            BusinessReportType.BILLS_OUTSTANDING -> {
+                val today = todayIn(tz)
+                val receivableBills = if (supFilterId != null) emptyList() else state.sales
+                    .filter { s ->
+                        s.status in setOf("COMPLETED", "PARTIALLY_REFUNDED") &&
+                            (custFilterId == null || s.customerId == custFilterId)
+                    }
+                    .map { s ->
+                        OpenBill(
+                            partyId = s.customerId,
+                            partyName = s.customerName.ifBlank { "Walk-in" },
+                            reference = s.receiptNumber,
+                            dueDateIso = s.dueDateIso,
+                            balanceMinor = if (s.balanceMinor > 0L) s.balanceMinor else s.dueAmountMinor
+                        )
+                    }
+                val payableBills = if (custFilterId != null) emptyList() else state.purchases
+                    .filter { po ->
+                        po.status == "RECEIVED" && (supFilterId == null || po.supplierId == supFilterId)
+                    }
+                    .map { po ->
+                        OpenBill(po.supplierId, po.supplierName, po.poNumber, po.dueDateIso, po.balanceMinor)
+                    }
+
+                val agedReceivables = CreditControlEngine.ageBills(receivableBills, today)
+                val agedPayables = CreditControlEngine.ageBills(payableBills, today)
+                val daysText = { days: Long? ->
+                    when {
+                        days == null -> "No due date"
+                        days > 0L -> "$days d overdue"
+                        days == 0L -> "Due today"
+                        else -> "Due in ${-days} d"
+                    }
+                }
+                val rows = agedReceivables.map { listOf("Receivable", it.bill.partyName, it.bill.reference.ifBlank { "-" }, it.bill.dueDateIso.ifBlank { "-" }, daysText(it.daysOverdue), fmt(it.bill.balanceMinor)) } +
+                    agedPayables.map { listOf("Payable", it.bill.partyName, it.bill.reference.ifBlank { "-" }, it.bill.dueDateIso.ifBlank { "-" }, daysText(it.daysOverdue), fmt(it.bill.balanceMinor)) }
+                val totalReceivable = agedReceivables.sumOf { it.bill.balanceMinor }
+                val overdueReceivable = agedReceivables.filter { (it.daysOverdue ?: 0L) > 0L }.sumOf { it.bill.balanceMinor }
+                val totalPayable = agedPayables.sumOf { it.bill.balanceMinor }
+                val overduePayable = agedPayables.filter { (it.daysOverdue ?: 0L) > 0L }.sumOf { it.bill.balanceMinor }
+                BusinessReportResult(
+                    type = type,
+                    title = if (isSwahili) type.titleSw else type.titleEn,
+                    subtitle = "Open invoices and purchase bills with days overdue against their due dates",
+                    kpis = listOf(
+                        "Receivable" to fmt(totalReceivable),
+                        "Overdue Receivable" to fmt(overdueReceivable),
+                        "Payable" to fmt(totalPayable),
+                        "Overdue Payable" to fmt(overduePayable)
+                    ),
+                    headers = listOf("Type", "Party", "Bill #", "Due Date", "Status", "Balance"),
+                    rows = rows,
+                    totalsRow = listOf("TOTAL", "${rows.size} Bills", "", "", "Net: ${fmt(totalReceivable - totalPayable)}", fmt(totalReceivable + totalPayable)),
+                    rightAlignedColumns = setOf(5),
+                    printableLines = rows.map { it.joinToString(" | ") }
+                )
+            }
+
+            BusinessReportType.CREDIT_LIMIT_WATCH -> {
+                val watched = state.customers
+                    .filter { it.creditLimitMinor > 0L && (custFilterId == null || it.id == custFilterId) }
+                    .map { it to CreditControlEngine.creditPosition(it.creditLimitMinor, it.outstandingBalanceMinor) }
+                    .sortedByDescending { it.second.utilizationPct ?: 0 }
+                val statusLabel = { s: CreditStatus ->
+                    when (s) {
+                        CreditStatus.OVER_LIMIT -> "OVER LIMIT"
+                        CreditStatus.NEAR_LIMIT -> "Near limit"
+                        CreditStatus.WITHIN_LIMIT -> "OK"
+                        CreditStatus.NO_LIMIT -> "No limit"
+                    }
+                }
+                val rows = watched.map { (c, p) ->
+                    listOf(c.name, c.phone.ifBlank { "-" }, fmt(p.limitMinor), fmt(p.outstandingMinor), fmt(p.headroomMinor), "${p.utilizationPct ?: 0}%", statusLabel(p.status))
+                }
+                BusinessReportResult(
+                    type = type,
+                    title = if (isSwahili) type.titleSw else type.titleEn,
+                    subtitle = "Customers with a credit limit, ranked by how much of it they have used",
+                    kpis = listOf(
+                        "Customers With Limit" to "${watched.size}",
+                        "Over Limit" to "${watched.count { it.second.status == CreditStatus.OVER_LIMIT }}",
+                        "Near Limit" to "${watched.count { it.second.status == CreditStatus.NEAR_LIMIT }}"
+                    ),
+                    headers = listOf("Customer", "Phone", "Credit Limit", "Outstanding", "Headroom", "Used", "Status"),
+                    rows = rows,
+                    totalsRow = listOf("TOTAL", "${rows.size} Customers", fmt(watched.sumOf { it.second.limitMinor }), fmt(watched.sumOf { it.second.outstandingMinor }), "", "", ""),
+                    rightAlignedColumns = setOf(2, 3, 4, 5),
+                    printableLines = rows.map { it.joinToString(" | ") }
+                )
+            }
+
+            BusinessReportType.RATIO_ANALYSIS -> {
+                val totalRev = completedSales.sumOf { it.totalMinor }
+                val totalRefunded = completedSales.sumOf { it.refundedMinor }
+                val totalCogs = completedSales.sumOf { it.costOfGoodsMinor }
+                val grossProfit = PosCalculator.grossProfit(totalRev, totalCogs, totalRefunded)
+                val netProfit = PosCalculator.netProfit(
+                    grossProfit + suite.otherIncomes.sumOf { it.amountMinor },
+                    scopedExpenses.sumOf { it.amountMinor }
+                )
+                val saleSeconds = completedSales.mapNotNull { it.createdAt?.seconds }
+                val periodDays = if (saleSeconds.size < 2) 1 else ((saleSeconds.max() - saleSeconds.min()) / 86_400L + 1L).toInt()
+                val ratios = BusinessRatioEngine.compute(
+                    RatioInputs(
+                        cashAndBankMinor = (state.openCashSession?.expectedClosingMinor ?: 0L) + suite.bankAccounts.sumOf { it.balanceMinor },
+                        receivablesMinor = state.customers.sumOf { it.outstandingBalanceMinor },
+                        inventoryMinor = state.products.filter { it.isActive && !it.isService }
+                            .sumOf { it.stockQty.coerceAtLeast(0L) * it.purchasePriceMinor },
+                        payablesMinor = state.suppliers.sumOf { it.outstandingBalanceMinor },
+                        taxPayableMinor = completedSales.sumOf { it.taxMinor },
+                        loansMinor = suite.loanAccounts.sumOf { it.outstandingMinor },
+                        netSalesMinor = totalRev - totalRefunded,
+                        cogsMinor = totalCogs,
+                        grossProfitMinor = grossProfit,
+                        netProfitMinor = netProfit,
+                        periodDays = periodDays
+                    )
+                )
+                val num = { v: Double?, suffix: String -> v?.let { String.format(Locale.US, "%.2f", it) + suffix } ?: "-" }
+                val rows = listOf(
+                    listOf("Liquidity", "Current Ratio", num(ratios.currentRatio, ""), "Healthy at 1.5 or above"),
+                    listOf("Liquidity", "Quick Ratio", num(ratios.quickRatio, ""), "Healthy at 1.0 or above"),
+                    listOf("Leverage", "Debt / Equity", num(ratios.debtToEquity, ""), "Lower is safer; below 1.0 is comfortable"),
+                    listOf("Profitability", "Gross Profit Margin", num(ratios.grossMarginPct, "%"), "Compare against your sector"),
+                    listOf("Profitability", "Net Profit Margin", num(ratios.netMarginPct, "%"), "Positive means profit after expenses"),
+                    listOf("Efficiency", "Debtor Days", num(ratios.debtorDays, " d"), "Average days customers take to pay"),
+                    listOf("Efficiency", "Creditor Days", num(ratios.creditorDays, " d"), "Average days you take to pay suppliers"),
+                    listOf("Efficiency", "Inventory Turnover", num(ratios.inventoryTurnover, " x"), "Higher means stock sells faster"),
+                    listOf("Efficiency", "Inventory Days", num(ratios.inventoryDays, " d"), "Average days stock stays on the shelf")
+                )
+                BusinessReportResult(
+                    type = type,
+                    title = if (isSwahili) type.titleSw else type.titleEn,
+                    subtitle = "Liquidity, leverage, profitability and efficiency over $periodDays day(s) of sales",
+                    kpis = listOf(
+                        "Current Ratio" to num(ratios.currentRatio, ""),
+                        "Net Margin" to num(ratios.netMarginPct, "%"),
+                        "Debtor Days" to num(ratios.debtorDays, " d")
+                    ),
+                    headers = listOf("Group", "Ratio", "Value", "Reading"),
+                    rows = rows,
+                    rightAlignedColumns = setOf(2),
+                    printableLines = rows.map { it.joinToString(" | ") }
+                )
+            }
         }
     }
+
+    private fun todayIn(timezone: String): java.time.LocalDate =
+        runCatching { java.time.LocalDate.now(java.time.ZoneId.of(timezone)) }
+            .getOrElse { java.time.LocalDate.now() }
 
     /**
      * Builds a formatted Running General Ledger or Account-Filtered Ledger table
