@@ -4,6 +4,7 @@ import space.altavox.domain.model.Branch
 import space.altavox.domain.model.BranchTransferSuggestion
 import space.altavox.domain.model.Product
 import space.altavox.domain.model.PurchaseOrder
+import space.altavox.domain.model.RefundRecord
 import space.altavox.domain.model.ReplenishmentRecommendation
 import space.altavox.domain.model.Sale
 import space.altavox.domain.model.Supplier
@@ -17,6 +18,7 @@ import kotlin.math.max
  */
 object ReplenishmentEngine {
     private const val DEMAND_WINDOW_MILLIS = 30L * 24L * 60L * 60L * 1_000L
+    private val INCLUDED_SALE_STATUSES = setOf("COMPLETED", "PARTIALLY_REFUNDED", "REFUNDED")
 
     private fun saturatingAdd(left: Long, right: Long): Long = when {
         right > 0L && left > Long.MAX_VALUE - right -> Long.MAX_VALUE
@@ -50,26 +52,59 @@ object ReplenishmentEngine {
         branches: List<Branch>,
         targetCoverDays: Int = 14,
         safetyDays: Int = 5,
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        refunds: List<RefundRecord> = emptyList()
     ): Pair<List<ReplenishmentRecommendation>, List<BranchTransferSuggestion>> {
         val branchMap = branches.associateBy { it.id }
         val windowStartMillis = nowMillis - DEMAND_WINDOW_MILLIS
-        val includedSaleStatuses = setOf("COMPLETED", "PARTIALLY_REFUNDED")
         val completedSales = sales.filter { sale ->
             val createdAtMillis = sale.createdAt?.toDate()?.time
-            sale.status in includedSaleStatuses &&
+            sale.status in INCLUDED_SALE_STATUSES &&
                 createdAtMillis != null && createdAtMillis in windowStartMillis..nowMillis
         }
-
-        val soldQtyByProduct = mutableMapOf<String, Long>()
+        val completedSalesById = completedSales.associateBy { it.id }
+        val soldQtyBySale = mutableMapOf<String, MutableMap<String, Long>>()
         for (sale in completedSales) {
+            val soldByProduct = soldQtyBySale.getOrPut(sale.id) { mutableMapOf() }
             for (line in sale.items) {
                 val pid = line["productId"]?.toString().orEmpty()
                 val qty = (line["qty"] as? Number)?.toLong() ?: 0L
                 if (pid.isNotBlank() && qty > 0L) {
-                    val currentQty = soldQtyByProduct[pid] ?: 0L
-                    soldQtyByProduct[pid] = if (currentQty > Long.MAX_VALUE - qty) Long.MAX_VALUE else currentQty + qty
+                    soldByProduct[pid] = saturatingAdd(soldByProduct[pid] ?: 0L, qty)
                 }
+            }
+        }
+
+        for (refund in refunds) {
+            val originalSale = completedSalesById[refund.saleId] ?: continue
+            val soldByProduct = soldQtyBySale[refund.saleId] ?: continue
+            val returnedLines: List<Map<String, Any>>
+            val quantityField: String
+            when {
+                refund.returnedItems.isNotEmpty() -> {
+                    returnedLines = refund.returnedItems
+                    quantityField = "returnedQty"
+                }
+                refund.restoreInventory -> {
+                    returnedLines = originalSale.items
+                    quantityField = "qty"
+                }
+                else -> continue
+            }
+            for (line in returnedLines) {
+                val pid = line["productId"]?.toString().orEmpty()
+                val returnedQty = (line[quantityField] as? Number)?.toLong() ?: 0L
+                val soldQty = soldByProduct[pid] ?: 0L
+                if (pid.isNotBlank() && returnedQty > 0L && soldQty > 0L) {
+                    soldByProduct[pid] = (soldQty - returnedQty.coerceAtMost(soldQty)).coerceAtLeast(0L)
+                }
+            }
+        }
+
+        val soldQtyByProduct = mutableMapOf<String, Long>()
+        for (soldByProduct in soldQtyBySale.values) {
+            for ((pid, qty) in soldByProduct) {
+                soldQtyByProduct[pid] = saturatingAdd(soldQtyByProduct[pid] ?: 0L, qty)
             }
         }
 
@@ -93,7 +128,7 @@ object ReplenishmentEngine {
         val fallbackSupplier = suppliers.minByOrNull { it.outstandingBalanceMinor } ?: suppliers.firstOrNull()
 
         val recommendations = products
-            .filter { it.isActive && !it.isQuarantined }
+            .filter { it.isActive && !it.isQuarantined && !it.isService }
             .mapNotNull { product ->
                 val sold30d = soldQtyByProduct[product.id] ?: 0L
                 val minStock = product.minStockLevel.coerceAtLeast(0L)
@@ -162,7 +197,7 @@ object ReplenishmentEngine {
 
         // Branch redistribution: pair same SKU across branches where one has surplus and one is below min
         val transferSuggestions = mutableListOf<BranchTransferSuggestion>()
-        val bySku = products.filter { it.isActive && it.sku.isNotBlank() && it.branchId.isNotBlank() }
+        val bySku = products.filter { it.isActive && !it.isQuarantined && !it.isService && it.sku.isNotBlank() && it.branchId.isNotBlank() }
             .groupBy { it.sku.uppercase() }
         for ((sku, branchVariants) in bySku) {
             if (branchVariants.size < 2) continue

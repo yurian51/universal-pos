@@ -112,6 +112,7 @@ class ReplenishmentPlannerPanelTest {
 
         composeRule.onNodeWithTag("replenishment_demand_signal_critical")
             .performScrollTo()
+            .assertTextContains("net of returns")
             .assertTextContains("30 sold")
             .assertTextContains("1.0 per day")
     }

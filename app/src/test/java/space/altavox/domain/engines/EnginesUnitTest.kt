@@ -12,6 +12,7 @@ import space.altavox.domain.model.JournalEntry
 import space.altavox.domain.model.PaymentRecord
 import space.altavox.domain.model.Product
 import space.altavox.domain.model.ProductionBom
+import space.altavox.domain.model.RefundRecord
 import space.altavox.domain.model.Sale
 import space.altavox.domain.model.SimulationInput
 import space.altavox.domain.model.SimulationType
@@ -425,6 +426,75 @@ class EnginesUnitTest {
         assertEquals(listOf("recent"), recommendations.map { it.productId })
         assertEquals(60L, recommendations.single().observedSoldUnits30d)
         assertEquals(2.0, recommendations.single().avgDailySales, 0.0001)
+    }
+
+    @Test
+    fun engine07_replenishmentNetsReturnedUnitsAndLeavesCashOnlyRefundsAsDemand() {
+        val nowMillis = 1_700_000_000_000L
+        val createdAt = Timestamp(Date(nowMillis - 86_400_000L))
+        val products = listOf(
+            Product(id = "partial", name = "Partial return", stockQty = 2L, minStockLevel = 10L),
+            Product(id = "full", name = "Full return", stockQty = 2L, minStockLevel = 10L),
+            Product(id = "cash", name = "Cash-only refund", stockQty = 2L, minStockLevel = 10L),
+            Product(id = "service", name = "Consultation", itemType = "SERVICE", stockQty = 0L, minStockLevel = 10L)
+        )
+        val sales = listOf(
+            Sale(
+                id = "partial-sale",
+                status = "PARTIALLY_REFUNDED",
+                items = listOf(mapOf("productId" to "partial", "qty" to 60L)),
+                createdAt = createdAt
+            ),
+            Sale(
+                id = "full-sale",
+                status = "REFUNDED",
+                items = listOf(mapOf("productId" to "full", "qty" to 40L)),
+                createdAt = createdAt
+            ),
+            Sale(
+                id = "cash-sale",
+                status = "REFUNDED",
+                items = listOf(mapOf("productId" to "cash", "qty" to 80L)),
+                createdAt = createdAt
+            )
+        )
+        val refunds = listOf(
+            RefundRecord(
+                id = "partial-return",
+                saleId = "partial-sale",
+                returnedItems = listOf(mapOf("productId" to "partial", "returnedQty" to 50L, "disposition" to "DAMAGED")),
+                createdAt = Timestamp(Date(nowMillis))
+            ),
+            RefundRecord(
+                id = "full-return",
+                saleId = "full-sale",
+                restoreInventory = true,
+                createdAt = Timestamp(Date(nowMillis))
+            ),
+            RefundRecord(
+                id = "cash-only-refund",
+                saleId = "cash-sale",
+                restoreInventory = false,
+                createdAt = Timestamp(Date(nowMillis))
+            )
+        )
+
+        val (recommendations, _) = ReplenishmentEngine.generateRecommendations(
+            products = products,
+            sales = sales,
+            purchases = emptyList(),
+            suppliers = emptyList(),
+            branches = emptyList(),
+            nowMillis = nowMillis,
+            refunds = refunds
+        )
+        val observedDemandByProduct = recommendations.associate { it.productId to it.observedSoldUnits30d }
+
+        assertEquals(3, recommendations.size)
+        assertEquals(10L, observedDemandByProduct["partial"])
+        assertEquals(0L, observedDemandByProduct["full"])
+        assertEquals(80L, observedDemandByProduct["cash"])
+        assertFalse(observedDemandByProduct.containsKey("service"))
     }
 
     @Test

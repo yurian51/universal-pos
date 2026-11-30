@@ -81,6 +81,7 @@ fun ReplenishmentPlannerPanel(
         posState.purchases,
         posState.suppliers,
         posState.branches,
+        posState.refunds,
         targetCoverDays
     ) {
         ReplenishmentEngine.generateRecommendations(
@@ -89,7 +90,8 @@ fun ReplenishmentPlannerPanel(
             purchases = posState.purchases,
             suppliers = posState.suppliers,
             branches = posState.branches,
-            targetCoverDays = targetCoverDays
+            targetCoverDays = targetCoverDays,
+            refunds = posState.refunds
         ).first
     }
     val productById = remember(posState.products) { posState.products.associateBy { it.id } }
@@ -648,8 +650,8 @@ private fun RecommendationCard(
             )
             Text(
                 text = if (recommendation.observedSoldUnits30d > 0L) {
-                    if (isSw) "Mauzo ya siku 30: ${recommendation.observedSoldUnits30d} · wastani $demandRate kwa siku"
-                    else "Last 30 days: ${recommendation.observedSoldUnits30d} sold · $demandRate per day"
+                    if (isSw) "Siku 30 (baada ya marejesho): ${recommendation.observedSoldUnits30d} · wastani $demandRate kwa siku"
+                    else "Last 30 days (net of returns): ${recommendation.observedSoldUnits30d} sold · $demandRate per day"
                 } else {
                     if (isSw) "Hakuna mauzo yenye tarehe ndani ya siku 30; kiwango cha tahadhari cha 0.5 kwa siku kimetumika."
                     else "No dated sales in the last 30 days; a conservative 0.5 units/day baseline was used."

@@ -216,7 +216,8 @@ class EngineViewModelDelegate(
             sales = pos.sales,
             purchases = pos.purchases,
             suppliers = pos.suppliers,
-            branches = pos.branches
+            branches = pos.branches,
+            refunds = pos.refunds
         )
         val healthEval = BusinessHealthEngine.evaluate(
             business = pos.activeBusiness,
