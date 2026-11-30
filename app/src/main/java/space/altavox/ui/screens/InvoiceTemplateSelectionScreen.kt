@@ -997,6 +997,7 @@ private fun LiveInvoicePaperPreview(
     isSw: Boolean
 ) {
     val currency = business.currency.ifBlank { "TZS" }
+    val printOptions = parseInvoicePrintOptions(business.invoicePrintSettingsJson)
     val posColors = LocalPosColors.current
     val isThermal = style == UniversalInvoiceTemplateStyle.THERMAL_80MM || style == UniversalInvoiceTemplateStyle.THERMAL_58MM
     val qrSizeDp = BusinessLogoUtils.resolveReceiptQrSizeDp(business.receiptQrSize)
@@ -1182,7 +1183,7 @@ private fun LiveInvoicePaperPreview(
                             Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text("BILL TO", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = accentColor)
                                 Text(payload.customerName, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0F172A))
-                                if (business.invoiceShowPartyBalance && payload.customerOutstandingMinor != null) {
+                                if (business.invoiceShowPartyBalance && payload.customerOutstandingMinor != null && (printOptions["showBalance"] ?: true)) {
                                     Text(
                                         "Due: ${MoneyFormatter.format(payload.customerOutstandingMinor, currency)}",
                                         fontSize = 10.sp,
@@ -1201,6 +1202,7 @@ private fun LiveInvoicePaperPreview(
                                 Text("INVOICE REF", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = accentColor)
                                 Text("#${payload.docNumber}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0F172A))
                                 Text(payload.dateText, fontSize = 10.sp, color = Color(0xFF475569))
+                                if (printOptions["showPaymentMode"] ?: true) Text("Payment: ${payload.paymentSummary}", fontSize = 9.sp, color = Color(0xFF475569))
                             }
                         }
                     }
@@ -1212,6 +1214,7 @@ private fun LiveInvoicePaperPreview(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(Modifier.padding(horizontal = 8.dp, vertical = 5.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                            if (printOptions["showSerial"] ?: true) Text("#", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = accentColor, modifier = Modifier.width(18.dp))
                             Text("Item / Description", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = accentColor, modifier = Modifier.weight(1f))
                             Text("Qty", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = accentColor, modifier = Modifier.width(34.dp))
                             Text("Amount", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = accentColor)
@@ -1228,7 +1231,12 @@ private fun LiveInvoicePaperPreview(
                                 .padding(horizontal = 8.dp, vertical = 4.dp),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(itemName, fontSize = 10.sp, color = Color(0xFF0F172A), modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (printOptions["showSerial"] ?: true) Text("${idx + 1}", fontSize = 9.sp, color = Color(0xFF64748B), modifier = Modifier.width(18.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(itemName, fontSize = 10.sp, color = Color(0xFF0F172A), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if ((printOptions["showItemDiscount"] ?: true) && ((row["lineDiscountMinor"] as? Number)?.toLong() ?: 0L) > 0L) Text("Discount: ${MoneyFormatter.format((row["lineDiscountMinor"] as? Number)?.toLong() ?: 0L, currency)}", fontSize = 8.sp, color = Color(0xFF64748B))
+                                if (printOptions["showItemTax"] ?: true) Text("Tax: ${((row["taxRateBps"] as? Number)?.toLong() ?: business.taxRateBps) / 100.0}%", fontSize = 8.sp, color = Color(0xFF64748B))
+                            }
                             Text("$qty", fontSize = 10.sp, color = Color(0xFF334155), modifier = Modifier.width(34.dp))
                             Text(MoneyFormatter.format(net, currency), fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0F172A))
                         }
@@ -1274,6 +1282,8 @@ private fun LiveInvoicePaperPreview(
                                     color = Color.White,
                                     fontWeight = FontWeight.Bold
                                 )
+                                if (printOptions["showReceived"] ?: true) Text("Received: ${MoneyFormatter.format(payload.paidMinor, currency)}", fontSize = 8.sp, color = Color.White)
+                                if (printOptions["showBalance"] ?: true) Text("Balance: ${MoneyFormatter.format(payload.balanceMinor, currency)}", fontSize = 8.sp, color = Color.White)
                             }
                         }
                     }
@@ -1294,6 +1304,7 @@ private fun LiveInvoicePaperPreview(
                                 fontSize = 9.5.sp,
                                 color = Color(0xFF334155)
                             )
+                            if (printOptions["acknowledgement"] == true) Text("ACKNOWLEDGEMENT · Received by: __________", fontSize = 8.sp, color = accentColor)
                             if (!isThermal) {
                                 Text(
                                     text = business.invoiceSignatureLabel.ifBlank { "Authorized Signatory" },
@@ -1325,6 +1336,7 @@ private fun PreviewHeaderRow(
 ) {
     val fg = if (onDark) Color.White else Color(0xFF0F172A)
     val sub = if (onDark) Color.White.copy(alpha = 0.85f) else Color(0xFF475569)
+    val printOptions = parseInvoicePrintOptions(business.invoicePrintSettingsJson)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1344,16 +1356,13 @@ private fun PreviewHeaderRow(
             }
             Column {
                 Text(business.name.ifBlank { "Universal POS" }, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (business.tinNumber.isNotBlank() || business.phone.isNotBlank()) {
-                    Text(
-                        listOfNotNull(
-                            business.phone.takeIf { it.isNotBlank() },
-                            business.tinNumber.takeIf { it.isNotBlank() }?.let { "TIN: $it" }
-                        ).joinToString(" • "),
-                        fontSize = 9.sp,
-                        color = sub
-                    )
-                }
+                if (business.address.isNotBlank() && (printOptions["showAddress"] ?: true)) Text(business.address, fontSize = 9.sp, color = sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val contactLines = listOfNotNull(
+                    business.phone.takeIf { it.isNotBlank() && (printOptions["showPhone"] ?: true) },
+                    business.email.takeIf { it.isNotBlank() && (printOptions["showEmail"] ?: true) },
+                    business.tinNumber.takeIf { it.isNotBlank() && (printOptions["showTaxId"] ?: true) }?.let { "TIN: $it" }
+                )
+                if (contactLines.isNotEmpty()) Text(contactLines.joinToString(" • "), fontSize = 9.sp, color = sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         Column(horizontalAlignment = Alignment.End) {
