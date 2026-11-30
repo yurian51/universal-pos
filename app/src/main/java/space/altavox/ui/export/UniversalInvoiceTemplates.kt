@@ -451,6 +451,8 @@ object UniversalInvoiceTemplateEngine {
             val fixedPerUnit = ((item["fixedTaxMinorPerUnit"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
 
             val net = (item["netLineMinor"] as? Number)?.toLong() ?: computeSaturatedLineNet(qty, price, disc)
+            val taxableValue = if (business.taxInclusivePricing && taxRate > 0L) BigDecimal.valueOf(net).multiply(BigDecimal.valueOf(10_000L)).divide(BigDecimal.valueOf(10_000L + taxRate), 0, RoundingMode.HALF_UP).toBigInteger().let(::clampLong) else net
+            val taxableCell = if (style == UniversalInvoiceTemplateStyle.TAX_REGISTER) "<td style=\"text-align:right;\">${MoneyFormatter.format(taxableValue, currency)}</td>" else ""
             val zebra = if ((style == UniversalInvoiceTemplateStyle.MODERN_ACCENT || style == UniversalInvoiceTemplateStyle.TEAL_WAVE) && idx % 2 == 1) {
                 "background:#F8FAFC;"
             } else ""
@@ -470,6 +472,7 @@ object UniversalInvoiceTemplateEngine {
               <td style="text-align:right;">${MoneyFormatter.format(price, currency)}</td>
               <td style="text-align:right;">${if (disc > 0L) MoneyFormatter.format(disc, currency) else "-"}</td>
               <td style="text-align:right;">$taxCell</td>
+              $taxableCell
               <td style="text-align:right;font-weight:600;">${MoneyFormatter.format(net, currency)}</td>
             </tr>
             """.trimIndent()
@@ -531,11 +534,20 @@ object UniversalInvoiceTemplateEngine {
                     )
                 }
                 percentageSlabs.entries.forEach { (bps, pair) ->
-                    append(
-                        "<tr><td>VAT / Tax ${String.format(Locale.US, "%.1f%%", bps / 100.0)}</td>" +
+                    val rateLabel = String.format(Locale.US, "%.1f%%", bps / 100.0)
+                    if (style == UniversalInvoiceTemplateStyle.TAX_SPLIT) {
+                        val taxOne = pair.second.divide(BigInteger.valueOf(2L))
+                        val taxTwo = pair.second.subtract(taxOne)
+                        listOf("Tax 1" to taxOne, "Tax 2" to taxTwo).forEach { (label, amount) ->
+                            append("<tr><td>$label ($rateLabel)</td>" +
+                                "<td style='text-align:right;'>${MoneyFormatter.format(clampLong(pair.first), currency)}</td>" +
+                                "<td style='text-align:right;'>${MoneyFormatter.format(clampLong(amount), currency)}</td></tr>")
+                        }
+                    } else {
+                        append("<tr><td>VAT / Tax $rateLabel</td>" +
                             "<td style='text-align:right;'>${MoneyFormatter.format(clampLong(pair.first), currency)}</td>" +
-                            "<td style='text-align:right;'>${MoneyFormatter.format(clampLong(pair.second), currency)}</td></tr>"
-                    )
+                            "<td style='text-align:right;'>${MoneyFormatter.format(clampLong(pair.second), currency)}</td></tr>")
+                    }
                 }
             }
             """
@@ -726,6 +738,7 @@ object UniversalInvoiceTemplateEngine {
                   </div>
 
                   ${if (payload.notes.isNotBlank()) "<div style='margin-top:8px;font-size:11px;'><strong>Notes:</strong> ${escapeHtml(payload.notes)}</div>" else ""}
+                  ${if (style == UniversalInvoiceTemplateStyle.PREMIUM_ACK) "<div style='margin-top:18px;padding:12px;border:1px dashed $accent;border-radius:6px;break-inside:avoid;'><strong>CUSTOMER ACKNOWLEDGEMENT</strong><div style='margin-top:5px;font-size:10px;'>Received the goods / services listed in this document in acceptable condition.</div><div style='display:flex;justify-content:space-between;margin-top:24px;font-size:10px;'><span>Received by: __________________</span><span>Date: ______________</span></div></div>" else ""}
 
                   <div class="footer-grid">
                     <div style="flex:1;">
