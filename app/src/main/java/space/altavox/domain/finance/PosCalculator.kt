@@ -169,6 +169,12 @@ data class PaymentAllocationResult(
  * 6. Explicit round-off to configured step (nearest 1, 10, 50, 100 TZS — never silent)
  * 7. Grand total = preRoundTotal + roundOffMinor
  */
+sealed interface SecondaryStockDeductionResult {
+    data class Ok(val newPrimaryQty: Long, val newSecondaryRemainder: Long) : SecondaryStockDeductionResult
+    data class InsufficientStock(val availableSecondaryQty: Long, val requestedSecondaryQty: Long) : SecondaryStockDeductionResult
+    data class InvalidInput(val reason: String) : SecondaryStockDeductionResult
+}
+
 object PosCalculator {
 
     fun calculateSaleTotals(
@@ -346,22 +352,35 @@ object PosCalculator {
     }
 
     /**
-     * Exact integer secondary-unit stock deduction:
-     * totalAvailable = currentPrimaryQty * factor + currentRemainder
-     * remaining = totalAvailable - deductSecondaryQty
-     * Returns Pair(newPrimaryQty, newSecondaryRemainder).
+     * Calculates an exact secondary-unit deduction without mutating or clamping stock.
+     * Invalid quantities/factors are reported as InvalidInput; an otherwise valid request
+     * larger than available stock is reported as InsufficientStock for the caller to handle.
      */
     fun calculateSecondaryStockDeduction(
         currentPrimaryQty: Long,
         currentRemainder: Long,
         factor: Long,
         deductSecondaryQty: Long
-    ): Pair<Long, Long> {
-        val safeFactor = factor.coerceAtLeast(1L)
-        val safeRemainder = currentRemainder.coerceIn(0L, safeFactor - 1L)
-        val totalUnits = (currentPrimaryQty.coerceAtLeast(0L) * safeFactor) + safeRemainder
-        val remainingUnits = (totalUnits - deductSecondaryQty.coerceAtLeast(0L)).coerceAtLeast(0L)
-        return (remainingUnits / safeFactor) to (remainingUnits % safeFactor)
+    ): SecondaryStockDeductionResult {
+        if (factor <= 0L) return SecondaryStockDeductionResult.InvalidInput("Unit conversion factor must be positive.")
+        if (currentPrimaryQty < 0L || currentRemainder < 0L || currentRemainder >= factor || deductSecondaryQty < 0L) {
+            return SecondaryStockDeductionResult.InvalidInput("Stock quantities and remainder must be non-negative and within the unit factor.")
+        }
+
+        val availableUnits = try {
+            Math.addExact(Math.multiplyExact(currentPrimaryQty, factor), currentRemainder)
+        } catch (_: ArithmeticException) {
+            return SecondaryStockDeductionResult.InvalidInput("Available stock exceeds the supported quantity range.")
+        }
+        if (deductSecondaryQty > availableUnits) {
+            return SecondaryStockDeductionResult.InsufficientStock(availableUnits, deductSecondaryQty)
+        }
+
+        val remainingUnits = availableUnits - deductSecondaryQty
+        return SecondaryStockDeductionResult.Ok(
+            newPrimaryQty = remainingUnits / factor,
+            newSecondaryRemainder = remainingUnits % factor
+        )
     }
 }
 
