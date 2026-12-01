@@ -434,12 +434,16 @@ object LoanEmiEngine {
         tenureMonths: Int,
         startDateIso: String
     ): List<LoanInstallmentPlan> {
-        val safePrincipal = principalMinor.coerceAtLeast(0L)
-        val safeTenure = tenureMonths.coerceIn(1, 360)
-        if (safePrincipal == 0L) return emptyList()
+        require(tenureMonths in 1..360) { "Loan tenure must be between 1 and 360 months." }
+        val startDate = try {
+            java.time.LocalDate.parse(startDateIso)
+        } catch (exception: java.time.format.DateTimeParseException) {
+            throw IllegalArgumentException("Loan start date must be a valid ISO date (YYYY-MM-DD).", exception)
+        }
 
-        val startDate = runCatching { java.time.LocalDate.parse(startDateIso) }
-            .getOrElse { java.time.LocalDate.now() }
+        val safePrincipal = principalMinor.coerceAtLeast(0L)
+        val safeTenure = tenureMonths
+        if (safePrincipal == 0L) return emptyList()
 
         val monthlyRate = if (annualInterestBps <= 0L) {
             BigDecimal.ZERO

@@ -3,6 +3,7 @@ package space.altavox.domain.finance
 import space.altavox.domain.model.CoreRolePreset
 import space.altavox.domain.model.PosRole
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -104,6 +105,22 @@ class Stage6FeaturesTest {
         assertEquals(1000000L, interestSchedule.sumOf { it.principalMinor })
         assertTrue(interestSchedule.sumOf { it.interestMinor } > 0L)
         assertEquals(0L, interestSchedule.last().closingBalanceMinor)
+    }
+
+    @Test
+    fun loanEmiEngine_rejectsInvalidTenureAndStartDate() {
+        assertThrows(IllegalArgumentException::class.java) {
+            LoanEmiEngine.generateSchedule(10000L, 0L, 0, "2026-01-01")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            LoanEmiEngine.generateSchedule(10000L, 0L, 361, "2026-01-01")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            LoanEmiEngine.generateSchedule(10000L, 0L, 12, "not-a-date")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            LoanEmiEngine.generateSchedule(10000L, 0L, 12, "2026-02-30")
+        }
     }
 
     @Test
