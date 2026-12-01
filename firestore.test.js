@@ -578,8 +578,13 @@ test("Promo-coded sales require a server-created reservation tied to the cashier
         promoCode: "SAVE5",
         maxUses: 5,
         createdAt: nowTs(),
-        expiresAt: new Date(Date.now() + 60_000),
+        expiresAt: new Date(Date.now() - 60_000),
       });
+  });
+  await assertFails(saleRef.set(saleData));
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("businesses").doc("biz_1").collection("promo_redemptions")
+      .doc("sale_promo_001").update({ expiresAt: new Date(Date.now() + 60_000) });
   });
   await assertSucceeds(saleRef.set(saleData));
 });

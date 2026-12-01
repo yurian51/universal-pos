@@ -1401,7 +1401,9 @@ service cloud.firestore {
           get(reservationPath).data.businessId == bizId &&
           get(reservationPath).data.saleId == saleId &&
           get(reservationPath).data.uid == request.auth.uid &&
-          get(reservationPath).data.promoCode == promoCode
+          get(reservationPath).data.promoCode == promoCode &&
+          get(reservationPath).data.expiresAt is timestamp &&
+          get(reservationPath).data.expiresAt > request.time
         );
       }
 

@@ -52,6 +52,15 @@ function assertPromoWindow(promo, business, now = new Date()) {
   if (to && to < today) throw new HttpsError("failed-precondition", "Promo code has expired.");
 }
 
+function getPromoMaxUses(promo) {
+  if (!Object.prototype.hasOwnProperty.call(promo, "maxUses")) return 0;
+  const value = promo.maxUses;
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new HttpsError("failed-precondition", "Promo usage limit configuration is invalid.");
+  }
+  return value;
+}
+
 function assertDiscountMatchesPromo(promo, requestedMinor, requestedPercent) {
   const value = Number(promo.value);
   if (!Number.isSafeInteger(value) || value < 0) {
@@ -130,7 +139,7 @@ exports.reservePromoUse = onCall({ region: "us-central1" }, async (request) => {
       throw new HttpsError("invalid-argument", "Promo discount values are invalid.");
     }
     assertDiscountMatchesPromo(promo, requestedMinor, requestedPercent);
-    const maxUses = Number.isSafeInteger(promo.maxUses) && promo.maxUses > 0 ? promo.maxUses : 0;
+    const maxUses = getPromoMaxUses(promo);
 
     const expiredReservations = expiredSnap.docs.filter((_, index) => !expiredSaleSnaps[index].exists);
     const currentReservationExpired = expiredReservations.some((doc) => doc.id === saleId);
@@ -205,4 +214,4 @@ exports.releasePromoUse = onCall({ region: "us-central1" }, async (request) => {
   });
 });
 
-exports.__test = { businessToday, findPromo, normalizeCode, assertPromoWindow, assertDiscountMatchesPromo };
+exports.__test = { businessToday, findPromo, normalizeCode, assertPromoWindow, assertDiscountMatchesPromo, getPromoMaxUses };

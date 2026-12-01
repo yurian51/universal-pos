@@ -25,3 +25,15 @@ test("a client cannot change configured promo value or discount type", () => {
   assert.throws(() => __test.assertDiscountMatchesPromo({ type: "PERCENT", value: 10 }, 0, 50), /terms changed/);
   assert.throws(() => __test.assertDiscountMatchesPromo({ type: "FIXED", value: 1000 }, 500, 0), /terms changed/);
 });
+
+test("promo usage limits default to uncapped only when absent or zero", () => {
+  assert.equal(__test.getPromoMaxUses({}), 0);
+  assert.equal(__test.getPromoMaxUses({ maxUses: 0 }), 0);
+  assert.equal(__test.getPromoMaxUses({ maxUses: 5 }), 5);
+});
+
+test("invalid configured promo usage limits fail closed", () => {
+  for (const maxUses of ["5", -1, 1.5, Number.MAX_SAFE_INTEGER + 1, null]) {
+    assert.throws(() => __test.getPromoMaxUses({ maxUses }), /usage limit configuration is invalid/);
+  }
+});
