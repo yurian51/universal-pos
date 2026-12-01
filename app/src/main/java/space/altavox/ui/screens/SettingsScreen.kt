@@ -1756,6 +1756,9 @@ private fun BusinessSettingsEditor(
     var managerOverridePinInput by remember(biz.id) { mutableStateOf(biz.managerOverridePin.ifBlank { "1234" }) }
     var cashierMaxDiscInput by remember(biz.id) { mutableStateOf(biz.cashierMaxDiscountPct.coerceIn(0L, 100L).toString()) }
     var managerMaxDiscInput by remember(biz.id) { mutableStateOf(biz.managerMaxDiscountPct.coerceIn(0L, 100L).toString()) }
+    var repeatVisitEveryInput by remember(biz.id) { mutableStateOf(biz.repeatVisitCouponEveryN.coerceAtLeast(0L).toString()) }
+    var repeatVisitPercentInput by remember(biz.id) { mutableStateOf(biz.repeatVisitCouponPercent.coerceIn(1L, 100L).toString()) }
+    var couponValidityDaysInput by remember(biz.id) { mutableStateOf(biz.couponValidityDays.coerceIn(1L, 3650L).toString()) }
     var offlineConflictPolicy by remember(biz.id) { mutableStateOf(biz.offlineConflictPolicy.ifBlank { "RECONCILE" }) }
     var maxDiscPct by remember(biz.id) { mutableStateOf(biz.profitAlertMaxDiscountPct.toString()) }
     var minMarginPct by remember(biz.id) { mutableStateOf(biz.profitAlertMinMarginPct.toString()) }
@@ -2621,6 +2624,45 @@ private fun BusinessSettingsEditor(
                         modifier = Modifier.weight(1f).testTag("pos_manager_max_disc_input")
                     )
                 }
+                Text(
+                    if (isSw) "Kuponi za wateja wa kurudia" else "Repeat-visit coupons",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    if (isSw) "Ziweke 0 ili kuzima; kuponi hutolewa kwa kila ziara iliyowekwa." else "Set visits to 0 to disable. Coupons are issued at each configured visit milestone.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = posColors.mutedText
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        enabled = canManageSettings,
+                        value = repeatVisitEveryInput,
+                        onValueChange = { repeatVisitEveryInput = it.filter(Char::isDigit).take(5) },
+                        label = { Text(if (isSw) "Kila ziara N (0 = zima)" else "Every N visits (0 = off)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("repeat_coupon_every_n_input")
+                    )
+                    OutlinedTextField(
+                        enabled = canManageSettings,
+                        value = repeatVisitPercentInput,
+                        onValueChange = { repeatVisitPercentInput = it.filter(Char::isDigit).take(3) },
+                        label = { Text(if (isSw) "Punguzo la kuponi %" else "Coupon discount %") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("repeat_coupon_percent_input")
+                    )
+                    OutlinedTextField(
+                        enabled = canManageSettings,
+                        value = couponValidityDaysInput,
+                        onValueChange = { couponValidityDaysInput = it.filter(Char::isDigit).take(4) },
+                        label = { Text(if (isSw) "Muda wa siku" else "Validity days") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("repeat_coupon_validity_days_input")
+                    )
+                }
             }
         }
         // Transaction Numbering Prefixes Card
@@ -2872,6 +2914,9 @@ private fun BusinessSettingsEditor(
                         managerOverridePin = managerOverridePinInput.trim().ifBlank { "1234" },
                         cashierMaxDiscountPct = (cashierMaxDiscInput.toLongOrNull() ?: 5L).coerceIn(0L, 100L),
                         managerMaxDiscountPct = (managerMaxDiscInput.toLongOrNull() ?: 20L).coerceIn(0L, 100L),
+                        repeatVisitCouponEveryN = (repeatVisitEveryInput.toLongOrNull() ?: 5L).coerceIn(0L, 10000L),
+                        repeatVisitCouponPercent = (repeatVisitPercentInput.toLongOrNull() ?: 5L).coerceIn(1L, 100L),
+                        couponValidityDays = (couponValidityDaysInput.toLongOrNull() ?: 30L).coerceIn(1L, 3650L),
                         offlineConflictPolicy = offlineConflictPolicy,
                         profitAlertMaxDiscountPct = maxDiscount,
                         profitAlertMinMarginPct = minMargin,

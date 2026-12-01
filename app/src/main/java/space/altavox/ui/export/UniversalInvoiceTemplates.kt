@@ -272,7 +272,8 @@ data class UniversalInvoiceRenderPayload(
     val qrPayload: String,
     val upiCode: String,
     val idempotencyRef: String,
-    val taxEnabled: Boolean = true
+    val taxEnabled: Boolean = true,
+    val repeatVisitCouponCode: String = ""
 )
 
 object UniversalInvoiceTemplateEngine {
@@ -304,7 +305,7 @@ object UniversalInvoiceTemplateEngine {
             vehicleNumber = "",
             cashierOrActor = sale.cashierName,
             customerName = sale.customerName.ifBlank { "Walk-in Customer" },
-            customerPhone = customer?.phone.orEmpty(),
+            customerPhone = sale.customerPhone.ifBlank { customer?.phone.orEmpty() },
             customerOutstandingMinor = customer?.outstandingBalanceMinor,
             paymentSummary = sale.paymentSummary,
             subtotalMinor = sale.subtotalMinor,
@@ -318,7 +319,8 @@ object UniversalInvoiceTemplateEngine {
             notes = sale.notes,
             qrPayload = CommerceIdentityEngine.buildReceiptVerificationPayload(sale, currency),
             upiCode = upiCode,
-            idempotencyRef = sale.idempotencyKey.take(14)
+            idempotencyRef = sale.idempotencyKey.take(14),
+            repeatVisitCouponCode = sale.repeatVisitCouponCode
         )
     }
 
@@ -671,8 +673,10 @@ object UniversalInvoiceTemplateEngine {
                     <div class="box">
                       <div class="box-title">Bill To / Party Details</div>
                       <div><strong>${escapeHtml(payload.customerName)}</strong></div>
-                      ${if (payload.customerPhone.isNotBlank()) "<div>Phone: ${escapeHtml(payload.customerPhone)}</div>" else ""}
-                      ${if (payload.deliveryAddress.isNotBlank()) "<div>Ship To: ${escapeHtml(payload.deliveryAddress)}</div>" else ""}
+  ${if (payload.customerPhone.isNotBlank()) "<div>Simu / Phone: ${escapeHtml(payload.customerPhone)}</div>" else ""}
+  ${if (payload.repeatVisitCouponCode.isNotBlank()) "<div><strong>Kuponi ya ziara inayofuata / Repeat-visit coupon: ${escapeHtml(payload.repeatVisitCouponCode)}</strong></div>" else ""}
+  ${if (payload.deliveryAddress.isNotBlank()) "<div>Ship To: ${escapeHtml(payload.deliveryAddress)}</div>" else ""}
+
                       $partyBalanceHtml
                     </div>
                     <div class="box">

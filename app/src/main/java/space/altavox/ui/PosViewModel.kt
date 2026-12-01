@@ -37,6 +37,7 @@ import space.altavox.domain.finance.BalanceSheetSummary
 import space.altavox.domain.finance.CartItem
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.finance.PosCalculator
+import space.altavox.domain.finance.PhoneNormalizer
 import space.altavox.domain.finance.PromoCodeValidation
 import space.altavox.domain.finance.SaleTotals
 import space.altavox.domain.finance.TrialBalanceRow
@@ -48,6 +49,7 @@ import space.altavox.domain.model.Business
 import space.altavox.domain.model.BusinessMember
 import space.altavox.domain.model.CashSession
 import space.altavox.domain.model.Customer
+import space.altavox.domain.model.RepeatVisitCoupon
 import space.altavox.domain.model.DiningTable
 import space.altavox.domain.model.Expense
 import space.altavox.domain.model.GlobalAnnouncement
@@ -1618,6 +1620,40 @@ class PosViewModel @AssistedInject constructor(
         }
     }
 
+    suspend fun lookupRepeatVisitCoupon(code: String, customerId: String): Result<RepeatVisitCoupon> {
+        val state = uiState.value
+        val business = state.activeBusiness
+            ?: return Result.failure(IllegalStateException("No active business is selected."))
+        if (state.isOfflineMode) {
+            return Result.failure(IllegalStateException("Repeat-visit coupons require an online connection."))
+        }
+        return repository.findRepeatVisitCoupon(business, code, customerId)
+    }
+
+    fun applyRepeatVisitCouponDiscount(discountMinor: Long, discountPercent: Int, code: String) {
+        val state = uiState.value
+        val business = state.activeBusiness ?: return
+        if (state.isOfflineMode || state.selectedCustomer == null) {
+            notify(if (state.language == "sw") "Chagua mteja aliyesajiliwa na uunganishe intaneti kutumia kuponi." else "Select the registered customer and connect online to redeem this coupon.")
+            return
+        }
+        val maxCap = RolePermissionMatrix.maxDiscountPctFor(state.activeMember, business, currentUserId)
+        val effectivePercent = discountPercent.coerceIn(0, 100).toLong()
+        if (!state.hasPermission(PosPermission.APPLY_DISCOUNTS) || effectivePercent > maxCap) {
+            notify(if (state.language == "sw") "Kuponi inazidi kikomo cha punguzo cha jukumu lako ($maxCap%)." else "Repeat-visit coupon exceeds your role discount limit ($maxCap%).")
+            return
+        }
+        localState.update {
+            it.copy(
+                cartDiscountMinor = discountMinor.coerceAtLeast(0L),
+                cartDiscountPercent = discountPercent.coerceIn(1, 100),
+                appliedPromoCode = code.trim().uppercase(),
+                discountSource = "REPEAT_COUPON",
+                discountAppliedBy = it.discountAppliedBy.ifBlank { state.activeMember?.displayName ?: userDisplayName }
+            )
+        }
+    }
+
     fun applyLoyaltyDiscount(points: Long, discountMinor: Long) {
         val state = uiState.value
         if (!state.hasPermission(PosPermission.APPLY_DISCOUNTS)) {
@@ -1645,6 +1681,11 @@ class PosViewModel @AssistedInject constructor(
 
     fun selectCustomer(customer: Customer?) {
         localState.update { it.copy(selectedCustomer = customer, loyaltyPointsRedeemed = 0L) }
+    }
+
+    fun selectRecognizedCustomer(customer: Customer) {
+        localState.update { it.copy(selectedCustomer = customer, loyaltyPointsRedeemed = 0L) }
+        notify(if (uiState.value.language == "sw") "Mteja ${customer.name} ametambuliwa kwa simu." else "Recognized returning customer ${customer.name} by phone.")
     }
 
     fun setLoyaltyPointsRedeemed(points: Long) {
@@ -1880,12 +1921,16 @@ class PosViewModel @AssistedInject constructor(
         sourceQuotationId: String?,
         cashSessionId: String?,
         promoCode: String,
-        discountSource: String
+        discountSource: String,
+        walkInCustomerName: String = "",
+        walkInCustomerPhone: String = ""
     ): String = JSONObject().apply {
         put("businessId", businessId)
         put("branchId", branchId)
         put("cashierUid", cashierUid)
         put("customerId", customerId)
+        put("customerName", walkInCustomerName.trim())
+        put("customerPhone", walkInCustomerPhone.trim())
         put("cartDiscountMinor", cartDiscountMinor)
         put("cartDiscountPercent", cartDiscountPercent)
         put("promoCode", promoCode.trim().uppercase())
@@ -1932,7 +1977,10 @@ class PosViewModel @AssistedInject constructor(
         prescriptionRef: String = "",
         tableName: String = "",
         openReceipt: Boolean = true,
-        managerPinOverrideAuthorized: Boolean = false
+        managerPinOverrideAuthorized: Boolean = false,
+        walkInCustomerName: String = "",
+        walkInCustomerPhone: String = "",
+        marketingConsent: Boolean = false
     ) {
         val state = uiState.value
         val biz = state.activeBusiness ?: return
@@ -1940,6 +1988,12 @@ class PosViewModel @AssistedInject constructor(
         if (!state.hasPermission(PosPermission.CREATE_SALES)) {
             notify("Permission denied: CREATE_SALES required")
             return
+        }
+        val normalizedWalkInPhone = if (walkInCustomerPhone.isBlank()) "" else {
+            PhoneNormalizer.toE164Tz(walkInCustomerPhone) ?: run {
+                notify(if (state.language == "sw") "Weka namba halali ya Tanzania." else "Enter a valid Tanzanian phone number.")
+                return
+            }
         }
         val effectivePinOverride = managerPinOverrideAuthorized || state.managerPinOverrideAuthorized
         val needsRx = state.cartItems.any { it.requiresPrescription }
@@ -1974,7 +2028,9 @@ class PosViewModel @AssistedInject constructor(
             sourceQuotationId = sourceQuoteId ?: sourceDocId ?: sourceStoreId,
             cashSessionId = state.openCashSession?.id,
             promoCode = state.appliedPromoCode,
-            discountSource = state.discountSource
+            discountSource = state.discountSource,
+            walkInCustomerName = walkInCustomerName,
+            walkInCustomerPhone = normalizedWalkInPhone
         )
         val idempotencyKey = checkoutRequestKeys.getOrPut(requestFingerprint) {
             "idem_${UUID.randomUUID().toString().replace("-", "").take(16)}"
@@ -1987,13 +2043,46 @@ class PosViewModel @AssistedInject constructor(
 
         viewModelScope.launch {
             try {
+                var saleCustomer = state.selectedCustomer
+                if (saleCustomer == null && normalizedWalkInPhone.isNotBlank()) {
+                    saleCustomer = state.customers.firstOrNull {
+                        PhoneNormalizer.toE164Tz(it.phone) == normalizedWalkInPhone
+                    }
+                    if (saleCustomer == null) {
+                        val customerToCreate = Customer(
+                            businessId = biz.id,
+                            ownerId = biz.ownerId,
+                            memberUids = biz.memberUids,
+                            name = walkInCustomerName.trim().ifBlank { "Walk-in Customer" }.take(120),
+                            phone = normalizedWalkInPhone,
+                            category = "Retail",
+                            priceTier = "RETAIL",
+                            visitCountInitialized = true,
+                            source = "POS_WALKIN",
+                            marketingConsent = marketingConsent
+                        )
+                        val customerId = repository.savePosWalkInCustomer(biz, customerToCreate).getOrElse { error ->
+                            notify(if (state.language == "sw") "Haikuwezekana kuhifadhi taarifa za mteja." else error.message ?: "Could not save customer profile")
+                            return@launch
+                        }
+                        saleCustomer = customerToCreate.copy(id = customerId)
+                    }
+                }
+                val saleCustomerPhone = normalizedWalkInPhone.ifBlank {
+                    PhoneNormalizer.toE164Tz(saleCustomer?.phone.orEmpty()).orEmpty()
+                }
+                val saleCustomerName = walkInCustomerName.trim().ifBlank {
+                    saleCustomer?.name.orEmpty()
+                }
                 val roundStep = state.selectedRoundOffStepMinor ?: biz.roundOffStepMinor
                 val res = repository.completeSaleAtomic(
                     business = biz,
                     branchId = branch.id,
                     cashierName = actorName,
                     cashierRole = actorRole,
-                    customer = state.selectedCustomer,
+                    customer = saleCustomer,
+                    walkInCustomerName = saleCustomerName,
+                    walkInCustomerPhone = saleCustomerPhone,
                     cartItems = state.cartItems,
                     cartDiscountMinor = state.cartDiscountMinor,
                     cartDiscountPercent = state.cartDiscountPercent,
@@ -2052,8 +2141,10 @@ class PosViewModel @AssistedInject constructor(
                         idempotencyKey = idempotencyKey,
                         cashierUid = currentUserId,
                         cashierName = actorName,
-                        customerId = state.selectedCustomer?.id.orEmpty(),
-                        customerName = state.selectedCustomer?.name ?: "Walk-in Customer",
+                        customerId = saleCustomer?.id.orEmpty(),
+                        customerName = saleCustomerName.ifBlank { "Walk-in Customer" },
+                        customerPhone = saleCustomerPhone,
+                        repeatVisitCouponCode = (sub as? SaleSubmissionResult.Synchronized)?.repeatVisitCouponCode.orEmpty(),
                         status = when (sub) {
                             is SaleSubmissionResult.Synchronized -> "COMPLETED"
                             is SaleSubmissionResult.QueuedOffline -> "QUEUED_OFFLINE"

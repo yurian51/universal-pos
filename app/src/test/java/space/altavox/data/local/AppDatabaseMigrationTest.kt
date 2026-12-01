@@ -104,6 +104,22 @@ class AppDatabaseMigrationTest {
     }
 
     @Test
+    fun migration15To16AddsCustomerPhoneToQueuedSales() {
+        withRawDatabase { db ->
+            db.execSQL("CREATE TABLE offline_sale_queue (localId TEXT PRIMARY KEY NOT NULL, customerName TEXT NOT NULL)")
+            db.execSQL("INSERT INTO offline_sale_queue (localId, customerName) VALUES ('q1', 'Walk-in')")
+
+            AppDatabase.MIGRATION_15_16.migrate(db)
+
+            val migratedPhone = db.query("SELECT customerPhone FROM offline_sale_queue WHERE localId='q1'").use { cursor ->
+                cursor.moveToFirst()
+                cursor.getString(0)
+            }
+            assertEquals("", migratedPhone)
+        }
+    }
+
+    @Test
     fun migration10To11CreatesServiceOrdersWithIndex() {
         withRawDatabase { db ->
             AppDatabase.MIGRATION_10_11.migrate(db)

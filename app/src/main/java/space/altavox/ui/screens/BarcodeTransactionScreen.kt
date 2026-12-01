@@ -237,6 +237,10 @@ fun BarcodeTransactionScreen(
             requiresPrescription = pharmacyEnabled && state.cartItems.any { it.requiresPrescription },
             tableNames = if (restaurantEnabled) state.diningTables.map { it.name } else emptyList(),
             selectedCustomer = state.selectedCustomer,
+            customers = state.customers,
+            onRecognizedCustomer = viewModel::selectRecognizedCustomer,
+            onLookupRepeatVisitCoupon = viewModel::lookupRepeatVisitCoupon,
+            onApplyRepeatVisitCouponDiscount = viewModel::applyRepeatVisitCouponDiscount,
             loyaltyPointsRedeemed = state.loyaltyPointsRedeemed,
             currentCartDiscountMinor = state.cartDiscountMinor,
             currentCartDiscountPercent = state.cartDiscountPercent,
@@ -256,6 +260,14 @@ fun BarcodeTransactionScreen(
             onDismiss = { showCheckoutDialog = false },
             onConfirmSale = { payments, note, rxRef, tableName ->
                 viewModel.submitSale(payments, note, rxRef, tableName)
+                showCheckoutDialog = false
+                lastAddedBanner = null
+            },
+            onConfirmSaleWithCustomer = { payments, note, rxRef, tableName, customerName, customerPhone, consent ->
+                viewModel.submitSale(
+                    payments, note, rxRef, tableName,
+                    walkInCustomerName = customerName, walkInCustomerPhone = customerPhone, marketingConsent = consent
+                )
                 showCheckoutDialog = false
                 lastAddedBanner = null
             }

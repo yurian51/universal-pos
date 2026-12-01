@@ -105,6 +105,7 @@ data class OfflineSaleQueueEntity(
     val cashierName: String,
     val customerId: String,
     val customerName: String,
+    @ColumnInfo(defaultValue = "''") val customerPhone: String = "",
     val subtotalMinor: Long,
     val discountMinor: Long,
     val cartDiscountMinor: Long = 0L,

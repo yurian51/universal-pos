@@ -150,6 +150,9 @@ data class Business(
     val managerMaxDiscountPct: Long = 20L,
     val promoCodes: List<BusinessPromoCode> = BusinessPromoDefaults.codes,
     val loyaltyPointValueMinor: Long = 100L,
+    val repeatVisitCouponEveryN: Long = 5L,
+    val repeatVisitCouponPercent: Long = 5L,
+    val couponValidityDays: Long = 30L,
     val offlineConflictPolicy: String = "RECONCILE", // RECONCILE or ACCEPT_NEGATIVE
     val profitAlertMaxDiscountPct: Long = 20L,
     val profitAlertMinMarginPct: Long = 10L,
@@ -381,8 +384,27 @@ data class Customer(
     val outstandingBalanceMinor: Long = 0L,
     val loyaltyPoints: Long = 0L,
     val totalSpentMinor: Long = 0L,
+    val visitCount: Long = 0L,
+    val visitCountInitialized: Boolean = false,
+    val source: String = "CRM",
+    val marketingConsent: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class RepeatVisitCoupon(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val customerId: String = "",
+    val code: String = "",
+    val percent: Long = 0L,
+    val issuedVisitCount: Long = 0L,
+    val expiresAt: Timestamp? = null,
+    val usedAt: Timestamp? = null,
+    val usedBySaleId: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
 )
 
 @Keep
@@ -464,6 +486,8 @@ data class Sale(
     val cashierName: String = "",
     val customerId: String = "",
     val customerName: String = "",
+    val customerPhone: String = "",
+    val repeatVisitCouponCode: String = "",
     val status: String = "COMPLETED",
     val dueDateIso: String = "",
     val transactionTimeLabel: String = "",

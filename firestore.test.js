@@ -2534,5 +2534,53 @@ test("Platform Super Admin can read cross-tenant businesses and publish global a
   await assertSucceeds(annRef.delete());
 });
 
+test("POS cashiers can create walk-in profiles but cannot alter another customer’s marketing consent", async () => {
+  await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
+  const ownerDb = verifiedAuthContext(ALICE_UID).firestore();
+  const cashierDb = verifiedAuthContext(CASHIER_UID).firestore();
+  const customerPath = (db, id) => db.collection("businesses").doc("biz_1").collection("customers").doc(id);
 
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("businesses").doc("biz_1").collection("customers").doc("cust_existing").set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID],
+      name: "Existing Customer",
+      phone: "255712345678",
+      email: "",
+      category: "Retail",
+      priceTier: "RETAIL",
+      creditLimitMinor: 0,
+      outstandingBalanceMinor: 0,
+      loyaltyPoints: 0,
+      totalSpentMinor: 0,
+      visitCount: 0,
+      source: "CRM",
+      marketingConsent: false,
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    });
+  });
 
+  await assertSucceeds(customerPath(cashierDb, "cust_walkin").set({
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID, CASHIER_UID],
+    name: "Walk-in Customer",
+    phone: "255712345679",
+    email: "",
+    category: "Retail",
+    priceTier: "RETAIL",
+    creditLimitMinor: 0,
+    outstandingBalanceMinor: 0,
+    loyaltyPoints: 0,
+    totalSpentMinor: 0,
+    visitCount: 0,
+    source: "POS_WALKIN",
+    marketingConsent: false,
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+  await assertFails(customerPath(cashierDb, "cust_existing").update({ marketingConsent: true, updatedAt: nowTs() }));
+  await assertSucceeds(customerPath(ownerDb, "cust_existing").update({ marketingConsent: true, updatedAt: nowTs() }));
+});
