@@ -1942,7 +1942,7 @@ private fun BusinessSettingsEditor(
                     )
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = if (logoBase64.isNotBlank() || logoUrl.isNotBlank()) "Circular logo ready (up to 1 MB, cropped to fit header & receipts)" else "Upload a business photo or logo (up to 1 MB, fitted in a circle)",
+                            text = if (logoBase64.isNotBlank() || logoUrl.isNotBlank()) "Circular business logo ready (up to 1 MB, cropped to fit header & receipts)" else "Upload a business logo (up to 1 MB, fitted in a circle)",
                             style = MaterialTheme.typography.bodySmall,
                             color = posColors.mutedText
                         )
@@ -3141,52 +3141,12 @@ private fun SecurityPrinterBackupTab(
     var showPrinterUtilityDialog by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf<String?>(null) }
     var showDeleteAccountDialog by remember { mutableStateOf(false) }
-    var isProfilePhotoBusy by remember { mutableStateOf(false) }
     var backupRetentionCount by remember { mutableIntStateOf(7) }
     var showPortableBackupDialog by remember { mutableStateOf(false) }
     var portableBackupMode by remember { mutableStateOf("EXPORT") }
     var portableBackupPassword by remember { mutableStateOf("") }
     var exportMenuExpanded by remember { mutableStateOf(false) }
     var importMenuExpanded by remember { mutableStateOf(false) }
-
-    val profilePhotoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null && !isProfilePhotoBusy) {
-            isProfilePhotoBusy = true
-            statusText = if (state.language == "sw") "Picha inatayarishwa..." else "Preparing profile photo..."
-            scope.launch {
-                try {
-                    val encodedPhoto = withContext(Dispatchers.IO) {
-                        BusinessLogoUtils.processPickedLogoBase64(context.applicationContext, uri).getOrThrow()
-                    }
-                    val photoBytes = Base64.decode(encodedPhoto, Base64.DEFAULT)
-                    statusText = if (state.language == "sw") "Inapakia picha ya wasifu..." else "Uploading profile photo..."
-                    viewModel.uploadUserProfilePhoto(photoBytes) { result ->
-                        isProfilePhotoBusy = false
-                        statusText = result.fold(
-                            onSuccess = {
-                                if (state.language == "sw") "Picha ya wasifu imehifadhiwa." else "Profile photo saved."
-                            },
-                            onFailure = { error ->
-                                error.localizedMessage ?: if (state.language == "sw") "Picha haikuhifadhiwa." else "Profile photo could not be saved."
-                            }
-                        )
-                    }
-                } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                    isProfilePhotoBusy = false
-                    throw cancelled
-                } catch (error: Exception) {
-                    isProfilePhotoBusy = false
-                    statusText = error.localizedMessage ?: if (state.language == "sw") {
-                        "Picha haikuweza kusomwa."
-                    } else {
-                        "Could not read the selected profile photo."
-                    }
-                }
-            }
-        }
-    }
 
     val manualJsonBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -3572,14 +3532,14 @@ private fun SecurityPrinterBackupTab(
         ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    if (state.language == "sw") "Picha ya akaunti" else "Account profile photo",
+                    if (state.language == "sw") "Picha ya akaunti" else "Account photo",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     UserProfileAvatar(
                         userId = profileUserId,
-                        photoPath = profileUser?.photoPath.orEmpty(),
+                        photoPath = "",
                         displayName = profileDisplayName,
                         sizeDp = 72.dp,
                         contentDescription = if (state.language == "sw") "Picha ya wasifu ya $profileDisplayName" else "$profileDisplayName profile photo"
@@ -3587,73 +3547,13 @@ private fun SecurityPrinterBackupTab(
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(profileDisplayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Text(
-                            profileUser?.email?.ifBlank { Firebase.auth.currentUser?.email.orEmpty() }
-                                ?: Firebase.auth.currentUser?.email.orEmpty(),
+                            if (state.language == "sw") "Picha binafsi hutoka kwenye akaunti yako ya Google. Picha ya biashara huwekwa chini ya Nembo ya Biashara." else "Your personal photo comes from your Google account. Business photo is set under Business Logo.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = posColors.mutedText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            if (state.language == "sw") "Picha hii inaonekana kwenye akaunti yako pekee." else "This photo is private to your account.",
-                            style = MaterialTheme.typography.labelSmall,
                             color = posColors.mutedText
                         )
                     }
                 }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(
-                        enabled = profileUserId.isNotBlank() && !isProfilePhotoBusy,
-                        onClick = { profilePhotoPicker.launch(arrayOf("image/*")) },
-                        modifier = Modifier.testTag("profile_photo_pick_button")
-                    ) {
-                        if (isProfilePhotoBusy) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(Icons.Filled.PhotoLibrary, contentDescription = null)
-                        }
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            if (isProfilePhotoBusy) {
-                                if (state.language == "sw") "Inahifadhi..." else "Saving..."
-                            } else if (profileUser?.photoPath.isNullOrBlank()) {
-                                if (state.language == "sw") "Chagua picha" else "Choose photo"
-                            } else {
-                                if (state.language == "sw") "Badilisha picha" else "Change photo"
-                            }
-                        )
-                    }
-                    if (!profileUser?.photoPath.isNullOrBlank()) {
-                        OutlinedButton(
-                            enabled = !isProfilePhotoBusy,
-                            onClick = {
-                                isProfilePhotoBusy = true
-                                statusText = if (state.language == "sw") "Inaondoa picha..." else "Removing profile photo..."
-                                viewModel.removeUserProfilePhoto { result ->
-                                    isProfilePhotoBusy = false
-                                    statusText = result.fold(
-                                        onSuccess = {
-                                            if (state.language == "sw") "Picha ya wasifu imeondolewa." else "Profile photo removed."
-                                        },
-                                        onFailure = { error ->
-                                            error.localizedMessage ?: if (state.language == "sw") "Picha haikuondolewa." else "Profile photo could not be removed."
-                                        }
-                                    )
-                                }
-                            },
-                            modifier = Modifier.testTag("profile_photo_remove_button")
-                        ) {
-                            Icon(Icons.Filled.DeleteOutline, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (state.language == "sw") "Ondoa" else "Remove")
-                        }
-                    }
-                }
-                Text(
-                    if (state.language == "sw") "Picha hupunguzwa ukubwa kabla ya kupakiwa. Firestore huhifadhi njia ya faili pekee; picha yenyewe huhifadhiwa kwenye Firebase Storage." else "The image is resized before upload. Firestore stores only its file path; the image itself stays in Firebase Storage.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = posColors.mutedText
-                )
+                // Existing photoPath data and Storage files are intentionally retained; cleanup requires a separate migration.
             }
         }
 

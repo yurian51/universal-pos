@@ -3104,6 +3104,7 @@ class PosViewModel @AssistedInject constructor(
         }
     }
 
+    @Deprecated("Personal profile photo uploads are disabled; the avatar uses the Google account photo.")
     fun uploadUserProfilePhoto(
         bytes: ByteArray,
         onResult: (Result<String>) -> Unit = {}
@@ -3122,6 +3123,7 @@ class PosViewModel @AssistedInject constructor(
         }
     }
 
+    @Deprecated("Personal profile photo removal is disabled; legacy photoPath data is retained for a future cleanup migration.")
     fun removeUserProfilePhoto(onResult: (Result<Unit>) -> Unit = {}) {
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { repository.removeUserProfilePhoto() }
