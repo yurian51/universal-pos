@@ -231,28 +231,29 @@ object PosCalculator {
             taxableAmount = max(0L, afterAllDiscounts - taxMinor)
             baseTotalMinor = afterAllDiscounts
         } else {
-            // Proportional tax across taxable items after cart-level discount using exact decimal ratio
-            var rawExclusiveTaxSum = BigDecimal.ZERO
-            for (item in items) {
-                if (item.taxEnabled && item.netLineMinor > 0L) {
-                    val lineTax = when (item.taxCalculationType) {
-                        TaxCalculationType.PERCENTAGE -> if (item.taxRateBps <= 0L) BigDecimal.ZERO else BigDecimal.valueOf(item.netLineMinor)
-                            .multiply(BigDecimal.valueOf(item.taxRateBps), CALC_MC).divide(BD_TEN_THOUSAND, CALC_MC)
+            // Exclusive tax is rounded HALF_UP per line, then summed. This matches line-tax
+            // receipts without cart discounts and keeps cart totals consistent with the line breakdown.
+            val exclusiveLineTaxes = items.map { item ->
+                if (!item.taxEnabled || item.netLineMinor <= 0L || afterLineDiscounts <= 0L) {
+                    0L
+                } else {
+                    val unroundedLineTax = when (item.taxCalculationType) {
+                        TaxCalculationType.PERCENTAGE -> if (item.taxRateBps <= 0L) BigDecimal.ZERO else {
+                            BigDecimal.valueOf(item.netLineMinor)
+                                .multiply(BigDecimal.valueOf(item.taxRateBps), CALC_MC)
+                                .divide(BD_TEN_THOUSAND, CALC_MC)
+                        }
                         TaxCalculationType.FIXED_AMOUNT -> BigDecimal.valueOf(item.fixedTaxMinorPerUnit.coerceAtLeast(0L))
                             .multiply(item.effectiveQty, CALC_MC)
                     }
-                    rawExclusiveTaxSum = rawExclusiveTaxSum.add(lineTax, CALC_MC)
+                    unroundedLineTax
+                        .multiply(ratioBd, CALC_MC)
+                        .setScale(0, RoundingMode.HALF_UP)
+                        .toSafeMinor()
+                        .coerceAtLeast(0L)
                 }
             }
-            taxMinor = if (afterLineDiscounts <= 0L) {
-                0L
-            } else {
-                rawExclusiveTaxSum
-                    .multiply(ratioBd, CALC_MC)
-                    .setScale(0, RoundingMode.HALF_UP)
-                    .toSafeMinor()
-                    .coerceAtLeast(0L)
-            }
+            taxMinor = safeSum(exclusiveLineTaxes)
             taxableAmount = afterAllDiscounts
             baseTotalMinor = safeAdd(taxableAmount, taxMinor)
         }

@@ -4,6 +4,8 @@ import space.altavox.domain.model.BusinessMember
 import space.altavox.domain.model.PosPermission
 import space.altavox.domain.model.PosRole
 import space.altavox.domain.model.RolePermissionMatrix
+import java.math.BigDecimal
+import java.math.RoundingMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -40,6 +42,58 @@ class PosCalculatorTest {
         assertEquals(800L, DiscountEngine.totalMinor(10_000L, manualAndLoyalty))
         assertEquals(500L, DiscountEngine.totalMinor(10_000L, withoutLoyalty))
         assertEquals(10_000L, DiscountEngine.totalMinor(10_000L, DiscountBreakdown(manualMinor = 20_000L)))
+    }
+
+    @Test
+    fun calculateSaleTotals_exclusiveTaxMatchesRoundedLineTaxesWithoutCartDiscount() {
+        val items = (1L..80L).map { index ->
+            CartItem(
+                productId = "tax-$index",
+                name = "Tax rounding item",
+                sku = "TAX-$index",
+                unit = "Each",
+                qty = 1L,
+                availableStock = 100L,
+                unitCostMinor = 0L,
+                unitPriceMinor = 17L * index + 3L,
+                taxRateBps = listOf(750L, 1_800L, 2_500L)[(index % 3L).toInt()]
+            )
+        }
+
+        val totals = PosCalculator.calculateSaleTotals(items = items)
+
+        assertEquals(items.sumOf { it.lineTaxMinor }, totals.taxMinor)
+    }
+
+    @Test
+    fun calculateSaleTotals_exclusiveTaxUsesPerLineHalfUpRoundingWithCartDiscount() {
+        val items = (1L..80L).map { index ->
+            CartItem(
+                productId = "discount-tax-$index",
+                name = "Discounted tax rounding item",
+                sku = "DISC-TAX-$index",
+                unit = "Each",
+                qty = 1L,
+                availableStock = 100L,
+                unitCostMinor = 0L,
+                unitPriceMinor = 23L * index + 7L,
+                lineDiscountMinor = index % 5L,
+                taxRateBps = listOf(750L, 1_800L, 2_500L)[(index % 3L).toInt()]
+            )
+        }
+        val totals = PosCalculator.calculateSaleTotals(items = items, cartDiscountPercent = 13)
+        val netBeforeCartDiscount = items.sumOf { it.netLineMinor }
+        val expectedTax = items.sumOf { item ->
+            if (netBeforeCartDiscount == 0L) return@sumOf 0L
+            BigDecimal.valueOf(item.netLineMinor)
+                .multiply(BigDecimal.valueOf(item.taxRateBps))
+                .divide(BigDecimal.valueOf(10_000L), 12, RoundingMode.HALF_UP)
+                .multiply(BigDecimal.valueOf(totals.taxableAmountMinor))
+                .divide(BigDecimal.valueOf(netBeforeCartDiscount), 0, RoundingMode.HALF_UP)
+                .toLong()
+        }
+
+        assertEquals(expectedTax, totals.taxMinor)
     }
 
     @Test
