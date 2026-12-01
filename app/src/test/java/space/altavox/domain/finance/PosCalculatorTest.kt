@@ -12,6 +12,37 @@ import org.junit.Test
 class PosCalculatorTest {
 
     @Test
+    fun discountBreakdownApplyingSamePromoTwiceDoesNotStack() {
+        val once = DiscountEngine.totalMinor(20_000L, DiscountBreakdown(promoCode = "SAVE5", promoPercent = 5))
+        val repeated = DiscountEngine.totalMinor(20_000L, DiscountBreakdown(promoCode = "SAVE5", promoPercent = 5))
+        assertEquals(once, repeated)
+        assertEquals(1_000L, once)
+    }
+
+    @Test
+    fun discountBreakdownPromoOrderIsIndependent() {
+        val flatThenPercent = DiscountEngine.totalMinor(
+            20_000L,
+            DiscountBreakdown(promoCode = "SAVE5", promoPercent = 5, promoMinor = 1_000L)
+        )
+        val percentThenFlat = DiscountEngine.totalMinor(
+            20_000L,
+            DiscountBreakdown(promoCode = "FLAT1000+SAVE5", promoMinor = 1_000L, promoPercent = 5)
+        )
+        assertEquals(2_000L, flatThenPercent)
+        assertEquals(flatThenPercent, percentThenFlat)
+    }
+
+    @Test
+    fun clearingLoyaltyRetainsManualDiscountAndCapsAtSubtotal() {
+        val manualAndLoyalty = DiscountBreakdown(manualMinor = 500L, loyaltyPointsUsed = 3L, loyaltyMinor = 300L)
+        val withoutLoyalty = manualAndLoyalty.copy(loyaltyPointsUsed = 0L, loyaltyMinor = 0L)
+        assertEquals(800L, DiscountEngine.totalMinor(10_000L, manualAndLoyalty))
+        assertEquals(500L, DiscountEngine.totalMinor(10_000L, withoutLoyalty))
+        assertEquals(10_000L, DiscountEngine.totalMinor(10_000L, DiscountBreakdown(manualMinor = 20_000L)))
+    }
+
+    @Test
     fun calculateSaleTotals_withLineAndCartDiscounts_andVat() {
         val items = listOf(
             CartItem(

@@ -98,6 +98,34 @@ data class CartItem(
             .toSafeMinor()
 }
 
+data class DiscountBreakdown(
+    val manualMinor: Long = 0L,
+    val manualPercent: Int = 0,
+    val promoCode: String = "",
+    val promoMinor: Long = 0L,
+    val promoPercent: Int = 0,
+    val loyaltyPointsUsed: Long = 0L,
+    val loyaltyMinor: Long = 0L
+)
+
+object DiscountEngine {
+    fun totalMinor(baseMinor: Long, breakdown: DiscountBreakdown): Long {
+        val base = baseMinor.coerceAtLeast(0L)
+        fun percent(amount: Long, percent: Int): Long = BigDecimal.valueOf(amount.coerceAtLeast(0L))
+            .multiply(BigDecimal.valueOf(percent.coerceIn(0, 100).toLong()))
+            .divide(BD_ONE_HUNDRED, 0, RoundingMode.HALF_UP)
+            .toSafeMinor()
+        val requested = listOf(
+            breakdown.manualMinor.coerceAtLeast(0L),
+            percent(base, breakdown.manualPercent),
+            breakdown.promoMinor.coerceAtLeast(0L),
+            percent(base, breakdown.promoPercent),
+            breakdown.loyaltyMinor.coerceAtLeast(0L)
+        ).fold(BigDecimal.ZERO) { total, value -> total.add(BigDecimal.valueOf(value)) }
+        return requested.min(BigDecimal.valueOf(base)).toLong()
+    }
+}
+
 data class SaleTotals(
     val subtotalMinor: Long,
     val lineDiscountsMinor: Long,

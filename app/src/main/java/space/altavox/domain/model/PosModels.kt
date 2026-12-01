@@ -55,6 +55,27 @@ object BusinessDefaults {
     )
 }
 
+enum class PromoCodeType { PERCENT, FIXED }
+
+@Keep
+@IgnoreExtraProperties
+data class BusinessPromoCode(
+    val code: String = "",
+    val type: PromoCodeType = PromoCodeType.PERCENT,
+    val value: Long = 0L,
+    val validFrom: String = "",
+    val validTo: String = "",
+    val maxUses: Long = 0L
+)
+
+object BusinessPromoDefaults {
+    val codes = listOf(
+        BusinessPromoCode(code = "SAVE5", type = PromoCodeType.PERCENT, value = 5L),
+        BusinessPromoCode(code = "VIP10", type = PromoCodeType.PERCENT, value = 10L),
+        BusinessPromoCode(code = "FLAT1000", type = PromoCodeType.FIXED, value = 1000L)
+    )
+}
+
 @Keep
 @IgnoreExtraProperties
 data class Business(
@@ -127,6 +148,8 @@ data class Business(
     val managerOverridePin: String = "1234",
     val cashierMaxDiscountPct: Long = 5L,
     val managerMaxDiscountPct: Long = 20L,
+    val promoCodes: List<BusinessPromoCode> = BusinessPromoDefaults.codes,
+    val loyaltyPointValueMinor: Long = 100L,
     val offlineConflictPolicy: String = "RECONCILE", // RECONCILE or ACCEPT_NEGATIVE
     val profitAlertMaxDiscountPct: Long = 20L,
     val profitAlertMinMarginPct: Long = 10L,

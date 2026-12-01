@@ -681,6 +681,13 @@ fun PosTerminalScreen(
             selectedCustomer = state.selectedCustomer,
             loyaltyPointsRedeemed = state.loyaltyPointsRedeemed,
             currentCartDiscountMinor = state.cartDiscountMinor,
+            currentCartDiscountPercent = state.cartDiscountPercent,
+            discountBaseMinor = (state.cartTotals.subtotalMinor - state.cartTotals.lineDiscountsMinor).coerceAtLeast(0L),
+            promoCodes = state.activeBusiness?.promoCodes ?: space.altavox.domain.model.BusinessPromoDefaults.codes,
+            loyaltyPointValueMinor = state.activeBusiness?.loyaltyPointValueMinor ?: 100L,
+            effectiveDiscountMinor = state.cartTotals.cartDiscountMinor,
+            isSwahili = state.language == "sw",
+            onApplyManualDiscount = { discMinor, discPct, pinAuth -> viewModel.applyCartDiscount(discMinor, discPct, pinOverrideAuthorized = pinAuth, authorizedBy = if (pinAuth) "Manager PIN" else "") },
             onRedeemLoyaltyPoints = { pts, newDiscMinor ->
                 viewModel.setLoyaltyPointsRedeemed(pts)
                 viewModel.applyCartDiscount(newDiscMinor, state.cartDiscountPercent)

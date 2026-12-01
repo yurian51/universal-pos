@@ -132,6 +132,13 @@ fun CheckoutDialog(
     selectedCustomer: Customer? = null,
     loyaltyPointsRedeemed: Long = 0L,
     currentCartDiscountMinor: Long = 0L,
+    currentCartDiscountPercent: Int = 0,
+    discountBaseMinor: Long = totalMinor,
+    promoCodes: List<space.altavox.domain.model.BusinessPromoCode> = space.altavox.domain.model.BusinessPromoDefaults.codes,
+    loyaltyPointValueMinor: Long = 100L,
+    effectiveDiscountMinor: Long = currentCartDiscountMinor,
+    isSwahili: Boolean = false,
+    onApplyManualDiscount: (discountMinor: Long, discountPercent: Int, pinOverrideAuthorized: Boolean) -> Unit = { _, _, _ -> },
     onRedeemLoyaltyPoints: (points: Long, discountMinor: Long) -> Unit = { _, _ -> },
     onApplyPromoDiscount: (discountMinor: Long, discountPercent: Int, codeLabel: String) -> Unit = { _, _, _ -> },
     onDismiss: () -> Unit,
@@ -153,6 +160,10 @@ fun CheckoutDialog(
     var noteInput by remember { mutableStateOf("") }
     var promoInput by remember { mutableStateOf("") }
     var promoStatus by remember { mutableStateOf<String?>(null) }
+    var discountAsPercent by remember { mutableStateOf(currentCartDiscountPercent > 0) }
+    var discountInput by remember {
+        mutableStateOf(if (currentCartDiscountPercent > 0) currentCartDiscountPercent.toString() else currentCartDiscountMinor.toString())
+    }
     var pointsToRedeemInput by remember { mutableStateOf(if (loyaltyPointsRedeemed > 0L) loyaltyPointsRedeemed.toString() else "") }
     var prescriptionRef by remember { mutableStateOf("") }
     var selectedTable by remember { mutableStateOf("") }
@@ -160,6 +171,7 @@ fun CheckoutDialog(
     var markRemainingAsCredit by remember { mutableStateOf(false) }
     var creditOverrideApproved by remember { mutableStateOf(false) }
     var showCreditPinDialog by remember { mutableStateOf(false) }
+    var discountPinRequest by remember { mutableStateOf<Pair<Long, Int>?>(null) }
     var showExtrasSection by remember { mutableStateOf(requiresPrescription || tableNames.isNotEmpty()) }
 
     LaunchedEffect(totalMinor) {
@@ -305,6 +317,58 @@ fun CheckoutDialog(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, posColors.border),
+                        modifier = Modifier.fillMaxWidth().testTag("checkout_discount_line")
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Column {
+                                    Text(if (isSwahili) "Punguzo / Discount" else "Discount", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    Text(MoneyFormatter.format(effectiveDiscountMinor, currency), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    FilterChip(selected = !discountAsPercent, onClick = {
+                                        discountAsPercent = false
+                                        discountInput = currentCartDiscountMinor.toString()
+                                    }, label = { Text(if (isSwahili) "Kiasi" else "Amount") })
+                                    FilterChip(selected = discountAsPercent, onClick = {
+                                        discountAsPercent = true
+                                        discountInput = currentCartDiscountPercent.toString()
+                                    }, label = { Text("%") })
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedTextField(
+                                    value = discountInput,
+                                    onValueChange = { discountInput = it.filter { character -> character.isDigit() } },
+                                    label = { Text(if (discountAsPercent) (if (isSwahili) "Punguzo %" else "Discount %") else (if (isSwahili) "Punguzo la kiasi" else "Discount amount")) },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f).testTag("checkout_discount_input")
+                                )
+                                Column(horizontalAlignment = Alignment.End) {
+                                    OutlinedButton(onClick = {
+                                        val value = discountInput.toLongOrNull() ?: 0L
+                                        onApplyManualDiscount(if (discountAsPercent) 0L else value, if (discountAsPercent) value.coerceIn(0L, 100L).toInt() else 0, false)
+                                    }, modifier = Modifier.testTag("checkout_apply_discount_button")) {
+                                        Text(if (isSwahili) "Tumia" else "Apply")
+                                    }
+                                    if (onVerifyManagerPin != null) {
+                                        TextButton(onClick = {
+                                            val value = discountInput.toLongOrNull() ?: 0L
+                                            discountPinRequest = (if (discountAsPercent) 0L else value) to (if (discountAsPercent) value.coerceIn(0L, 100L).toInt() else 0)
+                                        }, modifier = Modifier.testTag("checkout_discount_manager_pin_button")) {
+                                            Text(if (isSwahili) "PIN ya Meneja" else "Manager PIN")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -676,9 +740,9 @@ fun CheckoutDialog(
                                     onClick = {
                                         val pts = (pointsToRedeemInput.toLongOrNull() ?: 0L)
                                             .coerceIn(0L, selectedCustomer.loyaltyPoints)
-                                        val discValue = pts * 100L
+                                        val discValue = pts * loyaltyPointValueMinor.coerceAtLeast(0L)
                                         amountEditedManually = false
-                                        onRedeemLoyaltyPoints(pts, currentCartDiscountMinor + discValue)
+                                        onRedeemLoyaltyPoints(pts, discValue)
                                     },
                                     modifier = Modifier.minimumInteractiveComponentSize().testTag("checkout_apply_loyalty_button")
                                 ) {
@@ -695,7 +759,7 @@ fun CheckoutDialog(
                             OutlinedTextField(
                                 value = promoInput,
                                 onValueChange = { promoInput = it.uppercase() },
-                                label = { Text("Promo (SAVE5, VIP10)") },
+                                label = { Text(if (isSwahili) "Msimbo wa punguzo" else "Promo code") },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f).testTag("checkout_promo_input")
                             )
@@ -704,20 +768,15 @@ fun CheckoutDialog(
                                 onClick = {
                                     val code = promoInput.trim().uppercase()
                                     amountEditedManually = false
-                                    when (code) {
-                                        "SAVE5" -> {
-                                            onApplyPromoDiscount(currentCartDiscountMinor, 5, code)
-                                            promoStatus = "5% promo applied"
+                                    val configuredPromo = promoCodes.firstOrNull { it.code.trim().equals(code, ignoreCase = true) }
+                                    if (configuredPromo == null) {
+                                        promoStatus = if (isSwahili) "Msimbo $code haujapatikana." else "Promo code $code was not found."
+                                    } else {
+                                        when (configuredPromo.type.name) {
+                                            "PERCENT" -> onApplyPromoDiscount(0L, configuredPromo.value.coerceIn(0L, 100L).toInt(), code)
+                                            else -> onApplyPromoDiscount(configuredPromo.value.coerceAtLeast(0L), 0, code)
                                         }
-                                        "VIP10" -> {
-                                            onApplyPromoDiscount(currentCartDiscountMinor, 10, code)
-                                            promoStatus = "10% VIP discount applied"
-                                        }
-                                        "FLAT1000" -> {
-                                            onApplyPromoDiscount(currentCartDiscountMinor + 1000L, 0, code)
-                                            promoStatus = "Flat ${MoneyFormatter.format(1000L, currency)} applied"
-                                        }
-                                        else -> promoStatus = "Unknown code ($code). Try SAVE5, VIP10, FLAT1000."
+                                        promoStatus = if (isSwahili) "Punguzo $code limetumika." else "Promo $code applied."
                                     }
                                 },
                                 modifier = Modifier.minimumInteractiveComponentSize().testTag("checkout_apply_promo_button")
@@ -784,6 +843,19 @@ fun CheckoutDialog(
             },
             onDismiss = { showCreditPinDialog = false }
         )
+    }
+    discountPinRequest?.let { request ->
+        if (onVerifyManagerPin != null) {
+            ManagerPinOverrideDialog(
+                reason = if (isSwahili) "Idhinisha punguzo kwa PIN ya meneja" else "Authorize checkout discount with Manager PIN",
+                onVerifyPin = onVerifyManagerPin,
+                onApproved = {
+                    onApplyManualDiscount(request.first, request.second, true)
+                    discountPinRequest = null
+                },
+                onDismiss = { discountPinRequest = null }
+            )
+        }
     }
 }
 
@@ -1035,7 +1107,7 @@ fun ReceiptPreviewDialog(
                             text = receiptText,
                             fontFamily = JetBrainsMonoFamily,
                             style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(12.dp)
+                            modifier = Modifier.padding(12.dp).testTag(if (sale.discountMinor > 0L) "receipt_discount_line" else "receipt_body")
                         )
                     }
                     if (biz.showQrOnReceipt) {
