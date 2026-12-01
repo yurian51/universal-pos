@@ -825,7 +825,10 @@ fun ReceiptPreviewDialog(
         sale.status == "QUEUED_OFFLINE" ||
         sale.receiptNumber.startsWith("OFF-")
     val displayPendingCount = pendingSyncCount.coerceAtLeast(if (isOfflineQueued) 1 else 0)
-    val changeDueMinor = (sale.paidMinor - sale.totalMinor).coerceAtLeast(0L)
+    val changeDueMinor = sale.changeDueMinor.takeIf { it > 0L }
+        ?: (sale.paidMinor - sale.totalMinor).coerceAtLeast(0L)
+    val balanceDueMinor = sale.balanceDueMinor.takeIf { it > 0L }
+        ?: (sale.totalMinor - sale.paidMinor).coerceAtLeast(0L)
     val isPrinterConnected = printerController.hasAnyThermalPrinter
 
     val qrPayload = remember(biz, sale) {
@@ -932,10 +935,10 @@ fun ReceiptPreviewDialog(
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("Balance", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
                             Text(
-                                text = MoneyFormatter.format(sale.balanceMinor, currency),
+                                text = MoneyFormatter.format(balanceDueMinor, currency),
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (sale.balanceMinor > 0L) posColors.danger else posColors.mutedText
+                                color = if (balanceDueMinor > 0L) posColors.danger else posColors.mutedText
                             )
                         }
                     }

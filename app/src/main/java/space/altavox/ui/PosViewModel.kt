@@ -1990,7 +1990,9 @@ class PosViewModel @AssistedInject constructor(
                         roundOffMinor = totals.roundOffMinor,
                         totalMinor = totals.totalMinor,
                         paidMinor = paymentResult.paidMinor,
-                        balanceMinor = paymentResult.changeDueMinor,
+                        balanceMinor = paymentResult.balanceDueMinor,
+                        balanceDueMinor = paymentResult.balanceDueMinor,
+                        changeDueMinor = paymentResult.changeDueMinor,
                         paymentSummary = payments.joinToString(" + ") { it.method.label },
                         syncStatus = when (sub) {
                             is SaleSubmissionResult.Synchronized -> "SYNCHRONIZED"

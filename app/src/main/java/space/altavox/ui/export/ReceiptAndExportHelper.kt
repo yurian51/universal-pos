@@ -295,9 +295,12 @@ object ReceiptAndExportHelper {
         taxBreakdownLines(business, sale, currency).forEach(sb::appendLine)
         sb.appendLine("TOTAL:    ${MoneyFormatter.format(sale.totalMinor, currency)}")
         sb.appendLine("Paid (${sale.paymentSummary}): ${MoneyFormatter.format(sale.paidMinor, currency)}")
-        if (sale.balanceMinor > 0L) {
-            sb.appendLine("Change:   ${MoneyFormatter.format(sale.balanceMinor, currency)}")
-        }
+  val balanceDueMinor = sale.balanceDueMinor.takeIf { it > 0L }
+  ?: (sale.totalMinor - sale.paidMinor).coerceAtLeast(0L)
+  val changeDueMinor = sale.changeDueMinor.takeIf { it > 0L }
+  ?: (sale.paidMinor - sale.totalMinor).coerceAtLeast(0L)
+  sb.appendLine("Change:   ${MoneyFormatter.format(changeDueMinor, currency)}")
+  sb.appendLine("Balance:  ${MoneyFormatter.format(balanceDueMinor, currency)}")
         if (sale.refundedMinor > 0L) {
             sb.appendLine("Refunded: ${MoneyFormatter.format(sale.refundedMinor, currency)}")
         }
@@ -416,7 +419,8 @@ object ReceiptAndExportHelper {
               $taxSummaryHtml
               <div class="bold">GRAND TOTAL: ${MoneyFormatter.format(sale.totalMinor, currency)}</div>
               <div>Payment (${escapeHtml(sale.paymentSummary)}): ${MoneyFormatter.format(sale.paidMinor, currency)}</div>
-              <div>Change: ${MoneyFormatter.format(sale.balanceMinor, currency)}</div>
+              <div>Change: ${MoneyFormatter.format(sale.changeDueMinor.takeIf { it > 0L } ?: (sale.paidMinor - sale.totalMinor).coerceAtLeast(0L), currency)}</div>
+  <div>Balance: ${MoneyFormatter.format(sale.balanceDueMinor.takeIf { it > 0L } ?: (sale.totalMinor - sale.paidMinor).coerceAtLeast(0L), currency)}</div>
             </div>
             <hr style="border:none;border-top:1px dashed ${accent}88;"/>
             $qrSectionHtml

@@ -453,7 +453,10 @@ data class Sale(
     val roundOffMinor: Long = 0L,
     val totalMinor: Long = 0L,
     val paidMinor: Long = 0L,
+    @Deprecated("Use balanceDueMinor or changeDueMinor for the specific receipt amount.")
     val balanceMinor: Long = 0L,
+    val balanceDueMinor: Long = 0L,
+    val changeDueMinor: Long = 0L,
     val dueAmountMinor: Long = 0L,
     val refundedMinor: Long = 0L,
     val costOfGoodsMinor: Long = 0L,
