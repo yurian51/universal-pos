@@ -490,6 +490,8 @@ data class Sale(
     val prescriptionRef: String = "",
     val tableName: String = "",
     val discountAppliedBy: String = "",
+    val promoCode: String = "",
+    val discountSource: String = "NONE",
     val voidReason: String = "",
     val voidedByUid: String = "",
     val voidedByName: String = "",

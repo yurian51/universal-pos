@@ -292,6 +292,7 @@ service cloud.firestore {
              data.get('cashierMaxDiscountPct', 5) is int && data.get('cashierMaxDiscountPct', 5) >= 0 && data.get('cashierMaxDiscountPct', 5) <= 100 &&
              data.get('managerMaxDiscountPct', 20) is int && data.get('managerMaxDiscountPct', 20) >= 0 && data.get('managerMaxDiscountPct', 20) <= 100 &&
              data.get('offlineConflictPolicy', 'RECONCILE') in ['RECONCILE', 'ACCEPT_NEGATIVE'] &&
+             data.get('promoCodes', []) is list && data.get('promoCodes', []).size() <= 100 &&
              data.get('initialSetupComplete', true) is bool &&
              data.get('enableItemModule', true) is bool &&
              data.get('enableStockMaintenance', true) is bool &&
@@ -494,6 +495,9 @@ service cloud.firestore {
              optIntGe0(data, 'additionalChargeMinor') &&
              data.get('roundOffMinor', 0) is int &&
              optStr(data, 'discountAppliedBy', 100) &&
+             optStr(data, 'promoCode', 32) &&
+             data.get('discountSource', 'NONE') in ['NONE', 'MANUAL', 'PROMO', 'LOYALTY'] &&
+             (data.get('discountSource', 'NONE') != 'PROMO' || data.get('promoCode', '').size() >= 2) &&
              optStr(data, 'voidReason', 240) &&
              optStr(data, 'voidedByUid', 128) &&
              optStr(data, 'voidedByName', 100) &&
@@ -943,7 +947,7 @@ service cloud.firestore {
                        isValidId(businessId) &&
                        incoming().ownerId == request.auth.uid &&
                        incoming().keys().hasAll(['name', 'businessType', 'country', 'currency', 'timezone', 'taxRateBps', 'ownerId', 'memberUids', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['name', 'businessType', 'industryProfiles', 'initialSetupComplete', 'enableItemModule', 'enableStockMaintenance', 'enableManufacturingBom', 'country', 'currency', 'baseCurrency', 'fxRatesSummary', 'fiscalPeriodLabel', 'timezone', 'timeFormat', 'taxRateBps', 'tinNumber', 'vatNumber', 'address', 'pincode', 'phone', 'secondaryPhone', 'email', 'description', 'businessCategory', 'logoBase64', 'logoUrl', 'signatureBase64', 'signatureUrl', 'showSignatureOnInvoice', 'showBusinessTypeOnInvoice', 'showBusinessCategoryOnInvoice', 'receiptHeaderNote', 'receiptFooter', 'showLogoOnReceipt', 'showQrOnReceipt', 'receiptQrSize', 'printerWidthMm', 'invoiceTemplateStyle', 'invoiceAccentColorHex', 'invoiceBankDetails', 'invoiceTermsAndConditions', 'invoiceSignatureLabel', 'invoiceShowTaxTable', 'invoiceShowAmountInWords', 'invoiceShowPartyBalance', 'enableRestaurantModule', 'enablePharmacyModule', 'taxInclusivePricing', 'allowNegativeStock', 'requireMobileMoneyRef', 'parkedBillStaleHours', 'reserveStockForParkedBills', 'managerOverridePin', 'cashierMaxDiscountPct', 'managerMaxDiscountPct', 'offlineConflictPolicy', 'profitAlertMaxDiscountPct', 'profitAlertMinMarginPct', 'profitAlertCashVarianceMinor', 'dateFormat', 'quantityDecimalPlaces', 'decimalSeparator', 'groupingSeparator', 'expenseCategories', 'syncShareCode', 'roundOffStepMinor', 'ownerId', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'businessType', 'industryProfiles', 'initialSetupComplete', 'enableItemModule', 'enableStockMaintenance', 'enableManufacturingBom', 'country', 'currency', 'baseCurrency', 'fxRatesSummary', 'fiscalPeriodLabel', 'timezone', 'timeFormat', 'taxRateBps', 'tinNumber', 'vatNumber', 'address', 'pincode', 'phone', 'secondaryPhone', 'email', 'description', 'businessCategory', 'logoBase64', 'logoUrl', 'signatureBase64', 'signatureUrl', 'showSignatureOnInvoice', 'showBusinessTypeOnInvoice', 'showBusinessCategoryOnInvoice', 'receiptHeaderNote', 'receiptFooter', 'showLogoOnReceipt', 'showQrOnReceipt', 'receiptQrSize', 'printerWidthMm', 'invoiceTemplateStyle', 'invoiceAccentColorHex', 'invoiceBankDetails', 'invoiceTermsAndConditions', 'invoiceSignatureLabel', 'invoiceShowTaxTable', 'invoiceShowAmountInWords', 'invoiceShowPartyBalance', 'enableRestaurantModule', 'enablePharmacyModule', 'taxInclusivePricing', 'allowNegativeStock', 'requireMobileMoneyRef', 'parkedBillStaleHours', 'reserveStockForParkedBills', 'managerOverridePin', 'cashierMaxDiscountPct', 'managerMaxDiscountPct', 'offlineConflictPolicy', 'profitAlertMaxDiscountPct', 'profitAlertMinMarginPct', 'profitAlertCashVarianceMinor', 'dateFormat', 'quantityDecimalPlaces', 'decimalSeparator', 'groupingSeparator', 'expenseCategories', 'promoCodes', 'syncShareCode', 'roundOffStepMinor', 'ownerId', 'memberUids', 'createdAt', 'updatedAt']) &&
                        isValidBusiness(incoming());
       allow update: if isSignedIn() &&
                        isValidId(businessId) &&
@@ -952,7 +956,7 @@ service cloud.firestore {
                        incoming().ownerId == existing().ownerId &&
                        incoming().createdAt == existing().createdAt &&
                        (isBusinessOwner(businessId) || incoming().memberUids == existing().memberUids) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'businessType', 'industryProfiles', 'initialSetupComplete', 'enableItemModule', 'enableStockMaintenance', 'enableManufacturingBom', 'country', 'currency', 'baseCurrency', 'fxRatesSummary', 'fiscalPeriodLabel', 'timezone', 'timeFormat', 'taxRateBps', 'tinNumber', 'vatNumber', 'address', 'pincode', 'phone', 'secondaryPhone', 'email', 'description', 'businessCategory', 'logoBase64', 'logoUrl', 'signatureBase64', 'signatureUrl', 'showSignatureOnInvoice', 'showBusinessTypeOnInvoice', 'showBusinessCategoryOnInvoice', 'receiptHeaderNote', 'receiptFooter', 'showLogoOnReceipt', 'showQrOnReceipt', 'receiptQrSize', 'printerWidthMm', 'invoiceTemplateStyle', 'invoiceAccentColorHex', 'invoiceBankDetails', 'invoiceTermsAndConditions', 'invoiceSignatureLabel', 'invoiceShowTaxTable', 'invoiceShowAmountInWords', 'invoiceShowPartyBalance', 'enableRestaurantModule', 'enablePharmacyModule', 'taxInclusivePricing', 'allowNegativeStock', 'requireMobileMoneyRef', 'parkedBillStaleHours', 'reserveStockForParkedBills', 'managerOverridePin', 'cashierMaxDiscountPct', 'managerMaxDiscountPct', 'offlineConflictPolicy', 'profitAlertMaxDiscountPct', 'profitAlertMinMarginPct', 'profitAlertCashVarianceMinor', 'dateFormat', 'quantityDecimalPlaces', 'decimalSeparator', 'groupingSeparator', 'expenseCategories', 'syncShareCode', 'roundOffStepMinor', 'memberUids', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'businessType', 'industryProfiles', 'initialSetupComplete', 'enableItemModule', 'enableStockMaintenance', 'enableManufacturingBom', 'country', 'currency', 'baseCurrency', 'fxRatesSummary', 'fiscalPeriodLabel', 'timezone', 'timeFormat', 'taxRateBps', 'tinNumber', 'vatNumber', 'address', 'pincode', 'phone', 'secondaryPhone', 'email', 'description', 'businessCategory', 'logoBase64', 'logoUrl', 'signatureBase64', 'signatureUrl', 'showSignatureOnInvoice', 'showBusinessTypeOnInvoice', 'showBusinessCategoryOnInvoice', 'receiptHeaderNote', 'receiptFooter', 'showLogoOnReceipt', 'showQrOnReceipt', 'receiptQrSize', 'printerWidthMm', 'invoiceTemplateStyle', 'invoiceAccentColorHex', 'invoiceBankDetails', 'invoiceTermsAndConditions', 'invoiceSignatureLabel', 'invoiceShowTaxTable', 'invoiceShowAmountInWords', 'invoiceShowPartyBalance', 'enableRestaurantModule', 'enablePharmacyModule', 'taxInclusivePricing', 'allowNegativeStock', 'requireMobileMoneyRef', 'parkedBillStaleHours', 'reserveStockForParkedBills', 'managerOverridePin', 'cashierMaxDiscountPct', 'managerMaxDiscountPct', 'offlineConflictPolicy', 'profitAlertMaxDiscountPct', 'profitAlertMinMarginPct', 'profitAlertCashVarianceMinor', 'dateFormat', 'quantityDecimalPlaces', 'decimalSeparator', 'groupingSeparator', 'expenseCategories', 'promoCodes', 'syncShareCode', 'roundOffStepMinor', 'memberUids', 'updatedAt']);
       allow delete: if isSignedIn() && isValidId(businessId) && existing().ownerId == request.auth.uid;
 
       match /workspace_sync_codes/{syncCode} {
@@ -1387,6 +1391,31 @@ service cloud.firestore {
                );
       }
 
+      function hasPromoReservation(bizId, saleId, saleData) {
+        let promoCode = saleData.get('promoCode', '');
+        let reservationPath = /databases/$(database)/documents/businesses/$(bizId)/promo_redemptions/$(saleId);
+        return promoCode == '' || (
+          hasPermission(bizId, 'APPLY_DISCOUNTS') &&
+          promoCode is string && promoCode.size() >= 2 && promoCode.size() <= 32 &&
+          exists(reservationPath) &&
+          get(reservationPath).data.businessId == bizId &&
+          get(reservationPath).data.saleId == saleId &&
+          get(reservationPath).data.uid == request.auth.uid &&
+          get(reservationPath).data.promoCode == promoCode
+        );
+      }
+
+      match /promo_usage/{promoId} {
+        allow get, list: if isSignedIn() && isValidId(businessId) && canGetBusinessSubdoc(businessId);
+        allow create, update, delete: if false;
+      }
+
+      match /promo_redemptions/{saleId} {
+        allow get: if isSignedIn() && isValidId(businessId) && isValidId(saleId) && canGetBusinessSubdoc(businessId);
+        allow list: if false;
+        allow create, update, delete: if false;
+      }
+
       // Sales (Never silently deletable; terminal states locked)
       match /sales/{saleId} {
         allow get: if isPlatformAdmin() || (isSignedIn() && isValidId(businessId) && isValidId(saleId) && ((resource == null || resource.data == null) ? isBusinessMember(businessId) : isMemberOfDoc(existing())));
@@ -1394,6 +1423,7 @@ service cloud.firestore {
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(saleId) &&
                          isValidSale(incoming()) &&
+                         hasPromoReservation(businessId, saleId, incoming()) &&
                          incoming().cashierUid == request.auth.uid &&
                          hasPermission(businessId, 'CREATE_SALES') &&
                          hasBusinessTenantFields(incoming(), businessId);

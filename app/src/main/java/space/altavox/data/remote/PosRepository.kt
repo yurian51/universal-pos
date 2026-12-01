@@ -29,6 +29,7 @@ import space.altavox.domain.finance.PaymentGatewayRegistry
 import space.altavox.domain.finance.PaymentMethod
 import space.altavox.domain.finance.PaymentTransactionStatus
 import space.altavox.domain.finance.PosCalculator
+import space.altavox.domain.finance.PromoCodeValidation
 import space.altavox.domain.finance.CashDrawerReconciliationEngine
 import space.altavox.domain.finance.SplitPaymentEntry
 import space.altavox.domain.model.AuditLog
@@ -69,6 +70,8 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.functions.FirebaseFunctions
+import com.google.firebase.functions.FirebaseFunctionsException
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -187,7 +190,9 @@ class PosRepository(
         payments: List<SplitPaymentEntry>,
         notes: String,
         prescriptionRef: String,
-        tableName: String
+        tableName: String,
+        promoCode: String = "",
+        discountSource: String = "NONE"
     ): String {
         val canonical = JSONObject().apply {
             put("businessId", businessId)
@@ -196,6 +201,8 @@ class PosRepository(
             put("customerId", customer?.id.orEmpty())
             put("cartDiscountMinor", cartDiscountMinor)
             put("cartDiscountPercent", cartDiscountPercent)
+            put("promoCode", promoCode.trim().uppercase())
+            put("discountSource", discountSource)
             put("subtotalMinor", totals.subtotalMinor)
             put("discountMinor", totals.totalDiscountMinor)
             put("taxMinor", totals.taxMinor)
@@ -2811,6 +2818,8 @@ class PosRepository(
         loyaltyPointsRedeemed: Long = 0L,
         sourceSaleDocId: String? = null,
         sourceStoreOrderId: String? = null,
+        promoCode: String = "",
+        discountSource: String = "NONE",
         taxEnabled: Boolean = true,
         invoicePrefixOverride: String = "",
         dueDateIso: String = "",
@@ -2850,6 +2859,20 @@ class PosRepository(
             additionalChargeLabel = additionalChargeLabel,
             roundOffStep = roundOffStepMinor
         )
+        val normalizedPromoCode = promoCode.trim().uppercase()
+        val configuredPromo = normalizedPromoCode.takeIf { it.isNotBlank() }?.let { code ->
+            business.promoCodes.firstOrNull { it.code.trim().equals(code, ignoreCase = true) }
+        }
+        if (normalizedPromoCode.isNotBlank() && configuredPromo == null) {
+            return Result.failure(IllegalArgumentException("Promo code is not configured for this business."))
+        }
+        if (configuredPromo != null && !PromoCodeValidation.isActiveToday(configuredPromo, business.timezone)) {
+            return Result.failure(IllegalArgumentException("Promo code is outside its active dates."))
+        }
+        if (isOfflineMode && configuredPromo?.maxUses?.let { it > 0L } == true) {
+            return Result.failure(IllegalStateException("Capped promo codes can only be used while online."))
+        }
+
         val paymentResult = PosCalculator.calculatePayments(totals.totalMinor, payments)
         if (paymentResult.isOverpaymentBlocked) {
             return Result.failure(
@@ -2934,14 +2957,16 @@ class PosRepository(
                 prescriptionRef = prescriptionRef,
                 tableName = tableName,
                 reason = "Recorded in offline mode",
-                discountAppliedBy = discountAppliedBy
+                discountAppliedBy = discountAppliedBy,
+                promoCode = normalizedPromoCode,
+                discountSource = discountSource
             )
         }
 
+        val saleId = "sale_${sanitizeId(idempotencyKey)}"
         return try {
             val bizRef = db.collection("businesses").document(business.id)
             // Deterministic document ID from idempotencyKey guarantees atomic duplicate prevention inside transaction
-            val saleId = "sale_${sanitizeId(idempotencyKey)}"
             val saleRef = bizRef.collection("sales").document(saleId)
 
             val paymentSummary = payments.joinToString(" + ") { it.method.label }
@@ -2957,7 +2982,9 @@ class PosRepository(
                 payments = payments,
                 notes = notes,
                 prescriptionRef = prescriptionRef,
-                tableName = tableName
+                tableName = tableName,
+                promoCode = normalizedPromoCode,
+                discountSource = discountSource
             )
 
             // Fast idempotency read prevents retrying an external payment adapter for an already committed sale.
@@ -2989,6 +3016,21 @@ class PosRepository(
                 )
             }
 
+            if (normalizedPromoCode.isNotBlank()) {
+                FirebaseFunctions.getInstance("us-central1")
+                    .getHttpsCallable("reservePromoUse")
+                    .call(
+                        mapOf(
+                            "businessId" to business.id,
+                            "promoCode" to normalizedPromoCode,
+                            "saleId" to saleId,
+                            "discountMinor" to cartDiscountMinor,
+                            "discountPercent" to cartDiscountPercent
+                        )
+                    )
+                    .await()
+            }
+
             val paymentInitiations = payments.map { entry ->
                 entry to PaymentGatewayRegistry.adapterFor(entry.method).initiatePayment(
                     saleId = saleId,
@@ -3002,6 +3044,7 @@ class PosRepository(
                 init.txStatus != PaymentTransactionStatus.SUCCESS && entry.reference.isBlank()
             }
             if (unverifiedWithoutRef.isNotEmpty()) {
+                if (normalizedPromoCode.isNotBlank()) releasePromoReservation(business.id, saleId, normalizedPromoCode)
                 val methods = unverifiedWithoutRef.joinToString { it.second.method.label }
                 return Result.failure(
                     IllegalStateException(
@@ -3250,6 +3293,8 @@ class PosRepository(
                         "subtotalMinor" to totals.subtotalMinor,
                         "discountMinor" to totals.totalDiscountMinor,
                         "discountAppliedBy" to resolvedDiscountAuthor.take(100),
+                        "promoCode" to normalizedPromoCode,
+                        "discountSource" to discountSource,
                         "taxMinor" to totals.taxMinor,
                         "additionalChargeLabel" to totals.additionalChargeLabel.take(100),
                         "additionalChargeMinor" to totals.additionalChargeMinor,
@@ -3363,8 +3408,45 @@ class PosRepository(
             Result.success(SaleSubmissionResult.Synchronized(saleId, committedReceipt, isReplay = wasReplay))
         } catch (e: CancellationException) {
             throw e
+        } catch (e: FirebaseFunctionsException) {
+            if (normalizedPromoCode.isNotBlank()) releasePromoReservation(business.id, saleId, normalizedPromoCode)
+            if (configuredPromo?.maxUses?.let { it > 0L } == true) {
+                Result.failure(IllegalStateException("Capped promo codes can only be redeemed while online."))
+            } else if (e.code == FirebaseFunctionsException.Code.UNAVAILABLE ||
+                e.code == FirebaseFunctionsException.Code.DEADLINE_EXCEEDED
+            ) {
+                queueSaleOffline(
+                    business = business,
+                    branchId = branchId,
+                    cashierUid = uid,
+                    cashierName = cashierName,
+                    customer = customer,
+                    cartItems = cartItems,
+                    totals = totals,
+                    cartDiscountMinor = cartDiscountMinor,
+                    cartDiscountPercent = cartDiscountPercent,
+                    paidMinor = paymentResult.paidMinor,
+                    balanceMinor = paymentResult.balanceDueMinor,
+                    payments = payments,
+                    idempotencyKey = idempotencyKey,
+                    requestedReceiptNumber = receiptNumber,
+                    notes = notes,
+                    prescriptionRef = prescriptionRef,
+                    tableName = tableName,
+                    reason = "Promo service unavailable (${e.code.name})",
+                    promoCode = normalizedPromoCode,
+                    discountSource = discountSource
+                )
+            } else {
+                Result.failure(e)
+            }
         } catch (e: FirebaseFirestoreException) {
-            if (e.code == FirebaseFirestoreException.Code.UNAVAILABLE ||
+            if (normalizedPromoCode.isNotBlank()) releasePromoReservation(business.id, saleId, normalizedPromoCode)
+            if (configuredPromo?.maxUses?.let { it > 0L } == true &&
+                (e.code == FirebaseFirestoreException.Code.UNAVAILABLE || e.code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED)
+            ) {
+                Result.failure(IllegalStateException("A capped promo cannot be redeemed while offline. No sale was queued."))
+            } else if (e.code == FirebaseFirestoreException.Code.UNAVAILABLE ||
                 e.code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
             ) {
                 queueSaleOffline(
@@ -3385,15 +3467,27 @@ class PosRepository(
                     notes = notes,
                     prescriptionRef = prescriptionRef,
                     tableName = tableName,
-                    reason = "Network unavailable (${e.code.name})"
+                    reason = "Network unavailable (${e.code.name})",
+                    promoCode = normalizedPromoCode,
+                    discountSource = discountSource
                 )
             } else {
                 handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/sales")
                 Result.failure(e)
             }
         } catch (e: Exception) {
+            if (normalizedPromoCode.isNotBlank()) releasePromoReservation(business.id, saleId, normalizedPromoCode)
             handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/sales")
             Result.failure(e)
+        }
+    }
+
+    private suspend fun releasePromoReservation(businessId: String, saleId: String, promoCode: String) {
+        runCatching {
+            FirebaseFunctions.getInstance("us-central1")
+                .getHttpsCallable("releasePromoUse")
+                .call(mapOf("businessId" to businessId, "promoCode" to promoCode, "saleId" to saleId))
+                .await()
         }
     }
 
@@ -3416,7 +3510,9 @@ class PosRepository(
         prescriptionRef: String,
         tableName: String,
         reason: String,
-        discountAppliedBy: String = ""
+        discountAppliedBy: String = "",
+        promoCode: String = "",
+        discountSource: String = "NONE"
     ): Result<SaleSubmissionResult> {
         val database = localDb
             ?: return Result.failure(IllegalStateException("Offline database unavailable"))
@@ -3513,7 +3609,9 @@ class PosRepository(
             payments = payments,
             notes = notes,
             prescriptionRef = prescriptionRef,
-            tableName = tableName
+            tableName = tableName,
+            promoCode = promoCode.trim().uppercase(),
+            discountSource = discountSource
         )
         val localId = newDocId("loc")
         val queueEntry = OfflineSaleQueueEntity(
@@ -3534,6 +3632,8 @@ class PosRepository(
             discountMinor = totals.totalDiscountMinor,
             cartDiscountMinor = cartDiscountMinor,
             cartDiscountPercent = cartDiscountPercent,
+            promoCode = promoCode.trim().uppercase(),
+            discountSource = discountSource,
             taxMinor = totals.taxMinor,
             totalMinor = totals.totalMinor,
             paidMinor = paidMinor,
@@ -3710,6 +3810,8 @@ class PosRepository(
                     receiptNumberOverride = serverReceiptNumber,
                     prescriptionRef = entry.prescriptionRef,
                     tableName = entry.tableName,
+                    promoCode = entry.promoCode,
+                    discountSource = entry.discountSource,
                     managerPinOverrideAuthorized = true,
                     acceptNegativeConflict = acceptNegativeOnSync
                 )

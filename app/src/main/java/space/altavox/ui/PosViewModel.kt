@@ -37,6 +37,7 @@ import space.altavox.domain.finance.BalanceSheetSummary
 import space.altavox.domain.finance.CartItem
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.finance.PosCalculator
+import space.altavox.domain.finance.PromoCodeValidation
 import space.altavox.domain.finance.SaleTotals
 import space.altavox.domain.finance.TrialBalanceRow
 import space.altavox.domain.finance.SplitPaymentEntry
@@ -238,6 +239,8 @@ data class PosLocalState(
     val lastCompletedSale: Sale? = null,
     val zeroPriceEditProduct: Product? = null,
     val discountAppliedBy: String = "",
+    val appliedPromoCode: String = "",
+    val discountSource: String = "NONE",
     val managerPinOverrideAuthorized: Boolean = false,
     val snackbarMessage: String? = null,
     val errorMessage: String? = null
@@ -310,6 +313,8 @@ data class PosUiState(
     val lastCompletedSale: Sale? = null,
     val zeroPriceEditProduct: Product? = null,
     val discountAppliedBy: String = "",
+    val appliedPromoCode: String = "",
+    val discountSource: String = "NONE",
     val managerPinOverrideAuthorized: Boolean = false,
     val dashboard: DashboardMetrics = DashboardMetrics()
 ) {
@@ -897,6 +902,8 @@ class PosViewModel @AssistedInject constructor(
             lastCompletedSale = local.lastCompletedSale,
             zeroPriceEditProduct = local.zeroPriceEditProduct,
             discountAppliedBy = local.discountAppliedBy,
+            appliedPromoCode = local.appliedPromoCode,
+            discountSource = local.discountSource,
             managerPinOverrideAuthorized = local.managerPinOverrideAuthorized,
             dashboard = metrics
         )
@@ -1571,8 +1578,67 @@ class PosViewModel @AssistedInject constructor(
             it.copy(
                 cartDiscountMinor = discountMinor.coerceAtLeast(0L),
                 cartDiscountPercent = discountPercent.coerceIn(0, 100),
+                loyaltyPointsRedeemed = 0L,
+                appliedPromoCode = "",
+                discountSource = if (discountMinor > 0L || discountPercent > 0) "MANUAL" else "NONE",
                 discountAppliedBy = actorName,
                 managerPinOverrideAuthorized = it.managerPinOverrideAuthorized || pinOverrideAuthorized
+            )
+        }
+    }
+
+    fun applyPromoDiscount(discountMinor: Long, discountPercent: Int, code: String) {
+        val state = uiState.value
+        val business = state.activeBusiness ?: return
+        val normalizedCode = code.trim().uppercase()
+        val promo = business.promoCodes.firstOrNull { it.code.trim().equals(normalizedCode, ignoreCase = true) }
+        if (promo == null || !PromoCodeValidation.isActiveToday(promo, business.timezone)) {
+            notify("Promo code is invalid or outside its active dates.")
+            return
+        }
+        if (state.isOfflineMode && promo.maxUses > 0L) {
+            notify("Capped promo codes can only be used while online.")
+            return
+        }
+        val maxCap = RolePermissionMatrix.maxDiscountPctFor(state.activeMember, business, currentUserId)
+        val effectivePercent = if (discountPercent > 0) discountPercent.toLong()
+            else if (state.cartTotals.subtotalMinor > 0L) (discountMinor.coerceAtLeast(0L) * 100L) / state.cartTotals.subtotalMinor else 0L
+        if (!state.hasPermission(PosPermission.APPLY_DISCOUNTS) || effectivePercent > maxCap) {
+            notify("Promo discount exceeds your role limit ($maxCap%).")
+            return
+        }
+        localState.update {
+            it.copy(
+                cartDiscountMinor = discountMinor.coerceAtLeast(0L),
+                cartDiscountPercent = discountPercent.coerceIn(0, 100),
+                appliedPromoCode = normalizedCode,
+                discountSource = "PROMO",
+                discountAppliedBy = it.discountAppliedBy.ifBlank { state.activeMember?.displayName ?: userDisplayName }
+            )
+        }
+    }
+
+    fun applyLoyaltyDiscount(points: Long, discountMinor: Long) {
+        val state = uiState.value
+        if (!state.hasPermission(PosPermission.APPLY_DISCOUNTS)) {
+            notify("Permission denied: APPLY_DISCOUNTS required")
+            return
+        }
+        val cappedPoints = points.coerceIn(0L, state.selectedCustomer?.loyaltyPoints ?: 0L)
+        val afterLines = state.cartItems.sumOf { it.netLineMinor }
+        val effectivePercent = if (afterLines > 0L) (discountMinor.coerceAtLeast(0L) * 100L) / afterLines else 0L
+        val maxCap = RolePermissionMatrix.maxDiscountPctFor(state.activeMember, state.activeBusiness, currentUserId)
+        if (effectivePercent > maxCap) {
+            notify("Loyalty discount exceeds your role limit ($maxCap%).")
+            return
+        }
+        localState.update {
+            it.copy(
+                loyaltyPointsRedeemed = cappedPoints,
+                cartDiscountMinor = discountMinor.coerceAtLeast(0L),
+                cartDiscountPercent = 0,
+                appliedPromoCode = "",
+                discountSource = if (cappedPoints > 0L) "LOYALTY" else "NONE"
             )
         }
     }
@@ -1665,6 +1731,8 @@ class PosViewModel @AssistedInject constructor(
                 cartDiscountMinor = 0L,
                 cartDiscountPercent = 0,
                 loyaltyPointsRedeemed = 0L,
+                appliedPromoCode = "",
+                discountSource = "NONE",
                 invoicePrefixOverride = "",
                 selectedDueDateIso = "",
                 selectedAdditionalChargeLabel = "",
@@ -1766,6 +1834,9 @@ class PosViewModel @AssistedInject constructor(
                 selectedCustomer = customer,
                 cartDiscountMinor = parked.discountMinor,
                 cartDiscountPercent = parked.discountPercent,
+                loyaltyPointsRedeemed = 0L,
+                appliedPromoCode = "",
+                discountSource = if (parked.discountMinor > 0L || parked.discountPercent > 0) "MANUAL" else "NONE",
                 taxEnabled = parked.taxEnabled,
                 selectedAdditionalChargeLabel = parked.additionalChargeLabel,
                 selectedAdditionalChargeMinor = parked.additionalChargeMinor,
@@ -1807,7 +1878,9 @@ class PosViewModel @AssistedInject constructor(
         prescriptionRef: String,
         tableName: String,
         sourceQuotationId: String?,
-        cashSessionId: String?
+        cashSessionId: String?,
+        promoCode: String,
+        discountSource: String
     ): String = JSONObject().apply {
         put("businessId", businessId)
         put("branchId", branchId)
@@ -1815,6 +1888,8 @@ class PosViewModel @AssistedInject constructor(
         put("customerId", customerId)
         put("cartDiscountMinor", cartDiscountMinor)
         put("cartDiscountPercent", cartDiscountPercent)
+        put("promoCode", promoCode.trim().uppercase())
+        put("discountSource", discountSource)
         put("sourceQuotationId", sourceQuotationId.orEmpty())
         put("cashSessionId", cashSessionId.orEmpty())
         put("items", JSONArray().apply {
@@ -1897,7 +1972,9 @@ class PosViewModel @AssistedInject constructor(
             prescriptionRef = prescriptionRef,
             tableName = tableName,
             sourceQuotationId = sourceQuoteId ?: sourceDocId ?: sourceStoreId,
-            cashSessionId = state.openCashSession?.id
+            cashSessionId = state.openCashSession?.id,
+            promoCode = state.appliedPromoCode,
+            discountSource = state.discountSource
         )
         val idempotencyKey = checkoutRequestKeys.getOrPut(requestFingerprint) {
             "idem_${UUID.randomUUID().toString().replace("-", "").take(16)}"
@@ -1930,8 +2007,10 @@ class PosViewModel @AssistedInject constructor(
                     sourceQuotationId = sourceQuoteId,
                     loyaltyPointsRedeemed = redeemPts,
                     sourceSaleDocId = sourceDocId,
-                    sourceStoreOrderId = sourceStoreId,
-                    taxEnabled = state.taxEnabled,
+            sourceStoreOrderId = sourceStoreId,
+            promoCode = state.appliedPromoCode,
+            discountSource = state.discountSource,
+            taxEnabled = state.taxEnabled,
                     invoicePrefixOverride = state.invoicePrefixOverride,
                     dueDateIso = state.selectedDueDateIso,
                     additionalChargeLabel = state.selectedAdditionalChargeLabel,
@@ -1984,6 +2063,8 @@ class PosViewModel @AssistedInject constructor(
                         subtotalMinor = totals.subtotalMinor,
                         discountMinor = totals.totalDiscountMinor,
                         discountAppliedBy = state.discountAppliedBy.ifBlank { if (totals.totalDiscountMinor > 0L) actorName else "" },
+                        promoCode = state.appliedPromoCode,
+                        discountSource = state.discountSource,
                         taxMinor = totals.taxMinor,
                         additionalChargeLabel = totals.additionalChargeLabel,
                         additionalChargeMinor = totals.additionalChargeMinor,
@@ -2032,6 +2113,8 @@ class PosViewModel @AssistedInject constructor(
                             cartDiscountMinor = if (cartUnchanged) 0L else current.cartDiscountMinor,
                             cartDiscountPercent = if (cartUnchanged) 0 else current.cartDiscountPercent,
                             loyaltyPointsRedeemed = if (cartUnchanged) 0L else current.loyaltyPointsRedeemed,
+                            appliedPromoCode = if (cartUnchanged) "" else current.appliedPromoCode,
+                            discountSource = if (cartUnchanged) "NONE" else current.discountSource,
                             invoicePrefixOverride = if (cartUnchanged) "" else current.invoicePrefixOverride,
                             selectedDueDateIso = if (cartUnchanged) "" else current.selectedDueDateIso,
                             selectedAdditionalChargeLabel = if (cartUnchanged) "" else current.selectedAdditionalChargeLabel,
@@ -2169,6 +2252,8 @@ class PosViewModel @AssistedInject constructor(
                 cartDiscountMinor = doc.discountMinor.coerceAtLeast(0L),
                 cartDiscountPercent = 0,
                 loyaltyPointsRedeemed = 0L,
+                appliedPromoCode = "",
+                discountSource = if (doc.discountMinor > 0L) "MANUAL" else "NONE",
                 loadedQuotationId = null,
                 sourceSaleDocId = doc.id,
                 sourceStoreOrderId = null,
@@ -2212,6 +2297,8 @@ class PosViewModel @AssistedInject constructor(
                 cartDiscountMinor = 0L,
                 cartDiscountPercent = 0,
                 loyaltyPointsRedeemed = 0L,
+                appliedPromoCode = "",
+                discountSource = "NONE",
                 loadedQuotationId = null,
                 sourceSaleDocId = null,
                 sourceStoreOrderId = order.id,

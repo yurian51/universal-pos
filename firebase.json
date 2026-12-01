@@ -1,8 +1,12 @@
 {
+  "functions": {
+    "source": "functions"
+  },
   "firestore": [
     {
       "database": "ai-studio-android-universa-d0ae9c0b-36a0-436b-a415-82a818a9e605",
-      "rules": "firestore.rules"
+      "rules": "firestore.rules",
+      "indexes": "firestore.indexes.json"
     }
   ],
   "storage": {

@@ -76,6 +76,7 @@ import space.altavox.domain.engines.CommerceIdentityEngine
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.finance.PaymentGatewayRegistry
 import space.altavox.domain.finance.PaymentMethod
+import space.altavox.domain.finance.PromoCodeValidation
 import space.altavox.domain.finance.PosCalculator
 import space.altavox.domain.finance.SplitPaymentEntry
 import space.altavox.domain.model.Branch
@@ -135,6 +136,7 @@ fun CheckoutDialog(
     currentCartDiscountPercent: Int = 0,
     discountBaseMinor: Long = totalMinor,
     promoCodes: List<space.altavox.domain.model.BusinessPromoCode> = space.altavox.domain.model.BusinessPromoDefaults.codes,
+    businessTimeZone: String = "UTC",
     loyaltyPointValueMinor: Long = 100L,
     effectiveDiscountMinor: Long = currentCartDiscountMinor,
     isSwahili: Boolean = false,
@@ -771,6 +773,10 @@ fun CheckoutDialog(
                                     val configuredPromo = promoCodes.firstOrNull { it.code.trim().equals(code, ignoreCase = true) }
                                     if (configuredPromo == null) {
                                         promoStatus = if (isSwahili) "Msimbo $code haujapatikana." else "Promo code $code was not found."
+                                    } else if (!PromoCodeValidation.isActiveToday(configuredPromo, businessTimeZone)) {
+                                        promoStatus = if (isSwahili) "Muda wa msimbo $code haujaanza au umeisha." else "Promo code $code is outside its active dates."
+                                    } else if (isOfflineMode && configuredPromo.maxUses > 0L) {
+                                        promoStatus = if (isSwahili) "Msimbo huu wenye kikomo unahitaji muunganisho." else "Capped promo codes require an online connection."
                                     } else {
                                         when (configuredPromo.type.name) {
                                             "PERCENT" -> onApplyPromoDiscount(0L, configuredPromo.value.coerceIn(0L, 100L).toInt(), code)

@@ -86,6 +86,7 @@
         "managerOverridePin": { "type": "string" },
         "cashierMaxDiscountPct": { "type": "integer" },
         "managerMaxDiscountPct": { "type": "integer" },
+        "promoCodes": { "type": "array", "items": { "type": "object", "properties": { "code": { "type": "string" }, "type": { "type": "string", "enum": ["PERCENT", "FIXED"] }, "value": { "type": "integer" }, "validFrom": { "type": "string" }, "validTo": { "type": "string" }, "maxUses": { "type": "integer" } } } },
         "offlineConflictPolicy": { "type": "string", "enum": ["RECONCILE", "ACCEPT_NEGATIVE"] },
         "ownerId": { "type": "string" },
         "memberUids": { "type": "array" },

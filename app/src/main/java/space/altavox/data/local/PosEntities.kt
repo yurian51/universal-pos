@@ -109,6 +109,8 @@ data class OfflineSaleQueueEntity(
     val discountMinor: Long,
     val cartDiscountMinor: Long = 0L,
     val cartDiscountPercent: Int = 0,
+    @ColumnInfo(defaultValue = "''") val promoCode: String = "",
+    @ColumnInfo(defaultValue = "'NONE'") val discountSource: String = "NONE",
     val taxMinor: Long,
     @ColumnInfo(defaultValue = "1") val taxEnabled: Boolean = true,
     @ColumnInfo(defaultValue = "''") val additionalChargeLabel: String = "",
