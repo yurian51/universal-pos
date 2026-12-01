@@ -84,6 +84,39 @@ class ExcelAndTemplateEngineTest {
     }
 
     @Test
+    fun walkInPhoneAndIssuedCouponAppearOnReceiptAndStyledInvoice() {
+        val business = Business(id = "biz_walkin", name = "Karibu Mart", currency = "TZS")
+        val sale = Sale(
+            id = "sale_walkin",
+            businessId = business.id,
+            receiptNumber = "INV-3001",
+            customerName = "Asha Mushi",
+            customerPhone = "255712345678",
+            repeatVisitCouponCode = "AB12CD34",
+            subtotalMinor = 1000L,
+            totalMinor = 1000L,
+            paidMinor = 1000L,
+            items = listOf(mapOf("name" to "Tea", "qty" to 1L, "unitPriceMinor" to 1000L, "netLineMinor" to 1000L))
+        )
+
+        val thermal = ReceiptAndExportHelper.buildThermalReceiptText(business, null, sale)
+        val html = ReceiptAndExportHelper.buildReceiptHtml(business, null, sale, isA4Invoice = true)
+        val payload = UniversalInvoiceTemplateEngine.fromSale(business, sale)
+        val styledHtml = UniversalInvoiceTemplateEngine.buildStyledHtml(
+            business = business,
+            branch = null,
+            payload = payload,
+            overrideStyle = UniversalInvoiceTemplateStyle.MODERN_ACCENT
+        )
+
+        listOf(thermal, html, styledHtml).forEach {
+            assertTrue(it.contains("AB12CD34"))
+            assertTrue(it.contains("255712345678"))
+            assertTrue(it.contains("Asha Mushi"))
+        }
+    }
+
+    @Test
     fun excelWorkbook_productsRoundTripXlsxAndCsv() {
         val biz = Business(id = "b1", name = "Kariakoo Traders", currency = "TZS")
         val products = listOf(

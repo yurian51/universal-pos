@@ -1856,8 +1856,19 @@ class BusinessSuiteRepository(
             require(loan.principalMinor > 0L) { "Loan principal must be greater than zero." }
             val loanId = if (loan.id.isBlank()) newDocId("loan") else sanitizeId(loan.id)
             val direction = if (loan.direction == "GIVEN") "GIVEN" else "TAKEN"
-            val tenure = loan.tenureMonths.coerceIn(1L, 360L)
-            val startIso = loan.startDateIso.ifBlank { java.time.LocalDate.now().toString() }
+            require(loan.tenureMonths in 1L..360L) {
+                "Loan tenure must be between 1 and 360 months."
+            }
+            val tenure = loan.tenureMonths.toInt()
+            val startIso = loan.startDateIso
+            try {
+                java.time.LocalDate.parse(startIso)
+            } catch (exception: java.time.format.DateTimeParseException) {
+                throw IllegalArgumentException(
+                    "Loan start date must be a valid ISO date (YYYY-MM-DD).",
+                    exception
+                )
+            }
             val generatedSchedule = if (loan.installments.isEmpty()) {
                 LoanEmiEngine.generateSchedule(
                     principalMinor = loan.principalMinor,

@@ -237,18 +237,37 @@ fun BarcodeTransactionScreen(
             requiresPrescription = pharmacyEnabled && state.cartItems.any { it.requiresPrescription },
             tableNames = if (restaurantEnabled) state.diningTables.map { it.name } else emptyList(),
             selectedCustomer = state.selectedCustomer,
+            customers = state.customers,
+            onRecognizedCustomer = viewModel::selectRecognizedCustomer,
+            onLookupRepeatVisitCoupon = viewModel::lookupRepeatVisitCoupon,
+            onApplyRepeatVisitCouponDiscount = viewModel::applyRepeatVisitCouponDiscount,
             loyaltyPointsRedeemed = state.loyaltyPointsRedeemed,
             currentCartDiscountMinor = state.cartDiscountMinor,
+            currentCartDiscountPercent = state.cartDiscountPercent,
+            discountBaseMinor = (state.cartTotals.subtotalMinor - state.cartTotals.lineDiscountsMinor).coerceAtLeast(0L),
+            promoCodes = state.activeBusiness?.promoCodes ?: space.altavox.domain.model.BusinessPromoDefaults.codes,
+            businessTimeZone = state.activeBusiness?.timezone ?: "UTC",
+            loyaltyPointValueMinor = state.activeBusiness?.loyaltyPointValueMinor ?: 100L,
+            effectiveDiscountMinor = state.cartTotals.cartDiscountMinor,
+            isSwahili = state.language == "sw",
+            onApplyManualDiscount = { discMinor, discPct, pinAuth -> viewModel.applyCartDiscount(discMinor, discPct, pinOverrideAuthorized = pinAuth, authorizedBy = if (pinAuth) "Manager PIN" else "") },
             onRedeemLoyaltyPoints = { pts, newDiscMinor ->
-                viewModel.setLoyaltyPointsRedeemed(pts)
-                viewModel.applyCartDiscount(newDiscMinor, state.cartDiscountPercent)
+                viewModel.applyLoyaltyDiscount(pts, newDiscMinor)
             },
-            onApplyPromoDiscount = { discMinor, discPct, _ ->
-                viewModel.applyCartDiscount(discMinor, discPct)
+            onApplyPromoDiscount = { discMinor, discPct, code ->
+                viewModel.applyPromoDiscount(discMinor, discPct, code)
             },
             onDismiss = { showCheckoutDialog = false },
             onConfirmSale = { payments, note, rxRef, tableName ->
                 viewModel.submitSale(payments, note, rxRef, tableName)
+                showCheckoutDialog = false
+                lastAddedBanner = null
+            },
+            onConfirmSaleWithCustomer = { payments, note, rxRef, tableName, customerName, customerPhone, consent ->
+                viewModel.submitSale(
+                    payments, note, rxRef, tableName,
+                    walkInCustomerName = customerName, walkInCustomerPhone = customerPhone, marketingConsent = consent
+                )
                 showCheckoutDialog = false
                 lastAddedBanner = null
             }

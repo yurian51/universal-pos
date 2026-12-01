@@ -276,7 +276,8 @@ object ReceiptAndExportHelper {
         sb.appendLine("Receipt: ${sale.receiptNumber}")
         sb.appendLine("Date: ${MoneyFormatter.formatTimestamp(sale.createdAt, business.timezone, business.dateFormat, business.timeFormat)}")
         sb.appendLine("Cashier: ${sale.cashierName}")
-        sb.appendLine("Customer: ${sale.customerName.ifBlank { "Walk-in" }}")
+        sb.appendLine("Mteja / Customer: ${sale.customerName.ifBlank { "Walk-in" }}")
+        if (sale.customerPhone.isNotBlank()) sb.appendLine("Simu / Phone: ${sale.customerPhone}")
         sb.appendLine(divider)
         sale.items.forEach { item ->
             val name = item["name"] as? String ?: "Item"
@@ -295,10 +296,17 @@ object ReceiptAndExportHelper {
         taxBreakdownLines(business, sale, currency).forEach(sb::appendLine)
         sb.appendLine("TOTAL:    ${MoneyFormatter.format(sale.totalMinor, currency)}")
         sb.appendLine("Paid (${sale.paymentSummary}): ${MoneyFormatter.format(sale.paidMinor, currency)}")
-        if (sale.balanceMinor > 0L) {
-            sb.appendLine("Change:   ${MoneyFormatter.format(sale.balanceMinor, currency)}")
+  val balanceDueMinor = sale.balanceDueMinor.takeIf { it > 0L }
+  ?: (sale.totalMinor - sale.paidMinor).coerceAtLeast(0L)
+  val changeDueMinor = sale.changeDueMinor.takeIf { it > 0L }
+  ?: (sale.paidMinor - sale.totalMinor).coerceAtLeast(0L)
+  sb.appendLine("Change:   ${MoneyFormatter.format(changeDueMinor, currency)}")
+        sb.appendLine("Balance:  ${MoneyFormatter.format(balanceDueMinor, currency)}")
+        if (sale.repeatVisitCouponCode.isNotBlank()) {
+            sb.appendLine("Your repeat-visit coupon: ${sale.repeatVisitCouponCode}")
         }
         if (sale.refundedMinor > 0L) {
+
             sb.appendLine("Refunded: ${MoneyFormatter.format(sale.refundedMinor, currency)}")
         }
         sb.appendLine(divider)
@@ -406,6 +414,8 @@ object ReceiptAndExportHelper {
             <p class="bold">$title #${escapeHtml(sale.receiptNumber)}</p>
             <p>${MoneyFormatter.formatTimestamp(sale.createdAt, business.timezone, business.dateFormat, business.timeFormat)}</p>
             <p>Cashier: ${escapeHtml(sale.cashierName)} | Customer: ${escapeHtml(sale.customerName.ifBlank { "Walk-in" })}</p>
+            ${if (sale.customerPhone.isNotBlank()) "<p>Simu / Phone: ${escapeHtml(sale.customerPhone)}</p>" else ""}
+            ${if (sale.repeatVisitCouponCode.isNotBlank()) "<p><strong>Kuponi ya ziara inayofuata / Repeat-visit coupon: ${escapeHtml(sale.repeatVisitCouponCode)}</strong></p>" else ""}
             <table>
               <tr><th>Item</th><th style='text-align:right;'>Qty</th><th style='text-align:right;'>Price</th><th style='text-align:right;'>Total</th></tr>
               $rows
@@ -416,7 +426,8 @@ object ReceiptAndExportHelper {
               $taxSummaryHtml
               <div class="bold">GRAND TOTAL: ${MoneyFormatter.format(sale.totalMinor, currency)}</div>
               <div>Payment (${escapeHtml(sale.paymentSummary)}): ${MoneyFormatter.format(sale.paidMinor, currency)}</div>
-              <div>Change: ${MoneyFormatter.format(sale.balanceMinor, currency)}</div>
+              <div>Change: ${MoneyFormatter.format(sale.changeDueMinor.takeIf { it > 0L } ?: (sale.paidMinor - sale.totalMinor).coerceAtLeast(0L), currency)}</div>
+  <div>Balance: ${MoneyFormatter.format(sale.balanceDueMinor.takeIf { it > 0L } ?: (sale.totalMinor - sale.paidMinor).coerceAtLeast(0L), currency)}</div>
             </div>
             <hr style="border:none;border-top:1px dashed ${accent}88;"/>
             $qrSectionHtml

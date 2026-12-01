@@ -679,22 +679,47 @@ fun PosTerminalScreen(
             requiresPrescription = pharmacyEnabled && state.cartItems.any { it.requiresPrescription },
             tableNames = if (restaurantEnabled) state.diningTables.map { it.name } else emptyList(),
             selectedCustomer = state.selectedCustomer,
+            customers = state.customers,
+            onRecognizedCustomer = viewModel::selectRecognizedCustomer,
+            onLookupRepeatVisitCoupon = viewModel::lookupRepeatVisitCoupon,
+            onApplyRepeatVisitCouponDiscount = viewModel::applyRepeatVisitCouponDiscount,
             loyaltyPointsRedeemed = state.loyaltyPointsRedeemed,
             currentCartDiscountMinor = state.cartDiscountMinor,
+            currentCartDiscountPercent = state.cartDiscountPercent,
+            discountBaseMinor = (state.cartTotals.subtotalMinor - state.cartTotals.lineDiscountsMinor).coerceAtLeast(0L),
+            promoCodes = state.activeBusiness?.promoCodes ?: space.altavox.domain.model.BusinessPromoDefaults.codes,
+            businessTimeZone = state.activeBusiness?.timezone ?: "UTC",
+            loyaltyPointValueMinor = state.activeBusiness?.loyaltyPointValueMinor ?: 100L,
+            effectiveDiscountMinor = state.cartTotals.cartDiscountMinor,
+            isSwahili = state.language == "sw",
+            onApplyManualDiscount = { discMinor, discPct, pinAuth -> viewModel.applyCartDiscount(discMinor, discPct, pinOverrideAuthorized = pinAuth, authorizedBy = if (pinAuth) "Manager PIN" else "") },
             onRedeemLoyaltyPoints = { pts, newDiscMinor ->
-                viewModel.setLoyaltyPointsRedeemed(pts)
-                viewModel.applyCartDiscount(newDiscMinor, state.cartDiscountPercent)
+                viewModel.applyLoyaltyDiscount(pts, newDiscMinor)
             },
-            onApplyPromoDiscount = { discMinor, discPct, _ ->
-                viewModel.applyCartDiscount(discMinor, discPct)
+            onApplyPromoDiscount = { discMinor, discPct, code ->
+                viewModel.applyPromoDiscount(discMinor, discPct, code)
             },
             onDismiss = { showCheckoutDialog = false },
             onConfirmSaleSaveOnly = { payments, note, rxRef, tableName ->
                 viewModel.submitSale(payments, note, rxRef, tableName, openReceipt = false)
                 showCheckoutDialog = false
             },
+            onConfirmSaleSaveOnlyWithCustomer = { payments, note, rxRef, tableName, customerName, customerPhone, consent ->
+                viewModel.submitSale(
+                    payments, note, rxRef, tableName, openReceipt = false,
+                    walkInCustomerName = customerName, walkInCustomerPhone = customerPhone, marketingConsent = consent
+                )
+                showCheckoutDialog = false
+            },
             onConfirmSale = { payments, note, rxRef, tableName ->
                 viewModel.submitSale(payments, note, rxRef, tableName, openReceipt = true)
+                showCheckoutDialog = false
+            },
+            onConfirmSaleWithCustomer = { payments, note, rxRef, tableName, customerName, customerPhone, consent ->
+                viewModel.submitSale(
+                    payments, note, rxRef, tableName, openReceipt = true,
+                    walkInCustomerName = customerName, walkInCustomerPhone = customerPhone, marketingConsent = consent
+                )
                 showCheckoutDialog = false
             },
             requireMobileMoneyRef = state.activeBusiness?.requireMobileMoneyRef == true,
@@ -711,7 +736,8 @@ fun PosTerminalScreen(
                 viewModel.selectCustomer(it)
                 showCustomerDialog = false
             },
-            onDismiss = { showCustomerDialog = false }
+            onDismiss = { showCustomerDialog = false },
+            isSwahili = state.language == "sw"
         )
     }
 

@@ -15,6 +15,7 @@ import space.altavox.domain.model.PurchaseOrder
 import space.altavox.domain.model.PurchaseReturn
 import space.altavox.domain.model.RefundRecord
 import space.altavox.domain.model.ReturnLineItem
+import space.altavox.domain.finance.PosCalculator
 import space.altavox.domain.model.Sale
 import space.altavox.domain.model.StockMovement
 import space.altavox.domain.model.Supplier
@@ -328,6 +329,15 @@ class UniversalReportBuilderTest {
         assertEquals(7000L, sellable.lineRefundMinor)
         assertEquals(5000L, sellable.lineCogsRestoreMinor)
         assertEquals("SELLABLE", sellable.toMap()["disposition"])
+        assertEquals(
+            5000L,
+            PosCalculator.cogsReturnedMinor(
+                listOf(
+                    RefundRecord(saleId = "sale-1", returnedItems = listOf(sellable.toMap())),
+                    RefundRecord(saleId = "sale-1", returnedItems = listOf(sellable.copy(disposition = "DAMAGED").toMap()))
+                )
+            )
+        )
 
         val damaged = sellable.copy(disposition = "DAMAGED")
         assertEquals(7000L, damaged.lineRefundMinor)

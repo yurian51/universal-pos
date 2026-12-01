@@ -1,0 +1,13 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "promo_redemptions",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "promoCode", "order": "ASCENDING" },
+        { "fieldPath": "expiresAt", "order": "ASCENDING" }
+      ]
+    }
+  ],
+  "fieldOverrides": []
+}

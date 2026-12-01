@@ -55,6 +55,27 @@ object BusinessDefaults {
     )
 }
 
+enum class PromoCodeType { PERCENT, FIXED }
+
+@Keep
+@IgnoreExtraProperties
+data class BusinessPromoCode(
+    val code: String = "",
+    val type: PromoCodeType = PromoCodeType.PERCENT,
+    val value: Long = 0L,
+    val validFrom: String = "",
+    val validTo: String = "",
+    val maxUses: Long = 0L
+)
+
+object BusinessPromoDefaults {
+    val codes = listOf(
+        BusinessPromoCode(code = "SAVE5", type = PromoCodeType.PERCENT, value = 5L),
+        BusinessPromoCode(code = "VIP10", type = PromoCodeType.PERCENT, value = 10L),
+        BusinessPromoCode(code = "FLAT1000", type = PromoCodeType.FIXED, value = 1000L)
+    )
+}
+
 @Keep
 @IgnoreExtraProperties
 data class Business(
@@ -128,6 +149,11 @@ data class Business(
     val managerOverridePin: String = "1234",
     val cashierMaxDiscountPct: Long = 5L,
     val managerMaxDiscountPct: Long = 20L,
+    val promoCodes: List<BusinessPromoCode> = BusinessPromoDefaults.codes,
+    val loyaltyPointValueMinor: Long = 100L,
+    val repeatVisitCouponEveryN: Long = 5L,
+    val repeatVisitCouponPercent: Long = 5L,
+    val couponValidityDays: Long = 30L,
     val offlineConflictPolicy: String = "RECONCILE", // RECONCILE or ACCEPT_NEGATIVE
     val profitAlertMaxDiscountPct: Long = 20L,
     val profitAlertMinMarginPct: Long = 10L,
@@ -359,8 +385,27 @@ data class Customer(
     val outstandingBalanceMinor: Long = 0L,
     val loyaltyPoints: Long = 0L,
     val totalSpentMinor: Long = 0L,
+    val visitCount: Long = 0L,
+    val visitCountInitialized: Boolean = false,
+    val source: String = "CRM",
+    val marketingConsent: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class RepeatVisitCoupon(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val customerId: String = "",
+    val code: String = "",
+    val percent: Long = 0L,
+    val issuedVisitCount: Long = 0L,
+    val expiresAt: Timestamp? = null,
+    val usedAt: Timestamp? = null,
+    val usedBySaleId: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
 )
 
 @Keep
@@ -442,6 +487,8 @@ data class Sale(
     val cashierName: String = "",
     val customerId: String = "",
     val customerName: String = "",
+    val customerPhone: String = "",
+    val repeatVisitCouponCode: String = "",
     val status: String = "COMPLETED",
     val dueDateIso: String = "",
     val transactionTimeLabel: String = "",
@@ -454,7 +501,10 @@ data class Sale(
     val roundOffMinor: Long = 0L,
     val totalMinor: Long = 0L,
     val paidMinor: Long = 0L,
+    @Deprecated("Use balanceDueMinor or changeDueMinor for the specific receipt amount.")
     val balanceMinor: Long = 0L,
+    val balanceDueMinor: Long = 0L,
+    val changeDueMinor: Long = 0L,
     val dueAmountMinor: Long = 0L,
     val refundedMinor: Long = 0L,
     val costOfGoodsMinor: Long = 0L,
@@ -465,6 +515,8 @@ data class Sale(
     val prescriptionRef: String = "",
     val tableName: String = "",
     val discountAppliedBy: String = "",
+    val promoCode: String = "",
+    val discountSource: String = "NONE",
     val voidReason: String = "",
     val voidedByUid: String = "",
     val voidedByName: String = "",

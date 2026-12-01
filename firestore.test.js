@@ -534,6 +534,61 @@ test("Completed sale cannot be deleted or edited arbitrarily, and refund require
   );
 });
 
+test("Promo-coded sales require a server-created reservation tied to the cashier", async () => {
+  await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("businesses").doc("biz_1").collection("members").doc(CASHIER_UID)
+      .update({ permissions: ["VIEW_SALES", "CREATE_SALES", "APPLY_DISCOUNTS"] });
+  });
+  const cashierDb = verifiedAuthContext(CASHIER_UID).firestore();
+  const saleRef = cashierDb.collection("businesses").doc("biz_1").collection("sales").doc("sale_promo_001");
+  const saleData = {
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID, CASHIER_UID],
+    receiptNumber: "RCP-PROMO-001",
+    idempotencyKey: "idem_promo_001",
+    branchId: "branch_main",
+    cashierUid: CASHIER_UID,
+    cashierName: "Carol",
+    status: "COMPLETED",
+    subtotalMinor: 10000,
+    discountMinor: 500,
+    taxMinor: 1710,
+    totalMinor: 11210,
+    paidMinor: 11210,
+    balanceMinor: 0,
+    refundedMinor: 0,
+    costOfGoodsMinor: 7000,
+    paymentSummary: "CASH",
+    syncStatus: "SYNCHRONIZED",
+    promoCode: "SAVE5",
+    discountSource: "PROMO",
+    items: [{ productId: "prod_1", name: "Item", qty: 1, unitPriceMinor: 10000 }],
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  };
+  await assertFails(saleRef.set(saleData));
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("businesses").doc("biz_1").collection("promo_redemptions")
+      .doc("sale_promo_001").set({
+        businessId: "biz_1",
+        saleId: "sale_promo_001",
+        uid: CASHIER_UID,
+        promoCode: "SAVE5",
+        maxUses: 5,
+        createdAt: nowTs(),
+        expiresAt: new Date(Date.now() - 60_000),
+      });
+  });
+  await assertFails(saleRef.set(saleData));
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("businesses").doc("biz_1").collection("promo_redemptions")
+      .doc("sale_promo_001").update({ expiresAt: new Date(Date.now() + 60_000) });
+  });
+  await assertSucceeds(saleRef.set(saleData));
+});
+
 // 8. Immutable ledger collections (audit_logs, stock_movements, refunds)
 test("Audit logs and stock movements are append-only and reject updates/deletes", async () => {
   await seedBusiness("biz_1", [ALICE_UID]);
@@ -2479,5 +2534,53 @@ test("Platform Super Admin can read cross-tenant businesses and publish global a
   await assertSucceeds(annRef.delete());
 });
 
+test("POS cashiers can create walk-in profiles but cannot alter another customer’s marketing consent", async () => {
+  await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
+  const ownerDb = verifiedAuthContext(ALICE_UID).firestore();
+  const cashierDb = verifiedAuthContext(CASHIER_UID).firestore();
+  const customerPath = (db, id) => db.collection("businesses").doc("biz_1").collection("customers").doc(id);
 
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("businesses").doc("biz_1").collection("customers").doc("cust_existing").set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID],
+      name: "Existing Customer",
+      phone: "255712345678",
+      email: "",
+      category: "Retail",
+      priceTier: "RETAIL",
+      creditLimitMinor: 0,
+      outstandingBalanceMinor: 0,
+      loyaltyPoints: 0,
+      totalSpentMinor: 0,
+      visitCount: 0,
+      source: "CRM",
+      marketingConsent: false,
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    });
+  });
 
+  await assertSucceeds(customerPath(cashierDb, "cust_walkin").set({
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID, CASHIER_UID],
+    name: "Walk-in Customer",
+    phone: "255712345679",
+    email: "",
+    category: "Retail",
+    priceTier: "RETAIL",
+    creditLimitMinor: 0,
+    outstandingBalanceMinor: 0,
+    loyaltyPoints: 0,
+    totalSpentMinor: 0,
+    visitCount: 0,
+    source: "POS_WALKIN",
+    marketingConsent: false,
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+  await assertFails(customerPath(cashierDb, "cust_existing").update({ marketingConsent: true, updatedAt: nowTs() }));
+  await assertSucceeds(customerPath(ownerDb, "cust_existing").update({ marketingConsent: true, updatedAt: nowTs() }));
+});

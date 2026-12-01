@@ -29,6 +29,9 @@ import space.altavox.domain.finance.PaymentGatewayRegistry
 import space.altavox.domain.finance.PaymentMethod
 import space.altavox.domain.finance.PaymentTransactionStatus
 import space.altavox.domain.finance.PosCalculator
+import space.altavox.domain.finance.PromoCodeValidation
+import space.altavox.domain.finance.PhoneNormalizer
+import space.altavox.domain.finance.RepeatVisitCouponPolicy
 import space.altavox.domain.finance.CashDrawerReconciliationEngine
 import space.altavox.domain.finance.SplitPaymentEntry
 import space.altavox.domain.model.AuditLog
@@ -38,6 +41,7 @@ import space.altavox.domain.model.BusinessDefaults
 import space.altavox.domain.model.BusinessMember
 import space.altavox.domain.model.CashSession
 import space.altavox.domain.model.Customer
+import space.altavox.domain.model.RepeatVisitCoupon
 import space.altavox.domain.model.DiningTable
 import space.altavox.domain.model.Expense
 import space.altavox.domain.model.GlobalAnnouncement
@@ -65,10 +69,13 @@ import space.altavox.domain.settings.IntegrationStatus
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.functions.FirebaseFunctions
+import com.google.firebase.functions.FirebaseFunctionsException
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -91,13 +98,15 @@ sealed interface SaleSubmissionResult {
     data class Synchronized(
         val saleId: String,
         val receiptNumber: String,
-        val isReplay: Boolean = false
+        val isReplay: Boolean = false,
+        val repeatVisitCouponCode: String = ""
     ) : SaleSubmissionResult
     data class QueuedOffline(
         val localId: String,
         val receiptNumber: String,
         val reason: String,
-        val isReplay: Boolean = false
+        val isReplay: Boolean = false,
+        val repeatVisitCouponCode: String = ""
     ) : SaleSubmissionResult
 }
 
@@ -175,6 +184,9 @@ class PosRepository(
     private fun sanitizeId(raw: String): String =
         raw.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120).ifBlank { UUID.randomUUID().toString() }
 
+    private fun generateRepeatVisitCouponCode(): String =
+        UUID.randomUUID().toString().replace("-", "").take(8).uppercase()
+
     private fun saleRequestFingerprint(
         businessId: String,
         branchId: String,
@@ -187,15 +199,23 @@ class PosRepository(
         payments: List<SplitPaymentEntry>,
         notes: String,
         prescriptionRef: String,
-        tableName: String
+        tableName: String,
+        promoCode: String = "",
+        discountSource: String = "NONE",
+        walkInCustomerName: String = "",
+        walkInCustomerPhone: String = ""
     ): String {
         val canonical = JSONObject().apply {
             put("businessId", businessId)
             put("branchId", branchId)
             put("cashierUid", cashierUid)
             put("customerId", customer?.id.orEmpty())
+            put("customerName", walkInCustomerName.trim().ifBlank { customer?.name.orEmpty() })
+            put("customerPhone", walkInCustomerPhone.trim())
             put("cartDiscountMinor", cartDiscountMinor)
             put("cartDiscountPercent", cartDiscountPercent)
+            put("promoCode", promoCode.trim().uppercase())
+            put("discountSource", discountSource)
             put("subtotalMinor", totals.subtotalMinor)
             put("discountMinor", totals.totalDiscountMinor)
             put("taxMinor", totals.taxMinor)
@@ -2796,6 +2816,8 @@ class PosRepository(
         cashierName: String,
         cashierRole: String,
         customer: Customer?,
+        walkInCustomerName: String = "",
+        walkInCustomerPhone: String = "",
         cartItems: List<CartItem>,
         cartDiscountMinor: Long,
         cartDiscountPercent: Int,
@@ -2811,6 +2833,8 @@ class PosRepository(
         loyaltyPointsRedeemed: Long = 0L,
         sourceSaleDocId: String? = null,
         sourceStoreOrderId: String? = null,
+        promoCode: String = "",
+        discountSource: String = "NONE",
         taxEnabled: Boolean = true,
         invoicePrefixOverride: String = "",
         dueDateIso: String = "",
@@ -2850,6 +2874,24 @@ class PosRepository(
             additionalChargeLabel = additionalChargeLabel,
             roundOffStep = roundOffStepMinor
         )
+        val normalizedPromoCode = promoCode.trim().uppercase()
+        val isRepeatVisitCoupon = discountSource == "REPEAT_COUPON"
+        val configuredPromo = if (isRepeatVisitCoupon) null else normalizedPromoCode.takeIf { it.isNotBlank() }?.let { code ->
+            business.promoCodes.firstOrNull { it.code.trim().equals(code, ignoreCase = true) }
+        }
+        if (isRepeatVisitCoupon && normalizedPromoCode.isBlank()) {
+            return Result.failure(IllegalArgumentException("Repeat-visit coupon code is required."))
+        }
+        if (!isRepeatVisitCoupon && normalizedPromoCode.isNotBlank() && configuredPromo == null) {
+            return Result.failure(IllegalArgumentException("Promo code is not configured for this business."))
+        }
+        if (configuredPromo != null && !PromoCodeValidation.isActiveToday(configuredPromo, business.timezone)) {
+            return Result.failure(IllegalArgumentException("Promo code is outside its active dates."))
+        }
+        if (isOfflineMode && (isRepeatVisitCoupon || configuredPromo?.maxUses?.let { it > 0L } == true)) {
+            return Result.failure(IllegalStateException("Capped and repeat-visit coupons can only be used while online."))
+        }
+
         val paymentResult = PosCalculator.calculatePayments(totals.totalMinor, payments)
         if (paymentResult.isOverpaymentBlocked) {
             return Result.failure(
@@ -2921,6 +2963,8 @@ class PosRepository(
                 cashierUid = uid,
                 cashierName = cashierName,
                 customer = customer,
+                walkInCustomerName = walkInCustomerName,
+                walkInCustomerPhone = PhoneNormalizer.toE164Tz(walkInCustomerPhone).orEmpty(),
                 cartItems = cartItems,
                 totals = totals,
                 cartDiscountMinor = cartDiscountMinor,
@@ -2934,14 +2978,18 @@ class PosRepository(
                 prescriptionRef = prescriptionRef,
                 tableName = tableName,
                 reason = "Recorded in offline mode",
-                discountAppliedBy = discountAppliedBy
+                discountAppliedBy = discountAppliedBy,
+                promoCode = normalizedPromoCode,
+                discountSource = discountSource
             )
         }
 
-        return try {
-            val bizRef = db.collection("businesses").document(business.id)
-            // Deterministic document ID from idempotencyKey guarantees atomic duplicate prevention inside transaction
             val saleId = "sale_${sanitizeId(idempotencyKey)}"
+            val repeatCouponCandidate = generateRepeatVisitCouponCode()
+            return try {
+                val bizRef = db.collection("businesses").document(business.id)
+
+            // Deterministic document ID from idempotencyKey guarantees atomic duplicate prevention inside transaction
             val saleRef = bizRef.collection("sales").document(saleId)
 
             val paymentSummary = payments.joinToString(" + ") { it.method.label }
@@ -2957,7 +3005,11 @@ class PosRepository(
                 payments = payments,
                 notes = notes,
                 prescriptionRef = prescriptionRef,
-                tableName = tableName
+                tableName = tableName,
+                promoCode = normalizedPromoCode,
+                discountSource = discountSource,
+                walkInCustomerName = walkInCustomerName,
+                walkInCustomerPhone = walkInCustomerPhone
             )
 
             // Fast idempotency read prevents retrying an external payment adapter for an already committed sale.
@@ -2984,9 +3036,40 @@ class PosRepository(
                     SaleSubmissionResult.Synchronized(
                         saleId = saleId,
                         receiptNumber = existingSale.getString("receiptNumber") ?: receiptNumber,
-                        isReplay = true
+                        isReplay = true,
+                        repeatVisitCouponCode = existingSale.getString("repeatVisitCouponCode").orEmpty()
                     )
                 )
+            }
+
+            val historicalVisitCount = if (customer?.id?.isNotBlank() == true && !customer.visitCountInitialized) {
+                try {
+                    bizRef.collection("sales")
+                        .whereArrayContains("memberUids", uid)
+                        .whereEqualTo("customerId", customer.id)
+                        .get().await().documents.count { snapshot ->
+                            snapshot.getString("status") in setOf("COMPLETED", "PARTIALLY_REFUNDED", "REFUNDED")
+                        }.toLong()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    return Result.failure(IllegalStateException("Could not verify customer visit history before checkout.", e))
+                }
+            } else 0L
+
+            if (normalizedPromoCode.isNotBlank() && !isRepeatVisitCoupon) {
+                FirebaseFunctions.getInstance("us-central1")
+                    .getHttpsCallable("reservePromoUse")
+                    .call(
+                        mapOf(
+                            "businessId" to business.id,
+                            "promoCode" to normalizedPromoCode,
+                            "saleId" to saleId,
+                            "discountMinor" to cartDiscountMinor,
+                            "discountPercent" to cartDiscountPercent
+                        )
+                    )
+                    .await()
             }
 
             val paymentInitiations = payments.map { entry ->
@@ -3002,6 +3085,7 @@ class PosRepository(
                 init.txStatus != PaymentTransactionStatus.SUCCESS && entry.reference.isBlank()
             }
             if (unverifiedWithoutRef.isNotEmpty()) {
+                if (normalizedPromoCode.isNotBlank() && !isRepeatVisitCoupon) releasePromoReservation(business.id, saleId, normalizedPromoCode)
                 val methods = unverifiedWithoutRef.joinToString { it.second.method.label }
                 return Result.failure(
                     IllegalStateException(
@@ -3021,7 +3105,11 @@ class PosRepository(
                                 "Use a new key for a new sale or reconcile the existing receipt."
                         )
                     }
-                    return@runTransaction (existingSaleSnap.getString("receiptNumber") ?: receiptNumber) to true
+                    return@runTransaction Triple(
+                    existingSaleSnap.getString("receiptNumber") ?: receiptNumber,
+                    true,
+                    existingSaleSnap.getString("repeatVisitCouponCode").orEmpty()
+                )
                 }
 
                 // 1. Read & verify all cloud product stocks (local Room items are decremented locally)
@@ -3080,6 +3168,49 @@ class PosRepository(
                 val storeOrderSnap = storeOrderRef?.let { tx.get(it) }
                 if (storeOrderSnap != null && storeOrderSnap.exists() && storeOrderSnap.getString("status") == "CONVERTED") {
                     throw IllegalStateException("This online store order has already been converted to a sale.")
+                }
+
+                val isRegisteredCustomer = customerRef != null && customerSnap?.exists() == true
+                val nextVisitCount = if (isRegisteredCustomer) {
+                    val savedVisitCount = customerSnap?.getLong("visitCount") ?: 0L
+                    val visitCountBaseline = if (customerSnap?.getBoolean("visitCountInitialized") == true) {
+                        savedVisitCount
+                    } else {
+                        maxOf(savedVisitCount, historicalVisitCount)
+                    }
+                    visitCountBaseline + 1L
+                } else 0L
+                val shouldIssueRepeatCoupon = isRegisteredCustomer && RepeatVisitCouponPolicy.shouldIssue(
+                    nextVisitCount,
+                    business.repeatVisitCouponEveryN
+                )
+                val newCouponRef = if (shouldIssueRepeatCoupon) {
+                    bizRef.collection("coupons").document(repeatCouponCandidate)
+                } else null
+                val newCouponSnap = newCouponRef?.let { tx.get(it) }
+                if (newCouponSnap?.exists() == true) {
+                    throw IllegalStateException("Could not issue a unique repeat-visit coupon. Please retry checkout.")
+                }
+                val redeemedCouponRef = if (isRepeatVisitCoupon) {
+                    bizRef.collection("coupons").document(normalizedPromoCode)
+                } else null
+                val redeemedCouponSnap = redeemedCouponRef?.let { tx.get(it) }
+                if (isRepeatVisitCoupon) {
+                    if (!isRegisteredCustomer || redeemedCouponSnap?.exists() != true) {
+                        throw IllegalStateException("This coupon is not available for the selected registered customer.")
+                    }
+                    val expiryEpochMs = redeemedCouponSnap.getTimestamp("expiresAt")?.toDate()?.time ?: 0L
+                    val couponPercent = redeemedCouponSnap.getLong("percent") ?: 0L
+                    if (redeemedCouponSnap.getString("customerId") != customer?.id ||
+                        !RepeatVisitCouponPolicy.canRedeem(
+                            usedAtPresent = redeemedCouponSnap.getTimestamp("usedAt") != null,
+                            expiresAtEpochMs = expiryEpochMs.takeIf { it > 0L },
+                            nowEpochMs = System.currentTimeMillis()
+                        ) ||
+                        couponPercent !in 1L..100L || couponPercent.toInt() != cartDiscountPercent || cartDiscountMinor != 0L
+                    ) {
+                        throw IllegalStateException("This coupon is expired, already used, or does not match this customer.")
+                    }
                 }
 
                 // 4. Write stock deductions & movements
@@ -3143,6 +3274,8 @@ class PosRepository(
                             "outstandingBalanceMinor" to newBalance,
                             "loyaltyPoints" to (curLoyalty - redeemPts + earnedPoints).coerceAtLeast(0L),
                             "totalSpentMinor" to (curSpent + totals.totalMinor),
+                            "visitCount" to nextVisitCount,
+                            "visitCountInitialized" to true,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )
@@ -3243,13 +3376,17 @@ class PosRepository(
                         "cashierUid" to uid,
                         "cashierName" to cashierName.take(100),
                         "customerId" to (customer?.id ?: ""),
-                        "customerName" to (customer?.name ?: "Walk-in Customer"),
+                        "customerName" to walkInCustomerName.trim().ifBlank { customer?.name ?: "Walk-in Customer" }.take(120),
+                        "customerPhone" to PhoneNormalizer.toE164Tz(walkInCustomerPhone).orEmpty(),
+                        "repeatVisitCouponCode" to if (shouldIssueRepeatCoupon) repeatCouponCandidate else "",
                         "status" to "COMPLETED",
                         "dueDateIso" to dueDateIso.trim().take(32),
                         "taxEnabled" to taxEnabled,
                         "subtotalMinor" to totals.subtotalMinor,
                         "discountMinor" to totals.totalDiscountMinor,
                         "discountAppliedBy" to resolvedDiscountAuthor.take(100),
+                        "promoCode" to normalizedPromoCode,
+                        "discountSource" to discountSource,
                         "taxMinor" to totals.taxMinor,
                         "additionalChargeLabel" to totals.additionalChargeLabel.take(100),
                         "additionalChargeMinor" to totals.additionalChargeMinor,
@@ -3269,6 +3406,37 @@ class PosRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
+
+                redeemedCouponRef?.let { ref ->
+                    tx.update(
+                        ref,
+                        mapOf(
+                            "usedAt" to FieldValue.serverTimestamp(),
+                            "usedBySaleId" to saleId
+                        )
+                    )
+                }
+                newCouponRef?.let { ref ->
+                    val validityDays = business.couponValidityDays.coerceIn(1L, 3650L)
+                    val expiresAt = Timestamp(java.util.Date(System.currentTimeMillis() + validityDays * 86_400_000L))
+                    tx.set(
+                        ref,
+                        mapOf(
+                            "businessId" to business.id,
+                            "ownerId" to business.ownerId,
+                            "memberUids" to business.memberUids,
+                            "customerId" to customer?.id.orEmpty(),
+                            "code" to repeatCouponCandidate,
+                            "percent" to business.repeatVisitCouponPercent.coerceIn(1L, 100L),
+                            "issuedVisitCount" to nextVisitCount,
+                            "issuedBySaleId" to saleId,
+                            "expiresAt" to expiresAt,
+                            "usedAt" to null,
+                            "usedBySaleId" to "",
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
 
                 // 8. Write PaymentRecords
                 paymentInitiations.forEach { (_, init) ->
@@ -3334,10 +3502,11 @@ class PosRepository(
                     )
                 )
 
-                receiptNumber to false
+                Triple(receiptNumber, false, if (shouldIssueRepeatCoupon) repeatCouponCandidate else "")
             }.await()
             val committedReceipt = committedResult.first
             val wasReplay = committedResult.second
+            val issuedRepeatCouponCode = committedResult.third
 
             enqueueAutomationOutbox(
                 event = PosDomainEvent(
@@ -3360,12 +3529,22 @@ class PosRepository(
                 webhookSlug = "upos-sale-completed"
             )
 
-            Result.success(SaleSubmissionResult.Synchronized(saleId, committedReceipt, isReplay = wasReplay))
+            Result.success(
+                SaleSubmissionResult.Synchronized(
+                    saleId,
+                    committedReceipt,
+                    isReplay = wasReplay,
+                    repeatVisitCouponCode = issuedRepeatCouponCode
+                )
+            )
         } catch (e: CancellationException) {
             throw e
-        } catch (e: FirebaseFirestoreException) {
-            if (e.code == FirebaseFirestoreException.Code.UNAVAILABLE ||
-                e.code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
+        } catch (e: FirebaseFunctionsException) {
+            if (normalizedPromoCode.isNotBlank() && !isRepeatVisitCoupon) releasePromoReservation(business.id, saleId, normalizedPromoCode)
+            if (configuredPromo?.maxUses?.let { it > 0L } == true) {
+                Result.failure(IllegalStateException("Capped promo codes can only be redeemed while online."))
+            } else if (e.code == FirebaseFunctionsException.Code.UNAVAILABLE ||
+                e.code == FirebaseFunctionsException.Code.DEADLINE_EXCEEDED
             ) {
                 queueSaleOffline(
                     business = business,
@@ -3373,6 +3552,8 @@ class PosRepository(
                     cashierUid = uid,
                     cashierName = cashierName,
                     customer = customer,
+                    walkInCustomerName = walkInCustomerName,
+                    walkInCustomerPhone = walkInCustomerPhone,
                     cartItems = cartItems,
                     totals = totals,
                     cartDiscountMinor = cartDiscountMinor,
@@ -3385,15 +3566,63 @@ class PosRepository(
                     notes = notes,
                     prescriptionRef = prescriptionRef,
                     tableName = tableName,
-                    reason = "Network unavailable (${e.code.name})"
+                    reason = "Promo service unavailable (${e.code.name})",
+                    promoCode = normalizedPromoCode,
+                    discountSource = discountSource
+                )
+            } else {
+                Result.failure(e)
+            }
+        } catch (e: FirebaseFirestoreException) {
+            if (normalizedPromoCode.isNotBlank() && !isRepeatVisitCoupon) releasePromoReservation(business.id, saleId, normalizedPromoCode)
+            if ((isRepeatVisitCoupon || configuredPromo?.maxUses?.let { it > 0L } == true) &&
+                (e.code == FirebaseFirestoreException.Code.UNAVAILABLE || e.code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED)
+            ) {
+                Result.failure(IllegalStateException("A capped or repeat-visit coupon cannot be redeemed while offline. No sale was queued."))
+            } else if (e.code == FirebaseFirestoreException.Code.UNAVAILABLE ||
+                e.code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
+            ) {
+                queueSaleOffline(
+                    business = business,
+                    branchId = branchId,
+                    cashierUid = uid,
+                    cashierName = cashierName,
+                    customer = customer,
+                    walkInCustomerName = walkInCustomerName,
+                    walkInCustomerPhone = walkInCustomerPhone,
+                    cartItems = cartItems,
+                    totals = totals,
+                    cartDiscountMinor = cartDiscountMinor,
+                    cartDiscountPercent = cartDiscountPercent,
+                    paidMinor = paymentResult.paidMinor,
+                    balanceMinor = paymentResult.balanceDueMinor,
+                    payments = payments,
+                    idempotencyKey = idempotencyKey,
+                    requestedReceiptNumber = receiptNumber,
+                    notes = notes,
+                    prescriptionRef = prescriptionRef,
+                    tableName = tableName,
+                    reason = "Network unavailable (${e.code.name})",
+                    promoCode = normalizedPromoCode,
+                    discountSource = discountSource
                 )
             } else {
                 handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/sales")
                 Result.failure(e)
             }
         } catch (e: Exception) {
+            if (normalizedPromoCode.isNotBlank() && !isRepeatVisitCoupon) releasePromoReservation(business.id, saleId, normalizedPromoCode)
             handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/sales")
             Result.failure(e)
+        }
+    }
+
+    private suspend fun releasePromoReservation(businessId: String, saleId: String, promoCode: String) {
+        runCatching {
+            FirebaseFunctions.getInstance("us-central1")
+                .getHttpsCallable("releasePromoUse")
+                .call(mapOf("businessId" to businessId, "promoCode" to promoCode, "saleId" to saleId))
+                .await()
         }
     }
 
@@ -3403,6 +3632,8 @@ class PosRepository(
         cashierUid: String,
         cashierName: String,
         customer: Customer?,
+        walkInCustomerName: String = "",
+        walkInCustomerPhone: String = "",
         cartItems: List<CartItem>,
         totals: space.altavox.domain.finance.SaleTotals,
         cartDiscountMinor: Long,
@@ -3416,7 +3647,9 @@ class PosRepository(
         prescriptionRef: String,
         tableName: String,
         reason: String,
-        discountAppliedBy: String = ""
+        discountAppliedBy: String = "",
+        promoCode: String = "",
+        discountSource: String = "NONE"
     ): Result<SaleSubmissionResult> {
         val database = localDb
             ?: return Result.failure(IllegalStateException("Offline database unavailable"))
@@ -3513,7 +3746,11 @@ class PosRepository(
             payments = payments,
             notes = notes,
             prescriptionRef = prescriptionRef,
-            tableName = tableName
+            tableName = tableName,
+            promoCode = promoCode.trim().uppercase(),
+            discountSource = discountSource,
+            walkInCustomerName = walkInCustomerName,
+            walkInCustomerPhone = walkInCustomerPhone
         )
         val localId = newDocId("loc")
         val queueEntry = OfflineSaleQueueEntity(
@@ -3529,11 +3766,14 @@ class PosRepository(
             cashierUid = cashierUid,
             cashierName = cashierName,
             customerId = customer?.id ?: "",
-            customerName = customer?.name ?: "Walk-in Customer",
+            customerName = walkInCustomerName.trim().ifBlank { customer?.name ?: "Walk-in Customer" },
+            customerPhone = PhoneNormalizer.toE164Tz(walkInCustomerPhone).orEmpty(),
             subtotalMinor = totals.subtotalMinor,
             discountMinor = totals.totalDiscountMinor,
             cartDiscountMinor = cartDiscountMinor,
             cartDiscountPercent = cartDiscountPercent,
+            promoCode = promoCode.trim().uppercase(),
+            discountSource = discountSource,
             taxMinor = totals.taxMinor,
             totalMinor = totals.totalMinor,
             paidMinor = paidMinor,
@@ -3699,6 +3939,8 @@ class PosRepository(
                     cashierName = entry.cashierName.ifBlank { cashierName },
                     cashierRole = cashierRole,
                     customer = customer,
+                    walkInCustomerName = entry.customerName,
+                    walkInCustomerPhone = entry.customerPhone,
                     cartItems = items,
                     cartDiscountMinor = entry.cartDiscountMinor,
                     cartDiscountPercent = entry.cartDiscountPercent,
@@ -3710,6 +3952,8 @@ class PosRepository(
                     receiptNumberOverride = serverReceiptNumber,
                     prescriptionRef = entry.prescriptionRef,
                     tableName = entry.tableName,
+                    promoCode = entry.promoCode,
+                    discountSource = entry.discountSource,
                     managerPinOverrideAuthorized = true,
                     acceptNegativeConflict = acceptNegativeOnSync
                 )
@@ -4537,12 +4781,62 @@ class PosRepository(
     // -------------------------------------------------------------------------
     // CRM Customers, Suppliers, Purchases, Finance, Staff
     // -------------------------------------------------------------------------
-    suspend fun saveCustomer(business: Business, customer: Customer): Result<String> {
+    suspend fun findRepeatVisitCoupon(
+        business: Business,
+        code: String,
+        customerId: String
+    ): Result<RepeatVisitCoupon> = try {
+        val normalizedCode = code.trim().uppercase()
+        require(normalizedCode.matches(Regex("[A-Z0-9]{8}"))) { "Coupon code is invalid." }
+        val snapshot = db.collection("businesses").document(business.id)
+            .collection("coupons").document(normalizedCode).get().await()
+        val coupon = snapshot.toObject(RepeatVisitCoupon::class.java)?.copy(id = snapshot.id)
+            ?: throw IllegalStateException("Coupon was not found.")
+        require(coupon.customerId == customerId) { "This coupon belongs to another customer." }
+        require(
+            RepeatVisitCouponPolicy.canRedeem(
+                usedAtPresent = coupon.usedAt != null,
+                expiresAtEpochMs = coupon.expiresAt?.toDate()?.time,
+                nowEpochMs = System.currentTimeMillis()
+            )
+        ) { "This coupon is expired or has already been used." }
+        require(coupon.percent in 1L..100L) { "Coupon discount is invalid." }
+        Result.success(coupon)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    suspend fun savePosWalkInCustomer(business: Business, customer: Customer): Result<String> = try {
+        require(customer.source == "POS_WALKIN") { "POS walk-in customer source is required." }
+        val normalizedPhone = PhoneNormalizer.toE164Tz(customer.phone)
+            ?: throw IllegalArgumentException("A valid Tanzanian phone number is required.")
+        val stableId = "walkin_${UUID.nameUUIDFromBytes("${business.id}:$normalizedPhone".toByteArray()).toString().replace("-", "").take(24)}"
+        val ref = db.collection("businesses").document(business.id).collection("customers").document(stableId)
+        val existing = ref.get().await()
+        if (existing.exists()) {
+            require(existing.getString("phone") == normalizedPhone) { "Customer phone does not match the saved profile." }
+            Result.success(stableId)
+        } else {
+            saveCustomer(business, customer.copy(id = stableId, phone = normalizedPhone), forceCreate = true)
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    suspend fun saveCustomer(
+        business: Business,
+        customer: Customer,
+        forceCreate: Boolean = false
+    ): Result<String> {
         return try {
             requireUserId()
             val bizRef = db.collection("businesses").document(business.id)
-            val isNew = customer.id.isBlank()
-            val docId = if (isNew) newDocId("cust") else sanitizeId(customer.id)
+            val isNew = customer.id.isBlank() || forceCreate
+            val docId = if (customer.id.isBlank()) newDocId("cust") else sanitizeId(customer.id)
             val ref = bizRef.collection("customers").document(docId)
             if (isNew) {
                 ref.set(
@@ -4559,6 +4853,10 @@ class PosRepository(
                         "outstandingBalanceMinor" to customer.outstandingBalanceMinor.coerceAtLeast(0L),
                         "loyaltyPoints" to customer.loyaltyPoints.coerceAtLeast(0L),
                         "totalSpentMinor" to customer.totalSpentMinor.coerceAtLeast(0L),
+                        "visitCount" to customer.visitCount.coerceAtLeast(0L),
+                        "visitCountInitialized" to customer.visitCountInitialized,
+                        "source" to customer.source.ifBlank { "CRM" }.take(40),
+                        "marketingConsent" to customer.marketingConsent,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )

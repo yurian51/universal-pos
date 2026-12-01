@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -58,6 +59,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -76,12 +78,15 @@ import space.altavox.domain.engines.CommerceIdentityEngine
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.finance.PaymentGatewayRegistry
 import space.altavox.domain.finance.PaymentMethod
+import space.altavox.domain.finance.PromoCodeValidation
 import space.altavox.domain.finance.PosCalculator
+import space.altavox.domain.finance.PhoneNormalizer
 import space.altavox.domain.finance.SplitPaymentEntry
 import space.altavox.domain.model.Branch
 import space.altavox.domain.model.Business
 import space.altavox.domain.model.Customer
 import space.altavox.domain.model.ReturnLineItem
+import space.altavox.domain.model.RepeatVisitCoupon
 import space.altavox.domain.model.Sale
 import space.altavox.ui.components.BusinessLogoBadge
 import space.altavox.ui.components.BusinessLogoUtils
@@ -131,7 +136,21 @@ fun CheckoutDialog(
     tableNames: List<String> = emptyList(),
     selectedCustomer: Customer? = null,
     loyaltyPointsRedeemed: Long = 0L,
+    customers: List<Customer> = emptyList(),
+    onRecognizedCustomer: (Customer) -> Unit = {},
+    onLookupRepeatVisitCoupon: suspend (String, String) -> Result<RepeatVisitCoupon> = { _, _ -> Result.failure(IllegalStateException("Coupon lookup unavailable.")) },
+    onApplyRepeatVisitCouponDiscount: (discountMinor: Long, discountPercent: Int, codeLabel: String) -> Unit = { _, _, _ -> },
+    onConfirmSaleWithCustomer: ((List<SplitPaymentEntry>, String, String, String, String, String, Boolean) -> Unit)? = null,
+    onConfirmSaleSaveOnlyWithCustomer: ((List<SplitPaymentEntry>, String, String, String, String, String, Boolean) -> Unit)? = null,
     currentCartDiscountMinor: Long = 0L,
+    currentCartDiscountPercent: Int = 0,
+    discountBaseMinor: Long = totalMinor,
+    promoCodes: List<space.altavox.domain.model.BusinessPromoCode> = space.altavox.domain.model.BusinessPromoDefaults.codes,
+    businessTimeZone: String = "UTC",
+    loyaltyPointValueMinor: Long = 100L,
+    effectiveDiscountMinor: Long = currentCartDiscountMinor,
+    isSwahili: Boolean = false,
+    onApplyManualDiscount: (discountMinor: Long, discountPercent: Int, pinOverrideAuthorized: Boolean) -> Unit = { _, _, _ -> },
     onRedeemLoyaltyPoints: (points: Long, discountMinor: Long) -> Unit = { _, _ -> },
     onApplyPromoDiscount: (discountMinor: Long, discountPercent: Int, codeLabel: String) -> Unit = { _, _, _ -> },
     onDismiss: () -> Unit,
@@ -143,6 +162,7 @@ fun CheckoutDialog(
     onVerifyManagerPin: ((String) -> Boolean)? = null
 ) {
     val posColors = LocalPosColors.current
+    val coroutineScope = rememberCoroutineScope()
     val twoDec = MoneyFormatter.isTwoDecimalCurrency(currency)
     var selectedMethod by remember { mutableStateOf(PaymentMethod.CASH) }
     var amountEditedManually by remember { mutableStateOf(false) }
@@ -151,8 +171,16 @@ fun CheckoutDialog(
     }
     var refInput by remember { mutableStateOf("") }
     var noteInput by remember { mutableStateOf("") }
+    var walkInCustomerNameInput by remember { mutableStateOf("") }
+    var walkInCustomerPhoneInput by remember { mutableStateOf("") }
+    var marketingConsent by remember { mutableStateOf(false) }
     var promoInput by remember { mutableStateOf("") }
     var promoStatus by remember { mutableStateOf<String?>(null) }
+    var couponLookupInProgress by remember { mutableStateOf(false) }
+    var discountAsPercent by remember { mutableStateOf(currentCartDiscountPercent > 0) }
+    var discountInput by remember {
+        mutableStateOf(if (currentCartDiscountPercent > 0) currentCartDiscountPercent.toString() else currentCartDiscountMinor.toString())
+    }
     var pointsToRedeemInput by remember { mutableStateOf(if (loyaltyPointsRedeemed > 0L) loyaltyPointsRedeemed.toString() else "") }
     var prescriptionRef by remember { mutableStateOf("") }
     var selectedTable by remember { mutableStateOf("") }
@@ -160,6 +188,7 @@ fun CheckoutDialog(
     var markRemainingAsCredit by remember { mutableStateOf(false) }
     var creditOverrideApproved by remember { mutableStateOf(false) }
     var showCreditPinDialog by remember { mutableStateOf(false) }
+    var discountPinRequest by remember { mutableStateOf<Pair<Long, Int>?>(null) }
     var showExtrasSection by remember { mutableStateOf(requiresPrescription || tableNames.isNotEmpty()) }
 
     LaunchedEffect(totalMinor) {
@@ -230,12 +259,20 @@ fun CheckoutDialog(
     val creditPermissionMissing = creditAllocatedMinor > 0L && !hasApplyCreditPermission
     val creditNeedsOverride = (creditLimitExceeded || creditPermissionMissing) && !creditOverrideApproved
     val creditSatisfied = if (creditAllocatedMinor <= 0L) true else (hasCustomer && !creditNeedsOverride)
+    val normalizedWalkInPhone = remember(walkInCustomerPhoneInput) {
+        PhoneNormalizer.toE164Tz(walkInCustomerPhoneInput)
+    }
+    val walkInPhoneInvalid = walkInCustomerPhoneInput.isNotBlank() && normalizedWalkInPhone == null
+    val matchedWalkInCustomer = if (selectedCustomer == null && normalizedWalkInPhone != null) {
+        customers.firstOrNull { PhoneNormalizer.toE164Tz(it.phone) == normalizedWalkInPhone }
+    } else null
 
     val canCompletePay = (calcResult.isFullyCovered || (markRemainingAsCredit && hasCustomer)) &&
         !calcResult.isOverpaymentBlocked &&
         rxSatisfied &&
         !momoMissingRef &&
         !cardPanBlocked &&
+        !walkInPhoneInvalid &&
         creditSatisfied
 
     Dialog(
@@ -305,6 +342,58 @@ fun CheckoutDialog(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, posColors.border),
+                        modifier = Modifier.fillMaxWidth().testTag("checkout_discount_line")
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Column {
+                                    Text(if (isSwahili) "Punguzo / Discount" else "Discount", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    Text(MoneyFormatter.format(effectiveDiscountMinor, currency), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    FilterChip(selected = !discountAsPercent, onClick = {
+                                        discountAsPercent = false
+                                        discountInput = currentCartDiscountMinor.toString()
+                                    }, label = { Text(if (isSwahili) "Kiasi" else "Amount") })
+                                    FilterChip(selected = discountAsPercent, onClick = {
+                                        discountAsPercent = true
+                                        discountInput = currentCartDiscountPercent.toString()
+                                    }, label = { Text("%") })
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedTextField(
+                                    value = discountInput,
+                                    onValueChange = { discountInput = it.filter { character -> character.isDigit() } },
+                                    label = { Text(if (discountAsPercent) (if (isSwahili) "Punguzo %" else "Discount %") else (if (isSwahili) "Punguzo la kiasi" else "Discount amount")) },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f).testTag("checkout_discount_input")
+                                )
+                                Column(horizontalAlignment = Alignment.End) {
+                                    OutlinedButton(onClick = {
+                                        val value = discountInput.toLongOrNull() ?: 0L
+                                        onApplyManualDiscount(if (discountAsPercent) 0L else value, if (discountAsPercent) value.coerceIn(0L, 100L).toInt() else 0, false)
+                                    }, modifier = Modifier.testTag("checkout_apply_discount_button")) {
+                                        Text(if (isSwahili) "Tumia" else "Apply")
+                                    }
+                                    if (onVerifyManagerPin != null) {
+                                        TextButton(onClick = {
+                                            val value = discountInput.toLongOrNull() ?: 0L
+                                            discountPinRequest = (if (discountAsPercent) 0L else value) to (if (discountAsPercent) value.coerceIn(0L, 100L).toInt() else 0)
+                                        }, modifier = Modifier.testTag("checkout_discount_manager_pin_button")) {
+                                            Text(if (isSwahili) "PIN ya Meneja" else "Manager PIN")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -659,6 +748,54 @@ fun CheckoutDialog(
                             }
                         }
 
+                        if (selectedCustomer == null) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    if (isSwahili) "Mteja wa kupita (hiari)" else "Walk-in customer (optional)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                OutlinedTextField(
+                                    value = walkInCustomerNameInput,
+                                    onValueChange = { walkInCustomerNameInput = it.take(120) },
+                                    label = { Text("Jina la mteja / Customer name") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth().testTag("checkout_walkin_customer_name")
+                                )
+                                OutlinedTextField(
+                                    value = walkInCustomerPhoneInput,
+                                    onValueChange = { raw ->
+                                        walkInCustomerPhoneInput = raw.take(40)
+                                        PhoneNormalizer.toE164Tz(raw)?.let { normalized ->
+                                            customers.firstOrNull { PhoneNormalizer.toE164Tz(it.phone) == normalized }
+                                                ?.let(onRecognizedCustomer)
+                                        }
+                                    },
+                                    label = { Text("Simu / Phone (optional)") },
+                                    isError = walkInPhoneInvalid,
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                    modifier = Modifier.fillMaxWidth().testTag("checkout_walkin_customer_phone")
+                                )
+                                Text(
+                                    text = if (walkInPhoneInvalid) {
+                                        if (isSwahili) "Weka namba halali ya Tanzania: 0XXXXXXXXX au +255XXXXXXXXX." else "Enter a valid Tanzanian number: 0XXXXXXXXX or +255XXXXXXXXX."
+                                    } else {
+                                        if (isSwahili) "Namba itahifadhiwa katika muundo wa +255." else "Phone is saved in normalized +255 format."
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (walkInPhoneInvalid) MaterialTheme.colorScheme.error else posColors.mutedText
+                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(checked = marketingConsent, onCheckedChange = { marketingConsent = it })
+                                    Text(
+                                        if (isSwahili) "Nimeruhusiwa kutuma matangazo kwa mteja huyu." else "Customer explicitly agreed to receive marketing messages.",
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                            }
+                        }
+
                         if (selectedCustomer != null && selectedCustomer.loyaltyPoints > 0L) {
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -676,9 +813,9 @@ fun CheckoutDialog(
                                     onClick = {
                                         val pts = (pointsToRedeemInput.toLongOrNull() ?: 0L)
                                             .coerceIn(0L, selectedCustomer.loyaltyPoints)
-                                        val discValue = pts * 100L
+                                        val discValue = pts * loyaltyPointValueMinor.coerceAtLeast(0L)
                                         amountEditedManually = false
-                                        onRedeemLoyaltyPoints(pts, currentCartDiscountMinor + discValue)
+                                        onRedeemLoyaltyPoints(pts, discValue)
                                     },
                                     modifier = Modifier.minimumInteractiveComponentSize().testTag("checkout_apply_loyalty_button")
                                 ) {
@@ -695,34 +832,49 @@ fun CheckoutDialog(
                             OutlinedTextField(
                                 value = promoInput,
                                 onValueChange = { promoInput = it.uppercase() },
-                                label = { Text("Promo (SAVE5, VIP10)") },
+                                label = { Text(if (isSwahili) "Msimbo wa punguzo" else "Promo code") },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f).testTag("checkout_promo_input")
                             )
                             OutlinedButton(
-                                enabled = promoInput.isNotBlank(),
+                                enabled = promoInput.isNotBlank() && !couponLookupInProgress,
                                 onClick = {
                                     val code = promoInput.trim().uppercase()
                                     amountEditedManually = false
-                                    when (code) {
-                                        "SAVE5" -> {
-                                            onApplyPromoDiscount(currentCartDiscountMinor, 5, code)
-                                            promoStatus = "5% promo applied"
+                                    val configuredPromo = promoCodes.firstOrNull { it.code.trim().equals(code, ignoreCase = true) }
+                                    if (configuredPromo != null && !PromoCodeValidation.isActiveToday(configuredPromo, businessTimeZone)) {
+                                        promoStatus = if (isSwahili) "Muda wa msimbo $code haujaanza au umeisha." else "Promo code $code is outside its active dates."
+                                    } else if (configuredPromo != null && isOfflineMode && configuredPromo.maxUses > 0L) {
+                                        promoStatus = if (isSwahili) "Msimbo huu wenye kikomo unahitaji muunganisho." else "Capped promo codes require an online connection."
+                                    } else if (configuredPromo != null) {
+                                        when (configuredPromo.type.name) {
+                                            "PERCENT" -> onApplyPromoDiscount(0L, configuredPromo.value.coerceIn(0L, 100L).toInt(), code)
+                                            else -> onApplyPromoDiscount(configuredPromo.value.coerceAtLeast(0L), 0, code)
                                         }
-                                        "VIP10" -> {
-                                            onApplyPromoDiscount(currentCartDiscountMinor, 10, code)
-                                            promoStatus = "10% VIP discount applied"
+                                        promoStatus = if (isSwahili) "Punguzo $code limetumika." else "Promo $code applied."
+                                    } else if (selectedCustomer == null) {
+                                        promoStatus = if (isSwahili) "Tambua mteja aliyesajiliwa kwa simu ili kutumia kuponi." else "Recognize a registered customer by phone before redeeming a coupon."
+                                    } else if (isOfflineMode) {
+                                        promoStatus = if (isSwahili) "Kuponi za ziara zinahitaji muunganisho." else "Repeat-visit coupons require an online connection."
+                                    } else {
+                                        couponLookupInProgress = true
+                                        promoStatus = if (isSwahili) "Inakagua kuponi..." else "Checking coupon..."
+                                        coroutineScope.launch {
+                                            val result = onLookupRepeatVisitCoupon(code, selectedCustomer.id)
+                                            val coupon = result.getOrNull()
+                                            if (coupon != null) {
+                                                onApplyRepeatVisitCouponDiscount(0L, coupon.percent.toInt(), code)
+                                                promoStatus = if (isSwahili) "Kuponi $code imetumika." else "Coupon $code applied."
+                                            } else {
+                                                promoStatus = if (isSwahili) "Kuponi haipo, imeisha muda au tayari imetumika." else "Coupon is missing, expired, or already used."
+                                            }
+                                            couponLookupInProgress = false
                                         }
-                                        "FLAT1000" -> {
-                                            onApplyPromoDiscount(currentCartDiscountMinor + 1000L, 0, code)
-                                            promoStatus = "Flat ${MoneyFormatter.format(1000L, currency)} applied"
-                                        }
-                                        else -> promoStatus = "Unknown code ($code). Try SAVE5, VIP10, FLAT1000."
                                     }
                                 },
                                 modifier = Modifier.minimumInteractiveComponentSize().testTag("checkout_apply_promo_button")
                             ) {
-                                Text("Apply")
+                                Text(if (couponLookupInProgress) "…" else if (isSwahili) "Tumia" else "Apply")
                             }
                         }
                         promoStatus?.let {
@@ -755,7 +907,15 @@ fun CheckoutDialog(
                         enabled = canCompletePay,
                         modifier = Modifier.minimumInteractiveComponentSize().testTag("confirm_save_new_sale_button"),
                         onClick = {
-                            onConfirmSaleSaveOnly(buildFinalPayments(), noteInput.trim(), prescriptionRef.trim(), selectedTable)
+                            val name = selectedCustomer?.name ?: walkInCustomerNameInput.trim()
+                            val phone = selectedCustomer?.phone?.let(PhoneNormalizer::toE164Tz).orEmpty()
+                                .ifBlank { normalizedWalkInPhone.orEmpty() }
+                            val payments = buildFinalPayments()
+                            if (onConfirmSaleSaveOnlyWithCustomer != null) {
+                                onConfirmSaleSaveOnlyWithCustomer(payments, noteInput.trim(), prescriptionRef.trim(), selectedTable, name, phone, marketingConsent)
+                            } else {
+                                onConfirmSaleSaveOnly(payments, noteInput.trim(), prescriptionRef.trim(), selectedTable)
+                            }
                         }
                     ) {
                         Text("Save & New")
@@ -765,7 +925,15 @@ fun CheckoutDialog(
                     enabled = canCompletePay,
                     modifier = Modifier.minimumInteractiveComponentSize().testTag("confirm_complete_sale_button"),
                     onClick = {
-                        onConfirmSale(buildFinalPayments(), noteInput.trim(), prescriptionRef.trim(), selectedTable)
+                        val name = selectedCustomer?.name ?: walkInCustomerNameInput.trim()
+                        val phone = selectedCustomer?.phone?.let(PhoneNormalizer::toE164Tz).orEmpty()
+                            .ifBlank { normalizedWalkInPhone.orEmpty() }
+                        val payments = buildFinalPayments()
+                        if (onConfirmSaleWithCustomer != null) {
+                            onConfirmSaleWithCustomer(payments, noteInput.trim(), prescriptionRef.trim(), selectedTable, name, phone, marketingConsent)
+                        } else {
+                            onConfirmSale(payments, noteInput.trim(), prescriptionRef.trim(), selectedTable)
+                        }
                     }
                 ) {
                     Text(if (onConfirmSaleSaveOnly != null) "Save & Confirm" else "Pay")
@@ -784,6 +952,19 @@ fun CheckoutDialog(
             },
             onDismiss = { showCreditPinDialog = false }
         )
+    }
+    discountPinRequest?.let { request ->
+        if (onVerifyManagerPin != null) {
+            ManagerPinOverrideDialog(
+                reason = if (isSwahili) "Idhinisha punguzo kwa PIN ya meneja" else "Authorize checkout discount with Manager PIN",
+                onVerifyPin = onVerifyManagerPin,
+                onApproved = {
+                    onApplyManualDiscount(request.first, request.second, true)
+                    discountPinRequest = null
+                },
+                onDismiss = { discountPinRequest = null }
+            )
+        }
     }
 }
 
@@ -825,7 +1006,10 @@ fun ReceiptPreviewDialog(
         sale.status == "QUEUED_OFFLINE" ||
         sale.receiptNumber.startsWith("OFF-")
     val displayPendingCount = pendingSyncCount.coerceAtLeast(if (isOfflineQueued) 1 else 0)
-    val changeDueMinor = (sale.paidMinor - sale.totalMinor).coerceAtLeast(0L)
+    val changeDueMinor = sale.changeDueMinor.takeIf { it > 0L }
+        ?: (sale.paidMinor - sale.totalMinor).coerceAtLeast(0L)
+    val balanceDueMinor = sale.balanceDueMinor.takeIf { it > 0L }
+        ?: (sale.totalMinor - sale.paidMinor).coerceAtLeast(0L)
     val isPrinterConnected = printerController.hasAnyThermalPrinter
 
     val qrPayload = remember(biz, sale) {
@@ -932,11 +1116,25 @@ fun ReceiptPreviewDialog(
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("Balance", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
                             Text(
-                                text = MoneyFormatter.format(sale.balanceMinor, currency),
+                                text = MoneyFormatter.format(balanceDueMinor, currency),
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (sale.balanceMinor > 0L) posColors.danger else posColors.mutedText
+                                color = if (balanceDueMinor > 0L) posColors.danger else posColors.mutedText
                             )
+                        }
+                        if (sale.customerName.isNotBlank()) {
+                            Text("${if (isSwahili) "Mteja" else "Customer"}: ${sale.customerName}", style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (sale.customerPhone.isNotBlank()) {
+                            Text("${if (isSwahili) "Simu" else "Phone"}: ${sale.customerPhone}", style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (sale.repeatVisitCouponCode.isNotBlank()) {
+                            Surface(color = posColors.successContainer, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth().testTag("receipt_repeat_coupon_code")) {
+                                Column(Modifier.padding(10.dp)) {
+                                    Text(if (isSwahili) "Kuponi yako ya ziara inayofuata" else "Your repeat-visit coupon", style = MaterialTheme.typography.labelMedium)
+                                    Text(sale.repeatVisitCouponCode, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                }
+                            }
                         }
                     }
                 }
@@ -950,7 +1148,7 @@ fun ReceiptPreviewDialog(
                         onClick = {
                             ReceiptAndExportHelper.shareWhatsAppOrReminder(
                                 context = context,
-                                phone = "",
+                                phone = sale.customerPhone,
                                 subject = "Receipt ${sale.receiptNumber}",
                                 message = receiptText
                             )
@@ -1032,7 +1230,7 @@ fun ReceiptPreviewDialog(
                             text = receiptText,
                             fontFamily = JetBrainsMonoFamily,
                             style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(12.dp)
+                            modifier = Modifier.padding(12.dp).testTag(if (sale.discountMinor > 0L) "receipt_discount_line" else "receipt_body")
                         )
                     }
                     if (biz.showQrOnReceipt) {
@@ -1163,12 +1361,22 @@ fun ReceiptPreviewDialog(
 fun CustomerPickerDialog(
     customers: List<Customer>,
     onSelect: (Customer?) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    isSwahili: Boolean = false
 ) {
     var query by remember { mutableStateOf("") }
+    val normalizedQuery = remember(query) { PhoneNormalizer.normalizeForSearch(query) }
+    val filteredCustomers = remember(customers, query, normalizedQuery) {
+        customers.filter { customer ->
+            query.isBlank() ||
+                customer.name.contains(query.trim(), ignoreCase = true) ||
+                (normalizedQuery.isNotBlank() && PhoneNormalizer.normalizeForSearch(customer.phone).contains(normalizedQuery)) ||
+                customer.phone.contains(query.trim(), ignoreCase = true)
+        }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Select Customer (F2)") },
+        title = { Text(if (isSwahili) "Chagua mteja (F2)" else "Select Customer (F2)") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -1177,17 +1385,19 @@ fun CustomerPickerDialog(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    label = { Text("Search name or phone") },
+                    label = { Text(if (isSwahili) "Tafuta jina au simu" else "Search name or phone") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    if (isSwahili) "Inaonyesha ${filteredCustomers.size} kati ya ${customers.size}. Boresha utafutaji." else "Showing ${filteredCustomers.size} of ${customers.size} customers. Refine your search.",
+                    style = MaterialTheme.typography.labelSmall
                 )
                 OutlinedButton(
                     onClick = { onSelect(null) },
                     modifier = Modifier.fillMaxWidth()
-                ) { Text("Walk-in Customer (Retail)") }
-                customers.filter {
-                    query.isBlank() || it.name.contains(query, true) || it.phone.contains(query, true)
-                }.take(15).forEach { cust ->
+                ) { Text(if (isSwahili) "Mteja wa kupita (rejareja)" else "Walk-in Customer (Retail)") }
+                filteredCustomers.forEach { cust ->
                     Surface(
                         onClick = { onSelect(cust) },
                         shape = RoundedCornerShape(8.dp),
@@ -1203,7 +1413,7 @@ fun CustomerPickerDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
+            TextButton(onClick = onDismiss) { Text(if (isSwahili) "Funga" else "Close") }
         }
     )
 }

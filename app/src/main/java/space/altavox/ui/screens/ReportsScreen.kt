@@ -392,6 +392,7 @@ fun ReportsScreen(
                     branchName = if (activeBranchFilter == null) "All Branches" else (state.branches.firstOrNull { it.id == activeBranchFilter }?.name ?: activeBranchFilter),
                     branchFilterId = activeBranchFilter,
                     sales = state.sales,
+                    refunds = state.refunds,
                     products = state.products,
                     stockMovements = state.stockMovements,
                     journalEntries = state.journalEntries,
@@ -432,6 +433,7 @@ fun ReportsScreen(
                     branchName = if (activeBranchFilter == null) "All Branches" else (state.branches.firstOrNull { it.id == activeBranchFilter }?.name ?: activeBranchFilter),
                     branchFilterId = activeBranchFilter,
                     sales = state.sales,
+                    refunds = state.refunds,
                     products = state.products,
                     stockMovements = state.stockMovements,
                     journalEntries = state.journalEntries,
@@ -1136,7 +1138,9 @@ fun ReportsScreen(
             val refunds = filteredSales.sumOf { it.refundedMinor }
             val cogs = filteredSales.sumOf { it.costOfGoodsMinor }
             val taxTotal = filteredSales.sumOf { it.taxMinor }
-            val grossProfit = PosCalculator.grossProfit(grossSales, cogs, refunds)
+            val filteredSaleIds = filteredSales.mapTo(mutableSetOf()) { it.id }
+            val cogsReturned = PosCalculator.cogsReturnedMinor(state.refunds, filteredSaleIds)
+            val grossProfit = PosCalculator.grossProfit(grossSales, cogs, refunds, cogsReturned)
             val expenseTotal = filteredExpenses.sumOf { it.amountMinor }
             val netProfit = PosCalculator.netProfit(grossProfit, expenseTotal)
 
