@@ -5,6 +5,7 @@ import java.math.MathContext
 import java.math.RoundingMode
 import kotlin.math.max
 import kotlin.math.min
+import space.altavox.domain.model.RefundRecord
 
 private val CALC_MC: MathContext = MathContext.DECIMAL128
 private val BD_TEN_THOUSAND: BigDecimal = BigDecimal(10_000L)
@@ -343,9 +344,28 @@ object PosCalculator {
         return reconciliation.expectedClosingMinor to reconciliation.varianceMinor
     }
 
-    fun grossProfit(revenueMinor: Long, cogsMinor: Long, refundedMinor: Long): Long {
-        return (revenueMinor - refundedMinor) - cogsMinor
+    fun grossProfit(
+        revenueMinor: Long,
+        cogsMinor: Long,
+        refundedMinor: Long,
+        cogsReturnedMinor: Long = 0L
+    ): Long {
+        val adjustedCogs = (cogsMinor.coerceAtLeast(0L) - cogsReturnedMinor.coerceAtLeast(0L)).coerceAtLeast(0L)
+        return (revenueMinor - refundedMinor) - adjustedCogs
     }
+
+    fun cogsReturnedMinor(refunds: Iterable<RefundRecord>, saleIds: Set<String>? = null): Long = safeSum(
+        refunds.asSequence()
+            .filter { saleIds == null || it.saleId in saleIds }
+            .flatMap { it.returnedItems.asSequence() }
+            .filter { (it["disposition"] as? String)?.equals("SELLABLE", ignoreCase = true) == true }
+            .map { item ->
+                val unitCostMinor = (item["unitCostMinor"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+                val returnedQty = (item["returnedQty"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+                safeMultiply(unitCostMinor, returnedQty)
+            }
+            .asIterable()
+    )
 
     fun netProfit(grossProfitMinor: Long, expensesMinor: Long): Long {
         return grossProfitMinor - expensesMinor

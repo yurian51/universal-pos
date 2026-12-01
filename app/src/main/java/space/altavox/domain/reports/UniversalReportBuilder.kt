@@ -1072,14 +1072,16 @@ object UniversalReportBuilder {
                 val totalRev = completedSales.sumOf { it.totalMinor }
                 val totalRefunded = completedSales.sumOf { it.refundedMinor }
                 val totalCogs = completedSales.sumOf { it.costOfGoodsMinor }
-                val grossProfit = PosCalculator.grossProfit(totalRev, totalCogs, totalRefunded)
+                val cogsReturned = PosCalculator.cogsReturnedMinor(state.refunds, completedSales.mapTo(mutableSetOf()) { it.id })
+                val adjustedCogs = (totalCogs - cogsReturned).coerceAtLeast(0L)
+                val grossProfit = PosCalculator.grossProfit(totalRev, totalCogs, totalRefunded, cogsReturned)
                 val otherIncomeMinor = suite.otherIncomes.sumOf { it.amountMinor }
                 val expenseTotal = scopedExpenses.sumOf { it.amountMinor }
                 val netProfit = PosCalculator.netProfit(grossProfit + otherIncomeMinor, expenseTotal)
                 val plRows = listOf(
                     listOf("4000", "Gross Sales Revenue", "Income", "-", fmt(totalRev)),
                     listOf("4050", "Less: Sales Returns & Refunds", "Contra-Income", fmt(totalRefunded), "-"),
-                    listOf("5000", "Less: Cost of Goods Sold (COGS)", "Direct Cost", fmt(totalCogs), "-"),
+                    listOf("5000", "Less: Cost of Goods Sold (COGS)", "Direct Cost", fmt(adjustedCogs), "-"),
                     listOf("—", "Gross Profit", "Subtotal", "-", fmt(grossProfit)),
                     listOf("4200", "Add: Other Non-Sales Income", "Income", "-", fmt(otherIncomeMinor)),
                     listOf("6000", "Less: Operating Expenses (${scopedExpenses.size})", "Expense", fmt(expenseTotal), "-"),
@@ -1092,7 +1094,7 @@ object UniversalReportBuilder {
                     kpis = listOf("Net Sales" to fmt(totalRev - totalRefunded), "Gross Profit" to fmt(grossProfit), "Expenses" to fmt(expenseTotal), "Net Profit" to fmt(netProfit)),
                     headers = listOf("Code", "Particulars", "Classification", "Debit / Outflow", "Credit / Inflow"),
                     rows = plRows,
-                    totalsRow = listOf("NET P&L", "Net Profit / (Loss)", if (netProfit >= 0) "PROFIT" else "LOSS", fmt(totalCogs + totalRefunded + expenseTotal), fmt(netProfit)),
+                    totalsRow = listOf("NET P&L", "Net Profit / (Loss)", if (netProfit >= 0) "PROFIT" else "LOSS", fmt(adjustedCogs + totalRefunded + expenseTotal), fmt(netProfit)),
                     rightAlignedColumns = setOf(3, 4),
                     printableLines = plRows.map { it.joinToString(" | ") }
                 )
@@ -1237,7 +1239,9 @@ object UniversalReportBuilder {
                 val totalRev = completedSales.sumOf { it.totalMinor }
                 val totalRefunded = completedSales.sumOf { it.refundedMinor }
                 val totalCogs = completedSales.sumOf { it.costOfGoodsMinor }
-                val grossProfit = PosCalculator.grossProfit(totalRev, totalCogs, totalRefunded)
+                val cogsReturned = PosCalculator.cogsReturnedMinor(state.refunds, completedSales.mapTo(mutableSetOf()) { it.id })
+                val adjustedCogs = (totalCogs - cogsReturned).coerceAtLeast(0L)
+                val grossProfit = PosCalculator.grossProfit(totalRev, totalCogs, totalRefunded, cogsReturned)
                 val netProfit = PosCalculator.netProfit(
                     grossProfit + suite.otherIncomes.sumOf { it.amountMinor },
                     scopedExpenses.sumOf { it.amountMinor }
@@ -1254,7 +1258,7 @@ object UniversalReportBuilder {
                         taxPayableMinor = completedSales.sumOf { it.taxMinor },
                         loansMinor = suite.loanAccounts.sumOf { it.outstandingMinor },
                         netSalesMinor = totalRev - totalRefunded,
-                        cogsMinor = totalCogs,
+                        cogsMinor = adjustedCogs,
                         grossProfitMinor = grossProfit,
                         netProfitMinor = netProfit,
                         periodDays = periodDays
@@ -1399,8 +1403,11 @@ object UniversalReportBuilder {
         val totalRev = state.sales.filter { it.status != "QUOTATION" }.sumOf { it.totalMinor }
         val totalRefunded = state.sales.sumOf { it.refundedMinor }
         val totalTax = state.sales.filter { it.status != "QUOTATION" }.sumOf { it.taxMinor }
-        val totalCogs = state.sales.filter { it.status != "QUOTATION" }.sumOf { it.costOfGoodsMinor }
-        val grossProfit = PosCalculator.grossProfit(totalRev, totalCogs, totalRefunded)
+        val profitSales = state.sales.filter { it.status != "QUOTATION" }
+        val totalCogs = profitSales.sumOf { it.costOfGoodsMinor }
+        val cogsReturned = PosCalculator.cogsReturnedMinor(state.refunds, profitSales.mapTo(mutableSetOf()) { it.id })
+        val adjustedCogs = (totalCogs - cogsReturned).coerceAtLeast(0L)
+        val grossProfit = PosCalculator.grossProfit(totalRev, totalCogs, totalRefunded, cogsReturned)
         val otherIncomeMinor = suiteState.otherIncomes.sumOf { it.amountMinor }
         val expenseTotal = state.dashboard.totalExpensesMinor
         val netProfit = PosCalculator.netProfit(grossProfit + otherIncomeMinor, expenseTotal)
@@ -1411,7 +1418,7 @@ object UniversalReportBuilder {
         val rows = listOf(
             listOf("4000", "Gross Sales Revenue", "Income", "-", fmt(totalRev)),
             listOf("4050", "Less: Sales Returns & Credit Notes", "Contra-Income", fmt(totalRefunded), "-"),
-            listOf("5000", "Less: Cost of Goods Sold (COGS)", "Direct Cost", fmt(totalCogs), "-"),
+            listOf("5000", "Less: Cost of Goods Sold (COGS)", "Direct Cost", fmt(adjustedCogs), "-"),
             listOf("—", "Gross Profit", "Subtotal", "", fmt(grossProfit)),
             listOf("4200", "Add: Other Non-Sales Income", "Income", "-", fmt(otherIncomeMinor)),
             listOf("6000", "Less: Operating Expenses", "Expense", fmt(expenseTotal), "-"),
@@ -1431,7 +1438,7 @@ object UniversalReportBuilder {
             ),
             headers = listOf("Code", "Particulars", "Classification", "Debit / Outflow", "Credit / Inflow"),
             rows = rows,
-            totalsRow = listOf("NET P&L", "Net Profit / (Loss)", if (netProfit >= 0) "PROFIT" else "LOSS", fmt(expenseTotal + totalCogs + totalRefunded), fmt(netProfit)),
+            totalsRow = listOf("NET P&L", "Net Profit / (Loss)", if (netProfit >= 0) "PROFIT" else "LOSS", fmt(expenseTotal + adjustedCogs + totalRefunded), fmt(netProfit)),
             rightAlignedColumns = setOf(3, 4)
         )
     }

@@ -126,7 +126,8 @@ object DashboardTrendCalculator {
         sales: List<Sale>,
         days: Int,
         tz: TimeZone,
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        refunds: List<RefundRecord> = emptyList()
     ): List<DailyChartPoint> {
         val safeDays = days.coerceIn(1, 90)
         val keyFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = tz }
@@ -152,7 +153,12 @@ object DashboardTrendCalculator {
             val saleDate = sale.createdAt?.toDate() ?: continue
             val bucket = buckets[keyFmt.format(saleDate)] ?: continue
             val netSale = (sale.totalMinor - sale.refundedMinor).coerceAtLeast(0L)
-            val profitGain = PosCalculator.grossProfit(sale.totalMinor, sale.costOfGoodsMinor, sale.refundedMinor)
+            val profitGain = PosCalculator.grossProfit(
+                sale.totalMinor,
+                sale.costOfGoodsMinor,
+                sale.refundedMinor,
+                PosCalculator.cogsReturnedMinor(refunds, setOf(sale.id))
+            )
             bucket.sales += netSale
             bucket.profit += profitGain
             bucket.count += 1
@@ -806,13 +812,14 @@ class PosViewModel @AssistedInject constructor(
         val minuteBucket = System.currentTimeMillis() / 60_000L
         val metrics = dashboardMetricsMemo.get(
             activeBiz, core.branches, effectiveProducts, ledger.sales, ledger.expenses,
-            ledger.customers, ledger.suppliers, ledger.purchases, minuteBucket
+            ledger.customers, ledger.suppliers, ledger.purchases, ledger.refunds, minuteBucket
         ) {
             computeDashboardMetrics(
                 business = activeBiz,
                 branches = core.branches,
                 products = effectiveProducts,
                 sales = ledger.sales,
+                refunds = ledger.refunds,
                 expenses = ledger.expenses,
                 customers = ledger.customers,
                 suppliers = ledger.suppliers,
@@ -3684,6 +3691,7 @@ class PosViewModel @AssistedInject constructor(
         branches: List<Branch>,
         products: List<Product>,
         sales: List<Sale>,
+        refunds: List<RefundRecord> = emptyList(),
         expenses: List<Expense>,
         customers: List<Customer> = emptyList(),
         suppliers: List<Supplier> = emptyList(),
@@ -3832,7 +3840,8 @@ class PosViewModel @AssistedInject constructor(
             .sortedByDescending { it.value }
             .map { it.key to it.value }
 
-        val grossProfit = PosCalculator.grossProfit(totalRevenue, totalCogs, totalRefunded)
+        val cogsReturned = PosCalculator.cogsReturnedMinor(refunds, validSales.mapTo(mutableSetOf()) { it.id })
+        val grossProfit = PosCalculator.grossProfit(totalRevenue, totalCogs, totalRefunded, cogsReturned)
         val netProfit = PosCalculator.netProfit(grossProfit, totalExpenses)
 
         val receivablesMinor = customers.sumOf { it.outstandingBalanceMinor.coerceAtLeast(0L) }
@@ -3871,7 +3880,8 @@ class PosViewModel @AssistedInject constructor(
             sales = validSales,
             days = 30,
             tz = tz,
-            nowMillis = nowCal.timeInMillis
+            nowMillis = nowCal.timeInMillis,
+            refunds = refunds
         )
         val trend = thirtyDayTrend.takeLast(7)
 
