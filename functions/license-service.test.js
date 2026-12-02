@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { PLAN_FEATURES, parseIssueRequest, generateLicenseKey, hashLicenseKey, parseActivationRequest, addDays } = require("./license-service");
+const { PLAN_FEATURES, PLAN_LIMITS, parseIssueRequest, generateLicenseKey, hashLicenseKey, parseActivationRequest, addDays } = require("./license-service");
 
 test("license issuance accepts only configured paid plans and bounded limits", () => {
   assert.deepEqual(parseIssueRequest({
@@ -10,7 +10,7 @@ test("license issuance accepts only configured paid plans and bounded limits", (
   }), { targetUid: "user_123", planId: "PRO", durationDays: 365, maxDevices: 2, paymentReference: "MPESA-001" });
   assert.throws(() => parseIssueRequest({ targetUid: "u", planId: "FREE", durationDays: 30, maxDevices: 1, paymentReference: "x" }));
   assert.throws(() => parseIssueRequest({ targetUid: "u", planId: "PRO", durationDays: 0, maxDevices: 1, paymentReference: "x" }));
-  assert.throws(() => parseIssueRequest({ targetUid: "u", planId: "PRO", durationDays: 30, maxDevices: 21, paymentReference: "x" }));
+  assert.throws(() => parseIssueRequest({ targetUid: "u", planId: "PRO", durationDays: 30, maxDevices: 4, paymentReference: "x" }));
   assert.throws(() => parseIssueRequest({ targetUid: "u", planId: "PRO", durationDays: 30, maxDevices: 1, paymentReference: "x", paid: true }));
 });
 
@@ -33,6 +33,6 @@ test("activation accepts a bounded opaque device identifier", () => {
 
 test("feature definitions and subscription expiry use stable UTC milliseconds", () => {
   assert.ok(PLAN_FEATURES.PRO.includes("ADVANCED_REPORTS"));
-  assert.ok(!PLAN_FEATURES.FREE.includes("MULTI_BRANCH"));
+  assert.ok(!PLAN_FEATURES.FREE.includes("MULTI_BRANCH"));\n  assert.equal(PLAN_LIMITS.FREE.devices, 1);\n  assert.equal(PLAN_LIMITS.PRO.devices, 3);\n  assert.equal(PLAN_LIMITS.ENTERPRISE.devices, 20);\n  assert.equal(PLAN_LIMITS.ENTERPRISE.products, null);
   assert.equal(addDays(new Date("2026-01-01T00:00:00.000Z"), 30).toISOString(), "2026-01-31T00:00:00.000Z");
 });
