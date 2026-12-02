@@ -109,6 +109,8 @@ fun FinanceScreen(
     state: PosUiState,
     viewModel: PosViewModel,
     initialTab: Int = 0,
+    initialPaymentDirection: String? = null,
+    onPaymentDirectionConsumed: () -> Unit = {},
     onOpenExpenseTemplates: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -777,7 +779,7 @@ fun FinanceScreen(
                     }
                 }
             }
-            2 -> PartyPaymentsRegisterTab(state, suiteState, currency, tz, viewModel)
+            2 -> PartyPaymentsRegisterTab(state, suiteState, currency, tz, viewModel, initialPaymentDirection, onPaymentDirectionConsumed)
             3 -> BankAndContraTab(state, suiteState, currency, viewModel)
             4 -> ChequesRegisterTab(state, suiteState, currency, viewModel)
             5 -> OtherIncomeTab(state, suiteState, currency, tz, viewModel)

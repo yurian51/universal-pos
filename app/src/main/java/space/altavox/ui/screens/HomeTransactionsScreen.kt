@@ -454,9 +454,9 @@ fun HomeTransactionsScreen(
             onDismissRequest = { showAddTxMenu = false },
             title = { Text("Create Transaction") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = { showAddTxMenu = false; onNavigateToPos() },
+            Column(modifier = Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { showAddTxMenu = false; onNavigateToPos() },
                         modifier = Modifier.fillMaxWidth().testTag("home_add_tx_sale")
                     ) {
                         Icon(Icons.Filled.PointOfSale, contentDescription = null)
@@ -487,14 +487,22 @@ fun HomeTransactionsScreen(
                         Spacer(Modifier.width(8.dp))
                         Text("Business Expense")
                     }
-                    OutlinedButton(
-                        onClick = { showAddTxMenu = false; onNavigateRoute("FINANCE") },
-                        modifier = Modifier.fillMaxWidth().testTag("home_add_tx_payment")
-                    ) {
-                        Icon(Icons.Filled.Payments, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Payment-In / Payment-Out")
-                    }
+                OutlinedButton(
+                    onClick = { showAddTxMenu = false; onNavigateRoute("FINANCE:PAYMENT_IN") },
+                    modifier = Modifier.fillMaxWidth().testTag("home_add_tx_payment_in")
+                ) {
+                    Icon(Icons.Filled.Payments, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(state.strings.paymentIn)
+                }
+                OutlinedButton(
+                    onClick = { showAddTxMenu = false; onNavigateRoute("FINANCE:PAYMENT_OUT") },
+                    modifier = Modifier.fillMaxWidth().testTag("home_add_tx_payment_out")
+                ) {
+                    Icon(Icons.Filled.Payments, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(state.strings.paymentOut)
+                }
                 }
             },
             confirmButton = {

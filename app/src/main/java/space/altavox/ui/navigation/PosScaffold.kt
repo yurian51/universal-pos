@@ -257,6 +257,7 @@ fun PosAppScaffold(
     var settingsInitialSection by remember { mutableIntStateOf(0) }
     var requestedReportKey by remember { mutableStateOf<String?>(null) }
     var requestedFinanceTab by remember { mutableIntStateOf(0) }
+    var requestedPaymentDirection by remember { mutableStateOf<String?>(null) }
     var showWorkspaceMenu by remember { mutableStateOf(false) }
     var showHeaderMoreMenu by remember { mutableStateOf(false) }
     var showSyncQueueDialog by remember { mutableStateOf(false) }
@@ -372,7 +373,17 @@ fun PosAppScaffold(
         val param = parts.getOrNull(1)
         if (base == "REPORTS") requestedReportKey = param
         if (base == "FINANCE") {
-            requestedFinanceTab = if (param?.equals("EXPENSES", ignoreCase = true) == true) 1 else 0
+            val financeSection = param?.uppercase()
+            requestedFinanceTab = when (financeSection) {
+                "EXPENSES" -> 1
+                "PAYMENTS", "PAYMENT_IN", "PAYMENT_OUT" -> 2
+                else -> 0
+            }
+            requestedPaymentDirection = when (financeSection) {
+                "PAYMENT_IN" -> "IN"
+                "PAYMENT_OUT" -> "OUT"
+                else -> null
+            }
         }
         activeDest = when (base) {
             "PLATFORM_ADMIN", "SUPER_ADMIN", "ADMIN_CONSOLE" -> {
@@ -1305,6 +1316,8 @@ fun PosAppScaffold(
                                 state = state,
                                 viewModel = viewModel,
                                 initialTab = requestedFinanceTab,
+                                initialPaymentDirection = requestedPaymentDirection,
+                                onPaymentDirectionConsumed = { requestedPaymentDirection = null },
                                 onOpenExpenseTemplates = { activeDest = PosNavDestination.EXPENSE_TEMPLATES }
                             )
                             PosNavDestination.TREASURY -> TreasuryCommandScreen(
