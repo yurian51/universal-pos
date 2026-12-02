@@ -412,6 +412,7 @@ fun SettingsScreen(
                                     SettingsSection.INVOICE_TEMPLATES -> "Templeti za ankara"
                                     SettingsSection.INTEGRATIONS -> "Miunganisho"
                                     SettingsSection.GENERAL -> "Mipangilio ya Jumla"
+                                    SettingsSection.SUBSCRIPTION -> "Usajili na Leseni"
                                     SettingsSection.OVERVIEW -> "Muhtasari"
                                 } else section.title
                             ) },
@@ -1149,6 +1150,9 @@ fun SettingsScreen(
             }
             12 -> {
                 TallyXmlExportScreen(state = state)
+            }
+            13 -> {
+                SubscriptionScreen(isSw = state.language == "sw")
             }
             else -> {
                 SecurityPrinterBackupTab(
