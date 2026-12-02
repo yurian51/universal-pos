@@ -28,6 +28,26 @@ import org.junit.Test
 
 class UniversalReportBuilderTest {
 
+    @Test
+    fun cashAccountLedgerExcludesNonCashAndKeepsRunningBalance() {
+        val entries = listOf(
+            JournalEntry(entryNumber = "SALE-1", sourceType = "SALE", createdAt = Timestamp(100, 0), lines = listOf(
+                mapOf("accountCode" to "1010", "accountName" to "Cash", "debitMinor" to 10000L, "creditMinor" to 0L),
+                mapOf("accountCode" to "1020", "accountName" to "Bank", "debitMinor" to 5000L, "creditMinor" to 0L)
+            )),
+            JournalEntry(entryNumber = "EXP-1", sourceType = "EXPENSE", createdAt = Timestamp(200, 0), lines = listOf(
+                mapOf("accountCode" to "1010", "accountName" to "Cash", "debitMinor" to 0L, "creditMinor" to 3000L)
+            ))
+        )
+        val table = UniversalReportBuilder.buildGeneralLedgerTable(entries.reversed(), "1010", "TZS", "Africa/Dar_es_Salaam", "DD/MM/YYYY")
+        assertEquals(2, table.rows.size)
+        assertTrue(table.rows[0][1].contains("SALE-1"))
+        assertTrue(table.rows[1][1].contains("EXP-1"))
+        assertEquals(space.altavox.domain.finance.MoneyFormatter.format(7000L, "TZS"), table.rows[1][6])
+        assertEquals(space.altavox.domain.finance.MoneyFormatter.format(10000L, "TZS"), table.totalsRow[4])
+        assertEquals(space.altavox.domain.finance.MoneyFormatter.format(3000L, "TZS"), table.totalsRow[5])
+    }
+
     private val nowMs = 1_800_000_000_000L // fixed reference epoch ms
 
     private fun tsDaysAgo(days: Long): Timestamp {

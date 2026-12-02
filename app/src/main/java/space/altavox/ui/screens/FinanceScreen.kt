@@ -124,7 +124,7 @@ fun FinanceScreen(
         return
     }
 
-    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 9)) }
+    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 10)) }
     var showOpenDrawer by remember { mutableStateOf(false) }
     var showCloseDrawer by remember { mutableStateOf(false) }
     var cashInOutMode by remember { mutableStateOf<Boolean?>(null) }
@@ -164,7 +164,18 @@ fun FinanceScreen(
             dateFormat = dateFormat
         )
     }
-    val activeAccountingExport = if (selectedTab == 8) plTable else generalLedgerTable
+    val cashInHandTable = remember(state.journalEntries, currency, tz, dateFormat, isSw) {
+        UniversalReportBuilder.buildGeneralLedgerTable(state.journalEntries, "1010", currency, tz, dateFormat).copy(
+            title = if (isSw) "Fedha Mkononi — Ledger Iliyopostiwa" else "Cash in Hand — Posted Ledger Only",
+            subtitle = if (isSw) "Ledger ya biashara nzima • Akaunti 1010. Opening float na cash in/out za mikono za droo hazipostiwi kwenye ledger."
+            else "Business-wide ledger • Account 1010. Drawer opening float and manual cash in/out are not posted to the ledger."
+        )
+    }
+    val activeAccountingExport = when (selectedTab) {
+        8 -> plTable
+        10 -> cashInHandTable
+        else -> generalLedgerTable
+    }
 
     val fullFinanceExcelLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument(ExcelWorkbookEngine.MIME_XLSX)
@@ -238,7 +249,7 @@ fun FinanceScreen(
                 context = context,
                 uri = uri,
                 businessName = bizName,
-                businessMeta = bizMeta,
+                businessMeta = if (selectedTab == 10) "Currency: $currency | Business-wide" else bizMeta,
                 title = activeAccountingExport.title,
                 subtitle = activeAccountingExport.subtitle,
                 kpis = activeAccountingExport.kpis,
@@ -498,6 +509,7 @@ fun FinanceScreen(
             Tab(selected = selectedTab == 7, onClick = { selectedTab = 7 }, text = { Text("Gateway (${state.payments.size})") })
             Tab(selected = selectedTab == 8, onClick = { selectedTab = 8 }, text = { Text("P&L & Tax") })
             Tab(selected = selectedTab == 9, onClick = { selectedTab = 9 }, text = { Text("Ledger (${state.journalEntries.size})") })
+            Tab(selected = selectedTab == 10, onClick = { selectedTab = 10 }, text = { Text(if (isSw) "Fedha Mkononi" else "Cash in Hand") }, modifier = Modifier.testTag("cash_in_hand_tab"))
         }
 
         when (selectedTab) {
@@ -919,6 +931,17 @@ fun FinanceScreen(
                         }
                     }
                 }
+            }
+            10 -> {
+                CashInHandPanel(
+                    table = cashInHandTable,
+                    openSession = openSession,
+                    currency = currency,
+                    isSwahili = isSw,
+                    exportMessage = financeBanner,
+                    onExportPdf = { pdfLauncher.launch("cash_in_hand.pdf") },
+                    onExportCsv = { csvLauncher.launch("cash_in_hand.csv") }
+                )
             }
             else -> {
                 val bs = state.balanceSheet
