@@ -44,6 +44,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.runtime.DisposableEffect
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -313,6 +318,18 @@ fun PlatformAdminScreen(
                     text = { Text(if (isSw) "Usalama" else "Security") },
                     modifier = Modifier.testTag("admin_tab_security")
                 )
+                Tab(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
+                    text = { Text(if (isSw) "Uchanganuzi" else "Intelligence") },
+                    modifier = Modifier.testTag("admin_tab_intelligence")
+                )
+                Tab(
+                    selected = selectedTab == 4,
+                    onClick = { selectedTab = 4 },
+                    text = { Text(if (isSw) "Uendeshaji" else "Operations") },
+                    modifier = Modifier.testTag("admin_tab_operations")
+                )
             }
         }
 
@@ -457,7 +474,7 @@ fun PlatformAdminScreen(
                 }
             }
 
-            else -> {
+            2 -> {
                 item {
                     Card(
                         shape = RoundedCornerShape(18.dp),
@@ -507,6 +524,365 @@ fun PlatformAdminScreen(
                     }
                 }
             }
+            3 -> {
+                item {
+                    AdminIntelligencePanel(
+                        businesses = state.businesses,
+                        announcements = state.globalAnnouncements,
+                        currentUid = currentUid,
+                        isSw = isSw
+                    )
+                }
+            }
+            else -> {
+                item {
+                    AdminOperationsCenter(
+                        businesses = state.businesses,
+                        isSw = isSw
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminIntelligencePanel(
+    businesses: List<Business>,
+    announcements: List<GlobalAnnouncement>,
+    currentUid: String,
+    isSw: Boolean
+) {
+    val posColors = LocalPosColors.current
+    val ownCount = businesses.count { it.ownerId == currentUid || currentUid in it.memberUids }
+    val externalCount = businesses.size - ownCount
+    val memberCount = businesses.sumOf { it.memberUids.distinct().size }
+    val branchReady = businesses.count { it.id.isNotBlank() && it.ownerId.isNotBlank() }
+    val categories = businesses.groupingBy { it.businessType.ifBlank { if (isSw) "Haijabainishwa" else "Unclassified" } }
+        .eachCount().entries.sortedByDescending { it.value }.take(6)
+    val countries = businesses.groupingBy { it.country.ifBlank { if (isSw) "Haijabainishwa" else "Unspecified" } }
+        .eachCount().entries.sortedByDescending { it.value }.take(6)
+    val currencies = businesses.groupingBy { it.currency.ifBlank { "TZS" } }.eachCount()
+    val published = announcements.count { it.status == "PUBLISHED" }
+    val drafts = announcements.size - published
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth().testTag("admin_intelligence_panel")) {
+        Text(if (isSw) "Muhtasari wa Jukwaa" else "Platform Intelligence", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text(
+            if (isSw) "Muonekano wa jumla wa ukuaji, muundo wa wateja na shughuli za usimamizi." else "A cross-platform view of tenant composition, reach and administrator activity.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            AdminMetricPill(if (isSw) "Biashara zako" else "Your workspaces", "$ownCount")
+            AdminMetricPill(if (isSw) "Wateja wengine" else "Other tenants", "$externalCount")
+            AdminMetricPill(if (isSw) "Watumiaji wanachama" else "Memberships", "$memberCount")
+            AdminMetricPill(if (isSw) "Matangazo hai" else "Live broadcasts", "$published")
+        }
+        AdminInsightBreakdownCard(
+            title = if (isSw) "Aina za Biashara Zinazoongoza" else "Top Business Categories",
+            entries = categories.map { it.key to it.value },
+            emptyLabel = if (isSw) "Hakuna data ya biashara bado." else "No business data yet."
+        )
+        AdminInsightBreakdownCard(
+            title = if (isSw) "Usambazaji kwa Nchi" else "Tenant Reach by Country",
+            entries = countries.map { it.key to it.value },
+            emptyLabel = if (isSw) "Hakuna taarifa za nchi." else "No country information available."
+        )
+        AdminInsightBreakdownCard(
+            title = if (isSw) "Sarafu Zinazotumika" else "Currencies in Use",
+            entries = currencies.entries.sortedByDescending { it.value }.map { it.key to it.value },
+            emptyLabel = if (isSw) "Hakuna sarafu zilizorekodiwa." else "No currency data available."
+        )
+        Card(shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, posColors.border)) {
+            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (isSw) "Hali ya Usimamizi" else "Administration Snapshot", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                AdminInsightLine(if (isSw) "Biashara zenye taarifa za msingi" else "Workspaces with owner and ID", "$branchReady / ${businesses.size}")
+                AdminInsightLine(if (isSw) "Matangazo yaliyohifadhiwa" else "Archived / draft broadcasts", "$drafts")
+                AdminInsightLine(if (isSw) "Matangazo yaliyochapishwa" else "Published broadcasts", "$published")
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminInsightBreakdownCard(title: String, entries: List<Pair<String, Int>>, emptyLabel: String) {
+    Card(shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, LocalPosColors.current.border)) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            if (entries.isEmpty()) {
+                Text(emptyLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                entries.forEach { (label, count) ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(label, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Text("$count", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, fontFamily = JetBrainsMonoFamily)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminInsightLine(label: String, value: String) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+        Text(value, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, fontFamily = JetBrainsMonoFamily)
+    }
+}
+
+
+@Composable
+private fun AdminOperationsCenter(
+    businesses: List<Business>,
+    isSw: Boolean
+) {
+    val db = remember { FirebaseFirestore.getInstance() }
+    val auth = remember { FirebaseAuth.getInstance() }
+    val root = remember { db.collection("platform_admin").document("control_center") }
+    var firebaseStatus by remember { mutableStateOf(if (isSw) "Inakagua..." else "Checking...") }
+    var controlLoaded by remember { mutableStateOf(false) }
+    var maintenance by remember { mutableStateOf(false) }
+    var savedMaintenance by remember { mutableStateOf(false) }
+    var rolloutVersion by remember { mutableStateOf("") }
+    var rolloutPercent by remember { mutableStateOf("0") }
+    var savedRolloutVersion by remember { mutableStateOf("") }
+    var savedRolloutPercent by remember { mutableStateOf("0") }
+    var flags by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+    var paymentCount by remember { mutableStateOf(0) }
+    var revenueMinor by remember { mutableStateOf(0L) }
+    var activeSubscriptions by remember { mutableStateOf(0) }
+    var overdueAccounts by remember { mutableStateOf(0) }
+    var renewalsDue by remember { mutableStateOf(0) }
+    var planLines by remember { mutableStateOf<List<String>>(emptyList()) }
+    var auditLines by remember { mutableStateOf<List<String>>(emptyList()) }
+    var copilotQuestion by remember { mutableStateOf("") }
+    var copilotAnswer by remember { mutableStateOf("") }
+    var actionMessage by remember { mutableStateOf("") }
+    val uid = auth.currentUser?.uid.orEmpty()
+    val email = auth.currentUser?.email.orEmpty()
+
+    DisposableEffect(root) {
+        val healthListener = root.get().addOnSuccessListener { snapshot ->
+            firebaseStatus = if (snapshot.exists()) {
+                if (isSw) "Firebase Firestore inapatikana" else "Firebase Firestore reachable"
+            } else {
+                if (isSw) "Firebase inapatikana; control center bado haijaanzishwa" else "Firebase reachable; control center not initialized yet"
+            }
+        }.addOnFailureListener { error ->
+            firebaseStatus = (if (isSw) "Haikuweza kuthibitisha Firebase: " else "Firebase check failed: ") + (error.localizedMessage ?: "unknown")
+        }
+        val controlReg = root.addSnapshotListener { snap, error ->
+            if (error == null && snap != null && snap.exists()) {
+                maintenance = snap.getBoolean("maintenanceMode") ?: false
+                savedMaintenance = maintenance
+                rolloutVersion = snap.getString("targetVersion").orEmpty()
+                savedRolloutVersion = rolloutVersion
+                rolloutPercent = (snap.getLong("rolloutPercent") ?: 0L).toString()
+                savedRolloutPercent = rolloutPercent
+                controlLoaded = true
+            } else if (error == null && snap != null) {
+                controlLoaded = true
+            } else if (error != null) {
+                actionMessage = (if (isSw) "Hitilafu ya control center: " else "Control center error: ") + (error.localizedMessage ?: "unknown")
+            }
+        }
+        val flagsReg = root.collection("feature_flags").addSnapshotListener { snap, _ ->
+            if (snap != null) flags = snap.documents.associate { it.id to (it.getBoolean("enabled") ?: false) }
+        }
+        val paymentsReg = root.collection("subscription_payments").addSnapshotListener { snap, _ ->
+            if (snap != null) {
+                paymentCount = snap.size()
+                revenueMinor = snap.documents.filter {
+                    it.getString("status") in setOf("PAID", "CONFIRMED", "SETTLED")
+                }.sumOf { it.getLong("amountMinor") ?: 0L }
+            }
+        }
+        val accountsReg = root.collection("subscription_accounts").addSnapshotListener { snap, _ ->
+            if (snap != null) {
+                activeSubscriptions = snap.documents.count { it.getString("status") == "ACTIVE" }
+                overdueAccounts = snap.documents.count { (it.getLong("balanceDueMinor") ?: 0L) > 0L || it.getString("status") == "OVERDUE" }
+                val horizon = System.currentTimeMillis() + 30L * 24L * 60L * 60L * 1000L
+                renewalsDue = snap.documents.count { doc ->
+                    val renewal = doc.getTimestamp("renewalAt")?.toDate()?.time ?: Long.MAX_VALUE
+                    doc.getString("status") == "ACTIVE" && renewal in System.currentTimeMillis()..horizon
+                }
+            }
+        }
+        val plansReg = root.collection("subscription_plans").addSnapshotListener { snap, _ ->
+            if (snap != null) planLines = snap.documents.map { doc ->
+                "${doc.getString("name") ?: doc.id} · ${doc.getLong("priceMinor") ?: 0L} · ${doc.getString("billingCycle") ?: "MONTHLY"}"
+            }
+        }
+        val auditReg = root.collection("audit_events").orderBy("createdAt", com.google.firebase.firestore.Query.Direction.DESCENDING).limit(12)
+            .addSnapshotListener { snap, _ ->
+                if (snap != null) auditLines = snap.documents.map {
+                    "${it.getString("action").orEmpty()} · ${it.getString("actorEmail").orEmpty()} · ${it.getString("createdAt") ?: "—"}"
+                }
+            }
+        onDispose {
+            controlReg.remove()
+            flagsReg.remove()
+            paymentsReg.remove()
+            accountsReg.remove()
+            plansReg.remove()
+            auditReg.remove()
+        }
+    }
+
+    fun recordAdminAction(action: String, details: String) {
+        root.collection("audit_events").add(
+            mapOf(
+                "action" to action,
+                "details" to details.take(500),
+                "actorUid" to uid,
+                "actorEmail" to email,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+        )
+    }
+
+    fun saveControlCenter() {
+        val percent = rolloutPercent.toIntOrNull()
+        if (percent == null || percent !in 0..100) {
+            actionMessage = if (isSw) "Asilimia ya rollout iwe kati ya 0 na 100." else "Rollout percentage must be between 0 and 100."
+            return
+        }
+        root.set(
+            mapOf(
+                "maintenanceMode" to maintenance,
+                "targetVersion" to rolloutVersion.trim(),
+                "rolloutPercent" to percent,
+                "updatedByUid" to uid,
+                "updatedByEmail" to email,
+                "updatedAt" to FieldValue.serverTimestamp()
+            ),
+            com.google.firebase.firestore.SetOptions.merge()
+        ).addOnSuccessListener {
+            savedMaintenance = maintenance
+            savedRolloutVersion = rolloutVersion
+            savedRolloutPercent = percent.toString()
+            actionMessage = if (isSw) "Mipangilio ya jukwaa imehifadhiwa." else "Platform controls saved."
+            recordAdminAction("UPDATE_PLATFORM_CONTROLS", "maintenance=$maintenance; version=$rolloutVersion; rollout=$percent%")
+        }.addOnFailureListener {
+            actionMessage = (if (isSw) "Imeshindikana kuhifadhi: " else "Save failed: ") + (it.localizedMessage ?: "unknown")
+        }
+    }
+
+    val knownFlags = listOf(
+        "ai_copilot" to (if (isSw) "AI Admin Copilot" else "AI Admin Copilot"),
+        "new_checkout" to (if (isSw) "Checkout mpya" else "New checkout"),
+        "whatsapp_integration" to "WhatsApp integration",
+        "advanced_reports" to (if (isSw) "Ripoti za kina" else "Advanced reports"),
+        "beta_features" to "Beta features"
+    )
+
+    Column(Modifier.fillMaxWidth().testTag("admin_operations_center"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(if (isSw) "Kituo cha Uendeshaji wa Jukwaa" else "Platform Operations Center", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text(if (isSw) "Udhibiti wa mifumo, mapato, usalama, AI na utoaji wa matoleo." else "Central controls for infrastructure, subscriptions, security, intelligence and releases.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+        AdminOperationsCard(if (isSw) "1. Afya ya Mfumo" else "1. Live System Health") {
+            AdminInsightLine("Firebase / Firestore", firebaseStatus)
+            AdminInsightLine("API", if (isSw) "HAIJATHIBITISHWA — telemetry haijaunganishwa" else "UNVERIFIED — API telemetry not connected")
+            AdminInsightLine("Database", if (isSw) "Firestore pekee imekaguliwa" else "Firestore connectivity only")
+            AdminInsightLine("Offline sync", if (isSw) "Hali ya vifaa haikusanywi hapa bado" else "Device sync telemetry not ingested yet")
+            AdminInsightLine("Background jobs", if (isSw) "Job heartbeat haijaunganishwa" else "Worker heartbeat not connected")
+            Text(if (isSw) "Hali ya API, worker na vifaa itakuwa live baada ya kuunganisha heartbeat agents/server monitoring." else "API, worker and device-level health becomes live after heartbeat agents and server monitoring are connected.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
+        AdminOperationsCard(if (isSw) "2. Usajili na Mapato" else "2. Subscription & Revenue Center") {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                AdminMetricPill(if (isSw) "Malipo yaliyorekodiwa" else "Payment records", "$paymentCount")
+                AdminMetricPill(if (isSw) "Usajili hai" else "Active subscriptions", "$activeSubscriptions")
+                AdminMetricPill(if (isSw) "Madeni" else "Overdue accounts", "$overdueAccounts")
+                AdminMetricPill(if (isSw) "Renewal siku 30" else "Renewals in 30 days", "$renewalsDue")
+                AdminMetricPill(if (isSw) "Mapato (minor units)" else "Revenue (minor units)", revenueMinor.toString())
+            }
+            Text(if (isSw) "Mipango ya usajili" else "Subscription plans", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            if (planLines.isEmpty()) Text(if (isSw) "Hakuna mipango iliyosajiliwa bado." else "No subscription plans configured yet.", style = MaterialTheme.typography.bodySmall)
+            planLines.forEach { Text(it, style = MaterialTheme.typography.labelSmall) }
+            Text(if (isSw) "Renewal, madeni na malipo ya gateway yataonekana baada ya kuunganisha billing provider na kuingiza subscription_payments. Takwimu hizi ni rekodi zilizopo tu." else "Renewals, arrears and gateway settlements require a billing provider integration. Figures above are only records currently stored in subscription_payments.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
+        AdminOperationsCard(if (isSw) "3. Kituo cha Usalama" else "3. Security Command Center") {
+            AdminInsightLine(if (isSw) "Akaunti ya msimamizi" else "Current admin", email.ifBlank { "—" })
+            AdminInsightLine(if (isSw) "Uthibitisho wa barua pepe" else "Email verification", if (auth.currentUser?.isEmailVerified == true) "VERIFIED" else "NOT VERIFIED")
+            Text(if (isSw) "Audit trail hapa inahifadhi vitendo vya Admin Console. Login history, suspicious sign-ins na device sessions bado vinahitaji Firebase Authentication audit pipeline." else "This audit trail records Admin Console actions. Login history, suspicious sign-ins and device sessions still require an Authentication audit pipeline.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (auditLines.isEmpty()) Text(if (isSw) "Bado hakuna vitendo vya admin vilivyorekodiwa." else "No admin actions recorded yet.", style = MaterialTheme.typography.bodySmall)
+            auditLines.forEach { Text(it, style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+        }
+
+        AdminOperationsCard(if (isSw) "4. AI Admin Copilot" else "4. AI Admin Copilot") {
+            OutlinedTextField(
+                value = copilotQuestion,
+                onValueChange = { copilotQuestion = it },
+                label = { Text(if (isSw) "Uliza kuhusu ukuaji au changamoto" else "Ask about growth or risks") },
+                modifier = Modifier.fillMaxWidth(),
+                minLines = 2
+            )
+            Button(onClick = {
+                val total = businesses.size
+                val categories = businesses.groupingBy { it.businessType.ifBlank { "Unclassified" } }.eachCount()
+                val top = categories.maxByOrNull { it.value }
+                copilotAnswer = when {
+                    copilotQuestion.isBlank() -> if (isSw) "Andika swali kwanza." else "Enter a question first."
+                    total == 0 -> if (isSw) "Hakuna biashara zilizopakiwa ili kufanya uchanganuzi." else "No tenant data is loaded for analysis."
+                    else -> if (isSw) "Uchanganuzi wa awali (heuristic, si AI ya modeli): biashara $total zimepakiwa. Aina inayoongoza ni ${top?.key ?: "—"} (${top?.value ?: 0}). Chunguza ukuaji kwa kulinganisha vipindi, mapato ya subscription na retention kabla ya kufanya uamuzi." else "Preliminary rule-based insight (not model-generated AI): $total tenants are loaded. Leading category: ${top?.key ?: "—"} (${top?.value ?: 0}). Compare period growth, subscription revenue and retention before making decisions."
+                }
+                recordAdminAction("RUN_ADMIN_INSIGHT", copilotQuestion)
+            }, enabled = copilotQuestion.isNotBlank()) { Text(if (isSw) "Changanua" else "Analyze") }
+            if (copilotAnswer.isNotBlank()) Text(copilotAnswer, style = MaterialTheme.typography.bodySmall)
+            Text(if (isSw) "Hii ni rule-based insight ya awali. AI model/API itaunganishwa tofauti kabla ya kuitwa AI Copilot kamili." else "This is a preliminary rule-based insight. A model/API integration is required before this becomes a full AI copilot.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
+        AdminOperationsCard(if (isSw) "5. Feature Flags" else "5. Feature Flags") {
+            knownFlags.forEach { (key, label) ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                        Text(key, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(
+                        checked = flags[key] ?: false,
+                        onCheckedChange = { enabled ->
+                            root.collection("feature_flags").document(key).set(
+                                mapOf("enabled" to enabled, "updatedByUid" to uid, "updatedAt" to FieldValue.serverTimestamp()),
+                                com.google.firebase.firestore.SetOptions.merge()
+                            ).addOnSuccessListener {
+                                recordAdminAction("SET_FEATURE_FLAG", "$key=$enabled")
+                                actionMessage = "$label: $enabled"
+                            }.addOnFailureListener { actionMessage = it.localizedMessage ?: "Feature flag update failed" }
+                        }
+                    )
+                }
+            }
+            Text(if (isSw) "Flags hizi zinahifadhiwa kwenye Firestore. App clients lazima zisome flags kabla ya feature husika kuathiriwa." else "Flags are persisted in Firestore. Client apps must consume them before a flag changes feature behaviour.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
+        AdminOperationsCard(if (isSw) "6. Udhibiti wa Platform" else "6. Platform Control Center") {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(if (isSw) "Maintenance mode" else "Maintenance mode", fontWeight = FontWeight.SemiBold)
+                    Text(if (isSw) "Weka jukwaa kwenye matengenezo" else "Place the platform into maintenance mode", style = MaterialTheme.typography.labelSmall)
+                }
+                Switch(checked = maintenance, onCheckedChange = { maintenance = it })
+            }
+            OutlinedTextField(value = rolloutVersion, onValueChange = { rolloutVersion = it }, label = { Text(if (isSw) "Toleo lengwa" else "Target version") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = rolloutPercent, onValueChange = { rolloutPercent = it.filter(Char::isDigit).take(3) }, label = { Text("Rollout percentage (0–100)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Button(onClick = { saveControlCenter() }, enabled = controlLoaded && (maintenance != savedMaintenance || rolloutVersion != savedRolloutVersion || rolloutPercent != savedRolloutPercent), modifier = Modifier.fillMaxWidth()) {
+                Text(if (isSw) "Hifadhi udhibiti wa jukwaa" else "Save platform controls")
+            }
+            Text(if (isSw) "Maintenance na rollout huhifadhi sera. Enforcement kwenye API, web na app clients lazima iunganishwe kabla ya kuathiri watumiaji." else "Maintenance and rollout policies are persisted here. API, web and app clients must enforce them before users are affected.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (actionMessage.isNotBlank()) Text(actionMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+    }
+}
+
+@Composable
+private fun AdminOperationsCard(title: String, content: @Composable () -> Unit) {
+    Card(shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, LocalPosColors.current.border)) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            content()
         }
     }
 }
