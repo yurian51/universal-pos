@@ -282,7 +282,8 @@ fun SettingsScreen(
         if (state.language == "sw") "Rejesha bidhaa zilizowekwa kwenye kumbukumbu ya muda." else "Review and restore archived products without losing their audit history.",
         if (state.language == "sw") "Kagua hesabu na mizania kabla ya kufunga mwaka wa fedha." else "Review journals and financial statements before year-end close.",
         if (state.language == "sw") "Tafuta makosa ya taarifa kwenye bidhaa, miamala na daftari kuu." else "Find integrity issues across inventory, transactions and the ledger.",
-        if (state.language == "sw") "Hamisha journal vouchers kwenda Tally kwa faili la XML." else "Export journal vouchers to a Tally-compatible XML file.",\n        if (state.language == "sw") "Angalia kifurushi chako na amsha leseni ya Pro au Enterprise." else "Review your plan and activate a Pro or Enterprise license."
+        if (state.language == "sw") "Hamisha journal vouchers kwenda Tally kwa faili la XML." else "Export journal vouchers to a Tally-compatible XML file.",
+        if (state.language == "sw") "Angalia kifurushi chako na amsha leseni ya Pro au Enterprise." else "Review your plan and activate a Pro or Enterprise license."
     )
 
     Column(
