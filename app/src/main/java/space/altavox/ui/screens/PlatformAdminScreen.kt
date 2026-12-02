@@ -680,6 +680,8 @@ private fun AdminOperationsCenter(
                 rolloutPercent = (snap.getLong("rolloutPercent") ?: 0L).toString()
                 savedRolloutPercent = rolloutPercent
                 controlLoaded = true
+            } else if (error == null && snap != null) {
+                controlLoaded = true
             } else if (error != null) {
                 actionMessage = (if (isSw) "Hitilafu ya control center: " else "Control center error: ") + (error.localizedMessage ?: "unknown")
             }
@@ -690,7 +692,9 @@ private fun AdminOperationsCenter(
         val paymentsReg = root.collection("subscription_payments").addSnapshotListener { snap, _ ->
             if (snap != null) {
                 paymentCount = snap.size()
-                revenueMinor = snap.documents.sumOf { it.getLong("amountMinor") ?: 0L }
+                revenueMinor = snap.documents.filter {
+                    it.getString("status") in setOf("PAID", "CONFIRMED", "SETTLED")
+                }.sumOf { it.getLong("amountMinor") ?: 0L }
             }
         }
         val accountsReg = root.collection("subscription_accounts").addSnapshotListener { snap, _ ->
