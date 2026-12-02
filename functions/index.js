@@ -309,7 +309,7 @@ exports.listSubscriptionPlans = onCall({ region: "us-central1" }, async (request
       id,
       features: [...features],
       billingCycles: ["MONTHLY", "ANNUAL"],
-      deviceLimit: id === "FREE" ? 1 : id === "PRO" ? 3 : 20,
+      deviceLimit: PLAN_LIMITS[id].devices,\n      limits: PLAN_LIMITS[id],
     })),
   };
 });
