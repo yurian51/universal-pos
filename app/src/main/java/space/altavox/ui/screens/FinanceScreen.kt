@@ -936,6 +936,7 @@ fun FinanceScreen(
                 CashInHandPanel(
                     table = cashInHandTable,
                     openSession = openSession,
+                    journalEntries = state.journalEntries,
                     currency = currency,
                     isSwahili = isSw,
                     exportMessage = financeBanner,

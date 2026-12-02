@@ -142,6 +142,7 @@ async function completeCashSale(firestore, auth, data) {
       { accountCode: "1300", accountName: "Inventory Asset", debitMinor: 0, creditMinor: totals.costOfGoodsMinor },
     ].filter((line) => line.debitMinor || line.creditMinor);
     tx.set(businessRef.collection("journal_entries").doc(saleId), { ...tenant, branchId: request.branchId,
+      cashSessionId: request.cashSessionId,
       entryNumber: `JRN-S-${receiptNumber.slice(-8)}`, sourceType: "SALE", sourceId: saleId,
       description: `POS Sale ${receiptNumber}`, totalDebitMinor: journalTotal, totalCreditMinor: journalTotal,
       lines: journalLines, createdByUid: auth.uid, createdAt: stamp });

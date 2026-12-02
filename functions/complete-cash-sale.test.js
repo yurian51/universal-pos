@@ -64,6 +64,7 @@ test("commits catalog-priced sale, stock movement, drawer, payment, audit and ba
   assert.equal(records["businesses/biz/cash_sessions/session"].cashSalesMinor, 2410);
   assert.equal(records["businesses/biz/cash_sessions/session"].expectedClosingMinor, 2510);
   assert.equal(payment.status, "CONFIRMED");
+  assert.equal(journal.cashSessionId, input.cashSessionId);
   assert.equal(journal.totalDebitMinor, 3360);
   assert.equal(journal.totalDebitMinor, journal.totalCreditMinor);
   assert.equal(journal.lines.reduce((sum, line) => sum + line.debitMinor - line.creditMinor, 0), 0);

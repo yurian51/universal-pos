@@ -26,7 +26,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import space.altavox.domain.finance.MoneyFormatter
+import space.altavox.domain.finance.DrawerLedgerComparisonEngine
 import space.altavox.domain.model.CashSession
+import space.altavox.domain.model.JournalEntry
 import space.altavox.domain.reports.LedgerTableData
 import space.altavox.ui.components.ProfessionalLedgerTable
 import space.altavox.ui.theme.LocalPosColors
@@ -35,6 +37,7 @@ import space.altavox.ui.theme.LocalPosColors
 fun CashInHandPanel(
     table: LedgerTableData,
     openSession: CashSession?,
+    journalEntries: List<JournalEntry>,
     currency: String,
     isSwahili: Boolean,
     exportMessage: String?,
@@ -42,6 +45,9 @@ fun CashInHandPanel(
     onExportCsv: () -> Unit
 ) {
     val posColors = LocalPosColors.current
+    val comparison = remember(openSession, journalEntries) {
+        openSession?.let { runCatching { DrawerLedgerComparisonEngine.compare(it, journalEntries) } }
+    }
     var query by remember { mutableStateOf("") }
     val visibleRows = remember(table.rows, query) {
         val term = query.trim()
@@ -80,9 +86,32 @@ fun CashInHandPanel(
                         },
                         style = MaterialTheme.typography.bodySmall
                     )
+                    if (openSession != null) {
+                        Text(if (isSwahili) "Ulinganisho wa mauzo ya droo" else "Drawer sales comparison", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        comparison?.getOrNull()?.let { result ->
+                            val items = listOf(
+                                (if (isSwahili) "Mauzo ya droo" else "Drawer cash sales") to openSession.cashSalesMinor,
+                                (if (isSwahili) "Mauzo yaliyounganishwa na ledger" else "Linked ledger cash sales") to result.linkedSaleMinor,
+                                (if (isSwahili) "Tofauti ya mauzo (droo − ledger)" else "Sales difference (drawer − ledger)") to result.salesDifferenceMinor,
+                                (if (isSwahili) "Marejesho yaliyounganishwa na ledger" else "Linked ledger refunds") to result.linkedRefundMinor
+                            )
+                            items.forEach { (label, amount) ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                                    Text(MoneyFormatter.format(amount, currency), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                            Text(if (isSwahili) "Journal zilizounganishwa: ${result.linkedEntries}" else "Linked journals: ${result.linkedEntries}", style = MaterialTheme.typography.bodySmall)
+                        } ?: Text(if (isSwahili) "Ulinganisho haupatikani: data si sahihi au imezidi kiwango." else "Comparison unavailable: invalid or out-of-range data.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            if (isSwahili) "Matokeo ni ya muda na yanategemea journal zilizopakiwa. Rekodi za zamani huenda hazijaunganishwa; hakiki uunganisho na upatikanaji wa data hata tofauti ikiwa sifuri. Marejesho ni sehemu ya cash-out, si tofauti ya mauzo."
+                            else "Provisional: based on loaded journals. Older records may be unlinked; verify linkage and data availability even when the difference is zero. Refunds are part of cash-out, not the sales difference.",
+                            style = MaterialTheme.typography.bodySmall, color = posColors.mutedText
+                        )
+                    }
                     Text(
-                        if (isSwahili) "Salio la ledger ni jumla ya miamala iliyopostiwa, si hesabu ya fedha halisi. Opening float na cash in/out za mikono za droo hazipostiwi kwenye ledger; hakiki tofauti kabla ya kutumia salio."
-                        else "The ledger balance includes posted transactions, not a physical cash count. Drawer opening float and manual cash in/out are not posted to the ledger; review differences before relying on the balance.",
+                        if (isSwahili) "Ledger ni ya biashara nzima, si hesabu ya fedha halisi. Opening float na cash in/out za mikono hazipostiwi kwenye ledger; ulinganisho huu si upatanisho kamili wa salio."
+                        else "The ledger is business-wide, not a physical cash count. Opening float and manual cash in/out are not posted to the ledger; this is not a full balance reconciliation.",
                         style = MaterialTheme.typography.bodySmall,
                         color = posColors.mutedText
                     )
