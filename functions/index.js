@@ -246,4 +246,10 @@ exports.releasePromoUse = onCall({ region: "us-central1" }, async (request) => {
   });
 });
 
+const { previewCheckout } = require("./checkout-preview");
+
+exports.previewCheckout = onCall({ region: "us-central1" }, async (request) => {
+  return previewCheckout(db, request.auth, request.data);
+});
+
 exports.__test = { businessToday, findPromo, normalizeCode, assertPromoWindow, assertDiscountMatchesPromo, getPromoMaxUses, assertDiscoveryAuth, listActiveBusinessIds };
