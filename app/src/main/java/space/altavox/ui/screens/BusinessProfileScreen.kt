@@ -288,7 +288,7 @@ fun BusinessProfileScreen(
                             FilterChip(selected = businessType.equals(t, true), onClick = { businessType = t }, label = { Text(t) })
                         }
                     }
-                    OutlinedTextField(value = businessCategory, onValueChange = { businessCategory = it }, label = { Text("Business Category") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    BusinessCategoryField(value = businessCategory, onValueChange = { businessCategory = it }, isSwahili = state.language == "sw")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(value = tinNumber, onValueChange = { tinNumber = it }, label = { Text("TIN / Tax ID") }, singleLine = true, modifier = Modifier.weight(1f))
                         OutlinedTextField(value = vatNumber, onValueChange = { vatNumber = it }, label = { Text("VAT / VRN") }, singleLine = true, modifier = Modifier.weight(1f))

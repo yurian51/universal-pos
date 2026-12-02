@@ -70,21 +70,31 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.QuerySnapshot
 import com.google.firebase.functions.FirebaseFunctions
 import com.google.firebase.functions.FirebaseFunctionsException
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import org.json.JSONArray
@@ -344,18 +354,12 @@ class PosRepository(
                 return Result.success(existingUser)
             }
 
-            // Check if user already owns/belongs to a business
-            val bizSnap = db.collection("businesses")
-                .memberScopedQuery(uid, platformAdmin = false)
-                .limit(1)
-                .get()
-                .await()
+            val existingBiz = findAccessibleBusiness(uid)
 
             val businessId: String
             val branchId: String
 
-            if (!bizSnap.isEmpty) {
-                val existingBiz = bizSnap.documents.first()
+            if (existingBiz != null) {
                 businessId = existingBiz.id
                 val branchesSnap = db.collection("businesses").document(businessId)
                     .collection("branches")
@@ -622,16 +626,127 @@ class PosRepository(
     // -------------------------------------------------------------------------
     // Real-Time Firestore Observations (Scoped with memberUids)
     // -------------------------------------------------------------------------
-    fun observeBusinesses(): Flow<List<Business>> {
-        return safeCollectionFlow("businesses") { uid ->
-            val isAdmin = platformAdminAllowed
-            db.collection("businesses")
-                .resilientAdminSnapshotsFlow(
-                    uid = uid,
-                    platformAdmin = isAdmin,
-                    onPrimarySuccess = { if (isAdmin) _crossTenantRulesPending.value = false },
-                    onPermissionFallback = { if (isAdmin) _crossTenantRulesPending.value = true }
-                ) { it.toObjects(Business::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+    private fun businessDiscovery(uid: String) =
+        db.collection("users").document(uid).collection("business_discovery")
+
+    private fun memberBusinessReferences(snapshot: QuerySnapshot): List<DocumentReference> =
+        snapshot.documents.map { db.collection("businesses").document(it.id) }.distinctBy { it.path }
+
+    private suspend fun refreshBusinessDiscovery(uid: String) {
+        val response = FirebaseFunctions.getInstance("us-central1")
+            .getHttpsCallable("listMyBusinessIds").call().await().data as? Map<*, *>
+            ?: throw IllegalStateException("Business discovery response is invalid.")
+        val rawIds = response["businessIds"] as? List<*>
+            ?: throw IllegalStateException("Business discovery response is invalid.")
+        val ids = rawIds.map { value ->
+            (value as? String)?.takeIf { it.matches(Regex("^[a-zA-Z0-9_-]{1,128}$")) }
+                ?: throw IllegalStateException("Business discovery response is invalid.")
+        }.toSet()
+        val collection = businessDiscovery(uid)
+        val existing = collection.get().await().documents.map { it.id }.toSet()
+        val changes = (ids - existing).map { it to true } + (existing - ids).map { it to false }
+        changes.chunked(400).forEach { chunk ->
+            val batch = db.batch()
+            chunk.forEach { (id, add) ->
+                val reference = collection.document(id)
+                if (add) batch.set(reference, mapOf("businessId" to id)) else batch.delete(reference)
+            }
+            batch.commit().await()
+        }
+    }
+
+    private suspend fun accessibleBusinessDocuments(uid: String): List<DocumentSnapshot> {
+        refreshBusinessDiscovery(uid)
+        val owned = db.collection("businesses").whereEqualTo("ownerId", uid).get().await().documents
+        val memberships = businessDiscovery(uid).get().await()
+        val businesses = owned.toMutableList()
+        for (reference in memberBusinessReferences(memberships)) {
+            if (businesses.any { it.id == reference.id }) continue
+            try {
+                val snapshot = reference.get().await()
+                if (snapshot.exists()) businesses.add(snapshot)
+            } catch (error: Exception) {
+                if (error is CancellationException || !error.isFirestorePermissionDenied()) throw error
+            }
+        }
+        return businesses
+    }
+
+    private suspend fun findAccessibleBusiness(uid: String): DocumentSnapshot? {
+        val owned = db.collection("businesses").whereEqualTo("ownerId", uid).limit(1).get().await()
+        owned.documents.firstOrNull()?.let { return it }
+        var refreshError: Exception? = null
+        try {
+            refreshBusinessDiscovery(uid)
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            refreshError = error
+        }
+        val cached = businessDiscovery(uid).get().await()
+        for (business in memberBusinessReferences(cached)) {
+            try {
+                val snapshot = business.get().await()
+                if (snapshot.exists()) return snapshot
+            } catch (error: Exception) {
+                if (error is CancellationException || !error.isFirestorePermissionDenied()) throw error
+            }
+        }
+        if (refreshError != null) throw refreshError
+        return null
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private fun memberBusinesses(uid: String): Flow<List<Business>> = channelFlow {
+        launch {
+            while (isActive) {
+                try {
+                    refreshBusinessDiscovery(uid)
+                } catch (error: Exception) {
+                    if (error is CancellationException) throw error
+                    android.util.Log.w("PosRepository", "Could not refresh business discovery", error)
+                }
+                delay(60_000)
+            }
+        }
+        val owned = db.collection("businesses").whereEqualTo("ownerId", uid).snapshots()
+            .map { it.toObjects(Business::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+        val memberships = businessDiscovery(uid).snapshots()
+            .map { memberBusinessReferences(it) }
+            .flatMapLatest { references ->
+                if (references.isEmpty()) {
+                    flowOf(emptyList())
+                } else {
+                    combine(references.map { reference ->
+                        reference.snapshots()
+                            .map { it.toObject(Business::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                            .catch { error ->
+                                if (error.isFirestorePermissionDenied()) emit(null) else throw error
+                            }
+                    }) { businesses -> businesses.filterNotNull() }
+                }
+            }
+        combine(owned, memberships) { ownedBusinesses, memberBusinesses ->
+            (ownedBusinesses + memberBusinesses).distinctBy { it.id }
+        }.collect { send(it) }
+    }
+
+    fun observeBusinesses(): Flow<List<Business>> = safeCollectionFlow("businesses") { uid ->
+        if (!platformAdminAllowed) {
+            memberBusinesses(uid)
+        } else {
+            db.collection("businesses").snapshots()
+                .map { snapshot ->
+                    _crossTenantRulesPending.value = false
+                    snapshot.toObjects(Business::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    if (error.isFirestorePermissionDenied()) {
+                        _crossTenantRulesPending.value = true
+                        emitAll(memberBusinesses(uid))
+                    } else {
+                        throw error
+                    }
+                }
         }
     }
 
@@ -906,10 +1021,8 @@ class PosRepository(
                     )
                 }
             )
-            // Also refresh sales and expenses collections from Firestore so real-time listeners stay warm
+            // Refresh sales; finance collections are observed separately with their own permissions.
             bizRef.collection("sales")
-                .resilientAdminGet(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true })
-            bizRef.collection("expenses")
                 .resilientAdminGet(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true })
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1483,10 +1596,20 @@ class PosRepository(
         }
         return try {
             val uid = requireUserId()
-            val memberSnap = db.collection("businesses")
-                .resilientAdminGet(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true })
-            val matching = memberSnap.toObjects(Business::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                .firstOrNull { it.syncShareCode.equals(clean, ignoreCase = true) }
+            val businesses = if (platformAdminAllowed) {
+                try {
+                    db.collection("businesses").get().await().documents
+                } catch (error: Exception) {
+                    if (error is CancellationException || !error.isFirestorePermissionDenied()) throw error
+                    _crossTenantRulesPending.value = true
+                    accessibleBusinessDocuments(uid)
+                }
+            } else {
+                accessibleBusinessDocuments(uid)
+            }
+            val matching = businesses.mapNotNull {
+                it.toObject(Business::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }.firstOrNull { it.syncShareCode.equals(clean, ignoreCase = true) }
             if (matching != null) {
                 updateUserWorkspaceSelection(matching.id, "", "en")
                 Result.success(matching.id)
@@ -3477,6 +3600,7 @@ class PosRepository(
                         "ownerId" to business.ownerId,
                         "memberUids" to business.memberUids,
                         "branchId" to branchId,
+                        "cashSessionId" to (if (sessionSnap?.exists() == true && sessionSnap.getString("status") == "OPEN") sessionRef?.id.orEmpty() else ""),
                         "entryNumber" to journal.entryNumber,
                         "sourceType" to journal.sourceType,
                         "sourceId" to journal.sourceId,
@@ -4421,6 +4545,7 @@ class PosRepository(
                     mapOf(
                         "refundedMinor" to newRefunded,
                         "status" to newStatus,
+                        "lastRefundId" to refundId,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -4614,6 +4739,7 @@ class PosRepository(
                         "ownerId" to business.ownerId,
                         "memberUids" to business.memberUids,
                         "branchId" to authBranchId,
+                        "cashSessionId" to (if (sessionSnap?.exists() == true && sessionSnap.getString("status") == "OPEN") sessionRef?.id.orEmpty() else ""),
                         "entryNumber" to refundJournal.entryNumber,
                         "sourceType" to refundJournal.sourceType,
                         "sourceId" to refundJournal.sourceId,
@@ -6163,13 +6289,7 @@ class PosRepository(
             val uid = currentUser.uid
 
             // 1. Discover all businesses associated with this user
-            val bizDocs = runCatching {
-                db.collection("businesses")
-                    .memberScopedQuery(uid, platformAdmin = false)
-                    .get()
-                    .await()
-                    .documents
-            }.getOrElse { emptyList() }
+            val bizDocs = accessibleBusinessDocuments(uid)
 
             val ownedBizIds = mutableListOf<String>()
             val sharedBizIds = mutableListOf<String>()
@@ -6243,6 +6363,12 @@ class PosRepository(
                 throw cancelled
             } catch (_: Exception) {
                 // Account deletion continues if an orphaned profile image cannot be cleaned up.
+            }
+            val discoveryDocs = businessDiscovery(uid).get().await().documents
+            discoveryDocs.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it.reference) }
+                batch.commit().await()
             }
             runCatching {
                 db.collection("users").document(uid).delete().await()

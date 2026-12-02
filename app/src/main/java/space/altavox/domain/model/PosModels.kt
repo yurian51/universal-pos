@@ -658,6 +658,7 @@ data class JournalEntry(
     val memberUids: List<String> = emptyList(),
     val branchId: String = "",
     val entryNumber: String = "",
+    val cashSessionId: String = "",
     val sourceType: String = "", // SALE, REFUND, PURCHASE, EXPENSE, ADJUSTMENT
     val sourceId: String = "",
     val description: String = "",
