@@ -2,6 +2,71 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { __test } = require("./index");
 
+test("business discovery requires a verified caller", () => {
+  assert.throws(() => __test.assertDiscoveryAuth(null), /verified email/);
+  assert.throws(() => __test.assertDiscoveryAuth({ uid: "staff", token: { email_verified: false } }), /verified email/);
+  assert.equal(__test.assertDiscoveryAuth({ uid: "staff", token: { email_verified: true } }), "staff");
+});
+
+test("business discovery returns only active memberships still present on their business", async () => {
+  const uid = "staff";
+  const ref = (id, parent = "businesses") => ({ id, parent: { path: parent } });
+  const active = ref("active");
+  const removed = ref("removed");
+  const owner = ref("owner");
+  const foreign = ref("foreign", "other");
+  const member = (id, business) => ({ id, ref: { parent: { parent: business } } });
+  const clauses = [];
+  const query = {
+    where(field, op, value) { clauses.push([field, op, value]); return this; },
+    async get() { return { docs: [member(uid, active), member(uid, removed), member(uid, owner), member("someone-else", active), member(uid, foreign)] }; },
+  };
+  const firestore = {
+    collectionGroup(name) { assert.equal(name, "members"); return query; },
+    async getAll(...refs) {
+      return refs.map((business) => ({
+        id: business.id,
+        exists: true,
+        data: () => business.id === "active" ? { ownerId: "other", memberUids: [uid] }
+          : business.id === "owner" ? { ownerId: uid, memberUids: [] }
+          : { ownerId: "other", memberUids: [] },
+      }));
+    },
+  };
+  assert.deepEqual(await __test.listActiveBusinessIds(firestore, uid), ["active", "owner"]);
+  assert.deepEqual(clauses, [["userId", "==", uid], ["isActive", "==", true]]);
+});
+
+test("business discovery checks live tenant membership in Firestore", { skip: !process.env.FIRESTORE_EMULATOR_HOST }, async () => {
+  const { initializeApp, deleteApp } = require("firebase-admin/app");
+  const { getFirestore } = require("firebase-admin/firestore");
+  const app = initializeApp({ projectId: process.env.GCLOUD_PROJECT || "demo-no-project" }, "discovery-emulator-test");
+  const db = getFirestore(app);
+  const uid = "discovery_emulator_staff";
+  const cases = [
+    { id: "discovery_active", active: true, memberUids: [uid] },
+    { id: "discovery_inactive", active: false, memberUids: [uid] },
+    { id: "discovery_removed", active: true, memberUids: [] },
+  ];
+  try {
+    for (const item of cases) {
+      const business = db.collection("businesses").doc(item.id);
+      await business.set({ ownerId: "owner", memberUids: item.memberUids });
+      await business.collection("members").doc(uid).set({ userId: uid, isActive: item.active });
+    }
+    assert.deepEqual(await __test.listActiveBusinessIds(db, uid), ["discovery_active"]);
+    await db.collection("businesses").doc("discovery_active").collection("members").doc(uid).update({ isActive: false });
+    assert.deepEqual(await __test.listActiveBusinessIds(db, uid), []);
+  } finally {
+    for (const item of cases) {
+      const business = db.collection("businesses").doc(item.id);
+      await business.collection("members").doc(uid).delete();
+      await business.delete();
+    }
+    await deleteApp(app);
+  }
+});
+
 test("normalizes codes consistently for case-insensitive lookup", () => {
   assert.equal(__test.normalizeCode(" save5 "), "SAVE5");
   assert.equal(__test.findPromo({ promoCodes: [{ code: "Save5" }] }, "SAVE5").code, "Save5");

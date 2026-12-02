@@ -265,6 +265,65 @@ test("removal from the business immediately revokes access even if the member re
   await assertFails(biz.collection("sales").where("memberUids", "array-contains", CASHIER_UID).get());
 });
 
+test("business discovery only exposes owned businesses and the caller's active memberships", async () => {
+  await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const first = db.collection("businesses").doc("biz_1");
+    const second = db.collection("businesses").doc("biz_2");
+    const firstBusiness = (await first.get()).data();
+    const firstMember = (await first.collection("members").doc(CASHIER_UID).get()).data();
+    await second.set({ ...firstBusiness, ownerId: BOB_UID, memberUids: [BOB_UID, CASHIER_UID] });
+    await second.collection("members").doc(CASHIER_UID).set({
+      ...firstMember, businessId: "biz_2", ownerId: BOB_UID, memberUids: [BOB_UID, CASHIER_UID],
+    });
+  });
+  const ownerDb = verifiedAuthContext(ALICE_UID).firestore();
+  const cashierDb = verifiedAuthContext(CASHIER_UID).firestore();
+  const rivalDb = verifiedAuthContext(BOB_UID).firestore();
+  const owned = (db, uid) => db.collection("businesses").where("ownerId", "==", uid).get();
+  const oldList = (db, uid) => db.collection("businesses").where("memberUids", "array-contains", uid).get();
+  const memberships = (db, uid) => db.collectionGroup("members")
+    .where("userId", "==", uid).where("isActive", "==", true).get();
+  const biz = cashierDb.collection("businesses").doc("biz_1");
+
+  assert.equal((await assertSucceeds(owned(ownerDb, ALICE_UID))).size, 1);
+  assert.equal((await assertSucceeds(owned(cashierDb, CASHIER_UID))).size, 0);
+  await assertFails(memberships(cashierDb, CASHIER_UID));
+  const discovery = cashierDb.collection("users").doc(CASHIER_UID).collection("business_discovery");
+  await assertSucceeds(discovery.doc("biz_1").set({ businessId: "biz_1" }));
+  await assertSucceeds(discovery.get());
+  await assertFails(discovery.doc("biz_2").set({ businessId: "biz_2", secret: "forbidden" }));
+  await assertFails(rivalDb.collection("users").doc(CASHIER_UID).collection("business_discovery").get());
+  await assertSucceeds(biz.get());
+  await assertSucceeds(cashierDb.collection("businesses").doc("biz_2").get());
+  await assertFails(oldList(cashierDb, CASHIER_UID));
+  await assertFails(cashierDb.collection("businesses").get());
+  await assertFails(rivalDb.collectionGroup("members").where("userId", "==", CASHIER_UID).where("isActive", "==", true).get());
+  await assertFails(cashierDb.collectionGroup("members").where("userId", "==", CASHIER_UID).get());
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("businesses").doc("biz_1").collection("members").doc(CASHIER_UID)
+      .update({ isActive: false });
+  });
+  await assertFails(memberships(cashierDb, CASHIER_UID));
+  await assertSucceeds(discovery.doc("biz_1").get());
+  await assertFails(biz.get());
+  await assertSucceeds(cashierDb.collection("businesses").doc("biz_2").get());
+  await assertFails(oldList(cashierDb, CASHIER_UID));
+  assert.equal((await assertSucceeds(owned(ownerDb, ALICE_UID))).size, 1);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const ref = ctx.firestore().collection("businesses").doc("biz_1");
+    await ref.collection("members").doc(CASHIER_UID).update({ isActive: true });
+    await ref.update({ memberUids: [ALICE_UID] });
+  });
+  await assertFails(memberships(cashierDb, CASHIER_UID));
+  await assertFails(biz.get());
+  await assertSucceeds(cashierDb.collection("businesses").doc("biz_2").get());
+  await assertFails(oldList(cashierDb, CASHIER_UID));
+});
+
 // 1. Unauthenticated access rejection
 test("Unauthenticated user cannot read or write businesses, products, or sales", async () => {
   await seedBusiness();

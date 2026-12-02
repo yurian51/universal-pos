@@ -5,6 +5,38 @@ const { HttpsError, onCall } = require("firebase-functions/v2/https");
 initializeApp();
 const db = getFirestore(undefined, "ai-studio-android-universa-d0ae9c0b-36a0-436b-a415-82a818a9e605");
 
+async function listActiveBusinessIds(firestore, uid) {
+  const members = await firestore.collectionGroup("members")
+    .where("userId", "==", uid).where("isActive", "==", true).get();
+  const references = members.docs.flatMap((member) => {
+    const business = member.ref.parent.parent;
+    return member.id === uid && business?.parent.path === "businesses" ? [business] : [];
+  });
+  const allowed = [];
+  for (let offset = 0; offset < references.length; offset += 100) {
+    const businesses = await firestore.getAll(...references.slice(offset, offset + 100));
+    for (const business of businesses) {
+      const data = business.data();
+      if (business.exists && (data.ownerId === uid ||
+          (Array.isArray(data.memberUids) && data.memberUids.includes(uid)))) {
+        allowed.push(business.id);
+      }
+    }
+  }
+  return [...new Set(allowed)];
+}
+
+function assertDiscoveryAuth(auth) {
+  if (!auth?.uid || auth.token?.email_verified !== true) {
+    throw new HttpsError("unauthenticated", "Sign in with a verified email to list businesses.");
+  }
+  return auth.uid;
+}
+
+exports.listMyBusinessIds = onCall({ region: "us-central1" }, async (request) => {
+  return { businessIds: await listActiveBusinessIds(db, assertDiscoveryAuth(request.auth)) };
+});
+
 function normalizeCode(value) {
   if (typeof value !== "string") return "";
   return value.trim().toUpperCase();
@@ -214,4 +246,4 @@ exports.releasePromoUse = onCall({ region: "us-central1" }, async (request) => {
   });
 });
 
-exports.__test = { businessToday, findPromo, normalizeCode, assertPromoWindow, assertDiscountMatchesPromo, getPromoMaxUses };
+exports.__test = { businessToday, findPromo, normalizeCode, assertPromoWindow, assertDiscountMatchesPromo, getPromoMaxUses, assertDiscoveryAuth, listActiveBusinessIds };

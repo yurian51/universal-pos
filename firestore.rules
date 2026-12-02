@@ -915,6 +915,13 @@ service cloud.firestore {
                        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'activeBusinessId', 'activeBranchId', 'language', 'photoPath', 'updatedAt']);
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
 
+      match /business_discovery/{businessId} {
+        allow get, list: if isSignedIn() && request.auth.uid == userId;
+        allow create, update: if isSignedIn() && request.auth.uid == userId && isValidId(businessId) &&
+                                 incoming().keys().hasOnly(['businessId']) && incoming().businessId == businessId;
+        allow delete: if isSignedIn() && request.auth.uid == userId && isValidId(businessId);
+      }
+
       match /announcement_reads/{announcementId} {
         allow get, list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
         allow create, update: if isSignedIn() &&
@@ -949,7 +956,7 @@ service cloud.firestore {
     // -------------------------------------------------------------------------
     match /businesses/{businessId} {
       allow get: if isPlatformAdmin() || (isValidId(businessId) && isActiveMember(businessId));
-      allow list: if isPlatformAdmin() || (isSignedIn() && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
+      allow list: if isPlatformAdmin() || (isSignedIn() && existing().ownerId == request.auth.uid);
       allow create: if isSignedIn() &&
                        isValidId(businessId) &&
                        incoming().ownerId == request.auth.uid &&
