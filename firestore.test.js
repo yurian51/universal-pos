@@ -653,14 +653,24 @@ test("Completed sale cannot be deleted or edited arbitrarily, and refund require
   await assertFails(ownerSaleRef.update({ status: "REFUNDED", refundedMinor: -1, updatedAt: nowTs() }));
   await assertFails(ownerSaleRef.update({ status: "REFUNDED", refundedMinor: 11800, notes: "x".repeat(301), updatedAt: nowTs() }));
 
-  // Valid refund state transition succeeds for owner
-  await assertSucceeds(
-    ownerSaleRef.update({
-      status: "REFUNDED",
-      refundedMinor: 11800,
-      updatedAt: nowTs(),
-    })
-  );
+  // Refunds and the corresponding sale update must be committed together.
+  const refundRef = aliceDb.collection("businesses").doc("biz_1").collection("refunds").doc("refund_001");
+  const refund = {
+    businessId: "biz_1", ownerId: ALICE_UID, memberUids: [ALICE_UID, CASHIER_UID],
+    saleId: "sale_001", receiptNumber: "RCP-2026-0001", branchId: "branch_main",
+    processedByUid: ALICE_UID, reason: "Customer return", amountMinor: 11800,
+    isExchange: false, createdAt: nowTs(),
+  };
+  await assertFails(refundRef.set(refund));
+  await assertFails(ownerSaleRef.update({ status: "REFUNDED", refundedMinor: 11800, lastRefundId: "refund_001", updatedAt: nowTs() }));
+  const badBatch = aliceDb.batch();
+  badBatch.set(refundRef, { ...refund, amountMinor: 11799 });
+  badBatch.update(ownerSaleRef, { status: "REFUNDED", refundedMinor: 11800, lastRefundId: "refund_001", updatedAt: nowTs() });
+  await assertFails(badBatch.commit());
+  const batch = aliceDb.batch();
+  batch.set(refundRef, refund);
+  batch.update(ownerSaleRef, { status: "REFUNDED", refundedMinor: 11800, lastRefundId: "refund_001", updatedAt: nowTs() });
+  await assertSucceeds(batch.commit());
 
   // Terminal state lock: once REFUNDED, cannot update again
   await assertFails(
@@ -670,6 +680,34 @@ test("Completed sale cannot be deleted or edited arbitrarily, and refund require
       updatedAt: nowTs(),
     })
   );
+});
+
+test("Sales permissions reject hidden discounts, unauthorized reads and held-sale completion", async () => {
+  await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
+  const db = verifiedAuthContext(CASHIER_UID).firestore();
+  const business = db.collection("businesses").doc("biz_1");
+  const sale = {
+    businessId: "biz_1", ownerId: ALICE_UID, memberUids: [ALICE_UID, CASHIER_UID],
+    receiptNumber: "RCP-TEST", idempotencyKey: "idem_test", branchId: "br_1",
+    cashierUid: CASHIER_UID, cashierName: "Carol", status: "COMPLETED",
+    subtotalMinor: 10000, discountMinor: 1000, taxMinor: 0, totalMinor: 9000,
+    paidMinor: 9000, balanceMinor: 0, refundedMinor: 0, costOfGoodsMinor: 5000,
+    paymentSummary: "CASH", syncStatus: "SYNCHRONIZED",
+    items: [{ productId: "prod_1", name: "Item", qty: 1, unitPriceMinor: 10000 }],
+    createdAt: nowTs(), updatedAt: nowTs(),
+  };
+  await assertFails(business.collection("sales").doc("discounted").set(sale));
+  const held = business.collection("sales").doc("held");
+  await assertSucceeds(held.set({ ...sale, status: "HELD", discountMinor: 0 }));
+  await assertFails(held.update({ status: "COMPLETED", updatedAt: nowTs() }));
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("businesses").doc("biz_1").collection("members").doc(CASHIER_UID)
+      .update({ permissions: ["CREATE_SALES"] });
+  });
+  await assertFails(held.get());
+  await assertFails(business.collection("sales").where("memberUids", "array-contains", CASHIER_UID).get());
+  await assertFails(business.collection("payments").doc("any").get());
+  await assertFails(business.collection("refunds").doc("any").get());
 });
 
 test("Promo-coded sales require a server-created reservation tied to the cashier", async () => {
@@ -1025,7 +1063,7 @@ test("Enterprise RBAC roles, dining tables, and quotation conversion pass rules"
     })
   );
 
-  await assertSucceeds(
+  await assertFails(
     quoteRef.update({
       status: "COMPLETED",
       paidMinor: 23600,
@@ -1034,6 +1072,7 @@ test("Enterprise RBAC roles, dining tables, and quotation conversion pass rules"
       updatedAt: nowTs(),
     })
   );
+  await assertSucceeds(quoteRef.update({ status: "CANCELLED", notes: "Converted to sale", updatedAt: nowTs() }));
 });
 
 // 13. Server-side RBAC enforcement & expense immutability
@@ -1181,13 +1220,18 @@ test("Cashier cannot create chart accounts, record unauthorized expenses, or mut
     });
   });
   const managerDb = verifiedAuthContext(MANAGER_UID).firestore();
-  await assertSucceeds(
-    managerDb.collection("businesses").doc("biz_1").collection("sales").doc("sale_mgr_1").update({
-      status: "REFUNDED",
-      refundedMinor: 11800,
-      updatedAt: nowTs(),
-    })
-  );
+  const mgrBiz = managerDb.collection("businesses").doc("biz_1");
+  const refundBatch = managerDb.batch();
+  refundBatch.set(mgrBiz.collection("refunds").doc("refund_mgr_1"), {
+    businessId: "biz_1", ownerId: ALICE_UID, memberUids: [ALICE_UID, CASHIER_UID, MANAGER_UID],
+    saleId: "sale_mgr_1", receiptNumber: "RCP-2026-0099", branchId: "br_1",
+    processedByUid: MANAGER_UID, reason: "Customer return", amountMinor: 11800,
+    isExchange: false, createdAt: nowTs(),
+  });
+  refundBatch.update(mgrBiz.collection("sales").doc("sale_mgr_1"), {
+    status: "REFUNDED", refundedMinor: 11800, lastRefundId: "refund_mgr_1", updatedAt: nowTs(),
+  });
+  await assertSucceeds(refundBatch.commit());
 });
 
 // 14. Innovation Engine collections: tenant isolation, RBAC gating & immutability
@@ -2302,6 +2346,8 @@ test("Business timeFormat, product itemType/description, party payment allocatio
     updatedAt: nowTs(),
   }));
 
+  await assertFails(saleRef.update({ dueAmountMinor: 0, paidMinor: 4000, updatedAt: nowTs() }));
+  await assertFails(saleRef.update({ dueAmountMinor: 1000, paidMinor: 8000, updatedAt: nowTs() }));
   await assertSucceeds(saleRef.update({
     dueAmountMinor: 2000,
     paidMinor: 8000,

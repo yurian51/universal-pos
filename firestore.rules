@@ -1405,7 +1405,16 @@ service cloud.firestore {
         allow delete: if false;
       }
 
-      function canUpdateSale(bizId) {
+      function validRefundForSale(bizId, saleId, next, prev) {
+        let refundId = next.get('lastRefundId', '');
+        let refundPath = /databases/$(database)/documents/businesses/$(bizId)/refunds/$(refundId);
+        return isValidId(refundId) && !exists(refundPath) &&
+               getAfter(refundPath).data.saleId == saleId &&
+               getAfter(refundPath).data.amountMinor == next.refundedMinor - prev.refundedMinor &&
+               getAfter(refundPath).data.processedByUid == request.auth.uid;
+      }
+
+      function canUpdateSale(bizId, saleId) {
         let next = request.resource.data;
         let prev = resource.data;
         let affected = next.diff(prev).affectedKeys();
@@ -1420,15 +1429,18 @@ service cloud.firestore {
                (
                  (
                    prev.status in ['HELD', 'QUOTATION'] &&
-                   next.status in ['HELD', 'QUOTATION', 'COMPLETED', 'CANCELLED'] &&
+                   next.status in ['HELD', 'QUOTATION', 'CANCELLED'] &&
                    affected.hasOnly(['customerId', 'customerName', 'status', 'subtotalMinor', 'discountMinor', 'taxMinor', 'totalMinor', 'paidMinor', 'dueAmountMinor', 'balanceMinor', 'costOfGoodsMinor', 'paymentSummary', 'syncStatus', 'items', 'notes', 'prescriptionRef', 'tableName', 'updatedAt']) &&
+                   (next.discountMinor == 0 || hasPermission(bizId, 'APPLY_DISCOUNTS')) &&
                    subdocHasAnyPerm(bizId, prev, ['CREATE_SALES', 'EDIT_TRANSACTIONS'])
                  ) ||
                  (
                    prev.status in ['COMPLETED', 'PARTIALLY_REFUNDED'] &&
                    next.status in ['PARTIALLY_REFUNDED', 'REFUNDED'] &&
-                   next.refundedMinor >= prev.refundedMinor &&
-                   affected.hasOnly(['status', 'refundedMinor', 'notes', 'updatedAt']) &&
+                   next.refundedMinor > prev.refundedMinor &&
+                   next.status == (next.refundedMinor == next.totalMinor ? 'REFUNDED' : 'PARTIALLY_REFUNDED') &&
+                   affected.hasOnly(['status', 'refundedMinor', 'lastRefundId', 'notes', 'updatedAt']) &&
+                   validRefundForSale(bizId, saleId, next, prev) &&
                    subdocHasAnyPerm(bizId, prev, ['PROCESS_REFUNDS'])
                  ) ||
                  (
@@ -1442,7 +1454,10 @@ service cloud.firestore {
                  (
                    !(prev.status in ['REFUNDED', 'CANCELLED']) &&
                    affected.hasOnly(['dueAmountMinor', 'paidMinor', 'updatedAt']) &&
-                   next.paidMinor >= prev.paidMinor &&
+                   next.paidMinor > prev.paidMinor &&
+                   prev.get('dueAmountMinor', 0) > 0 &&
+                   next.get('dueAmountMinor', 0) < prev.get('dueAmountMinor', 0) &&
+                   next.paidMinor - prev.paidMinor == prev.get('dueAmountMinor', 0) - next.get('dueAmountMinor', 0) &&
                    subdocHasAnyPerm(bizId, prev, ['CREATE_SALES', 'ACCESS_FINANCIALS', 'MANAGE_ACCOUNTING'])
                  ) ||
                  (
@@ -1483,8 +1498,11 @@ service cloud.firestore {
 
       function hasSaleMemberPermissions(bizId, saleData) {
         let member = memberData(bizId);
-        return memberAllows(member, ['CREATE_SALES']) &&
-               (saleData.get('promoCode', '') == '' || memberAllows(member, ['APPLY_DISCOUNTS']));
+        return member.isActive == true && (
+          member.role in ['PLATFORM_SUPER_ADMIN', 'ORGANIZATION_OWNER', 'BUSINESS_OWNER', 'SUPER_ADMIN'] ||
+          (member.permissions.hasAny(['CREATE_SALES']) &&
+           ((saleData.discountMinor == 0 && saleData.get('promoCode', '') == '') || member.permissions.hasAny(['APPLY_DISCOUNTS'])))
+        );
       }
 
       function hasSaleCreatePermissions(bizId, saleData) {
@@ -1508,8 +1526,8 @@ service cloud.firestore {
 
       // Sales (Never silently deletable; terminal states locked)
       match /sales/{saleId} {
-        allow get: if isPlatformAdmin() || (isSignedIn() && isValidId(businessId) && isValidId(saleId) && canGetBusinessSubdoc(businessId));
-        allow list: if isPlatformAdmin() || (isActiveMember(businessId) && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
+        allow get: if isPlatformAdmin() || (isSignedIn() && isValidId(businessId) && isValidId(saleId) && canGetBusinessSubdoc(businessId) && hasPermission(businessId, 'VIEW_SALES'));
+        allow list: if isPlatformAdmin() || (hasPermission(businessId, 'VIEW_SALES') && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(saleId) &&
                          isValidSale(incoming()) &&
@@ -1519,14 +1537,14 @@ service cloud.firestore {
                          hasBusinessTenantFields(incoming(), businessId);
         allow update: if isSignedIn() &&
                          isValidId(businessId) && isValidId(saleId) &&
-                         canUpdateSale(businessId);
+                         canUpdateSale(businessId, saleId);
         allow delete: if false;
       }
 
       // Payments (Never silently deletable; reconciliation gated by finance permission)
       match /payments/{paymentId} {
-        allow get: if isPlatformAdmin() || (isSignedIn() && isValidId(businessId) && isValidId(paymentId) && canGetBusinessSubdoc(businessId));
-        allow list: if isPlatformAdmin() || (isActiveMember(businessId) && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
+        allow get: if isPlatformAdmin() || (isSignedIn() && isValidId(businessId) && isValidId(paymentId) && canGetBusinessSubdoc(businessId) && hasPermission(businessId, 'VIEW_SALES'));
+        allow list: if isPlatformAdmin() || (hasPermission(businessId, 'VIEW_SALES') && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(paymentId) &&
                          isValidPayment(incoming()) &&
@@ -1548,12 +1566,18 @@ service cloud.firestore {
 
       // Refunds (Immutable Ledger)
       match /refunds/{refundId} {
-        allow get: if isPlatformAdmin() || (isSignedIn() && isValidId(businessId) && isValidId(refundId) && canGetBusinessSubdoc(businessId));
-        allow list: if isPlatformAdmin() || (isActiveMember(businessId) && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
+        allow get: if isPlatformAdmin() || (isSignedIn() && isValidId(businessId) && isValidId(refundId) && canGetBusinessSubdoc(businessId) && hasPermission(businessId, 'VIEW_SALES'));
+        allow list: if isPlatformAdmin() || (hasPermission(businessId, 'VIEW_SALES') && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(refundId) &&
                          isValidRefund(incoming()) &&
                          incoming().processedByUid == request.auth.uid &&
+                         exists(/databases/$(database)/documents/businesses/$(businessId)/sales/$(incoming().saleId)) &&
+                         getAfter(/databases/$(database)/documents/businesses/$(businessId)/sales/$(incoming().saleId)).data.get('lastRefundId', '') == refundId &&
+                         getAfter(/databases/$(database)/documents/businesses/$(businessId)/sales/$(incoming().saleId)).data.refundedMinor ==
+                           get(/databases/$(database)/documents/businesses/$(businessId)/sales/$(incoming().saleId)).data.refundedMinor + incoming().amountMinor &&
+                         incoming().receiptNumber == get(/databases/$(database)/documents/businesses/$(businessId)/sales/$(incoming().saleId)).data.receiptNumber &&
+                         incoming().branchId == get(/databases/$(database)/documents/businesses/$(businessId)/sales/$(incoming().saleId)).data.branchId &&
                          hasPermission(businessId, 'PROCESS_REFUNDS') &&
                          hasBusinessTenantFields(incoming(), businessId);
         allow update, delete: if false;

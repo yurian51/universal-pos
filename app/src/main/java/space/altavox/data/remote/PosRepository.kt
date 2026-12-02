@@ -4544,6 +4544,7 @@ class PosRepository(
                     mapOf(
                         "refundedMinor" to newRefunded,
                         "status" to newStatus,
+                        "lastRefundId" to refundId,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
