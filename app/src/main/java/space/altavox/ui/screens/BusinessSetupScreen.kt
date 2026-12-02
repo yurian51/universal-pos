@@ -280,6 +280,7 @@ fun BusinessSetupScreen(
 ) {
     var businessName by remember(business.id) { mutableStateOf(business.name) }
     var selectedBusinessType by remember(business.id) { mutableStateOf("") }
+    var businessCategory by remember(business.id) { mutableStateOf("") }
     var selectedMarket by remember(business.id, business.country, business.currency) {
         mutableStateOf(setupMarkets.firstOrNull { it.currency == business.currency || it.country == business.country } ?: setupMarkets.first())
     }
@@ -382,6 +383,7 @@ fun BusinessSetupScreen(
                     label = { Text(if (isSwahili) "Jina la biashara *" else "Business name *") },
                     singleLine = true
                 )
+                BusinessCategoryField(value = businessCategory, onValueChange = { businessCategory = it }, isSwahili = isSwahili)
                 Text(
                     if (isSwahili) "Nchi na sarafu" else "Country and currency",
                     style = MaterialTheme.typography.labelLarge,
@@ -521,7 +523,7 @@ fun BusinessSetupScreen(
                         val updatedBusiness = business.copy(
                             name = businessName.trim(),
                             businessType = selectedBusinessType,
-                            businessCategory = selectedBusinessType,
+                            businessCategory = businessCategory.trim().ifBlank { selectedBusinessType },
                             industryProfiles = (business.industryProfiles + listOfNotNull(profile?.name)).distinct(),
                             country = selectedMarket.country,
                             currency = selectedMarket.currency,

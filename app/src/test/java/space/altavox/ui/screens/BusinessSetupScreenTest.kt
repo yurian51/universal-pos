@@ -7,6 +7,8 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import space.altavox.domain.model.Business
@@ -61,6 +63,12 @@ class BusinessSetupScreenTest {
             .assertIsSelected()
 
         composeRule.onNodeWithTag("business_setup_screen")
+            .performScrollToNode(hasTestTag("business_category_choose"))
+        composeRule.onNodeWithTag("business_category_choose").performClick()
+        composeRule.onNodeWithTag("business_category_search").performTextInput("wakala wa pesa")
+        composeRule.onNodeWithText("Wakala wa pesa kwa simu").performClick()
+
+        composeRule.onNodeWithTag("business_setup_screen")
             .performScrollToNode(hasTestTag("setup_market_kes"))
         composeRule.onNodeWithTag("setup_market_kes").performClick()
 
@@ -74,6 +82,7 @@ class BusinessSetupScreenTest {
 
         val saved = requireNotNull(savedBusiness)
         assertEquals("Restaurant", saved.businessType)
+        assertEquals("Mobile Money Agency", saved.businessCategory)
         assertEquals("Kenya", saved.country)
         assertEquals("KES", saved.currency)
         assertEquals(1600L, saved.taxRateBps)
