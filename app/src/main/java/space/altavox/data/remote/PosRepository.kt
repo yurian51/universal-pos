@@ -350,8 +350,21 @@ class PosRepository(
                 DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
             )
             if (existingUser != null && existingUser.activeBusinessId.isNotBlank()) {
-                upsertUserDirectoryEntry(uid, existingUser.displayName.ifBlank { displayName }, email.ifBlank { existingUser.email })
-                return Result.success(existingUser)
+                val activeBizAccessible = try {
+                    db.collection("businesses")
+                        .document(existingUser.activeBusinessId)
+                        .get()
+                        .await()
+                        .exists()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    !e.isFirestorePermissionDenied()
+                }
+                if (activeBizAccessible) {
+                    upsertUserDirectoryEntry(uid, existingUser.displayName.ifBlank { displayName }, email.ifBlank { existingUser.email })
+                    return Result.success(existingUser)
+                }
             }
 
             val existingBiz = findAccessibleBusiness(uid)

@@ -182,7 +182,10 @@ import space.altavox.ui.screens.engines.PulseStudioScreen
 import space.altavox.ui.screens.engines.TreasuryCommandScreen
 import space.altavox.ui.screens.engines.VoiceCommerceDialog
 import space.altavox.ui.theme.LocalPosColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class NavGroup(val title: String) {
     ADMIN("SUPER ADMIN"),
@@ -319,16 +322,24 @@ fun PosAppScaffold(
                 ) == PackageManager.PERMISSION_GRANTED
                 if (!granted) {
                     askedNotifPerm = true
+                    androidx.compose.runtime.withFrameNanos { }
+                    delay(400L)
                     notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
             }
-            inventoryMonitorScheduler.schedulePeriodicMonitor(
-                businessId = biz.id,
-                businessName = biz.name,
-                thresholdOverride = prefs.lowStockThresholdOverride
-            )
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    inventoryMonitorScheduler.schedulePeriodicMonitor(
+                        businessId = biz.id,
+                        businessName = biz.name,
+                        thresholdOverride = prefs.lowStockThresholdOverride
+                    )
+                }
+            }
         } else {
-            inventoryMonitorScheduler.cancelMonitor(biz.id)
+            withContext(Dispatchers.IO) {
+                runCatching { inventoryMonitorScheduler.cancelMonitor(biz.id) }
+            }
         }
     }
 
@@ -1447,6 +1458,7 @@ fun PosAppScaffold(
             prefsStore = prefsStore,
             onDismiss = { viewModel.dismissLastReceipt() },
             pendingSyncCount = totalPendingSync,
+            isSwahili = state.language == "sw",
             onNewSale = {
                 viewModel.dismissLastReceipt()
                 activeDest = PosNavDestination.POS

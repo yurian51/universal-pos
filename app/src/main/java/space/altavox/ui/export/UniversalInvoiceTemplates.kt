@@ -24,8 +24,9 @@ import org.json.JSONObject
 
 enum class InvoiceTemplateCategory(val label: String, val swLabel: String) {
     PROFESSIONAL("Professional", "Kitaalamu"),
-    MINIMAL("Minimal", "Rahisi"),
-    CLASSIC("Classic", "Klasiki")
+    TAX_FOCUSED("Tax & Ledger", "Kodi na Rejesta"),
+    PREMIUM("Premium", "Bora Zaidi"),
+    MINIMAL("Minimal", "Rahisi")
 }
 
 enum class UniversalInvoiceTemplateStyle(
@@ -417,6 +418,11 @@ object UniversalInvoiceTemplateEngine {
             idempotencyRef = doc.id.take(14)
         )
     }
+
+    private fun readInvoicePrintOptions(business: Business): JSONObject =
+        runCatching {
+            business.invoicePrintSettingsJson.takeIf { it.isNotBlank() }?.let(::JSONObject)
+        }.getOrNull() ?: JSONObject()
 
     fun buildStyledHtml(
         business: Business,

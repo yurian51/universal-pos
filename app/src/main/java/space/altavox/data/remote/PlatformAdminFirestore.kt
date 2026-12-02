@@ -39,7 +39,7 @@ internal fun <T> CollectionReference.resilientAdminSnapshotsFlow(
     platformAdmin: Boolean,
     onPrimarySuccess: () -> Unit = {},
     onPermissionFallback: () -> Unit = {},
-    mapper: (QuerySnapshot) -> T
+    mapper: suspend (QuerySnapshot) -> T
 ): Flow<T> {
     if (!platformAdmin) {
         return whereArrayContains("memberUids", uid)

@@ -979,6 +979,7 @@ fun ReceiptPreviewDialog(
     prefsStore: PosPreferencesStore? = null,
     onDismiss: () -> Unit,
     pendingSyncCount: Int = 0,
+    isSwahili: Boolean = false,
     onNewSale: (() -> Unit)? = null
 ) {
     val context = LocalContext.current

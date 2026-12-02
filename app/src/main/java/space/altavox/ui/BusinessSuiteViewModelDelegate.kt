@@ -23,6 +23,7 @@ import space.altavox.domain.model.Supplier
 import space.altavox.domain.model.TaxGroup
 import space.altavox.domain.model.TaxRate
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
@@ -31,6 +32,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -121,7 +123,7 @@ class BusinessSuiteViewModelDelegate(
                 )
             }
         }
-    }.stateIn(
+    }.flowOn(Dispatchers.Default).stateIn(
         scope = scope,
         started = SharingStarted.WhileSubscribed(5000L),
         initialValue = BusinessSuiteUiState()

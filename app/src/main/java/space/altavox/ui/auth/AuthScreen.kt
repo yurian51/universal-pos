@@ -63,6 +63,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -72,7 +73,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -82,6 +82,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -112,7 +113,11 @@ fun AuthScreen(
 
     LaunchedEffect(Unit) {
         withFrameNanos { }
-        val manager = runCatching { CredentialManager.create(context) }.getOrNull()
+        withFrameNanos { }
+        delay(450L)
+        val manager = withContext(Dispatchers.IO) {
+            runCatching { CredentialManager.create(context) }.getOrNull()
+        }
         credentialManager = manager
         manager?.let { authViewModel.attemptAutoSignIn(context, it) }
     }
@@ -204,17 +209,26 @@ fun AuthScreenContent(
                 )
             )
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(AzurePrimary500.copy(alpha = 0.16f), Color.Transparent),
-                    center = Offset(size.width * 0.18f, size.height * 0.16f),
-                    radius = size.maxDimension * 0.48f
-                ),
-                radius = size.maxDimension * 0.48f,
-                center = Offset(size.width * 0.18f, size.height * 0.16f)
-            )
-        }
+        Spacer(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val glowCenter = Offset(size.width * 0.18f, size.height * 0.16f)
+                    val glowRadius = size.maxDimension * 0.48f
+                    val glowBrush = Brush.radialGradient(
+                        colors = listOf(AzurePrimary500.copy(alpha = 0.16f), Color.Transparent),
+                        center = glowCenter,
+                        radius = glowRadius
+                    )
+                    onDrawBehind {
+                        drawCircle(
+                            brush = glowBrush,
+                            radius = glowRadius,
+                            center = glowCenter
+                        )
+                    }
+                }
+        )
 
         BoxWithConstraints(
             modifier = Modifier

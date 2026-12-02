@@ -47,6 +47,7 @@ import space.altavox.domain.model.VoiceActionType
 import space.altavox.domain.model.VoiceIntentResult
 import space.altavox.domain.model.WarrantyRecord
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -58,6 +59,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -98,6 +100,12 @@ data class EngineRemoteBundle(
     val qhseEvents: List<QhseEvent> = emptyList()
 )
 
+private val EMPTY_BUSINESS_HEALTH_EVALUATION: BusinessHealthEvaluation by lazy {
+    BusinessHealthEngine.evaluate(
+        null, BiSnapshot(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), 0
+    )
+}
+
 data class EngineUiState(
     val activeProfiles: Set<IndustryProfile> = setOf(IndustryProfile.RETAIL),
     val biSnapshot: BiSnapshot = BiSnapshot(),
@@ -120,9 +128,7 @@ data class EngineUiState(
     val conversations: List<ConversationChannel> = emptyList(),
     val activeConversationId: String = "ch_general",
     val teamMessages: List<TeamMessage> = emptyList(),
-    val healthEvaluation: BusinessHealthEvaluation = BusinessHealthEngine.evaluate(
-        null, BiSnapshot(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), 0
-    ),
+    val healthEvaluation: BusinessHealthEvaluation = EMPTY_BUSINESS_HEALTH_EVALUATION,
     val healthSnapshots: List<BusinessHealthSnapshot> = emptyList(),
     val marketplaceCatalog: List<MarketplaceAppSpec> = MarketplaceCatalogEngine.catalog,
     val integrationConnections: List<IntegrationConnection> = emptyList(),
@@ -292,7 +298,7 @@ class EngineViewModelDelegate(
             analystRemoteEnvironmentId = loc.analystRemoteEnvironmentId,
             analystActivityLog = loc.analystActivityLog
         )
-    }.stateIn(scope, SharingStarted.WhileSubscribed(5000L), EngineUiState())
+    }.flowOn(Dispatchers.Default).stateIn(scope, SharingStarted.WhileSubscribed(5000L), EngineUiState())
 
     fun reportQhseEvent(draft: QhseEvent) {
         val pos = baseStateFlow.value
