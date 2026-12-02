@@ -650,6 +650,9 @@ test("Completed sale cannot be deleted or edited arbitrarily, and refund require
     })
   );
 
+  await assertFails(ownerSaleRef.update({ status: "REFUNDED", refundedMinor: -1, updatedAt: nowTs() }));
+  await assertFails(ownerSaleRef.update({ status: "REFUNDED", refundedMinor: 11800, notes: "x".repeat(301), updatedAt: nowTs() }));
+
   // Valid refund state transition succeeds for owner
   await assertSucceeds(
     ownerSaleRef.update({
@@ -721,7 +724,34 @@ test("Promo-coded sales require a server-created reservation tied to the cashier
     await ctx.firestore().collection("businesses").doc("biz_1").collection("promo_redemptions")
       .doc("sale_promo_001").update({ expiresAt: new Date(Date.now() + 60_000) });
   });
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("businesses").doc("biz_1").collection("members").doc(CASHIER_UID)
+      .update({ permissions: ["VIEW_SALES", "CREATE_SALES"] });
+  });
+  await assertFails(saleRef.set(saleData));
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("businesses").doc("biz_1").collection("members").doc(CASHIER_UID)
+      .update({ permissions: ["VIEW_SALES", "CREATE_SALES", "APPLY_DISCOUNTS"] });
+  });
   await assertSucceeds(saleRef.set(saleData));
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("businesses").doc("biz_1").collection("promo_redemptions")
+      .doc("sale_promo_full").set({
+        businessId: "biz_1", saleId: "sale_promo_full", uid: CASHIER_UID,
+        promoCode: "SAVE5", expiresAt: new Date(Date.now() + 60_000),
+      });
+  });
+  await assertSucceeds(cashierDb.collection("businesses").doc("biz_1").collection("sales").doc("sale_promo_full").set({
+    ...saleData,
+    receiptNumber: "RCP-PROMO-FULL",
+    idempotencyKey: "idem_promo_full",
+    customerId: "cust_1", customerName: "Customer", customerPhone: "12345", repeatVisitCouponCode: "",
+    dueAmountMinor: 0, notes: "", prescriptionRef: "", tableName: "", invoicePrefix: "",
+    dueDateIso: "", transactionTimeLabel: "", taxEnabled: true, additionalChargeLabel: "",
+    additionalChargeMinor: 0, roundOffMinor: 0, discountAppliedBy: "Carol",
+    voidReason: "", voidedByUid: "", voidedByName: "",
+  }));
 });
 
 // 8. Immutable ledger collections (audit_logs, stock_movements, refunds)
@@ -1262,7 +1292,9 @@ test("Engine collections enforce tenant isolation, RBAC permissions, and immutab
     })
   );
   // Receipts can append the authenticated member's own ID, but cannot forge another reader.
-  await assertSucceeds(msgRef.update({ readByUids: [ALICE_UID, CASHIER_UID] }));
+  await assertFails(msgRef.update({ readByUids: [ALICE_UID, CASHIER_UID] }));
+  await assertSucceeds(cashierDb.collection("businesses").doc("biz_1").collection("team_messages").doc("msg_1")
+    .update({ readByUids: [ALICE_UID, CASHIER_UID] }));
   await assertFails(msgRef.update({ readByUids: [ALICE_UID, CASHIER_UID, BOB_UID] }));
   // Cannot mutate message body after sending, only reactions, pinning or one's own read receipt.
   await assertFails(msgRef.update({ body: "Tampered history" }));
@@ -1468,7 +1500,9 @@ test("private DM channels and messages are readable only by their two active par
   }));
   await assertSucceeds(businessRef(managerDb).collection("conversations").doc("dm_private_1").get());
   await assertSucceeds(businessRef(managerDb).collection("team_messages").doc("dm_message_1").get());
-  await assertSucceeds(dmMessageRef.update({ readByUids: [CASHIER_UID, DM_MANAGER_UID] }));
+  await assertFails(dmMessageRef.update({ readByUids: [CASHIER_UID, DM_MANAGER_UID] }));
+  await assertSucceeds(businessRef(managerDb).collection("team_messages").doc("dm_message_1")
+    .update({ readByUids: [CASHIER_UID, DM_MANAGER_UID] }));
   await assertFails(businessRef(ownerDb).collection("conversations").doc("dm_private_1").get());
   await assertFails(businessRef(ownerDb).collection("conversations").doc("dm_private_1").delete());
   await assertFails(businessRef(ownerDb).collection("team_messages").doc("dm_message_1").get());

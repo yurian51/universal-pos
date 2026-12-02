@@ -134,8 +134,8 @@ service cloud.firestore {
              isValidId(data.memberUids[1]) &&
              data.memberUids[0] != data.memberUids[1] &&
              request.auth.uid in data.memberUids &&
-             canUseCommandCenterForUid(businessId, data.memberUids[0]) &&
-             canUseCommandCenterForUid(businessId, data.memberUids[1]);
+             canUseCommandCenterForUid(businessId,
+               data.memberUids[0] == request.auth.uid ? data.memberUids[1] : data.memberUids[0]);
     }
 
     function messageMatchesConversation(businessId, messageData) {
@@ -238,7 +238,7 @@ service cloud.firestore {
     }
 
     function optStr(data, key, maxLen) {
-      let v = data.get(key, '');
+      let v = data.get(key, null);
       return v == null || (v is string && v.size() <= maxLen);
     }
 
@@ -467,49 +467,61 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
-    function isValidSale(data) {
+    function isValidSaleIdentity(data) {
       return sMax(data.receiptNumber, 64) && data.receiptNumber.size() >= 2 &&
              sMax(data.idempotencyKey, 128) && data.idempotencyKey.size() >= 4 &&
-             isValidId(data.branchId) &&
-             isValidId(data.cashierUid) &&
-             optStr(data, 'cashierName', 100) &&
-             optStr(data, 'customerId', 128) &&
-             optStr(data, 'customerName', 120) &&
-             optStr(data, 'customerPhone', 40) &&
+             isValidId(data.branchId) && isValidId(data.cashierUid) &&
+             optStr(data, 'cashierName', 100) && optStr(data, 'customerId', 128) &&
+             optStr(data, 'customerName', 120) && optStr(data, 'customerPhone', 40) &&
              optStr(data, 'repeatVisitCouponCode', 8) &&
              data.status in ['HELD', 'QUOTATION', 'COMPLETED', 'PARTIALLY_REFUNDED', 'REFUNDED', 'CANCELLED'] &&
-             (data.status != 'QUOTATION' || data.paidMinor == 0) &&
-             data.subtotalMinor is int && data.subtotalMinor >= 0 &&
+             (data.status != 'QUOTATION' || data.paidMinor == 0);
+    }
+
+    function isValidSaleAmounts(data) {
+      return data.subtotalMinor is int && data.subtotalMinor >= 0 &&
              data.discountMinor is int && data.discountMinor >= 0 &&
              data.taxMinor is int && data.taxMinor >= 0 &&
              data.totalMinor is int && data.totalMinor >= 0 &&
              data.paidMinor is int && data.paidMinor >= 0 &&
-             optIntGe0(data, 'dueAmountMinor') &&
-             data.balanceMinor is int &&
+             optIntGe0(data, 'dueAmountMinor') && data.balanceMinor is int &&
              data.refundedMinor is int && data.refundedMinor >= 0 && data.refundedMinor <= data.totalMinor &&
              data.costOfGoodsMinor is int && data.costOfGoodsMinor >= 0 &&
              optStr(data, 'paymentSummary', 200) &&
              data.syncStatus in ['SYNCHRONIZED', 'PENDING', 'FAILED', 'RECONCILIATION_REQUIRED'] &&
-             data.items is list && data.items.size() >= 1 && data.items.size() <= 100 &&
-             optStr(data, 'notes', 300) &&
-             optStr(data, 'prescriptionRef', 120) &&
-             optStr(data, 'tableName', 80) &&
-             optStr(data, 'invoicePrefix', 16) &&
-             optStr(data, 'dueDateIso', 32) &&
-             optStr(data, 'transactionTimeLabel', 32) &&
-             data.get('taxEnabled', true) is bool &&
-             optStr(data, 'additionalChargeLabel', 100) &&
-             optIntGe0(data, 'additionalChargeMinor') &&
-             data.get('roundOffMinor', 0) is int &&
-             optStr(data, 'discountAppliedBy', 100) &&
-             optStr(data, 'promoCode', 32) &&
-             data.get('discountSource', 'NONE') in ['NONE', 'MANUAL', 'PROMO', 'LOYALTY', 'REPEAT_COUPON'] &&
-             (!(data.get('discountSource', 'NONE') in ['PROMO', 'REPEAT_COUPON']) || data.get('promoCode', '').size() >= 2) &&
-             optStr(data, 'voidReason', 240) &&
-             optStr(data, 'voidedByUid', 128) &&
-             optStr(data, 'voidedByName', 100) &&
-             isValidTimestamp(data.createdAt) &&
-             isValidTimestamp(data.updatedAt);
+             data.items is list && data.items.size() >= 1 && data.items.size() <= 100;
+    }
+
+    function isValidSaleDetails(data) {
+      return (!data.keys().hasAny(['notes', 'prescriptionRef', 'tableName', 'invoicePrefix', 'dueDateIso', 'transactionTimeLabel']) ||
+              (optStr(data, 'notes', 300) && optStr(data, 'prescriptionRef', 120) &&
+               optStr(data, 'tableName', 80) && optStr(data, 'invoicePrefix', 16) &&
+               optStr(data, 'dueDateIso', 32) && optStr(data, 'transactionTimeLabel', 32))) &&
+             (!data.keys().hasAny(['taxEnabled', 'additionalChargeLabel', 'additionalChargeMinor', 'roundOffMinor']) ||
+              (data.get('taxEnabled', true) is bool && optStr(data, 'additionalChargeLabel', 100) &&
+               optIntGe0(data, 'additionalChargeMinor') && data.get('roundOffMinor', 0) is int)) &&
+             (!data.keys().hasAny(['discountAppliedBy', 'promoCode', 'discountSource']) ||
+              (optStr(data, 'discountAppliedBy', 100) && optStr(data, 'promoCode', 32) &&
+               data.get('discountSource', 'NONE') in ['NONE', 'MANUAL', 'PROMO', 'LOYALTY', 'REPEAT_COUPON'] &&
+               (!(data.get('discountSource', 'NONE') in ['PROMO', 'REPEAT_COUPON']) || data.get('promoCode', '').size() >= 2))) &&
+             (!data.keys().hasAny(['voidReason', 'voidedByUid', 'voidedByName']) ||
+              (optStr(data, 'voidReason', 240) && optStr(data, 'voidedByUid', 128) && optStr(data, 'voidedByName', 100)));
+    }
+
+    function isValidSale(data) {
+      return isValidSaleIdentity(data) && isValidSaleAmounts(data) && isValidSaleDetails(data) &&
+             isValidTimestamp(data.createdAt) && isValidTimestamp(data.updatedAt);
+    }
+
+    // Revalidate changed field groups to stay within Firestore's expression limit; unchanged legacy fields are not revalidated.
+    function isValidSaleUpdate(data, affected) {
+      return isValidTimestamp(data.createdAt) && isValidTimestamp(data.updatedAt) &&
+             (!affected.hasAny(['receiptNumber', 'idempotencyKey', 'branchId', 'cashierUid', 'cashierName', 'customerId', 'customerName', 'customerPhone', 'repeatVisitCouponCode', 'status', 'paidMinor']) ||
+              isValidSaleIdentity(data)) &&
+             (!affected.hasAny(['subtotalMinor', 'discountMinor', 'taxMinor', 'totalMinor', 'paidMinor', 'dueAmountMinor', 'balanceMinor', 'refundedMinor', 'costOfGoodsMinor', 'paymentSummary', 'syncStatus', 'items']) ||
+              isValidSaleAmounts(data)) &&
+             (!affected.hasAny(['notes', 'prescriptionRef', 'tableName', 'invoicePrefix', 'dueDateIso', 'transactionTimeLabel', 'taxEnabled', 'additionalChargeLabel', 'additionalChargeMinor', 'roundOffMinor', 'discountAppliedBy', 'promoCode', 'discountSource', 'voidReason', 'voidedByUid', 'voidedByName']) ||
+              isValidSaleDetails(data));
     }
 
     function isValidPayment(data) {
@@ -1404,7 +1416,7 @@ service cloud.firestore {
                next.receiptNumber == prev.receiptNumber &&
                next.idempotencyKey == prev.idempotencyKey &&
                next.cashierUid == prev.cashierUid &&
-               isValidSale(next) &&
+               isValidSaleUpdate(next, affected) &&
                (
                  (
                    prev.status in ['HELD', 'QUOTATION'] &&
@@ -1441,30 +1453,46 @@ service cloud.firestore {
                );
       }
 
+      function validRepeatCoupon(path, saleId, saleData) {
+        let coupon = get(path).data;
+        let updatedCoupon = getAfter(path).data;
+        return coupon.customerId == saleData.get('customerId', '') &&
+               coupon.usedAt == null && coupon.expiresAt is timestamp && coupon.expiresAt > request.time &&
+               updatedCoupon.usedBySaleId == saleId && updatedCoupon.usedAt == request.time;
+      }
+
+      function validPromoRedemption(path, bizId, saleId, promoCode) {
+        let reservation = get(path).data;
+        return reservation.businessId == bizId && reservation.saleId == saleId &&
+               reservation.uid == request.auth.uid && reservation.promoCode == promoCode &&
+               reservation.expiresAt is timestamp && reservation.expiresAt > request.time;
+      }
+
       function hasPromoReservation(bizId, saleId, saleData) {
         let promoCode = saleData.get('promoCode', '');
         let discountSource = saleData.get('discountSource', 'NONE');
         let reservationPath = /databases/$(database)/documents/businesses/$(bizId)/promo_redemptions/$(saleId);
         let couponPath = /databases/$(database)/documents/businesses/$(bizId)/coupons/$(promoCode);
         return promoCode == '' || (
-          hasPermission(bizId, 'APPLY_DISCOUNTS') &&
           promoCode is string && promoCode.size() >= 2 && promoCode.size() <= 32 &&
           (discountSource == 'REPEAT_COUPON'
-            ? exists(couponPath) &&
-              get(couponPath).data.customerId == saleData.get('customerId', '') &&
-              get(couponPath).data.usedAt == null &&
-              get(couponPath).data.expiresAt is timestamp &&
-              get(couponPath).data.expiresAt > request.time &&
-              getAfter(couponPath).data.usedBySaleId == saleId &&
-              getAfter(couponPath).data.usedAt == request.time
-            : exists(reservationPath) &&
-              get(reservationPath).data.businessId == bizId &&
-              get(reservationPath).data.saleId == saleId &&
-              get(reservationPath).data.uid == request.auth.uid &&
-              get(reservationPath).data.promoCode == promoCode &&
-              get(reservationPath).data.expiresAt is timestamp &&
-              get(reservationPath).data.expiresAt > request.time)
+            ? exists(couponPath) && validRepeatCoupon(couponPath, saleId, saleData)
+            : exists(reservationPath) && validPromoRedemption(reservationPath, bizId, saleId, promoCode))
         );
+      }
+
+      function hasSaleMemberPermissions(bizId, saleData) {
+        let member = memberData(bizId);
+        return memberAllows(member, ['CREATE_SALES']) &&
+               (saleData.get('promoCode', '') == '' || memberAllows(member, ['APPLY_DISCOUNTS']));
+      }
+
+      function hasSaleCreatePermissions(bizId, saleData) {
+        let biz = businessDoc(bizId).data;
+        return isSignedIn() && (biz.ownerId == request.auth.uid || (
+          request.auth.uid in biz.memberUids && exists(memberPath(bizId)) &&
+          hasSaleMemberPermissions(bizId, saleData)
+        ));
       }
 
       match /promo_usage/{promoId} {
@@ -1487,7 +1515,7 @@ service cloud.firestore {
                          isValidSale(incoming()) &&
                          hasPromoReservation(businessId, saleId, incoming()) &&
                          incoming().cashierUid == request.auth.uid &&
-                         hasPermission(businessId, 'CREATE_SALES') &&
+                         hasSaleCreatePermissions(businessId, incoming()) &&
                          hasBusinessTenantFields(incoming(), businessId);
         allow update: if isSignedIn() &&
                          isValidId(businessId) && isValidId(saleId) &&
@@ -1777,7 +1805,6 @@ service cloud.firestore {
                          incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 100 &&
                          incoming().channelType in ['DM', 'GROUP', 'BRANCH', 'CHANNEL', 'ALERTS'] &&
                          isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
-                         isActiveMember(businessId) &&
                          hasPermission(businessId, 'USE_COMMAND_CENTER') &&
                          (incoming().channelType == 'DM'
                            ? hasPrivateConversationTenantFields(incoming(), businessId)
@@ -1807,7 +1834,6 @@ service cloud.firestore {
                          incoming().readByUids.hasOnly([request.auth.uid]) &&
                          request.auth.uid in incoming().memberUids &&
                          isValidTimestamp(incoming().createdAt) &&
-                         isActiveMember(businessId) &&
                          hasPermission(businessId, 'USE_COMMAND_CENTER') &&
                          (messageIsPrivateDirectConversation(businessId, incoming())
                            ? hasPrivateConversationTenantFields(incoming(), businessId)
@@ -1819,7 +1845,7 @@ service cloud.firestore {
                          ((hasPermission(businessId, 'USE_COMMAND_CENTER') &&
                            !incoming().diff(existing()).affectedKeys().hasAny(['readByUids'])) ||
                           (incoming().diff(existing()).affectedKeys().hasOnly(['readByUids']) &&
-                           addsOwnReadReceipt(existing(), incoming())));
+                           canAppendOwnReadReceipt(existing(), incoming())));
         allow delete: if false;
       }
 
