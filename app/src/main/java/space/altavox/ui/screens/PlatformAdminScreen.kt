@@ -313,6 +313,12 @@ fun PlatformAdminScreen(
                     text = { Text(if (isSw) "Usalama" else "Security") },
                     modifier = Modifier.testTag("admin_tab_security")
                 )
+                Tab(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
+                    text = { Text(if (isSw) "Uchanganuzi" else "Intelligence") },
+                    modifier = Modifier.testTag("admin_tab_intelligence")
+                )
             }
         }
 
@@ -457,7 +463,7 @@ fun PlatformAdminScreen(
                 }
             }
 
-            else -> {
+            2 -> {
                 item {
                     Card(
                         shape = RoundedCornerShape(18.dp),
@@ -507,7 +513,101 @@ fun PlatformAdminScreen(
                     }
                 }
             }
+            else -> {
+                item {
+                    AdminIntelligencePanel(
+                        businesses = state.businesses,
+                        announcements = state.globalAnnouncements,
+                        currentUid = currentUid,
+                        isSw = isSw
+                    )
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun AdminIntelligencePanel(
+    businesses: List<Business>,
+    announcements: List<GlobalAnnouncement>,
+    currentUid: String,
+    isSw: Boolean
+) {
+    val posColors = LocalPosColors.current
+    val ownCount = businesses.count { it.ownerId == currentUid || currentUid in it.memberUids }
+    val externalCount = businesses.size - ownCount
+    val memberCount = businesses.sumOf { it.memberUids.distinct().size }
+    val branchReady = businesses.count { it.id.isNotBlank() && it.ownerId.isNotBlank() }
+    val categories = businesses.groupingBy { it.businessType.ifBlank { if (isSw) "Haijabainishwa" else "Unclassified" } }
+        .eachCount().entries.sortedByDescending { it.value }.take(6)
+    val countries = businesses.groupingBy { it.country.ifBlank { if (isSw) "Haijabainishwa" else "Unspecified" } }
+        .eachCount().entries.sortedByDescending { it.value }.take(6)
+    val currencies = businesses.groupingBy { it.currency.ifBlank { "TZS" } }.eachCount()
+    val published = announcements.count { it.status == "PUBLISHED" }
+    val drafts = announcements.size - published
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth().testTag("admin_intelligence_panel")) {
+        Text(if (isSw) "Muhtasari wa Jukwaa" else "Platform Intelligence", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text(
+            if (isSw) "Muonekano wa jumla wa ukuaji, muundo wa wateja na shughuli za usimamizi." else "A cross-platform view of tenant composition, reach and administrator activity.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            AdminMetricPill(if (isSw) "Biashara zako" else "Your workspaces", "$ownCount")
+            AdminMetricPill(if (isSw) "Wateja wengine" else "Other tenants", "$externalCount")
+            AdminMetricPill(if (isSw) "Watumiaji wanachama" else "Memberships", "$memberCount")
+            AdminMetricPill(if (isSw) "Matangazo hai" else "Live broadcasts", "$published")
+        }
+        AdminInsightBreakdownCard(
+            title = if (isSw) "Aina za Biashara Zinazoongoza" else "Top Business Categories",
+            entries = categories.map { it.key to it.value },
+            emptyLabel = if (isSw) "Hakuna data ya biashara bado." else "No business data yet."
+        )
+        AdminInsightBreakdownCard(
+            title = if (isSw) "Usambazaji kwa Nchi" else "Tenant Reach by Country",
+            entries = countries.map { it.key to it.value },
+            emptyLabel = if (isSw) "Hakuna taarifa za nchi." else "No country information available."
+        )
+        AdminInsightBreakdownCard(
+            title = if (isSw) "Sarafu Zinazotumika" else "Currencies in Use",
+            entries = currencies.entries.sortedByDescending { it.value }.map { it.key to it.value },
+            emptyLabel = if (isSw) "Hakuna sarafu zilizorekodiwa." else "No currency data available."
+        )
+        Card(shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, posColors.border)) {
+            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (isSw) "Hali ya Usimamizi" else "Administration Snapshot", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                AdminInsightLine(if (isSw) "Biashara zenye taarifa za msingi" else "Workspaces with owner and ID", "$branchReady / ${businesses.size}")
+                AdminInsightLine(if (isSw) "Matangazo yaliyohifadhiwa" else "Archived / draft broadcasts", "$drafts")
+                AdminInsightLine(if (isSw) "Matangazo yaliyochapishwa" else "Published broadcasts", "$published")
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminInsightBreakdownCard(title: String, entries: List<Pair<String, Int>>, emptyLabel: String) {
+    Card(shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, LocalPosColors.current.border)) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            if (entries.isEmpty()) {
+                Text(emptyLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                entries.forEach { (label, count) ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(label, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Text("$count", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, fontFamily = JetBrainsMonoFamily)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminInsightLine(label: String, value: String) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+        Text(value, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, fontFamily = JetBrainsMonoFamily)
     }
 }
 
