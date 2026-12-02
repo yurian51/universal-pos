@@ -966,6 +966,16 @@ service cloud.firestore {
     // -------------------------------------------------------------------------
     // /businesses/{businessId}
     // -------------------------------------------------------------------------
+    // Platform Super Admin control plane. All platform-wide operational data is
+    // isolated from tenant data and accessible only to the verified admin allowlist.
+    match /platform_admin/{controlDocument} {
+      allow read, write: if isPlatformAdmin();
+
+      match /{collectionName}/{entryId} {
+        allow read, write: if isPlatformAdmin();
+      }
+    }
+
     match /businesses/{businessId} {
       allow get: if isPlatformAdmin() || (isValidId(businessId) && isActiveMember(businessId));
       allow list: if isPlatformAdmin() || (isSignedIn() && existing().ownerId == request.auth.uid);
