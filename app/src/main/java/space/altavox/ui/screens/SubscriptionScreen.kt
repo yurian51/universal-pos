@@ -51,7 +51,11 @@ private data class SubscriptionSnapshot(
 private data class SubscriptionPlanCard(
     val id: String,
     val features: List<String>,
-    val deviceLimit: Int
+    val deviceLimit: Int,
+    val businessLimit: Int,
+    val branchLimit: Int,
+    val userLimit: Int,
+    val productLimit: Int?
 )
 
 private fun installationLicenseId(context: Context): String {
@@ -89,7 +93,16 @@ fun SubscriptionScreen(isSw: Boolean) {
                 val id = map["id"] as? String ?: return@mapNotNull null
                 val features = (map["features"] as? List<*>)?.mapNotNull { it as? String }.orEmpty()
                 val deviceLimit = (map["deviceLimit"] as? Number)?.toInt() ?: 1
-                SubscriptionPlanCard(id, features, deviceLimit)
+                val limits = map["limits"] as? Map<*, *> ?: emptyMap<Any, Any>()
+                SubscriptionPlanCard(
+                    id = id,
+                    features = features,
+                    deviceLimit = deviceLimit,
+                    businessLimit = (limits["businesses"] as? Number)?.toInt() ?: 1,
+                    branchLimit = (limits["branches"] as? Number)?.toInt() ?: 1,
+                    userLimit = (limits["users"] as? Number)?.toInt() ?: 1,
+                    productLimit = (limits["products"] as? Number)?.toInt()
+                )
             }
             val currentResult = functions.getHttpsCallable("getMyPlatformSubscription").call().await()
             val current = currentResult.data as? Map<*, *> ?: emptyMap<Any, Any>()
@@ -178,7 +191,8 @@ fun SubscriptionScreen(isSw: Boolean) {
                                     if (snapshot.planId == plan.id) Text(if (isSw) "UNATUMIA" else "CURRENT", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                                 }
                                 Text(
-                                    if (isSw) "Hadi vifaa ${plan.deviceLimit}" else "Up to ${plan.deviceLimit} device(s)",
+                                    if (isSw) "Biashara: ${plan.businessLimit} • Matawi: ${plan.branchLimit} • Watumiaji: ${plan.userLimit} • Vifaa: ${plan.deviceLimit} • Bidhaa: ${plan.productLimit?.toString() ?: "Bila kikomo"}"
+                                    else "Businesses: ${plan.businessLimit} • Branches: ${plan.branchLimit} • Users: ${plan.userLimit} • Devices: ${plan.deviceLimit} • Products: ${plan.productLimit?.toString() ?: "Unlimited"}",
                                     style = MaterialTheme.typography.labelMedium
                                 )
                                 HorizontalDivider()
