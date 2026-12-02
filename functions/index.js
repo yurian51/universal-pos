@@ -252,4 +252,10 @@ exports.previewCheckout = onCall({ region: "us-central1" }, async (request) => {
   return previewCheckout(db, request.auth, request.data);
 });
 
+const { completeCashSale } = require("./complete-cash-sale");
+
+exports.completeCashSale = onCall({ region: "us-central1" }, async (request) => {
+  return completeCashSale(db, request.auth, request.data);
+});
+
 exports.__test = { businessToday, findPromo, normalizeCode, assertPromoWindow, assertDiscountMatchesPromo, getPromoMaxUses, assertDiscoveryAuth, listActiveBusinessIds };

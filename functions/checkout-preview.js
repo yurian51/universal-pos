@@ -62,7 +62,7 @@ function assertCheckoutAccess(auth, business, member, branchId) {
   }
 }
 
-function preparePreview({ request, business, branch, products }) {
+function prepareTrustedCheckout({ request, business, branch, products }) {
   if (!branch || branch.isActive === false || (branch.businessId && branch.businessId !== request.businessId)) {
     throw new HttpsError("failed-precondition", "The branch is not active for this business.");
   }
@@ -106,15 +106,20 @@ function preparePreview({ request, business, branch, products }) {
       taxInclusivePricing: business.taxInclusivePricing ?? false,
       roundOffStep: business.roundOffStepMinor ?? 0,
     });
-    const { costOfGoodsMinor, ...publicTotals } = totals;
-    return {
-      items: lines.map(({ productId, quantity, unitPriceMinor }) => ({ productId, quantity, unitPriceMinor })),
-      totals: publicTotals,
-    };
+    return { lines, totals };
   } catch (error) {
     if (!(error instanceof RangeError)) throw error;
     throw new HttpsError("failed-precondition", "The business or product pricing configuration is invalid.");
   }
+}
+
+function preparePreview(input) {
+  const { lines, totals } = prepareTrustedCheckout(input);
+  const { costOfGoodsMinor, ...publicTotals } = totals;
+  return {
+    items: lines.map(({ productId, quantity, unitPriceMinor }) => ({ productId, quantity, unitPriceMinor })),
+    totals: publicTotals,
+  };
 }
 
 async function previewCheckout(firestore, auth, data) {
@@ -142,4 +147,4 @@ async function previewCheckout(firestore, auth, data) {
   });
 }
 
-module.exports = { previewCheckout, parsePreviewRequest, assertCheckoutAccess, preparePreview };
+module.exports = { previewCheckout, parsePreviewRequest, assertCheckoutAccess, preparePreview, prepareTrustedCheckout };
