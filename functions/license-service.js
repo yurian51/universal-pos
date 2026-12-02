@@ -1,0 +1,63 @@
+"use strict";
+
+const { createHash, randomBytes } = require("node:crypto");
+
+const PLAN_FEATURES = Object.freeze({
+  FREE: Object.freeze(["POS_CORE", "BASIC_INVENTORY", "BASIC_REPORTS"]),
+  PRO: Object.freeze(["POS_CORE", "INVENTORY", "ACCOUNTING", "ADVANCED_REPORTS", "MULTI_USER", "BACKUP_EXPORT"]),
+  ENTERPRISE: Object.freeze(["POS_CORE", "INVENTORY", "ACCOUNTING", "ADVANCED_REPORTS", "MULTI_USER", "BACKUP_EXPORT", "MULTI_BRANCH", "API_ACCESS", "PRIORITY_SUPPORT"]),
+});
+
+function requiredString(value, name, max = 128) {
+  if (typeof value !== "string" || !value.trim() || value.trim().length > max) {
+    throw new TypeError(name + " is invalid");
+  }
+  return value.trim();
+}
+
+function parseIssueRequest(data) {
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw new TypeError("License request is invalid");
+  const allowed = ["targetUid", "planId", "durationDays", "maxDevices", "paymentReference"];
+  if (Object.keys(data).some((key) => !allowed.includes(key))) throw new TypeError("Unexpected license request field");
+  const targetUid = requiredString(data.targetUid, "targetUid", 128);
+  const planId = requiredString(data.planId, "planId", 24).toUpperCase();
+  const durationDays = data.durationDays;
+  const maxDevices = data.maxDevices;
+  const paymentReference = requiredString(data.paymentReference, "paymentReference", 128);
+  if (!Object.hasOwn(PLAN_FEATURES, planId) || planId === "FREE") throw new TypeError("Paid plan is invalid");
+  if (!Number.isInteger(durationDays) || durationDays < 1 || durationDays > 1095) throw new TypeError("durationDays is invalid");
+  if (!Number.isInteger(maxDevices) || maxDevices < 1 || maxDevices > 20) throw new TypeError("maxDevices is invalid");
+  return { targetUid, planId, durationDays, maxDevices, paymentReference };
+}
+
+function generateLicenseKey(random = randomBytes) {
+  const token = random(15).toString("hex").toUpperCase();
+  return "UPOS-" + token.match(/.{1,10}/g).join("-");
+}
+
+function hashLicenseKey(value) {
+  const key = requiredString(value, "licenseKey", 64).toUpperCase();
+  if (!/^UPOS-[A-F0-9]{10}-[A-F0-9]{10}-[A-F0-9]{10}$/.test(key)) {
+    throw new TypeError("License key format is invalid");
+  }
+  return createHash("sha256").update(key).digest("hex");
+}
+
+function parseActivationRequest(data) {
+  if (!data || typeof data !== "object" || Array.isArray(data) ||
+      Object.keys(data).some((key) => !["licenseKey", "deviceId", "deviceName"].includes(key))) {
+    throw new TypeError("Activation request is invalid");
+  }
+  const licenseKey = requiredString(data.licenseKey, "licenseKey", 64);
+  const keyHash = hashLicenseKey(licenseKey);
+  const deviceId = requiredString(data.deviceId, "deviceId", 128);
+  const deviceName = typeof data.deviceName === "string" ? data.deviceName.trim().slice(0, 80) : "";
+  if (!/^[A-Za-z0-9_-]{16,128}$/.test(deviceId)) throw new TypeError("deviceId is invalid");
+  return { keyHash, deviceId, deviceName };
+}
+
+function addDays(date, days) {
+  return new Date(date.getTime() + days * 24 * 60 * 60 * 1000);
+}
+
+module.exports = { PLAN_FEATURES, parseIssueRequest, generateLicenseKey, hashLicenseKey, parseActivationRequest, addDays };
