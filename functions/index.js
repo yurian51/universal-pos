@@ -268,6 +268,7 @@ exports.__test = { businessToday, findPromo, normalizeCode, assertPromoWindow, a
 // -----------------------------------------------------------------------------
 const {
   PLAN_FEATURES,
+  PLAN_LIMITS,
   parseIssueRequest,
   generateLicenseKey,
   hashLicenseKey,
@@ -309,7 +310,8 @@ exports.listSubscriptionPlans = onCall({ region: "us-central1" }, async (request
       id,
       features: [...features],
       billingCycles: ["MONTHLY", "ANNUAL"],
-      deviceLimit: PLAN_LIMITS[id].devices,\n      limits: PLAN_LIMITS[id],
+      deviceLimit: PLAN_LIMITS[id].devices,
+      limits: PLAN_LIMITS[id],
     })),
   };
 });
