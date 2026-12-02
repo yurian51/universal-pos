@@ -8,6 +8,12 @@ const PLAN_FEATURES = Object.freeze({
   ENTERPRISE: Object.freeze(["POS_CORE", "INVENTORY", "ACCOUNTING", "ADVANCED_REPORTS", "MULTI_USER", "BACKUP_EXPORT", "MULTI_BRANCH", "API_ACCESS", "PRIORITY_SUPPORT"]),
 });
 
+const PLAN_LIMITS = Object.freeze({
+  FREE: Object.freeze({ businesses: 1, branches: 1, users: 1, devices: 1, products: 500 }),
+  PRO: Object.freeze({ businesses: 1, branches: 3, users: 5, devices: 3, products: 5000 }),
+  ENTERPRISE: Object.freeze({ businesses: 10, branches: 20, users: 50, devices: 20, products: null }),
+});
+
 function requiredString(value, name, max = 128) {
   if (typeof value !== "string" || !value.trim() || value.trim().length > max) {
     throw new TypeError(name + " is invalid");
@@ -26,7 +32,7 @@ function parseIssueRequest(data) {
   const paymentReference = requiredString(data.paymentReference, "paymentReference", 128);
   if (!Object.hasOwn(PLAN_FEATURES, planId) || planId === "FREE") throw new TypeError("Paid plan is invalid");
   if (!Number.isInteger(durationDays) || durationDays < 1 || durationDays > 1095) throw new TypeError("durationDays is invalid");
-  if (!Number.isInteger(maxDevices) || maxDevices < 1 || maxDevices > 20) throw new TypeError("maxDevices is invalid");
+  if (!Number.isInteger(maxDevices) || maxDevices < 1 || maxDevices > PLAN_LIMITS[planId].devices) throw new TypeError("maxDevices exceeds the selected plan device limit");
   return { targetUid, planId, durationDays, maxDevices, paymentReference };
 }
 
@@ -60,4 +66,4 @@ function addDays(date, days) {
   return new Date(date.getTime() + days * 24 * 60 * 60 * 1000);
 }
 
-module.exports = { PLAN_FEATURES, parseIssueRequest, generateLicenseKey, hashLicenseKey, parseActivationRequest, addDays };
+module.exports = { PLAN_FEATURES, PLAN_LIMITS, parseIssueRequest, generateLicenseKey, hashLicenseKey, parseActivationRequest, addDays };
