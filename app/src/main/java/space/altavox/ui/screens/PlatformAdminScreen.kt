@@ -651,6 +651,9 @@ private fun AdminOperationsCenter(
     var paymentCount by remember { mutableStateOf(0) }
     var revenueMinor by remember { mutableStateOf(0L) }
     var activeSubscriptions by remember { mutableStateOf(0) }
+    var overdueAccounts by remember { mutableStateOf(0) }
+    var renewalsDue by remember { mutableStateOf(0) }
+    var planLines by remember { mutableStateOf<List<String>>(emptyList()) }
     var auditLines by remember { mutableStateOf<List<String>>(emptyList()) }
     var copilotQuestion by remember { mutableStateOf("") }
     var copilotAnswer by remember { mutableStateOf("") }
@@ -688,7 +691,22 @@ private fun AdminOperationsCenter(
             if (snap != null) {
                 paymentCount = snap.size()
                 revenueMinor = snap.documents.sumOf { it.getLong("amountMinor") ?: 0L }
+            }
+        }
+        val accountsReg = root.collection("subscription_accounts").addSnapshotListener { snap, _ ->
+            if (snap != null) {
                 activeSubscriptions = snap.documents.count { it.getString("status") == "ACTIVE" }
+                overdueAccounts = snap.documents.count { (it.getLong("balanceDueMinor") ?: 0L) > 0L || it.getString("status") == "OVERDUE" }
+                val horizon = System.currentTimeMillis() + 30L * 24L * 60L * 60L * 1000L
+                renewalsDue = snap.documents.count { doc ->
+                    val renewal = doc.getTimestamp("renewalAt")?.toDate()?.time ?: Long.MAX_VALUE
+                    doc.getString("status") == "ACTIVE" && renewal in System.currentTimeMillis()..horizon
+                }
+            }
+        }
+        val plansReg = root.collection("subscription_plans").addSnapshotListener { snap, _ ->
+            if (snap != null) planLines = snap.documents.map { doc ->
+                "${doc.getString("name") ?: doc.id} · ${doc.getLong("priceMinor") ?: 0L} · ${doc.getString("billingCycle") ?: "MONTHLY"}"
             }
         }
         val auditReg = root.collection("audit_events").orderBy("createdAt", com.google.firebase.firestore.Query.Direction.DESCENDING).limit(12)
@@ -701,6 +719,8 @@ private fun AdminOperationsCenter(
             controlReg.remove()
             flagsReg.remove()
             paymentsReg.remove()
+            accountsReg.remove()
+            plansReg.remove()
             auditReg.remove()
         }
     }
@@ -768,9 +788,14 @@ private fun AdminOperationsCenter(
         AdminOperationsCard(if (isSw) "2. Usajili na Mapato" else "2. Subscription & Revenue Center") {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 AdminMetricPill(if (isSw) "Malipo yaliyorekodiwa" else "Payment records", "$paymentCount")
-                AdminMetricPill(if (isSw) "Usajili hai" else "Active records", "$activeSubscriptions")
-                AdminMetricPill(if (isSw) "Mapato yaliyorekodiwa (TZS)" else "Recorded revenue (minor units)", revenueMinor.toString())
+                AdminMetricPill(if (isSw) "Usajili hai" else "Active subscriptions", "$activeSubscriptions")
+                AdminMetricPill(if (isSw) "Madeni" else "Overdue accounts", "$overdueAccounts")
+                AdminMetricPill(if (isSw) "Renewal siku 30" else "Renewals in 30 days", "$renewalsDue")
+                AdminMetricPill(if (isSw) "Mapato (minor units)" else "Revenue (minor units)", revenueMinor.toString())
             }
+            Text(if (isSw) "Mipango ya usajili" else "Subscription plans", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            if (planLines.isEmpty()) Text(if (isSw) "Hakuna mipango iliyosajiliwa bado." else "No subscription plans configured yet.", style = MaterialTheme.typography.bodySmall)
+            planLines.forEach { Text(it, style = MaterialTheme.typography.labelSmall) }
             Text(if (isSw) "Renewal, madeni na malipo ya gateway yataonekana baada ya kuunganisha billing provider na kuingiza subscription_payments. Takwimu hizi ni rekodi zilizopo tu." else "Renewals, arrears and gateway settlements require a billing provider integration. Figures above are only records currently stored in subscription_payments.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
