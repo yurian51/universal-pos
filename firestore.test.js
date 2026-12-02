@@ -117,6 +117,33 @@ function qhseEventData(reporterUid, memberUids) {
   };
 }
 
+test("platform operations control plane is restricted to verified platform admins", async () => {
+  const adminDb = testEnv.authenticatedContext("platform_admin_1", {
+    email: "yurianarshad@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const ordinaryDb = testEnv.authenticatedContext("ordinary_user_1", {
+    email: "user@example.com",
+    email_verified: true,
+  }).firestore();
+  const control = adminDb.collection("platform_admin").doc("control_center");
+  await assertSucceeds(control.set({ maintenanceMode: false, rolloutPercent: 0 }));
+  await assertSucceeds(control.collection("feature_flags").doc("ai_copilot").set({ enabled: true }));
+  await assertSucceeds(control.collection("audit_events").add({ action: "TEST_ADMIN_ACTION" }));
+
+  const ordinaryControl = ordinaryDb.collection("platform_admin").doc("control_center");
+  await assertFails(ordinaryControl.get());
+  await assertFails(ordinaryControl.set({ maintenanceMode: true }));
+  await assertFails(ordinaryControl.collection("feature_flags").doc("ai_copilot").get());
+  await assertFails(ordinaryControl.collection("audit_events").add({ action: "FORGED_ACTION" }));
+
+  const unverifiedDb = testEnv.authenticatedContext("unverified_admin", {
+    email: "yurianarshad@gmail.com",
+    email_verified: false,
+  }).firestore();
+  await assertFails(unverifiedDb.collection("platform_admin").doc("control_center").get());
+});
+
 test("QHSE reporters can submit and read their own reports while only managers resolve actions", async () => {
   await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
