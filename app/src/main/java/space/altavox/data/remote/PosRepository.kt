@@ -906,10 +906,8 @@ class PosRepository(
                     )
                 }
             )
-            // Also refresh sales and expenses collections from Firestore so real-time listeners stay warm
+            // Refresh sales; finance collections are observed separately with their own permissions.
             bizRef.collection("sales")
-                .resilientAdminGet(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true })
-            bizRef.collection("expenses")
                 .resilientAdminGet(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true })
             Result.success(Unit)
         } catch (e: CancellationException) {

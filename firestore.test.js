@@ -189,6 +189,82 @@ test("QHSE reporters can submit and read their own reports while only managers r
   await assertSucceeds(ownerEvent.delete());
 });
 
+test("tenant reads and writes require current active membership even with stale document ACLs", async () => {
+  const members = [ALICE_UID, CASHIER_UID];
+  await seedBusiness("biz_1", members);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const biz = ctx.firestore().collection("businesses").doc("biz_1");
+    for (const collection of ["products", "sales", "payments", "refunds", "stocktakes", "service_orders", "expenses", "journal_entries"]) {
+      await biz.collection(collection).doc("historical").set({
+        businessId: "biz_1", ownerId: ALICE_UID, memberUids: members,
+        stockQty: 10, createdAt: nowTs(), updatedAt: nowTs(),
+      });
+    }
+  });
+
+  const cashier = verifiedAuthContext(CASHIER_UID).firestore().collection("businesses").doc("biz_1");
+  const owner = verifiedAuthContext(ALICE_UID).firestore().collection("businesses").doc("biz_1");
+  const rival = verifiedAuthContext(BOB_UID).firestore().collection("businesses").doc("biz_1");
+  const operational = ["products", "sales", "payments", "refunds", "stocktakes", "service_orders"];
+  const query = (biz, collection, uid) => biz.collection(collection).where("memberUids", "array-contains", uid).get();
+
+  await assertSucceeds(cashier.get());
+  for (const collection of operational) {
+    await assertSucceeds(cashier.collection(collection).doc("historical").get());
+    await assertSucceeds(query(cashier, collection, CASHIER_UID));
+    await assertFails(rival.collection(collection).doc("historical").get());
+    await assertFails(query(rival, collection, BOB_UID));
+  }
+  await assertSucceeds(cashier.collection("products").doc("historical").update({ stockQty: 9, updatedAt: nowTs() }));
+  for (const collection of ["expenses", "journal_entries"]) {
+    await assertFails(cashier.collection(collection).doc("historical").get());
+    await assertFails(query(cashier, collection, CASHIER_UID));
+    await assertSucceeds(owner.collection(collection).doc("historical").get());
+    await assertSucceeds(query(owner, collection, ALICE_UID));
+  }
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("businesses").doc("biz_1").collection("members").doc(CASHIER_UID)
+      .update({ permissions: ["VIEW_SALES", "CREATE_SALES", "ACCESS_FINANCIALS"] });
+  });
+  for (const collection of ["expenses", "journal_entries"]) {
+    await assertSucceeds(cashier.collection(collection).doc("historical").get());
+    await assertSucceeds(query(cashier, collection, CASHIER_UID));
+  }
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("businesses").doc("biz_1").collection("members").doc(CASHIER_UID)
+      .update({ isActive: false });
+  });
+  await assertFails(cashier.get());
+  await assertFails(cashier.collection("products").doc("historical").update({ stockQty: 8, updatedAt: nowTs() }));
+  for (const collection of [...operational, "expenses", "journal_entries"]) {
+    await assertFails(cashier.collection(collection).doc("historical").get());
+    await assertFails(query(cashier, collection, CASHIER_UID));
+    await assertSucceeds(owner.collection(collection).doc("historical").get());
+  }
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("businesses").doc("biz_1").collection("members").doc(CASHIER_UID).delete();
+  });
+  await assertFails(cashier.collection("sales").doc("historical").get());
+  await assertFails(query(cashier, "sales", CASHIER_UID));
+});
+
+test("removal from the business immediately revokes access even if the member record is still active", async () => {
+  await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const biz = ctx.firestore().collection("businesses").doc("biz_1");
+    await biz.collection("sales").doc("historical").set({
+      businessId: "biz_1", ownerId: ALICE_UID, memberUids: [ALICE_UID, CASHIER_UID],
+    });
+    await biz.update({ memberUids: [ALICE_UID] });
+  });
+  const biz = verifiedAuthContext(CASHIER_UID).firestore().collection("businesses").doc("biz_1");
+  await assertFails(biz.collection("sales").doc("historical").get());
+  await assertFails(biz.collection("sales").where("memberUids", "array-contains", CASHIER_UID).get());
+});
+
 // 1. Unauthenticated access rejection
 test("Unauthenticated user cannot read or write businesses, products, or sales", async () => {
   await seedBusiness();
