@@ -93,11 +93,10 @@ class SettingsSectionSearchTest {
         assertEquals(listOf(SettingsSection.BUSINESS), searchSettingsSections("restaurant module"))
     }
 
-}
-
     @Test
     fun subscriptionAndLicenseSearchRoutesToSubscriptionSettings() {
         assertEquals(listOf(SettingsSection.SUBSCRIPTION), searchSettingsSections("subscription"))
         assertEquals(listOf(SettingsSection.SUBSCRIPTION), searchSettingsSections("leseni"))
         assertEquals(listOf(SettingsSection.SUBSCRIPTION), searchSettingsSections("kifurushi"))
     }
+}
