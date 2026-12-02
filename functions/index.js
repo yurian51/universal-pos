@@ -259,3 +259,233 @@ exports.completeCashSale = onCall({ region: "us-central1" }, async (request) => 
 });
 
 exports.__test = { businessToday, findPromo, normalizeCode, assertPromoWindow, assertDiscountMatchesPromo, getPromoMaxUses, assertDiscoveryAuth, listActiveBusinessIds };
+
+
+// -----------------------------------------------------------------------------
+// Platform licensing & subscription service.
+// Paid entitlements are created only by a verified platform administrator after
+// independently confirming settlement with the payment provider.
+// -----------------------------------------------------------------------------
+const {
+  PLAN_FEATURES,
+  PLAN_LIMITS,
+  parseIssueRequest,
+  generateLicenseKey,
+  hashLicenseKey,
+  parseActivationRequest,
+  addDays,
+} = require("./license-service");
+const { createHash } = require("node:crypto");
+
+const PLATFORM_ADMIN_EMAILS = new Set([
+  "yurianarshad@gmail.com",
+  "altavoxtechnologies@gmail.com",
+]);
+
+function requireVerifiedAccount(auth) {
+  if (!auth?.uid || auth.token?.email_verified !== true) {
+    throw new HttpsError("unauthenticated", "Sign in with a verified email to manage a subscription.");
+  }
+  return auth.uid;
+}
+
+function requirePlatformAdmin(auth) {
+  const uid = requireVerifiedAccount(auth);
+  const email = typeof auth.token.email === "string" ? auth.token.email.trim().toLowerCase() : "";
+  if (!PLATFORM_ADMIN_EMAILS.has(email)) {
+    throw new HttpsError("permission-denied", "Platform administrator access is required.");
+  }
+  return { uid, email };
+}
+
+function mapLicenseInputError(error) {
+  if (error instanceof TypeError) throw new HttpsError("invalid-argument", error.message);
+  throw error;
+}
+
+exports.listSubscriptionPlans = onCall({ region: "us-central1" }, async (request) => {
+  requireVerifiedAccount(request.auth);
+  return {
+    plans: Object.entries(PLAN_FEATURES).map(([id, features]) => ({
+      id,
+      features: [...features],
+      billingCycles: ["MONTHLY", "ANNUAL"],
+      deviceLimit: PLAN_LIMITS[id].devices,
+      limits: PLAN_LIMITS[id],
+    })),
+  };
+});
+
+exports.issuePlatformLicense = onCall({ region: "us-central1" }, async (request) => {
+  const admin = requirePlatformAdmin(request.auth);
+  let input;
+  try {
+    input = parseIssueRequest(request.data);
+  } catch (error) {
+    mapLicenseInputError(error);
+  }
+  const licenseKey = generateLicenseKey();
+  const keyHash = hashLicenseKey(licenseKey);
+  const paymentHash = createHash("sha256").update(input.paymentReference).digest("hex");
+  const keyRef = db.collection("platform_license_keys").doc(keyHash);
+  const paymentRef = db.collection("platform_payment_references").doc(paymentHash);
+
+  await db.runTransaction(async (transaction) => {
+    const [keySnap, paymentSnap] = await Promise.all([
+      transaction.get(keyRef),
+      transaction.get(paymentRef),
+    ]);
+    if (keySnap.exists || paymentSnap.exists) {
+      throw new HttpsError("already-exists", "This payment reference has already been used.");
+    }
+    transaction.create(keyRef, {
+      assignedUid: input.targetUid,
+      planId: input.planId,
+      durationDays: input.durationDays,
+      maxDevices: input.maxDevices,
+      status: "ISSUED",
+      paymentReference: input.paymentReference,
+      createdAt: FieldValue.serverTimestamp(),
+      createdByUid: admin.uid,
+      createdByEmail: admin.email,
+    });
+    transaction.create(paymentRef, {
+      licenseKeyHash: keyHash,
+      targetUid: input.targetUid,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+  });
+
+  await db.collection("platform_admin").doc("control_center").collection("audit_events").add({
+    action: "ISSUE_PLATFORM_LICENSE",
+    actorUid: admin.uid,
+    actorEmail: admin.email,
+    targetUid: input.targetUid,
+    planId: input.planId,
+    paymentReference: input.paymentReference,
+    createdAt: FieldValue.serverTimestamp(),
+  });
+  // The raw key is returned once. Only its SHA-256 hash is persisted.
+  return { licenseKey, planId: input.planId, durationDays: input.durationDays, maxDevices: input.maxDevices };
+});
+
+exports.activatePlatformLicense = onCall({ region: "us-central1" }, async (request) => {
+  const uid = requireVerifiedAccount(request.auth);
+  let input;
+  try {
+    input = parseActivationRequest(request.data);
+  } catch (error) {
+    mapLicenseInputError(error);
+  }
+  const keyRef = db.collection("platform_license_keys").doc(input.keyHash);
+  const subscriptionRef = db.collection("platform_subscriptions").doc(uid);
+  const deviceRef = subscriptionRef.collection("devices").doc(input.deviceId);
+  const activeDevicesQuery = subscriptionRef.collection("devices").where("active", "==", true);
+
+  return db.runTransaction(async (transaction) => {
+    const [keySnap, subscriptionSnap, deviceSnap, activeDevicesSnap] = await Promise.all([
+      transaction.get(keyRef),
+      transaction.get(subscriptionRef),
+      transaction.get(deviceRef),
+      transaction.get(activeDevicesQuery),
+    ]);
+    if (!keySnap.exists) throw new HttpsError("not-found", "License key was not found.");
+    const key = keySnap.data();
+    if (key.assignedUid !== uid) throw new HttpsError("permission-denied", "This license belongs to another account.");
+    if (!["ISSUED", "REDEEMED"].includes(key.status)) {
+      throw new HttpsError("failed-precondition", "This license is not available for activation.");
+    }
+    if (key.status === "REDEEMED" && key.redeemedByUid !== uid) {
+      throw new HttpsError("permission-denied", "This license has already been redeemed.");
+    }
+    const existingDeviceActive = deviceSnap.exists && deviceSnap.get("active") === true;
+    const activeCount = activeDevicesSnap.docs.filter((doc) => doc.id !== input.deviceId).length;
+    if (!existingDeviceActive && activeCount >= key.maxDevices) {
+      throw new HttpsError("resource-exhausted", "The device limit for this license has been reached.");
+    }
+
+    const now = new Date();
+    if (key.status === "ISSUED") {
+      const priorExpiry = subscriptionSnap.exists ? subscriptionSnap.get("expiresAt")?.toDate() : null;
+      const start = priorExpiry && priorExpiry > now ? priorExpiry : now;
+      const expiresAt = addDays(start, key.durationDays);
+      transaction.set(subscriptionRef, {
+        planId: key.planId,
+        status: "ACTIVE",
+        features: PLAN_FEATURES[key.planId],
+        startsAt: subscriptionSnap.exists ? (subscriptionSnap.get("startsAt") || Timestamp.fromDate(now)) : Timestamp.fromDate(now),
+        expiresAt: Timestamp.fromDate(expiresAt),
+        maxDevices: key.maxDevices,
+        updatedAt: FieldValue.serverTimestamp(),
+        sourceLicenseHash: input.keyHash,
+      }, { merge: true });
+      transaction.update(keyRef, {
+        status: "REDEEMED",
+        redeemedByUid: uid,
+        redeemedAt: FieldValue.serverTimestamp(),
+      });
+    } else if (!subscriptionSnap.exists || subscriptionSnap.get("status") !== "ACTIVE") {
+      throw new HttpsError("failed-precondition", "The subscription linked to this license is not active.");
+    }
+
+    transaction.set(deviceRef, {
+      deviceName: input.deviceName || "Universal POS device",
+      active: true,
+      activatedAt: FieldValue.serverTimestamp(),
+      lastValidatedAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
+    return {
+      activated: true,
+      planId: key.planId,
+      expiresAt: key.status === "ISSUED"
+        ? addDays(subscriptionSnap.exists && subscriptionSnap.get("expiresAt")?.toDate() > now
+          ? subscriptionSnap.get("expiresAt").toDate() : now, key.durationDays).toISOString()
+        : subscriptionSnap.get("expiresAt")?.toDate()?.toISOString() || null,
+      maxDevices: key.maxDevices,
+    };
+  });
+});
+
+exports.getMyPlatformSubscription = onCall({ region: "us-central1" }, async (request) => {
+  const uid = requireVerifiedAccount(request.auth);
+  const subscriptionRef = db.collection("platform_subscriptions").doc(uid);
+  const [subscriptionSnap, devicesSnap] = await Promise.all([
+    subscriptionRef.get(),
+    subscriptionRef.collection("devices").where("active", "==", true).get(),
+  ]);
+  if (!subscriptionSnap.exists) {
+    return { planId: "FREE", status: "FREE", features: PLAN_FEATURES.FREE, activeDeviceCount: 0, maxDevices: 1 };
+  }
+  const subscription = subscriptionSnap.data();
+  const expiresAt = subscription.expiresAt?.toDate?.() || null;
+  const active = subscription.status === "ACTIVE" && expiresAt && expiresAt.getTime() > Date.now();
+  return {
+    planId: active ? subscription.planId : "FREE",
+    status: active ? "ACTIVE" : "EXPIRED",
+    features: active ? subscription.features : PLAN_FEATURES.FREE,
+    expiresAt: expiresAt ? expiresAt.toISOString() : null,
+    activeDeviceCount: devicesSnap.size,
+    maxDevices: active ? subscription.maxDevices : 1,
+  };
+});
+
+exports.deactivatePlatformLicenseDevice = onCall({ region: "us-central1" }, async (request) => {
+  const uid = requireVerifiedAccount(request.auth);
+  const deviceId = typeof request.data?.deviceId === "string" ? request.data.deviceId.trim() : "";
+  if (!/^[A-Za-z0-9_-]{16,128}$/.test(deviceId)) {
+    throw new HttpsError("invalid-argument", "Device identifier is invalid.");
+  }
+  const deviceRef = db.collection("platform_subscriptions").doc(uid).collection("devices").doc(deviceId);
+  return db.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(deviceRef);
+    if (!snapshot.exists || snapshot.get("active") !== true) return { deactivated: false };
+    transaction.update(deviceRef, { active: false, deactivatedAt: FieldValue.serverTimestamp() });
+    return { deactivated: true };
+  });
+});
+
+exports.__test = {
+  ...exports.__test,
+  requireVerifiedAccount,
+  requirePlatformAdmin,
+};

@@ -102,3 +102,19 @@ test("invalid configured promo usage limits fail closed", () => {
     assert.throws(() => __test.getPromoMaxUses({ maxUses }), /usage limit configuration is invalid/);
   }
 });
+
+
+test("platform license administration requires a verified allowlisted administrator", () => {
+  assert.throws(() => __test.requirePlatformAdmin(null), /verified email/);
+  assert.throws(() => __test.requirePlatformAdmin({ uid: "u", token: { email: "yurianarshad@gmail.com", email_verified: false } }), /verified email/);
+  assert.throws(() => __test.requirePlatformAdmin({ uid: "u", token: { email: "attacker@example.com", email_verified: true } }), /administrator access/);
+  assert.deepEqual(__test.requirePlatformAdmin({
+    uid: "admin_uid",
+    token: { email: "YURIANARSHAD@gmail.com", email_verified: true },
+  }), { uid: "admin_uid", email: "yurianarshad@gmail.com" });
+});
+
+test("subscription access requires verified sign-in", () => {
+  assert.throws(() => __test.requireVerifiedAccount(null), /verified email/);
+  assert.equal(__test.requireVerifiedAccount({ uid: "member", token: { email_verified: true } }), "member");
+});
