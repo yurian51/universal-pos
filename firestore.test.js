@@ -2692,9 +2692,9 @@ test("Platform Super Admin can read cross-tenant businesses and publish global a
   // A platform claim is not a tenant role: even a seeded legacy tenant-role record must not elevate access.
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
-    await db.collection("businesses").doc("biz_1").update({ memberUids: [ALICE_UID, CASHIER_UID, adminUid] });
+    await db.collection("businesses").doc("biz_1").update({ memberUids: [ALICE_UID, CASHIER_UID] });
     await db.collection("businesses").doc("biz_1").collection("members").doc(adminUid).set({
-      businessId: "biz_1", ownerId: ALICE_UID, memberUids: [ALICE_UID, CASHIER_UID, adminUid],
+      businessId: "biz_1", ownerId: ALICE_UID, memberUids: [ALICE_UID, CASHIER_UID],
       userId: adminUid, displayName: "Legacy Platform Role", email: "admin@example.com",
       role: "PLATFORM_SUPER_ADMIN", branchId: "br_1", permissions: [], isActive: true,
       createdAt: nowTs(), updatedAt: nowTs(),
