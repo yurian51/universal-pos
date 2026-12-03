@@ -87,7 +87,7 @@ service cloud.firestore {
 
     function memberAllows(m, perms) {
       return m.isActive == true && (
-        m.role in ['PLATFORM_SUPER_ADMIN', 'ORGANIZATION_OWNER', 'BUSINESS_OWNER', 'SUPER_ADMIN'] ||
+        m.role in ['ORGANIZATION_OWNER', 'BUSINESS_OWNER', 'SUPER_ADMIN'] ||
         m.permissions.hasAny(perms)
       );
     }
@@ -112,7 +112,7 @@ service cloud.firestore {
           userId in businessDoc(businessId).data.memberUids &&
           exists(memberPathForUid(businessId, userId)) &&
           get(memberPathForUid(businessId, userId)).data.isActive == true &&
-          (get(memberPathForUid(businessId, userId)).data.get('role', '') in ['PLATFORM_SUPER_ADMIN', 'ORGANIZATION_OWNER', 'BUSINESS_OWNER', 'SUPER_ADMIN'] ||
+          (get(memberPathForUid(businessId, userId)).data.get('role', '') in ['ORGANIZATION_OWNER', 'BUSINESS_OWNER', 'SUPER_ADMIN'] ||
            (get(memberPathForUid(businessId, userId)).data.get('permissions', []) is list &&
             get(memberPathForUid(businessId, userId)).data.get('permissions', []).hasAny(['USE_COMMAND_CENTER'])))
         )
@@ -337,7 +337,7 @@ service cloud.firestore {
       return isValidId(data.userId) &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
              optStr(data, 'email', 160) &&
-             data.role in ['PLATFORM_SUPER_ADMIN', 'ORGANIZATION_OWNER', 'BUSINESS_OWNER', 'ADMIN', 'MANAGER', 'GENERAL_MANAGER', 'BRANCH_MANAGER', 'ACCOUNTANT', 'FINANCE_MANAGER', 'INVENTORY_MANAGER', 'WAREHOUSE_MANAGER', 'CASHIER', 'SALESPERSON', 'PROCUREMENT_OFFICER', 'AUDITOR', 'CUSTOMER_SUPPORT', 'SUPER_ADMIN'] &&
+             data.role in ['ORGANIZATION_OWNER', 'BUSINESS_OWNER', 'ADMIN', 'MANAGER', 'GENERAL_MANAGER', 'BRANCH_MANAGER', 'ACCOUNTANT', 'FINANCE_MANAGER', 'INVENTORY_MANAGER', 'WAREHOUSE_MANAGER', 'CASHIER', 'SALESPERSON', 'PROCUREMENT_OFFICER', 'AUDITOR', 'CUSTOMER_SUPPORT', 'SUPER_ADMIN'] &&
              optStr(data, 'branchId', 128) &&
              data.permissions is list && data.permissions.size() <= 30 &&
              data.isActive is bool &&
@@ -346,7 +346,7 @@ service cloud.firestore {
     }
 
     function isPrivilegedMemberRole(role) {
-      return role in ['PLATFORM_SUPER_ADMIN', 'ORGANIZATION_OWNER', 'BUSINESS_OWNER', 'ADMIN', 'SUPER_ADMIN'];
+      return role in ['ORGANIZATION_OWNER', 'BUSINESS_OWNER', 'ADMIN', 'SUPER_ADMIN'];
     }
 
     function isValidProduct(data) {
@@ -1500,7 +1500,7 @@ service cloud.firestore {
       function hasSaleMemberPermissions(bizId, saleData) {
         let member = memberData(bizId);
         return member.isActive == true && (
-          member.role in ['PLATFORM_SUPER_ADMIN', 'ORGANIZATION_OWNER', 'BUSINESS_OWNER', 'SUPER_ADMIN'] ||
+          member.role in ['ORGANIZATION_OWNER', 'BUSINESS_OWNER', 'SUPER_ADMIN'] ||
           (member.permissions.hasAny(['CREATE_SALES']) &&
            ((saleData.discountMinor == 0 && saleData.get('promoCode', '') == '') || member.permissions.hasAny(['APPLY_DISCOUNTS'])))
         );
