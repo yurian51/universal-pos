@@ -7,7 +7,9 @@ object PlatformAdminAccess {
 }
 
 enum class PosRole(val label: String) {
-    PLATFORM_SUPER_ADMIN("Platform Super Admin"),
+    /** Legacy serialized value only. Platform authority comes from trusted claims, never tenant RBAC. */
+    @Deprecated("Platform admin is not a tenant role; legacy values fail closed.")
+    PLATFORM_SUPER_ADMIN("Legacy Platform Admin"),
     ORGANIZATION_OWNER("Organization Owner"),
     BUSINESS_OWNER("Business Owner"),
     ADMIN("Admin"),
@@ -56,7 +58,7 @@ enum class CoreRolePreset(
 
     companion object {
         fun fromPosRole(role: PosRole?): CoreRolePreset = when (role) {
-            PosRole.PLATFORM_SUPER_ADMIN,
+            PosRole.PLATFORM_SUPER_ADMIN -> VIEWER
             PosRole.ORGANIZATION_OWNER,
             PosRole.BUSINESS_OWNER,
             PosRole.ADMIN,
@@ -107,7 +109,7 @@ enum class PosPermission(val label: String) {
 
 object RolePermissionMatrix {
     fun defaultPermissionsFor(role: PosRole): Set<PosPermission> = when (role) {
-        PosRole.PLATFORM_SUPER_ADMIN,
+        PosRole.PLATFORM_SUPER_ADMIN -> emptySet()
         PosRole.ORGANIZATION_OWNER,
         PosRole.BUSINESS_OWNER,
         PosRole.ADMIN -> PosPermission.entries.toSet()
