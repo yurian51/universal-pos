@@ -14,14 +14,28 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import space.altavox.domain.model.PlatformAdminAccess
 
-internal fun FirebaseAuth.isVerifiedPlatformAdmin(): Boolean {
+internal object PlatformAdminSession {
+    @Volatile
+    var isPlatformAdmin: Boolean = false
+}
+
+internal suspend fun FirebaseAuth.isVerifiedPlatformAdmin(forceRefresh: Boolean = false): Boolean {
     val user = currentUser ?: return false
-    val resolvedEmail = user.email?.takeIf { it.isNotBlank() }
-        ?: user.providerData.firstNotNullOfOrNull { it.email?.takeIf(String::isNotBlank) }
-    val emailVerified = user.isEmailVerified || user.providerData.any {
-        it.providerId == "google.com" && PlatformAdminAccess.isAdminEmail(it.email)
+    if (!user.isEmailVerified) return false
+    val claims = try {
+        user.getIdToken(forceRefresh).await().claims
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        return false
     }
-    return emailVerified && PlatformAdminAccess.isAdminEmail(resolvedEmail)
+    return PlatformAdminAccess.isPlatformAdminClaim(claims)
+}
+
+internal suspend fun FirebaseAuth.resolvePlatformAdminSession(forceRefresh: Boolean = false): Boolean {
+    val isAdmin = isVerifiedPlatformAdmin(forceRefresh)
+    PlatformAdminSession.isPlatformAdmin = isAdmin
+    return isAdmin
 }
 
 internal fun Throwable.isFirestorePermissionDenied(): Boolean =

@@ -2674,11 +2674,13 @@ test("Platform Super Admin can read cross-tenant businesses and publish global a
   const adminDb = testEnv.authenticatedContext(adminUid, {
     email: "altavoxtechnologies@gmail.com",
     email_verified: true,
+    platform_admin: true,
     firebase: { sign_in_provider: "google.com" },
   }).firestore();
   const unverifiedAdminDb = testEnv.authenticatedContext("super_admin_unverified", {
     email: "yurianarshad@gmail.com",
     email_verified: false,
+    platform_admin: true,
     firebase: { sign_in_provider: "password" },
   }).firestore();
   const regularDb = testEnv.authenticatedContext(BOB_UID, {
@@ -2687,15 +2689,27 @@ test("Platform Super Admin can read cross-tenant businesses and publish global a
     firebase: { sign_in_provider: "password" },
   }).firestore();
 
-  // Verified platform admin can list/get businesses and operational subcollections
+  // Verified platform admin can list/get the business directory only
   await assertSucceeds(adminDb.collection("businesses").get());
   await assertSucceeds(adminDb.collection("businesses").doc("biz_1").get());
-  await assertSucceeds(adminDb.collection("businesses").doc("biz_1").collection("products").get());
-  await assertSucceeds(adminDb.collection("businesses").doc("biz_1").collection("products").doc("prod_1").get());
+
+  // Verified platform admin gets no tenant operational data without membership
+  await assertFails(adminDb.collection("businesses").doc("biz_1").collection("products").get());
+  await assertFails(adminDb.collection("businesses").doc("biz_1").collection("products").doc("prod_1").get());
+  await assertFails(adminDb.collection("businesses").doc("biz_1").collection("sales").get());
 
   // Unverified admin email cannot bypass tenant isolation
   await assertFails(unverifiedAdminDb.collection("businesses").get());
   await assertFails(unverifiedAdminDb.collection("businesses").doc("biz_1").get());
+
+  // A matching admin email without the platform_admin claim gets no cross-tenant access
+  const emailOnlyDb = testEnv.authenticatedContext("email_only_admin", {
+    email: "altavoxtechnologies@gmail.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "google.com" },
+  }).firestore();
+  await assertFails(emailOnlyDb.collection("businesses").get());
+  await assertFails(emailOnlyDb.collection("businesses").doc("biz_1").collection("products").get());
 
   // Private DMs remain hidden even from platform admins
   await assertFails(adminDb.collection("businesses").doc("biz_1").collection("conversations").doc("dm_secret").get());

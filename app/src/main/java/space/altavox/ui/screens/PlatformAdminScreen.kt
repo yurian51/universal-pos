@@ -29,7 +29,6 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
@@ -66,7 +65,6 @@ import space.altavox.data.remote.TenantDiagnosticsSummary
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.model.Business
 import space.altavox.domain.model.GlobalAnnouncement
-import space.altavox.domain.model.PlatformAdminAccess
 import space.altavox.domain.model.PosPermission
 import space.altavox.ui.PosUiState
 import space.altavox.ui.PosViewModel
@@ -484,17 +482,6 @@ fun PlatformAdminScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             HorizontalDivider()
-                            Text(
-                                if (isSw) "Barua pepe zilizoidhinishwa (Allowlist)" else "Authorized Platform Admin Allowlist",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            PlatformAdminAccess.allowedEmailsList().forEach { adminEmail ->
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Icon(Icons.Filled.Security, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(16.dp))
-                                    Text(adminEmail, style = MaterialTheme.typography.bodySmall, fontFamily = JetBrainsMonoFamily)
-                                }
-                            }
                             if (state.isInspectingExternalTenant) {
                                 Button(
                                     onClick = { viewModel.returnToOwnWorkspace() },

@@ -49,7 +49,6 @@ import space.altavox.domain.model.JournalEntry
 import space.altavox.domain.model.LedgerAccount
 import space.altavox.domain.model.PaymentRecord
 import space.altavox.domain.model.PosPermission
-import space.altavox.domain.model.PlatformAdminAccess
 import space.altavox.domain.model.PosRole
 import space.altavox.domain.model.Product
 import space.altavox.domain.model.PurchaseOrder
@@ -187,9 +186,10 @@ class PosRepository(
         appContext ?: runCatching { db.app.applicationContext }.getOrNull()
 
     private val platformAdminAllowed: Boolean
-        get() = auth.isVerifiedPlatformAdmin()
+        get() = PlatformAdminSession.isPlatformAdmin
 
-    fun isPlatformAdminUser(): Boolean = platformAdminAllowed
+    suspend fun resolvePlatformAdminUser(forceRefresh: Boolean = false): Boolean =
+        auth.resolvePlatformAdminSession(forceRefresh)
 
     private fun sanitizeId(raw: String): String =
         raw.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120).ifBlank { UUID.randomUUID().toString() }
