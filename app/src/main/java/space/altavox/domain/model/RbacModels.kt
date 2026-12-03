@@ -237,8 +237,9 @@ object RolePermissionMatrix {
     fun effectivePermissions(member: BusinessMember?): Set<PosPermission> {
         if (member == null || !member.isActive) return emptySet()
         val parsedRole = resolveRole(member.role)
-        if (parsedRole == PosRole.PLATFORM_SUPER_ADMIN ||
-            parsedRole == PosRole.ORGANIZATION_OWNER ||
+        // Legacy serialized platform role must never become tenant authority.
+        if (parsedRole == PosRole.PLATFORM_SUPER_ADMIN) return emptySet()
+        if (parsedRole == PosRole.ORGANIZATION_OWNER ||
             parsedRole == PosRole.BUSINESS_OWNER ||
             parsedRole == PosRole.ADMIN
         ) {
@@ -255,8 +256,9 @@ object RolePermissionMatrix {
     fun hasPermission(member: BusinessMember?, permission: PosPermission): Boolean {
         if (member == null || !member.isActive) return false
         val parsedRole = resolveRole(member.role)
-        if (parsedRole == PosRole.PLATFORM_SUPER_ADMIN ||
-            parsedRole == PosRole.ORGANIZATION_OWNER ||
+        // Platform authority is claim/session scoped and cannot authorize tenant RBAC.
+        if (parsedRole == PosRole.PLATFORM_SUPER_ADMIN) return false
+        if (parsedRole == PosRole.ORGANIZATION_OWNER ||
             parsedRole == PosRole.BUSINESS_OWNER ||
             parsedRole == PosRole.ADMIN
         ) {
@@ -282,7 +284,7 @@ object RolePermissionMatrix {
         val cashierCap = (business?.cashierMaxDiscountPct ?: 5L).toInt().coerceIn(0, 100)
         val managerCap = (business?.managerMaxDiscountPct ?: 20L).toInt().coerceIn(0, 100)
         return when (parsedRole) {
-            PosRole.PLATFORM_SUPER_ADMIN,
+            PosRole.PLATFORM_SUPER_ADMIN -> 0
             PosRole.ORGANIZATION_OWNER,
             PosRole.BUSINESS_OWNER,
             PosRole.ADMIN -> 100
