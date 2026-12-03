@@ -27,6 +27,8 @@ class PlatformAdminAccessTest {
     fun `legacy platform role fails closed in tenant RBAC`() {
         assertEquals(CoreRolePreset.VIEWER, CoreRolePreset.fromPosRole(PosRole.PLATFORM_SUPER_ADMIN))
         assertTrue(RolePermissionMatrix.defaultPermissionsFor(PosRole.PLATFORM_SUPER_ADMIN).isEmpty())
+        assertTrue(RolePermissionMatrix.effectivePermissions(null).isEmpty())
+        assertFalse(RolePermissionMatrix.hasPermission(null, PosPermission.CREATE_SALES))
     }
 
 }
