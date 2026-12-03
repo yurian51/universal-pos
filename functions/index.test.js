@@ -2,6 +2,12 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { __test } = require("./index");
 
+test("promo reservation endpoints require verified authentication", () => {
+  assert.throws(() => __test.assertPromoAuth(null), /verified email/);
+  assert.throws(() => __test.assertPromoAuth({ uid: "staff", token: { email_verified: false } }), /verified email/);
+  assert.equal(__test.assertPromoAuth({ uid: "staff", token: { email_verified: true } }), "staff");
+});
+
 test("business discovery requires a verified caller", () => {
   assert.throws(() => __test.assertDiscoveryAuth(null), /verified email/);
   assert.throws(() => __test.assertDiscoveryAuth({ uid: "staff", token: { email_verified: false } }), /verified email/);
