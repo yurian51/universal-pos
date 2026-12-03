@@ -2826,3 +2826,22 @@ test("POS cashiers can create walk-in profiles but cannot alter another customer
   await assertFails(customerPath(cashierDb, "cust_existing").update({ marketingConsent: true, updatedAt: nowTs() }));
   await assertSucceeds(customerPath(ownerDb, "cust_existing").update({ marketingConsent: true, updatedAt: nowTs() }));
 });
+
+
+test("business owner membership governance fields cannot be changed by owner self-update", async () => {
+  await seedBusiness("biz_1", [ALICE_UID]);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("businesses").doc("biz_1").collection("members").doc(ALICE_UID).set({
+      businessId: "biz_1", ownerId: ALICE_UID, memberUids: [ALICE_UID], userId: ALICE_UID,
+      displayName: "Alice Owner", email: "alice@example.com", role: "BUSINESS_OWNER",
+      branchId: "", permissions: ["MANAGE_SETTINGS", "MANAGE_EMPLOYEES"], isActive: true,
+      createdAt: nowTs(), updatedAt: nowTs(),
+    });
+  });
+  const ownerMember = verifiedAuthContext(ALICE_UID).firestore()
+    .collection("businesses").doc("biz_1").collection("members").doc(ALICE_UID);
+  await assertFails(ownerMember.update({ isActive: false, updatedAt: nowTs() }));
+  await assertFails(ownerMember.update({ role: "CASHIER", updatedAt: nowTs() }));
+  await assertFails(ownerMember.update({ permissions: [], updatedAt: nowTs() }));
+  await assertSucceeds(ownerMember.update({ displayName: "Alice Updated", updatedAt: nowTs() }));
+});
