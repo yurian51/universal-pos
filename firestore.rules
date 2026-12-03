@@ -1134,6 +1134,7 @@ service cloud.firestore {
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(memberId) &&
                          isValidMember(incoming()) &&
+                         incoming().userId == memberId &&
                          hasBusinessTenantFields(incoming(), businessId) &&
                          (
                            (isBusinessOwner(businessId) &&
