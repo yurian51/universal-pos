@@ -126,12 +126,15 @@ async function completeCashSale(firestore, auth, data) {
       customerId: "", customerName: "Walk-in Customer", customerPhone: "", status: "COMPLETED",
       taxEnabled: true, subtotalMinor: totals.subtotalMinor, discountMinor: 0, taxMinor: totals.taxMinor,
       additionalChargeMinor: 0, additionalChargeLabel: "", roundOffMinor: totals.roundOffMinor,
-      totalMinor: totals.totalMinor, paidMinor: request.cashTenderedMinor,
-      balanceMinor: request.cashTenderedMinor - totals.totalMinor, refundedMinor: 0,
+      totalMinor: totals.totalMinor, paidMinor: totals.totalMinor, balanceMinor: 0,
+      cashTenderedMinor: request.cashTenderedMinor, changeDueMinor: request.cashTenderedMinor - totals.totalMinor,
+      refundedMinor: 0,
       costOfGoodsMinor: totals.costOfGoodsMinor, paymentSummary: "Cash", syncStatus: "SYNCHRONIZED",
       items: itemMaps, createdAt: stamp, updatedAt: stamp });
     tx.set(businessRef.collection("payments").doc(saleId), { ...tenant, saleId, receiptNumber, method: "CASH",
-      amountMinor: request.cashTenderedMinor, status: "CONFIRMED", providerRef: `CASH-${saleId}`, providerTxId: "",
+      amountMinor: totals.totalMinor, cashTenderedMinor: request.cashTenderedMinor,
+      changeDueMinor: request.cashTenderedMinor - totals.totalMinor,
+      status: "CONFIRMED", providerRef: `CASH-${saleId}`, providerTxId: "",
       gatewayConfigured: true, isOfflineRecorded: false, branchId: request.branchId, cashierUid: auth.uid,
       createdAt: stamp, updatedAt: stamp });
     const journalLines = [
