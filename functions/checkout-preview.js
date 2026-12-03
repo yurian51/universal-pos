@@ -7,9 +7,8 @@ const ID = /^[A-Za-z0-9_-]{1,128}$/;
 const DEFAULT_SALE_ROLES = new Set([
   "GENERAL_MANAGER", "MANAGER", "BRANCH_MANAGER", "CASHIER", "SALESPERSON",
 ]);
-const ADMIN_ROLES = new Set([
-  "PLATFORM_SUPER_ADMIN", "ORGANIZATION_OWNER", "BUSINESS_OWNER", "ADMIN",
-  "SUPER_ADMIN", "SUPER_ADMINISTRATOR", "ROOT_ADMIN", "OWNER", "ADMINISTRATOR", "STORE_ADMIN",
+const TENANT_ELEVATED_SALE_ROLES = new Set([
+  "ORGANIZATION_OWNER", "BUSINESS_OWNER", "SUPER_ADMIN",
 ]);
 
 function invalid(message) {
@@ -55,9 +54,10 @@ function assertCheckoutAccess(auth, business, member, branchId) {
   const role = typeof member.role === "string" ? member.role.trim().toUpperCase().replace(/[ -]/g, "_") : "";
   const normalizedRole = ({ STORE_MANAGER: "MANAGER" })[role] || role;
   const permissions = Array.isArray(member.permissions) ? member.permissions : [];
-  const canSell = ADMIN_ROLES.has(normalizedRole) ||
-    (permissions.length > 0 ? permissions.includes("CREATE_SALES") : DEFAULT_SALE_ROLES.has(normalizedRole));
-  if (!canSell || (member.branchId && member.branchId !== branchId && !ADMIN_ROLES.has(normalizedRole))) {
+  const elevatedTenantRole = TENANT_ELEVATED_SALE_ROLES.has(normalizedRole);
+  const canSell = elevatedTenantRole || permissions.includes("CREATE_SALES") ||
+    (permissions.length === 0 && DEFAULT_SALE_ROLES.has(normalizedRole));
+  if (!canSell || (member.branchId && member.branchId !== branchId && !elevatedTenantRole)) {
     throw new HttpsError("permission-denied", "Sale permission for this branch is required.");
   }
 }

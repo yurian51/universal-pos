@@ -1895,6 +1895,24 @@ test("RBAC system supports Admin/Manager/Cashier assignment, user_directory look
     })
   );
 
+  // Member identity must match the document UID; otherwise a forged record can confuse identity-based lookups.
+  await assertFails(
+    adminDb.collection("businesses").doc("biz_1").collection("members").doc(MGR_UID).set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID, ADMIN_UID, MGR_UID],
+      userId: CASHIER_UID,
+      displayName: "Forged Manager Identity",
+      email: "forged@example.com",
+      role: "MANAGER",
+      branchId: "br_1",
+      permissions: ["VIEW_SALES", "CREATE_SALES"],
+      isActive: true,
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    })
+  );
+
   // Admin CANNOT escalate anyone to BUSINESS_OWNER or ADMIN, nor delete Owner
   await assertFails(
     adminDb.collection("businesses").doc("biz_1").collection("members").doc("rogue_admin").set({
@@ -2689,6 +2707,19 @@ test("Platform Super Admin can read cross-tenant businesses and publish global a
     firebase: { sign_in_provider: "password" },
   }).firestore();
 
+  // A platform claim is not a tenant role: even a seeded legacy tenant-role record must not elevate access.
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("businesses").doc("biz_1").update({ memberUids: [ALICE_UID, CASHIER_UID] });
+    await db.collection("businesses").doc("biz_1").collection("members").doc(adminUid).set({
+      businessId: "biz_1", ownerId: ALICE_UID, memberUids: [ALICE_UID, CASHIER_UID],
+      userId: adminUid, displayName: "Legacy Platform Role", email: "admin@example.com",
+      role: "PLATFORM_SUPER_ADMIN", branchId: "br_1", permissions: [], isActive: true,
+      createdAt: nowTs(), updatedAt: nowTs(),
+    });
+  });
+  await assertFails(adminDb.collection("businesses").doc("biz_1").collection("products").get());
+
   // Verified platform admin can list/get the business directory only
   await assertSucceeds(adminDb.collection("businesses").get());
   await assertSucceeds(adminDb.collection("businesses").doc("biz_1").get());
@@ -2812,4 +2843,23 @@ test("POS cashiers can create walk-in profiles but cannot alter another customer
   }));
   await assertFails(customerPath(cashierDb, "cust_existing").update({ marketingConsent: true, updatedAt: nowTs() }));
   await assertSucceeds(customerPath(ownerDb, "cust_existing").update({ marketingConsent: true, updatedAt: nowTs() }));
+});
+
+
+test("business owner membership governance fields cannot be changed by owner self-update", async () => {
+  await seedBusiness("biz_1", [ALICE_UID]);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("businesses").doc("biz_1").collection("members").doc(ALICE_UID).set({
+      businessId: "biz_1", ownerId: ALICE_UID, memberUids: [ALICE_UID], userId: ALICE_UID,
+      displayName: "Alice Owner", email: "alice@example.com", role: "BUSINESS_OWNER",
+      branchId: "", permissions: ["MANAGE_SETTINGS", "MANAGE_EMPLOYEES"], isActive: true,
+      createdAt: nowTs(), updatedAt: nowTs(),
+    });
+  });
+  const ownerMember = verifiedAuthContext(ALICE_UID).firestore()
+    .collection("businesses").doc("biz_1").collection("members").doc(ALICE_UID);
+  await assertFails(ownerMember.update({ isActive: false, updatedAt: nowTs() }));
+  await assertFails(ownerMember.update({ role: "CASHIER", updatedAt: nowTs() }));
+  await assertFails(ownerMember.update({ permissions: [], updatedAt: nowTs() }));
+  await assertSucceeds(ownerMember.update({ displayName: "Alice Updated", updatedAt: nowTs() }));
 });

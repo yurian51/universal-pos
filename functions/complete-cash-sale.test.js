@@ -57,13 +57,19 @@ test("commits catalog-priced sale, stock movement, drawer, payment, audit and ba
   const journal = records[`businesses/biz/journal_entries/${result.saleId}`];
   assert.equal(result.isReplay, false);
   assert.equal(sale.totalMinor, 2360);
-  assert.equal(sale.balanceMinor, 140);
+  assert.equal(sale.paidMinor, 2360);
+  assert.equal(sale.balanceMinor, 0);
+  assert.equal(sale.cashTenderedMinor, 2500);
+  assert.equal(sale.changeDueMinor, 140);
   assert.equal(sale.items[0].unitPriceMinor, 1000);
   assert.equal(records["businesses/biz/products/p1"].stockQty, 1);
   assert.deepEqual([movement.previousQty, movement.quantityDelta, movement.newQty], [3, -2, 1]);
   assert.equal(records["businesses/biz/cash_sessions/session"].cashSalesMinor, 2410);
   assert.equal(records["businesses/biz/cash_sessions/session"].expectedClosingMinor, 2510);
   assert.equal(payment.status, "CONFIRMED");
+  assert.equal(payment.amountMinor, 2360);
+  assert.equal(payment.cashTenderedMinor, 2500);
+  assert.equal(payment.changeDueMinor, 140);
   assert.equal(journal.cashSessionId, input.cashSessionId);
   assert.equal(journal.totalDebitMinor, 3360);
   assert.equal(journal.totalDebitMinor, journal.totalCreditMinor);
@@ -79,6 +85,7 @@ test("commits catalog-priced sale, stock movement, drawer, payment, audit and ba
 test("rejects unauthorized, stale, underpaid, out-of-stock, and wrong-session sales without writes", async () => {
   for (const [mutate, request, caller, code] of [
     [(records) => { records["businesses/biz/members/cashier"].isActive = false; }, input, auth, "permission-denied"],
+    [(records) => { records["businesses/biz/members/cashier"].role = "PLATFORM_SUPER_ADMIN"; }, input, auth, "permission-denied"],
     [(records) => { records["businesses/biz/products/p1"].sellingPriceMinor = 1500; }, input, auth, "failed-precondition"],
     [() => {}, { ...input, cashTenderedMinor: 2000 }, auth, "failed-precondition"],
     [(records) => { records["businesses/biz/products/p1"].stockQty = 1; }, input, auth, "failed-precondition"],

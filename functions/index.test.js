@@ -2,6 +2,12 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { __test } = require("./index");
 
+test("promo reservation endpoints require verified authentication", () => {
+  assert.throws(() => __test.assertPromoAuth(null), /verified email/);
+  assert.throws(() => __test.assertPromoAuth({ uid: "staff", token: { email_verified: false } }), /verified email/);
+  assert.equal(__test.assertPromoAuth({ uid: "staff", token: { email_verified: true } }), "staff");
+});
+
 test("business discovery requires a verified caller", () => {
   assert.throws(() => __test.assertDiscoveryAuth(null), /verified email/);
   assert.throws(() => __test.assertDiscoveryAuth({ uid: "staff", token: { email_verified: false } }), /verified email/);
@@ -101,4 +107,13 @@ test("invalid configured promo usage limits fail closed", () => {
   for (const maxUses of ["5", -1, 1.5, Number.MAX_SAFE_INTEGER + 1, null]) {
     assert.throws(() => __test.getPromoMaxUses({ maxUses }), /usage limit configuration is invalid/);
   }
+});
+
+
+test("platform admin legacy role is not elevated in tenant promo authorization", () => {
+  assert.equal(__test.isElevatedTenantRole("PLATFORM_SUPER_ADMIN"), false);
+  assert.equal(__test.isElevatedTenantRole("ORGANIZATION_OWNER"), true);
+  assert.equal(__test.isElevatedTenantRole("BUSINESS_OWNER"), true);
+  assert.equal(__test.isElevatedTenantRole("SUPER_ADMIN"), true);
+  assert.equal(__test.isElevatedTenantRole("CASHIER"), false);
 });

@@ -7,7 +7,9 @@ object PlatformAdminAccess {
 }
 
 enum class PosRole(val label: String) {
-    PLATFORM_SUPER_ADMIN("Platform Super Admin"),
+    /** Legacy serialized value only. Platform authority comes from trusted claims, never tenant RBAC. */
+    @Deprecated("Platform admin is not a tenant role; legacy values fail closed.")
+    PLATFORM_SUPER_ADMIN("Legacy Platform Admin"),
     ORGANIZATION_OWNER("Organization Owner"),
     BUSINESS_OWNER("Business Owner"),
     ADMIN("Admin"),
@@ -56,7 +58,7 @@ enum class CoreRolePreset(
 
     companion object {
         fun fromPosRole(role: PosRole?): CoreRolePreset = when (role) {
-            PosRole.PLATFORM_SUPER_ADMIN,
+            PosRole.PLATFORM_SUPER_ADMIN -> VIEWER
             PosRole.ORGANIZATION_OWNER,
             PosRole.BUSINESS_OWNER,
             PosRole.ADMIN,
@@ -107,7 +109,7 @@ enum class PosPermission(val label: String) {
 
 object RolePermissionMatrix {
     fun defaultPermissionsFor(role: PosRole): Set<PosPermission> = when (role) {
-        PosRole.PLATFORM_SUPER_ADMIN,
+        PosRole.PLATFORM_SUPER_ADMIN -> emptySet()
         PosRole.ORGANIZATION_OWNER,
         PosRole.BUSINESS_OWNER,
         PosRole.ADMIN -> PosPermission.entries.toSet()
@@ -235,8 +237,9 @@ object RolePermissionMatrix {
     fun effectivePermissions(member: BusinessMember?): Set<PosPermission> {
         if (member == null || !member.isActive) return emptySet()
         val parsedRole = resolveRole(member.role)
-        if (parsedRole == PosRole.PLATFORM_SUPER_ADMIN ||
-            parsedRole == PosRole.ORGANIZATION_OWNER ||
+        // Legacy serialized platform role must never become tenant authority.
+        if (parsedRole == PosRole.PLATFORM_SUPER_ADMIN) return emptySet()
+        if (parsedRole == PosRole.ORGANIZATION_OWNER ||
             parsedRole == PosRole.BUSINESS_OWNER ||
             parsedRole == PosRole.ADMIN
         ) {
@@ -253,8 +256,9 @@ object RolePermissionMatrix {
     fun hasPermission(member: BusinessMember?, permission: PosPermission): Boolean {
         if (member == null || !member.isActive) return false
         val parsedRole = resolveRole(member.role)
-        if (parsedRole == PosRole.PLATFORM_SUPER_ADMIN ||
-            parsedRole == PosRole.ORGANIZATION_OWNER ||
+        // Platform authority is claim/session scoped and cannot authorize tenant RBAC.
+        if (parsedRole == PosRole.PLATFORM_SUPER_ADMIN) return false
+        if (parsedRole == PosRole.ORGANIZATION_OWNER ||
             parsedRole == PosRole.BUSINESS_OWNER ||
             parsedRole == PosRole.ADMIN
         ) {
@@ -280,7 +284,7 @@ object RolePermissionMatrix {
         val cashierCap = (business?.cashierMaxDiscountPct ?: 5L).toInt().coerceIn(0, 100)
         val managerCap = (business?.managerMaxDiscountPct ?: 20L).toInt().coerceIn(0, 100)
         return when (parsedRole) {
-            PosRole.PLATFORM_SUPER_ADMIN,
+            PosRole.PLATFORM_SUPER_ADMIN -> 0
             PosRole.ORGANIZATION_OWNER,
             PosRole.BUSINESS_OWNER,
             PosRole.ADMIN -> 100

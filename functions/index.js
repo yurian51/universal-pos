@@ -106,6 +106,17 @@ function assertDiscountMatchesPromo(promo, requestedMinor, requestedPercent) {
   }
 }
 
+function isElevatedTenantRole(role) {
+  return ["ORGANIZATION_OWNER", "BUSINESS_OWNER", "SUPER_ADMIN"].includes(role);
+}
+
+function assertPromoAuth(auth) {
+  if (!auth?.uid || auth.token?.email_verified !== true) {
+    throw new HttpsError("unauthenticated", "Sign in with a verified email before managing promo reservations.");
+  }
+  return auth.uid;
+}
+
 function assertAuthorized(data, uid) {
   if (!uid) throw new HttpsError("unauthenticated", "Sign in before applying a promo code.");
   if (!data || typeof data !== "object") throw new HttpsError("invalid-argument", "Promo request is invalid.");
@@ -119,7 +130,7 @@ function assertAuthorized(data, uid) {
 }
 
 exports.reservePromoUse = onCall({ region: "us-central1" }, async (request) => {
-  const uid = request.auth?.uid;
+  const uid = assertPromoAuth(request.auth);
   const { businessId, saleId, code } = assertAuthorized(request.data, uid);
   const businessRef = db.collection("businesses").doc(businessId);
   const memberRef = businessRef.collection("members").doc(uid);
@@ -148,8 +159,7 @@ exports.reservePromoUse = onCall({ region: "us-central1" }, async (request) => {
     if (business.ownerId !== uid) {
       const member = memberSnap.data();
       const permissions = Array.isArray(member?.permissions) ? member.permissions : [];
-      const elevatedRole = ["PLATFORM_SUPER_ADMIN", "ORGANIZATION_OWNER", "BUSINESS_OWNER", "SUPER_ADMIN"]
-        .includes(member?.role);
+      const elevatedRole = isElevatedTenantRole(member?.role);
       if (!(Array.isArray(business.memberUids) && business.memberUids.includes(uid)) ||
           !memberSnap.exists || member.isActive !== true ||
           (!elevatedRole && (!permissions.includes("CREATE_SALES") || !permissions.includes("APPLY_DISCOUNTS")))) {
@@ -216,7 +226,7 @@ exports.reservePromoUse = onCall({ region: "us-central1" }, async (request) => {
 });
 
 exports.releasePromoUse = onCall({ region: "us-central1" }, async (request) => {
-  const uid = request.auth?.uid;
+  const uid = assertPromoAuth(request.auth);
   const { businessId, saleId, code } = assertAuthorized(request.data, uid);
   const businessRef = db.collection("businesses").doc(businessId);
   const saleRef = businessRef.collection("sales").doc(saleId);
