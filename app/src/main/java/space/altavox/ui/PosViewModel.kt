@@ -60,7 +60,6 @@ import space.altavox.domain.model.PaymentRecord
 import space.altavox.domain.model.PosLocalization
 import space.altavox.domain.model.PosNotification
 import space.altavox.domain.model.PosPermission
-import space.altavox.domain.model.PlatformAdminAccess
 import space.altavox.domain.model.PosRole
 import space.altavox.domain.model.PosStrings
 import space.altavox.domain.model.Product
@@ -601,7 +600,7 @@ class PosViewModel @AssistedInject constructor(
                 }
             } ?: Result.failure(IllegalStateException("Workspace initialization timed out. Check your internet connection and retry."))
             res.onSuccess { profile ->
-                val isPlatformAdmin = repository.isPlatformAdminUser()
+                val isPlatformAdmin = repository.resolvePlatformAdminUser(forceRefresh = true)
                 val initialBusinessId = profile.activeBusinessId
                 activeBizIdFlow.value = initialBusinessId
                 val deviceLanguage = runCatching {

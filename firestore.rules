@@ -17,10 +17,10 @@ service cloud.firestore {
       return request.auth != null && request.auth.token.email_verified == true;
     }
 
+    // Platform admins are granted by the platform_admin custom claim (see functions/scripts/platform-admin.js),
+    // never by email string, so a matching email alone cannot grant cross-tenant access.
     function isPlatformAdmin() {
-      return isSignedIn() &&
-             request.auth.token.email is string &&
-             request.auth.token.email.lower() in ['yurianarshad@gmail.com', 'altavoxtechnologies@gmail.com'];
+      return isSignedIn() && request.auth.token.get('platform_admin', false) == true;
     }
 
     function incoming() {

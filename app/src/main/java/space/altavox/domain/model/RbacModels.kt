@@ -1,14 +1,9 @@
 package space.altavox.domain.model
 
 object PlatformAdminAccess {
-    private val allowedEmails = setOf(
-        "yurianarshad@gmail.com",
-        "altavoxtechnologies@gmail.com"
-    )
+    const val CLAIM_NAME = "platform_admin"
 
-    fun isAdminEmail(email: String?): Boolean = email?.trim()?.lowercase()?.let(allowedEmails::contains) == true
-
-    fun allowedEmailsList(): List<String> = allowedEmails.sorted()
+    fun isPlatformAdminClaim(claims: Map<String, Any?>): Boolean = claims[CLAIM_NAME] == true
 }
 
 enum class PosRole(val label: String) {
