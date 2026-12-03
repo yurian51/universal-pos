@@ -102,3 +102,12 @@ test("invalid configured promo usage limits fail closed", () => {
     assert.throws(() => __test.getPromoMaxUses({ maxUses }), /usage limit configuration is invalid/);
   }
 });
+
+
+test("platform admin legacy role is not elevated in tenant promo authorization", () => {
+  assert.equal(__test.isElevatedTenantRole("PLATFORM_SUPER_ADMIN"), false);
+  assert.equal(__test.isElevatedTenantRole("ORGANIZATION_OWNER"), true);
+  assert.equal(__test.isElevatedTenantRole("BUSINESS_OWNER"), true);
+  assert.equal(__test.isElevatedTenantRole("SUPER_ADMIN"), true);
+  assert.equal(__test.isElevatedTenantRole("CASHIER"), false);
+});
