@@ -37,6 +37,11 @@ test("requires verified active membership and branch-specific sale permission", 
   assert.throws(() => assertCheckoutAccess(auth, business, member, "other"), { code: "permission-denied" });
 });
 
+test("legacy platform-admin role grants no implicit tenant checkout privilege", () => {
+  const platformAdminMember = { ...member, role: "PLATFORM_SUPER_ADMIN", permissions: [] };
+  assert.throws(() => assertCheckoutAccess(auth, business, platformAdminMember, "branch"), { code: "permission-denied" });
+});
+
 test("uses catalog price, tax and business rounding without exposing cost", () => {
   const result = preview();
   assert.deepEqual(result.items, [{ productId: "p1", quantity: "2", unitPriceMinor: 1000 }]);
