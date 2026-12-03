@@ -1136,7 +1136,13 @@ service cloud.firestore {
                          isValidMember(incoming()) &&
                          hasBusinessTenantFields(incoming(), businessId) &&
                          (
-                           isBusinessOwner(businessId) ||
+                           (isBusinessOwner(businessId) &&
+                             (existing().userId != existing().ownerId ||
+                               (incoming().role == existing().role &&
+                                incoming().isActive == existing().isActive &&
+                                incoming().permissions == existing().permissions &&
+                                incoming().branchId == existing().branchId &&
+                                incoming().memberUids == existing().memberUids))) ||
                            (
                              hasPermission(businessId, 'MANAGE_EMPLOYEES') &&
                              incoming().userId != incoming().ownerId &&
