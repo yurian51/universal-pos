@@ -2689,11 +2689,14 @@ test("Platform Super Admin can read cross-tenant businesses and publish global a
     firebase: { sign_in_provider: "password" },
   }).firestore();
 
-  // Verified platform admin can list/get businesses and operational subcollections
+  // Verified platform admin can list/get the business directory only
   await assertSucceeds(adminDb.collection("businesses").get());
   await assertSucceeds(adminDb.collection("businesses").doc("biz_1").get());
-  await assertSucceeds(adminDb.collection("businesses").doc("biz_1").collection("products").get());
-  await assertSucceeds(adminDb.collection("businesses").doc("biz_1").collection("products").doc("prod_1").get());
+
+  // Verified platform admin gets no tenant operational data without membership
+  await assertFails(adminDb.collection("businesses").doc("biz_1").collection("products").get());
+  await assertFails(adminDb.collection("businesses").doc("biz_1").collection("products").doc("prod_1").get());
+  await assertFails(adminDb.collection("businesses").doc("biz_1").collection("sales").get());
 
   // Unverified admin email cannot bypass tenant isolation
   await assertFails(unverifiedAdminDb.collection("businesses").get());
