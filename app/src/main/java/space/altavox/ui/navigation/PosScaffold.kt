@@ -8,8 +8,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
@@ -298,15 +296,6 @@ fun PosAppScaffold(
     val inventoryMonitorScheduler = remember(context) {
         space.altavox.nativebridge.services.InventoryMonitorScheduler(context.applicationContext)
     }
-    var askedNotifPerm by remember { mutableStateOf(false) }
-    val notifPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (!granted) {
-            viewModel.notify("Notification permission denied — low-stock alerts will still show inside Inventory.")
-        }
-    }
-
     LaunchedEffect(
         state.activeBusiness?.id,
         state.activeBusiness?.name,
@@ -314,19 +303,12 @@ fun PosAppScaffold(
         prefs.lowStockThresholdOverride
     ) {
         val biz = state.activeBusiness ?: return@LaunchedEffect
-        if (prefs.lowStockNotificationsEnabled) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !askedNotifPerm) {
-                val granted = ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.POST_NOTIFICATIONS
-                ) == PackageManager.PERMISSION_GRANTED
-                if (!granted) {
-                    askedNotifPerm = true
-                    androidx.compose.runtime.withFrameNanos { }
-                    delay(400L)
-                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                }
-            }
+        val canPostNotifications = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        if (prefs.lowStockNotificationsEnabled && canPostNotifications) {
             withContext(Dispatchers.IO) {
                 runCatching {
                     inventoryMonitorScheduler.schedulePeriodicMonitor(

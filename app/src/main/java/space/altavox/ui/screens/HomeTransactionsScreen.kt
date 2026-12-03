@@ -270,20 +270,35 @@ fun HomeTransactionsScreen(
                             unfocusedBorderColor = posColors.border
                         )
                     )
+                    val filterCounts = remember(unifiedRows) {
+                        var salesCount = 0
+                        var purchaseCount = 0
+                        var expenseCount = 0
+                        var overdueCount = 0
+                        unifiedRows.forEach { row ->
+                            when (row) {
+                                is UnifiedTxRow.SaleRow -> {
+                                    salesCount++
+                                    if (row.isOverdue) overdueCount++
+                                }
+                                is UnifiedTxRow.PurchaseRow -> {
+                                    purchaseCount++
+                                    if (row.isOverdue) overdueCount++
+                                }
+                                is UnifiedTxRow.ExpenseRow -> expenseCount++
+                            }
+                        }
+                        mapOf(
+                            HomeTxFilter.ALL to unifiedRows.size,
+                            HomeTxFilter.SALE to salesCount,
+                            HomeTxFilter.PURCHASE to purchaseCount,
+                            HomeTxFilter.EXPENSE to expenseCount,
+                            HomeTxFilter.OVERDUE to overdueCount
+                        )
+                    }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(HomeTxFilter.entries) { f ->
-                            val chipCount = remember(unifiedRows, f) {
-                                when (f) {
-                                    HomeTxFilter.ALL -> unifiedRows.size
-                                    HomeTxFilter.SALE -> unifiedRows.count { it is UnifiedTxRow.SaleRow }
-                                    HomeTxFilter.PURCHASE -> unifiedRows.count { it is UnifiedTxRow.PurchaseRow }
-                                    HomeTxFilter.EXPENSE -> unifiedRows.count { it is UnifiedTxRow.ExpenseRow }
-                                    HomeTxFilter.OVERDUE -> unifiedRows.count {
-                                        (it is UnifiedTxRow.SaleRow && it.isOverdue) ||
-                                            (it is UnifiedTxRow.PurchaseRow && it.isOverdue)
-                                    }
-                                }
-                            }
+                            val chipCount = filterCounts[f] ?: 0
                             FilterChip(
                                 selected = typeFilter == f,
                                 onClick = { typeFilter = f },

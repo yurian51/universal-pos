@@ -430,7 +430,7 @@ private fun ScannerPane(
                 currency = currency,
                 allowContinuousMode = true,
                 initialContinuousMode = true,
-                autoRequestPermission = true,
+                autoRequestPermission = false,
                 onBarcodeScanned = onScanResult,
                 onManualSubmit = onManualSubmit,
                 modifier = Modifier.fillMaxWidth()

@@ -581,6 +581,7 @@ fun InventoryScreen(
                                         val parsedOverride = customThresholdInput.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
                                         scope.launch {
                                             prefsStore?.setLowStockAlerts(checked, parsedOverride)
+                                            if (checked) prefsStore?.markNotificationsPermissionPrompted()
                                         }
                                         if (checked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                             val granted = ContextCompat.checkSelfPermission(
@@ -625,6 +626,7 @@ fun InventoryScreen(
                                         val biz = state.activeBusiness
                                         scope.launch {
                                             prefsStore?.setLowStockAlerts(alertsEnabled, parsedOverride)
+                                            prefsStore?.markNotificationsPermissionPrompted()
                                         }
                                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                             val granted = ContextCompat.checkSelfPermission(

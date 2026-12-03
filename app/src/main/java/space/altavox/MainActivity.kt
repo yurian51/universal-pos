@@ -43,7 +43,9 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import space.altavox.data.export.FirestoreDataExportService
 import space.altavox.data.local.AppDatabase
+import space.altavox.data.remote.PosRepository
 import space.altavox.data.security.PosLocalPreferences
 import space.altavox.data.security.PosPreferencesStore
 import space.altavox.domain.model.AppBrand
@@ -57,8 +59,11 @@ import space.altavox.ui.screens.WorkspaceLoadingScreen
 import space.altavox.ui.theme.LocalPosColors
 import space.altavox.ui.theme.UniversalPosTheme
 import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
+import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -70,12 +75,22 @@ import kotlinx.coroutines.withContext
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+
+    @Inject
+    lateinit var lazyFirebaseAuth: Lazy<FirebaseAuth>
+
+    @Inject
+    lateinit var lazyPosRepository: Lazy<PosRepository>
+
+    @Inject
+    lateinit var lazyFirestoreExportService: Lazy<FirestoreDataExportService>
+
+    private var latestIntent by mutableStateOf<Intent?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        latestIntent = intent
         enableEdgeToEdge()
-
-        // Configure Firebase App Check before Firebase calls execute
-        configureAppCheck(this, intent)
 
         setContent {
             val context = LocalContext.current
@@ -85,10 +100,35 @@ class MainActivity : ComponentActivity() {
             val systemDark = isSystemInDarkTheme()
             val hasInternet by remember(context) { context.networkConnectivityFlow() }.collectAsStateWithLifecycle(initialValue = false)
             val isDarkTheme = prefs.darkTheme ?: systemDark
+            val currentIntent = latestIntent
+
+            var authStackReady by remember { mutableStateOf(false) }
+            var isFirebaseInitialized by remember { mutableStateOf(true) }
 
             LaunchedEffect(Unit) {
-                withContext(Dispatchers.IO) {
+                // Allow initial frame & SurfaceSyncGroup window transaction to complete immediately
+                withFrameNanos { }
+                val initialized = withContext(Dispatchers.IO) {
+                    val appCtx = context.applicationContext
+                    runCatching { configureAppCheck(appCtx, currentIntent) }
+                    val hasFirebase = runCatching {
+                        FirebaseApp.getApps(appCtx).isNotEmpty() || FirebaseApp.initializeApp(appCtx) != null
+                    }.getOrDefault(false)
+                    if (hasFirebase) {
+                        runCatching { lazyFirebaseAuth.get() }
+                    }
                     runCatching { prefsStore.ensureDeviceSessionId() }
+                    hasFirebase
+                }
+                isFirebaseInitialized = initialized
+                authStackReady = true
+            }
+
+            LaunchedEffect(currentIntent) {
+                if (authStackReady && currentIntent != null) {
+                    withContext(Dispatchers.IO) {
+                        runCatching { configureAppCheck(context.applicationContext, currentIntent) }
+                    }
                 }
             }
 
@@ -97,15 +137,24 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    AppNavigation(
-                        isDarkTheme = isDarkTheme,
-                        hasInternet = hasInternet,
-                        prefs = prefs,
-                        prefsStore = prefsStore,
-                        onToggleDarkTheme = {
-                            scope.launch { prefsStore.setDarkTheme(!isDarkTheme) }
-                        }
-                    )
+                    if (!authStackReady) {
+                        WorkspaceLoadingScreen(isSwahili = prefs.preferredLanguage == "sw")
+                    } else {
+                        AppNavigation(
+                            isDarkTheme = isDarkTheme,
+                            hasInternet = hasInternet,
+                            isFirebaseInitialized = isFirebaseInitialized,
+                            prefs = prefs,
+                            prefsStore = prefsStore,
+                            onWarmWorkspaceServices = {
+                                lazyPosRepository.get()
+                                lazyFirestoreExportService.get()
+                            },
+                            onToggleDarkTheme = {
+                                scope.launch { prefsStore.setDarkTheme(!isDarkTheme) }
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -114,7 +163,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        configureAppCheck(this, intent)
+        latestIntent = intent
     }
 }
 
@@ -124,11 +173,13 @@ fun AppNavigation(
     prefs: PosLocalPreferences = PosLocalPreferences(),
     prefsStore: PosPreferencesStore? = null,
     onToggleDarkTheme: () -> Unit = {},
-    hasInternet: Boolean = false
+    hasInternet: Boolean = false,
+    isFirebaseInitialized: Boolean? = null,
+    onWarmWorkspaceServices: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    val isFirebaseInitialized = remember(context) { FirebaseApp.getApps(context).isNotEmpty() }
-    if (!isFirebaseInitialized) {
+    val firebaseReady = isFirebaseInitialized ?: remember(context) { FirebaseApp.getApps(context).isNotEmpty() }
+    if (!firebaseReady) {
         MissingFirebaseConfigScreen()
         return
     }
@@ -151,6 +202,7 @@ fun AppNavigation(
                             val dbId = appCtx.getString(R.string.firestore_database_id)
                             FirebaseFirestore.getInstance(dbId)
                         }
+                        runCatching { onWarmWorkspaceServices() }
                     }
                     workspaceWarm = true
                 }

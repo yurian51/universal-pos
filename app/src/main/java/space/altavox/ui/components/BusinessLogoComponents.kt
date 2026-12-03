@@ -19,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -182,14 +183,24 @@ fun BusinessLogoBadge(
     modifier: Modifier = Modifier,
     logoUrl: String = ""
 ) {
-    val imageBitmap = remember(logoBase64) {
-        BusinessLogoUtils.decodeImageBitmap(logoBase64)
+    val imageBitmap by androidx.compose.runtime.produceState<ImageBitmap?>(
+        initialValue = null,
+        logoBase64
+    ) {
+        value = if (logoBase64.isBlank()) {
+            null
+        } else {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                BusinessLogoUtils.decodeImageBitmap(logoBase64)
+            }
+        }
     }
     val trustedUrl = remember(logoUrl) { BusinessLogoUtils.trustedStorageImageUrl(logoUrl) }
     val remotePainter = rememberAsyncImagePainter(model = trustedUrl)
     val remoteImageReady = trustedUrl.isNotBlank() && remotePainter.state is AsyncImagePainter.State.Success
+    val decodedBitmap = imageBitmap
 
-    if (imageBitmap != null || remoteImageReady) {
+    if (decodedBitmap != null || remoteImageReady) {
         Surface(
             modifier = modifier
                 .size(sizeDp)
@@ -198,9 +209,9 @@ fun BusinessLogoBadge(
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
         ) {
-            if (imageBitmap != null) {
+            if (decodedBitmap != null) {
                 Image(
-                    bitmap = imageBitmap,
+                    bitmap = decodedBitmap,
                     contentDescription = "$businessName logo",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize().clip(CircleShape)

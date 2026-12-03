@@ -222,10 +222,6 @@ class UsbPrinterUtility(private val context: Context) {
     private val _connectionStatus = MutableStateFlow(PrinterConnectionStatus.DISCONNECTED)
     val connectionStatus: StateFlow<PrinterConnectionStatus> = _connectionStatus.asStateFlow()
 
-    init {
-        _connectionStatus.value = computeConnectionStatus()
-    }
-
     private fun usbManager(): UsbManager? =
         appContext.getSystemService(Context.USB_SERVICE) as? UsbManager
 

@@ -374,13 +374,20 @@ class PosRepository(
 
             if (existingBiz != null) {
                 businessId = existingBiz.id
-                val branchesSnap = db.collection("businesses").document(businessId)
-                    .collection("branches")
-                    .memberScopedQuery(uid, platformAdmin = false)
-                    .limit(1)
-                    .get()
-                    .await()
-                branchId = branchesSnap.documents.firstOrNull()?.id ?: ""
+                branchId = try {
+                    db.collection("businesses").document(businessId)
+                        .collection("branches")
+                        .resilientAdminGet(
+                            uid = uid,
+                            platformAdmin = platformAdminAllowed,
+                            onPermissionFallback = { _crossTenantRulesPending.value = true }
+                        )
+                        .documents.firstOrNull()?.id ?: ""
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (e.isFirestorePermissionDenied()) "" else throw e
+                }
             } else {
                 businessId = newDocId("biz")
                 branchId = newDocId("br")
@@ -669,11 +676,22 @@ class PosRepository(
     }
 
     private suspend fun accessibleBusinessDocuments(uid: String): List<DocumentSnapshot> {
-        refreshBusinessDiscovery(uid)
+        try {
+            refreshBusinessDiscovery(uid)
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            android.util.Log.w("PosRepository", "Could not refresh business discovery", error)
+        }
         val owned = db.collection("businesses").whereEqualTo("ownerId", uid).get().await().documents
-        val memberships = businessDiscovery(uid).get().await()
+        val memberships = try {
+            businessDiscovery(uid).get().await().documents
+        } catch (error: Exception) {
+            if (error is CancellationException || !error.isFirestorePermissionDenied()) throw error
+            emptyList()
+        }
         val businesses = owned.toMutableList()
-        for (reference in memberBusinessReferences(memberships)) {
+        for (document in memberships) {
+            val reference = db.collection("businesses").document(document.id)
             if (businesses.any { it.id == reference.id }) continue
             try {
                 val snapshot = reference.get().await()
@@ -686,17 +704,27 @@ class PosRepository(
     }
 
     private suspend fun findAccessibleBusiness(uid: String): DocumentSnapshot? {
-        val owned = db.collection("businesses").whereEqualTo("ownerId", uid).limit(1).get().await()
-        owned.documents.firstOrNull()?.let { return it }
-        var refreshError: Exception? = null
+        val owned = try {
+            db.collection("businesses").whereEqualTo("ownerId", uid).limit(1).get().await()
+        } catch (error: Exception) {
+            if (error is CancellationException || !error.isFirestorePermissionDenied()) throw error
+            null
+        }
+        owned?.documents?.firstOrNull()?.let { return it }
         try {
             refreshBusinessDiscovery(uid)
         } catch (error: Exception) {
             if (error is CancellationException) throw error
-            refreshError = error
+            android.util.Log.w("PosRepository", "Could not refresh business discovery during bootstrap", error)
         }
-        val cached = businessDiscovery(uid).get().await()
-        for (business in memberBusinessReferences(cached)) {
+        val cached = try {
+            businessDiscovery(uid).get().await().documents
+        } catch (error: Exception) {
+            if (error is CancellationException || !error.isFirestorePermissionDenied()) throw error
+            emptyList()
+        }
+        for (document in cached) {
+            val business = db.collection("businesses").document(document.id)
             try {
                 val snapshot = business.get().await()
                 if (snapshot.exists()) return snapshot
@@ -704,7 +732,6 @@ class PosRepository(
                 if (error is CancellationException || !error.isFirestorePermissionDenied()) throw error
             }
         }
-        if (refreshError != null) throw refreshError
         return null
     }
 
@@ -723,8 +750,14 @@ class PosRepository(
         }
         val owned = db.collection("businesses").whereEqualTo("ownerId", uid).snapshots()
             .map { it.toObjects(Business::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+            .catch { error ->
+                if (error.isFirestorePermissionDenied()) emit(emptyList()) else throw error
+            }
         val memberships = businessDiscovery(uid).snapshots()
             .map { memberBusinessReferences(it) }
+            .catch { error ->
+                if (error.isFirestorePermissionDenied()) emit(emptyList()) else throw error
+            }
             .flatMapLatest { references ->
                 if (references.isEmpty()) {
                     flowOf(emptyList())
@@ -1245,20 +1278,20 @@ class PosRepository(
             }
             ref.update(
                 mapOf(
-                    "name" to business.name.take(120),
-                    "businessType" to business.businessType.take(60),
-                    "businessCategory" to business.businessCategory.take(80),
+                    "name" to business.name.trim().ifBlank { "My Business" }.take(120),
+                    "businessType" to business.businessType.trim().ifBlank { "Retail" }.take(60),
+                    "businessCategory" to business.businessCategory.trim().take(80),
                     "initialSetupComplete" to business.initialSetupComplete,
                     "enableItemModule" to business.enableItemModule,
                     "enableStockMaintenance" to business.enableStockMaintenance,
                     "enableManufacturingBom" to business.enableManufacturingBom,
                     "industryProfiles" to business.industryProfiles.take(24),
-                    "country" to business.country.take(80),
-                    "currency" to business.currency.take(10),
-                    "baseCurrency" to business.baseCurrency.ifBlank { business.currency }.take(10),
+                    "country" to business.country.trim().ifBlank { "Tanzania" }.take(80),
+                    "currency" to business.currency.trim().ifBlank { "TZS" }.take(10),
+                    "baseCurrency" to business.baseCurrency.ifBlank { business.currency }.ifBlank { "TZS" }.take(10),
                     "fxRatesSummary" to business.fxRatesSummary.take(200),
                     "fiscalPeriodLabel" to business.fiscalPeriodLabel.take(40),
-                    "timezone" to business.timezone.take(80),
+                    "timezone" to business.timezone.trim().ifBlank { java.util.TimeZone.getDefault().id }.take(80),
                     "dateFormat" to (business.dateFormat.takeIf { it in setOf("DD/MM/YYYY", "MM/DD/YYYY", "YYYY-MM-DD") } ?: "DD/MM/YYYY"),
                     "timeFormat" to (business.timeFormat.takeIf { it in setOf("12H", "24H") } ?: "24H"),
                     "quantityDecimalPlaces" to business.quantityDecimalPlaces.coerceIn(0L, 4L),
@@ -1359,8 +1392,8 @@ class PosRepository(
 
             ref.update(
                 mapOf(
-                    "name" to business.name.trim().take(120),
-                    "businessType" to business.businessType.trim().take(60),
+                    "name" to business.name.trim().ifBlank { "My Business" }.take(120),
+                    "businessType" to business.businessType.trim().ifBlank { "Retail" }.take(60),
                     "businessCategory" to business.businessCategory.trim().take(80),
                     "industryProfiles" to business.industryProfiles.distinct().take(24),
                     "tinNumber" to business.tinNumber.trim().take(60),

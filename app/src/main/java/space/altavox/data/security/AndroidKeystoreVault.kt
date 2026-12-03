@@ -169,6 +169,7 @@ data class PosLocalPreferences(
     val preferredPrinterName: String = "",
     val deviceSessionId: String = "",
     val lowStockNotificationsEnabled: Boolean = true,
+    val notificationsPermissionPrompted: Boolean = false,
     val lowStockThresholdOverride: Long = 0L,
     val dailyRevenueGoalMinor: Long = 0L,
     val monthlyRevenueGoalMinor: Long = 0L
@@ -182,6 +183,7 @@ class PosPreferencesStore(private val context: Context) {
     private val keyPrinterName = stringPreferencesKey("printer_name")
     private val keyDeviceSessionId = stringPreferencesKey("device_session_id")
     private val keyLowStockNotifsEnabled = booleanPreferencesKey("low_stock_notifs_enabled")
+    private val keyNotifsPermissionPrompted = booleanPreferencesKey("notifs_permission_prompted")
     private val keyLowStockThresholdOverride = androidx.datastore.preferences.core.longPreferencesKey("low_stock_threshold_override")
     private val keyDailyRevenueGoalMinor = androidx.datastore.preferences.core.longPreferencesKey("daily_revenue_goal_minor")
     private val keyMonthlyRevenueGoalMinor = androidx.datastore.preferences.core.longPreferencesKey("monthly_revenue_goal_minor")
@@ -242,10 +244,21 @@ class PosPreferencesStore(private val context: Context) {
             preferredPrinterName = prefs[keyPrinterName] ?: "",
             deviceSessionId = prefs[keyDeviceSessionId] ?: "",
             lowStockNotificationsEnabled = prefs[keyLowStockNotifsEnabled] ?: true,
+            notificationsPermissionPrompted = prefs[keyNotifsPermissionPrompted] ?: false,
             lowStockThresholdOverride = prefs[keyLowStockThresholdOverride] ?: 0L,
             dailyRevenueGoalMinor = prefs[keyDailyRevenueGoalMinor] ?: 0L,
             monthlyRevenueGoalMinor = prefs[keyMonthlyRevenueGoalMinor] ?: 0L
         )
+    }
+
+    suspend fun wasNotificationsPermissionPrompted(): Boolean {
+        return context.posSettingsDataStore.data.first()[keyNotifsPermissionPrompted] ?: false
+    }
+
+    suspend fun markNotificationsPermissionPrompted() {
+        context.posSettingsDataStore.edit { prefs ->
+            prefs[keyNotifsPermissionPrompted] = true
+        }
     }
 
     suspend fun setRevenueGoals(dailyMinor: Long, monthlyMinor: Long) {

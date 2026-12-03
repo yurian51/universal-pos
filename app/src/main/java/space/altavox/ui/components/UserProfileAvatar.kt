@@ -33,7 +33,9 @@ fun UserProfileAvatar(
     contentDescription: String = "Profile photo for $displayName",
     modifier: Modifier = Modifier
 ) {
-    val googlePhotoUrl = FirebaseAuth.getInstance().currentUser?.photoUrl?.toString()
+    val googlePhotoUrl = androidx.compose.runtime.remember(userId) {
+        runCatching { FirebaseAuth.getInstance().currentUser?.photoUrl?.toString() }.getOrNull()
+    }
     val initials = displayName
         .trim()
         .split(Regex("\\s+"))
