@@ -1,5 +1,6 @@
 package space.altavox.domain.model
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -22,4 +23,10 @@ class PlatformAdminAccessTest {
     fun `a matching email alone does not grant platform admin`() {
         assertFalse(PlatformAdminAccess.isPlatformAdminClaim(mapOf("email" to "yurianarshad@gmail.com")))
     }
+    @Test
+    fun `legacy platform role fails closed in tenant RBAC`() {
+        assertEquals(CoreRolePreset.VIEWER, CoreRolePreset.fromPosRole(PosRole.PLATFORM_SUPER_ADMIN))
+        assertTrue(RolePermissionMatrix.defaultPermissionsFor(PosRole.PLATFORM_SUPER_ADMIN).isEmpty())
+    }
+
 }
