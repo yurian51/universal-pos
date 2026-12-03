@@ -1895,6 +1895,24 @@ test("RBAC system supports Admin/Manager/Cashier assignment, user_directory look
     })
   );
 
+  // Member identity must match the document UID; otherwise a forged record can confuse identity-based lookups.
+  await assertFails(
+    adminDb.collection("businesses").doc("biz_1").collection("members").doc(MGR_UID).set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, CASHIER_UID, ADMIN_UID, MGR_UID],
+      userId: CASHIER_UID,
+      displayName: "Forged Manager Identity",
+      email: "forged@example.com",
+      role: "MANAGER",
+      branchId: "br_1",
+      permissions: ["VIEW_SALES", "CREATE_SALES"],
+      isActive: true,
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    })
+  );
+
   // Admin CANNOT escalate anyone to BUSINESS_OWNER or ADMIN, nor delete Owner
   await assertFails(
     adminDb.collection("businesses").doc("biz_1").collection("members").doc("rogue_admin").set({
