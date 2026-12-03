@@ -1,6 +1,6 @@
 # Universal Command — Platform Architecture
 
-**Status:** Architecture baseline (proposed; not a claim of production deployment)  
+**Status:** Architecture baseline; first read-only Admin API slice implemented on the feature branch (not deployed)  
 **Product:** Universal Command  
 **Parent platform:** Universal POS  
 **Decision:** Web + Android companion app; adaptive light/dark design; architecture-first delivery  
@@ -102,8 +102,10 @@ Keep the current merchant app stable. Add new deployable surfaces without foldin
 admin/
   web/                         # Universal Command Web (new)
   android/                     # Separate Android app (new)
+functions/
+  platform-admin.js            # Implemented Firebase Functions v2 Admin API
+  platform-admin-core.js       # Implemented server-side role/permission core
 services/
-  admin-api/                   # Platform admin API (new)
   platform-events/             # Event ingestion/projections (new, when needed)
   ai-data-analyst/             # Existing AI analyst; integrate through server APIs
 infra/
@@ -117,7 +119,7 @@ docs/
 Suggested technology direction:
 - Web: React + TypeScript, responsive component system, route-level authorization and adaptive theme tokens. Select the exact framework after checking repository CI/deployment conventions.
 - Android: Kotlin + Jetpack Compose, separate applicationId, signing configuration, Firebase project/app registration and release pipeline. Reuse safe design primitives only; do not share merchant session state.
-- API: TypeScript/Node.js service, Firebase Admin SDK for token verification, schema validation, structured logging and OpenAPI contract.
+- API: first slice is a dedicated JavaScript module in the existing Node.js 22 Firebase Functions v2 service, using Firebase Admin SDK and server-side staff registry authorization. A separate REST service can be introduced later if operational scale or client interoperability requires it.
 - Platform operational store: PostgreSQL for platform-owned entities, immutable billing/audit records and analytics projections when the deployment is provisioned. Do not silently move merchant source-of-truth data.
 - Existing Firestore: continue serving the current merchant application until an explicitly tested migration is approved.
 
@@ -169,7 +171,7 @@ Use permission-based authorization, not role-name checks scattered across handle
 | Audit | Append-only platform audit search and export | `GET /v1/admin/audit-events` |
 | AI Copilot | Grounded, permission-filtered analytics and summaries | `/v1/admin/copilot/*` |
 
-All endpoints are illustrative contracts until implemented and published in OpenAPI. Use cursor pagination, bounded filters, response schemas, rate limits and consistent error envelopes.
+REST paths in the table are target contracts, not deployed routes. The first implementation currently exposes Firebase callable functions: `getPlatformAdminProfile`, `getPlatformOverview`, `listPlatformBusinesses` and `getPlatformHealth`. Use cursor pagination, bounded filters, response schemas, rate limits and consistent error envelopes.
 
 ## 8. Data ownership and multi-tenancy
 
@@ -292,3 +294,8 @@ Architecture is ready for implementation when:
 5. OpenAPI baseline and threat model are reviewed.
 6. Deployment, secrets, backup and observability owners are assigned.
 7. CI checks can test API authorization, tenant isolation, idempotency and audit coverage.
+
+
+## 15. Implementation update (2026-12-03)
+
+The first read-only Admin API slice is now committed on `feature/universal-command-architecture` in the existing Firebase Functions v2 runtime. It includes server-side staff registry authorization, a fixed role/permission catalog, bounded business-directory pagination, privacy-minimized health/overview responses and append-only audit writes. See `docs/UNIVERSAL_COMMAND_ADMIN_API.md` for the exact contracts and limitations. No deployment or production staff provisioning has been performed.
