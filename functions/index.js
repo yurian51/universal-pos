@@ -106,6 +106,10 @@ function assertDiscountMatchesPromo(promo, requestedMinor, requestedPercent) {
   }
 }
 
+function isElevatedTenantRole(role) {
+  return ["ORGANIZATION_OWNER", "BUSINESS_OWNER", "SUPER_ADMIN"].includes(role);
+}
+
 function assertAuthorized(data, uid) {
   if (!uid) throw new HttpsError("unauthenticated", "Sign in before applying a promo code.");
   if (!data || typeof data !== "object") throw new HttpsError("invalid-argument", "Promo request is invalid.");
@@ -148,8 +152,7 @@ exports.reservePromoUse = onCall({ region: "us-central1" }, async (request) => {
     if (business.ownerId !== uid) {
       const member = memberSnap.data();
       const permissions = Array.isArray(member?.permissions) ? member.permissions : [];
-      const elevatedRole = ["PLATFORM_SUPER_ADMIN", "ORGANIZATION_OWNER", "BUSINESS_OWNER", "SUPER_ADMIN"]
-        .includes(member?.role);
+      const elevatedRole = isElevatedTenantRole(member?.role);
       if (!(Array.isArray(business.memberUids) && business.memberUids.includes(uid)) ||
           !memberSnap.exists || member.isActive !== true ||
           (!elevatedRole && (!permissions.includes("CREATE_SALES") || !permissions.includes("APPLY_DISCOUNTS")))) {
@@ -258,4 +261,4 @@ exports.completeCashSale = onCall({ region: "us-central1" }, async (request) => 
   return completeCashSale(db, request.auth, request.data);
 });
 
-exports.__test = { businessToday, findPromo, normalizeCode, assertPromoWindow, assertDiscountMatchesPromo, getPromoMaxUses, assertDiscoveryAuth, listActiveBusinessIds };
+exports.__test = { businessToday, findPromo, normalizeCode, assertPromoWindow, assertDiscountMatchesPromo, getPromoMaxUses, assertDiscoveryAuth, listActiveBusinessIds, isElevatedTenantRole };
