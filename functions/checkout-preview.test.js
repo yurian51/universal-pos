@@ -37,6 +37,15 @@ test("requires verified active membership and branch-specific sale permission", 
   assert.throws(() => assertCheckoutAccess(auth, business, member, "other"), { code: "permission-denied" });
 });
 
+test("callable elevated roles match the canonical tenant role allowlist", () => {
+  for (const role of ["ADMIN", "ADMINISTRATOR", "ROOT_ADMIN", "OWNER", "STORE_ADMIN", "SUPER_ADMINISTRATOR"]) {
+    assert.throws(() => assertCheckoutAccess(auth, business, { ...member, role, permissions: [] }, "branch"), { code: "permission-denied" });
+  }
+  assert.throws(() => assertCheckoutAccess(auth, business, { ...member, role: "ADMIN", permissions: ["CREATE_SALES"], branchId: "other" }, "branch"), { code: "permission-denied" });
+  assert.doesNotThrow(() => assertCheckoutAccess(auth, business, { ...member, role: "ADMIN", permissions: ["CREATE_SALES"] }, "branch"));
+  assert.doesNotThrow(() => assertCheckoutAccess(auth, business, { ...member, role: "SUPER_ADMIN", permissions: [] }, "other"));
+});
+
 test("legacy platform-admin role grants no implicit tenant checkout privilege", () => {
   const platformAdminMember = { ...member, role: "PLATFORM_SUPER_ADMIN", permissions: [] };
   assert.throws(() => assertCheckoutAccess(auth, business, platformAdminMember, "branch"), { code: "permission-denied" });
