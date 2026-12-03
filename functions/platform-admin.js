@@ -45,8 +45,54 @@ function pick(source, keys) {
   const result = {};
   for (const key of keys) {
     const value = source?.[key];
-    if (value !== undefined && value !== null) result[key] = value;
+    if (value !== undefined && value !== null) {
+      result[key] = key === "asOf" ? timestampToIso(value) || value : value;
+    }
   }
+  return result;
+}
+
+function safeComponent(value) {
+  if (!value || typeof value !== "object") return null;
+  const result = {};
+  if (typeof value.status === "string") result.status = value.status.slice(0, 32);
+  for (const key of ["latencyMs", "errorRate", "queueDepth"]) {
+    if (typeof value[key] === "number" && Number.isFinite(value[key])) result[key] = value[key];
+  }
+  const checkedAt = timestampToIso(value.lastCheckedAt);
+  if (checkedAt) result.lastCheckedAt = checkedAt;
+  return result;
+}
+
+function safeHealth(source) {
+  if (!source) return null;
+  const result = {};
+  if (typeof source.status === "string") result.status = source.status.slice(0, 32);
+  for (const key of ["api", "database", "firebase", "sync", "backgroundJobs"]) {
+    const component = safeComponent(source[key]);
+    if (component) result[key] = component;
+  }
+  for (const key of ["uptimePercent", "errorRate"]) {
+    if (typeof source[key] === "number" && Number.isFinite(source[key])) result[key] = source[key];
+  }
+  const asOf = timestampToIso(source.asOf);
+  if (asOf) result.asOf = asOf;
+  return result;
+}
+
+function safeMetrics(source) {
+  if (!source) return null;
+  const result = {};
+  for (const key of [
+    "businessesTotal", "businessesActive", "businessesCreatedToday",
+    "activeUsersToday", "transactionsToday", "subscriptionsFree",
+    "subscriptionsPro", "subscriptionsEnterprise", "monthlyRecurringRevenueMinor"
+  ]) {
+    if (Number.isSafeInteger(source[key]) && source[key] >= 0) result[key] = source[key];
+  }
+  if (typeof source.currency === "string") result.currency = source.currency.slice(0, 8);
+  const asOf = timestampToIso(source.asOf);
+  if (asOf) result.asOf = asOf;
   return result;
 }
 
@@ -68,16 +114,8 @@ exports.getPlatformOverview = onCall({ region: REGION }, async (request) => {
     db.collection("platform_health").doc("current").get()
   ]);
   await writeAudit(context, "platform.overview.read", "platform", "current");
-  const metrics = metricsSnap.exists ? pick(metricsSnap.data(), [
-    "businessesTotal", "businessesActive", "businessesCreatedToday",
-    "activeUsersToday", "transactionsToday", "subscriptionsFree",
-    "subscriptionsPro", "subscriptionsEnterprise", "monthlyRecurringRevenueMinor",
-    "currency", "asOf"
-  ]) : null;
-  const health = healthSnap.exists ? pick(healthSnap.data(), [
-    "status", "api", "database", "firebase", "sync", "backgroundJobs",
-    "uptimePercent", "errorRate", "asOf"
-  ]) : null;
+  const metrics = metricsSnap.exists ? safeMetrics(metricsSnap.data()) : null;
+  const health = healthSnap.exists ? safeHealth(healthSnap.data()) : null;
   return {
     metrics,
     health,
@@ -132,10 +170,7 @@ exports.getPlatformHealth = onCall({ region: REGION }, async (request) => {
     db.collection("platform_incidents").where("status", "in", ["OPEN", "ACKNOWLEDGED"]).limit(20).get()
   ]);
   await writeAudit(context, "platform.health.read", "platform", "current");
-  const health = healthSnap.exists ? pick(healthSnap.data(), [
-    "status", "api", "database", "firebase", "sync", "backgroundJobs",
-    "uptimePercent", "errorRate", "asOf"
-  ]) : null;
+  const health = healthSnap.exists ? safeHealth(healthSnap.data()) : null;
   return {
     health,
     healthAvailability: healthSnap.exists ? "AVAILABLE" : "NOT_CONFIGURED",
@@ -152,4 +187,4 @@ exports.getPlatformHealth = onCall({ region: REGION }, async (request) => {
   };
 });
 
-module.exports.__test = { requireAdmin, timestampToIso, pick };
+module.exports.__test = { requireAdmin, timestampToIso, pick, safeComponent, safeHealth, safeMetrics };
