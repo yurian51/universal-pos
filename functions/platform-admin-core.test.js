@@ -43,7 +43,7 @@ test("page size is bounded to prevent unbounded directory reads", () => {
 
 test("all declared roles have unique, non-empty permission sets", () => {
   for (const [role, permissions] of Object.entries(ROLE_PERMISSIONS)) {
-    assert.ok(role.startsWith("PLATFORM_") || role === "SUPPORT_AGENT" || role === "AUDITOR");
+    assert.ok(["PLATFORM_OWNER", "PLATFORM_ADMINISTRATOR", "SECURITY_ADMINISTRATOR", "FINANCE_ADMINISTRATOR", "TECHNICAL_OPERATOR", "SUPPORT_AGENT", "AUDITOR"].includes(role));
     assert.ok(permissions.length > 0);
     assert.equal(new Set(permissions).size, permissions.length);
   }
