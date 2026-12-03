@@ -187,4 +187,3 @@ exports.getPlatformHealth = onCall({ region: REGION }, async (request) => {
   };
 });
 
-module.exports.__test = { requireAdmin, timestampToIso, pick, safeComponent, safeHealth, safeMetrics };
