@@ -79,6 +79,7 @@ test("commits catalog-priced sale, stock movement, drawer, payment, audit and ba
 test("rejects unauthorized, stale, underpaid, out-of-stock, and wrong-session sales without writes", async () => {
   for (const [mutate, request, caller, code] of [
     [(records) => { records["businesses/biz/members/cashier"].isActive = false; }, input, auth, "permission-denied"],
+    [(records) => { records["businesses/biz/members/cashier"].role = "PLATFORM_SUPER_ADMIN"; }, input, auth, "permission-denied"],
     [(records) => { records["businesses/biz/products/p1"].sellingPriceMinor = 1500; }, input, auth, "failed-precondition"],
     [() => {}, { ...input, cashTenderedMinor: 2000 }, auth, "failed-precondition"],
     [(records) => { records["businesses/biz/products/p1"].stockQty = 1; }, input, auth, "failed-precondition"],
