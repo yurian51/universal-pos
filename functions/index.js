@@ -226,7 +226,7 @@ exports.reservePromoUse = onCall({ region: "us-central1" }, async (request) => {
 });
 
 exports.releasePromoUse = onCall({ region: "us-central1" }, async (request) => {
-  const uid = request.auth?.uid;
+  const uid = assertPromoAuth(request.auth);
   const { businessId, saleId, code } = assertAuthorized(request.data, uid);
   const businessRef = db.collection("businesses").doc(businessId);
   const saleRef = businessRef.collection("sales").doc(saleId);
