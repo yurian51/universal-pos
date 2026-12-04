@@ -119,6 +119,7 @@ fun PlatformAdminScreen(
     var announcementMessage by remember { mutableStateOf("") }
     var selectedSeverity by remember { mutableStateOf("INFO") }
     var selectedRoute by remember { mutableStateOf("DASHBOARD") }
+    var managingEntitlementBiz by remember { mutableStateOf<Business?>(null) }
 
     val filteredBusinesses = remember(state.businesses, tenantQuery) {
         val q = tenantQuery.trim()
@@ -141,6 +142,9 @@ fun PlatformAdminScreen(
     }
     val currenciesCount = remember(state.businesses) {
         state.businesses.map { it.currency.ifBlank { "TZS" } }.distinct().size
+    }
+    val enterpriseCount = remember(state.businesses) {
+        state.businesses.count { it.subscriptionTier == "ENTERPRISE" }
     }
 
     LazyColumn(
@@ -228,6 +232,11 @@ fun PlatformAdminScreen(
                                 value = "$currenciesCount"
                             )
                             AdminMetricPill(
+                                label = "Enterprise",
+                                value = "$enterpriseCount",
+                                modifier = Modifier.testTag("admin_metric_enterprise")
+                            )
+                            AdminMetricPill(
                                 label = if (isSw) "Matangazo Hai" else "Live Broadcasts",
                                 value = "$publishedCount",
                                 modifier = Modifier.testTag("admin_metric_broadcasts")
@@ -311,6 +320,12 @@ fun PlatformAdminScreen(
                     text = { Text(if (isSw) "Usalama" else "Security") },
                     modifier = Modifier.testTag("admin_tab_security")
                 )
+                Tab(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
+                    text = { Text("AI Copilot") },
+                    modifier = Modifier.testTag("admin_tab_ai_copilot")
+                )
             }
         }
 
@@ -349,6 +364,7 @@ fun PlatformAdminScreen(
                             isInspecting = state.inspectingDiagnosticsBusinessId == biz.id,
                             isSw = isSw,
                             onInspect = { viewModel.inspectTenantDiagnostics(biz.id) },
+                            onManageEntitlements = { managingEntitlementBiz = biz },
                             onSwitchInto = {
                                 viewModel.switchBusiness(biz.id)
                                 onOpenWorkspaceDashboard()
@@ -455,6 +471,18 @@ fun PlatformAdminScreen(
                 }
             }
 
+            3 -> {
+                item {
+                    PlatformAdminCopilotSection(
+                        isSw = isSw,
+                        isBusy = state.isAdminCopilotBusy,
+                        responseText = state.adminCopilotResponse,
+                        errorText = state.adminCopilotError,
+                        onAskPrompt = { prompt -> viewModel.askAdminCopilot(prompt) }
+                    )
+                }
+            }
+
             else -> {
                 item {
                     Card(
@@ -496,6 +524,27 @@ fun PlatformAdminScreen(
             }
         }
     }
+
+    managingEntitlementBiz?.let { biz ->
+        TenantEntitlementDialog(
+            business = biz,
+            isSw = isSw,
+            onDismiss = { managingEntitlementBiz = null },
+            onSave = { tier, susp, hr, assets, fleet, proj, qc, bom ->
+                viewModel.updateTenantEntitlements(
+                    businessId = biz.id,
+                    subscriptionTier = tier,
+                    isSuspended = susp,
+                    enableHrPayroll = hr,
+                    enableAssets = assets,
+                    enableFleet = fleet,
+                    enableProjects = proj,
+                    enableQuality = qc,
+                    enableManufacturingBom = bom
+                )
+            }
+        )
+    }
 }
 
 @Composable
@@ -527,15 +576,21 @@ private fun TenantOversightCard(
     isInspecting: Boolean,
     isSw: Boolean,
     onInspect: () -> Unit,
+    onManageEntitlements: () -> Unit,
     onSwitchInto: () -> Unit
 ) {
     val posColors = LocalPosColors.current
     val currency = business.currency.ifBlank { "TZS" }
+    val tierLabel = business.subscriptionTier.ifBlank { "STANDARD" }
     Card(
         shape = RoundedCornerShape(18.dp),
         border = BorderStroke(
             width = if (isActiveWorkspace) 2.dp else 1.dp,
-            color = if (isActiveWorkspace) MaterialTheme.colorScheme.tertiary else posColors.border
+            color = when {
+                business.isSuspended -> posColors.danger
+                isActiveWorkspace -> MaterialTheme.colorScheme.tertiary
+                else -> posColors.border
+            }
         ),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         modifier = Modifier.fillMaxWidth().testTag("admin_tenant_card_${business.id}")
@@ -573,20 +628,51 @@ private fun TenantOversightCard(
                         )
                     }
                 }
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = if (isOwnWorkspace) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.tertiaryContainer
-                ) {
-                    Text(
-                        text = when {
-                            isActiveWorkspace -> if (isSw) "INAYOTUMIKA" else "ACTIVE"
-                            isOwnWorkspace -> if (isSw) "YAKO" else "YOURS"
-                            else -> if (isSw) "MPANGAJI" else "TENANT"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = when (tierLabel) {
+                            "ENTERPRISE" -> MaterialTheme.colorScheme.tertiaryContainer
+                            "FREE" -> MaterialTheme.colorScheme.surfaceVariant
+                            else -> MaterialTheme.colorScheme.secondaryContainer
+                        }
+                    ) {
+                        Text(
+                            text = tierLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                        )
+                    }
+                    if (business.isSuspended) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = posColors.dangerContainer
+                        ) {
+                            Text(
+                                text = if (isSw) "IMESIMAMISHWA" else "SUSPENDED",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = posColors.danger,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (isOwnWorkspace) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.tertiaryContainer
+                    ) {
+                        Text(
+                            text = when {
+                                isActiveWorkspace -> if (isSw) "INAYOTUMIKA" else "ACTIVE"
+                                isOwnWorkspace -> if (isSw) "YAKO" else "YOURS"
+                                else -> if (isSw) "MPANGAJI" else "TENANT"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
 
@@ -629,14 +715,15 @@ private fun TenantOversightCard(
                 }
             }
 
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedButton(
                     onClick = onInspect,
                     enabled = !isInspecting,
-                    modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("admin_inspect_tenant_${business.id}")
+                    modifier = Modifier.minimumInteractiveComponentSize().testTag("admin_inspect_tenant_${business.id}")
                 ) {
                     if (isInspecting) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -646,10 +733,16 @@ private fun TenantOversightCard(
                     Spacer(Modifier.width(6.dp))
                     Text(if (isSw) "Takwimu" else "Inspect")
                 }
+                OutlinedButton(
+                    onClick = onManageEntitlements,
+                    modifier = Modifier.minimumInteractiveComponentSize().testTag("admin_entitlements_tenant_${business.id}")
+                ) {
+                    Text(if (isSw) "Moduli" else "Tier & Modules")
+                }
                 Button(
                     onClick = onSwitchInto,
                     enabled = !isActiveWorkspace,
-                    modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("admin_switch_tenant_${business.id}")
+                    modifier = Modifier.minimumInteractiveComponentSize().testTag("admin_switch_tenant_${business.id}")
                 ) {
                     Icon(
                         if (isActiveWorkspace) Icons.Filled.CheckCircle else Icons.Filled.OpenInNew,

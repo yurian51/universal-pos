@@ -546,6 +546,36 @@ class EngineViewModelDelegate(
         }
     }
 
+    fun startWorkOrder(bom: ProductionBom, batches: Long) {
+        val pos = baseStateFlow.value
+        val biz = pos.activeBusiness ?: return
+        val branch = pos.activeBranch ?: return
+        if (!pos.hasPermission(PosPermission.MANAGE_PRODUCTION)) {
+            notifyFn("Permission denied: MANAGE_PRODUCTION required")
+            return
+        }
+        scope.launch {
+            val map = pos.products.associateBy { it.id }
+            engineRepo.startProductionWorkOrder(biz, bom, branch.id, batches, map)
+                .onSuccess { ord -> notifyFn("Started WIP work order $ord (raw stock issued)") }
+                .onFailure { notifyFn(it.message ?: "Failed to start WIP work order") }
+        }
+    }
+
+    fun completeWorkOrder(order: ProductionOrder, producedQty: Long, wasteQty: Long) {
+        val pos = baseStateFlow.value
+        val biz = pos.activeBusiness ?: return
+        if (!pos.hasPermission(PosPermission.MANAGE_PRODUCTION)) {
+            notifyFn("Permission denied: MANAGE_PRODUCTION required")
+            return
+        }
+        scope.launch {
+            engineRepo.completeProductionWorkOrder(biz, order, producedQty, wasteQty)
+                .onSuccess { notifyFn("Completed ${order.orderNumber} (+$producedQty good, $wasteQty waste)") }
+                .onFailure { notifyFn(it.message ?: "Failed to complete work order") }
+        }
+    }
+
     // -------------------------------------------------------------------------
     // Engine 05: Voice Commerce Interpretation (Deterministic + AI Disambiguation)
     // -------------------------------------------------------------------------

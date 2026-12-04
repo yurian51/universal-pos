@@ -378,6 +378,11 @@ data class PurchaseLineInput(
     val taxRateBps: Long = product.taxRateBps
 )
 
+data class GrnReceiveLineInput(
+    val productId: String,
+    val receiveNowQty: Long
+)
+
 data class StockCountLineInput(
     val productId: String,
     val countedQty: Long

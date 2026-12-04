@@ -724,6 +724,122 @@ class EngineRepository(
         }
     }
 
+    suspend fun startProductionWorkOrder(
+        business: Business,
+        bom: ProductionBom,
+        branchId: String,
+        batches: Long,
+        productsById: Map<String, Product>
+    ): Result<String> {
+        return try {
+            val uid = requireUid()
+            val bizRef = db.collection("businesses").document(business.id)
+            val orderId = newDocId("prod")
+            val orderNum = "WIP-${System.currentTimeMillis().toString().takeLast(6)}"
+            val safeBatches = batches.coerceAtLeast(1L)
+            val plannedUnits = bom.outputQtyPerBatch * safeBatches
+            val estCost = BusinessDnaEngine.computeBomBatchCostMinor(bom, productsById, safeBatches)
+
+            db.runTransaction { tx ->
+                val compReads = bom.components.mapNotNull { comp ->
+                    val pid = comp["productId"]?.toString().orEmpty()
+                    val qtyNeeded = ((comp["qtyRequired"] as? Number)?.toLong() ?: 1L) * safeBatches
+                    if (pid.isBlank()) null else Triple(bizRef.collection("products").document(pid), qtyNeeded, comp["productName"]?.toString() ?: "Material")
+                }.map { it to tx.get(it.first) }
+
+                compReads.forEach { (triple, snap) ->
+                    val (ref, qtyNeeded, name) = triple
+                    if (snap.exists()) {
+                        val prev = snap.getLong("stockQty") ?: 0L
+                        if (prev < qtyNeeded && !business.allowNegativeStock) {
+                            throw IllegalStateException("Insufficient raw material: $name (need $qtyNeeded, have $prev)")
+                        }
+                        tx.update(ref, mapOf("stockQty" to (prev - qtyNeeded).coerceAtLeast(0L), "updatedAt" to FieldValue.serverTimestamp()))
+                    }
+                }
+
+                tx.set(
+                    bizRef.collection("production_orders").document(orderId),
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "orderNumber" to orderNum,
+                        "bomId" to bom.id,
+                        "finishedProductId" to bom.finishedProductId,
+                        "finishedProductName" to bom.finishedProductName,
+                        "branchId" to branchId,
+                        "plannedQty" to plannedUnits,
+                        "producedQty" to 0L,
+                        "wasteQty" to 0L,
+                        "estimatedCostMinor" to estCost,
+                        "status" to "IN_PROGRESS",
+                        "createdByUid" to uid,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            Result.success(orderNum)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/production_orders")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun completeProductionWorkOrder(
+        business: Business,
+        order: ProductionOrder,
+        producedQty: Long,
+        wasteQty: Long
+    ): Result<Unit> {
+        return try {
+            requireUid()
+            require(producedQty >= 0L && wasteQty >= 0L && (producedQty + wasteQty) > 0L) {
+                "Enter produced or waste quantity greater than zero."
+            }
+            val bizRef = db.collection("businesses").document(business.id)
+            val orderRef = bizRef.collection("production_orders").document(order.id)
+            val finRef = bizRef.collection("products").document(order.finishedProductId)
+
+            db.runTransaction { tx ->
+                val ordSnap = tx.get(orderRef)
+                val currentStatus = ordSnap.getString("status") ?: order.status
+                require(currentStatus == "IN_PROGRESS" || currentStatus == "PLANNED") {
+                    "Order ${order.orderNumber} is already $currentStatus"
+                }
+                val finSnap = tx.get(finRef)
+                if (finSnap.exists() && producedQty > 0L) {
+                    val prevFin = finSnap.getLong("stockQty") ?: 0L
+                    tx.update(
+                        finRef,
+                        mapOf(
+                            "stockQty" to (prevFin + producedQty),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                tx.update(
+                    orderRef,
+                    mapOf(
+                        "producedQty" to producedQty,
+                        "wasteQty" to wasteQty,
+                        "status" to "COMPLETED",
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/production_orders/${order.id}")
+            Result.failure(e)
+        }
+    }
+
     // -------------------------------------------------------------------------
     // Engine 06: Issue Digital Warranty Certificate
     // -------------------------------------------------------------------------

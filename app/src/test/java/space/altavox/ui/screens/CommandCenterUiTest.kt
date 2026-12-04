@@ -21,7 +21,7 @@ import org.robolectric.annotation.Config
 import java.util.Date
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [34])
 class CommandCenterUiTest {
 
     @get:Rule
@@ -106,13 +106,13 @@ class CommandCenterUiTest {
         }
 
         composeRule.onNodeWithTag("chat_create_channel_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("channel_unread_badge_safety").assertTextContains("1")
+        composeRule.onNodeWithTag("channel_unread_badge_safety", useUnmergedTree = true).assertTextContains("1")
         composeRule.onNodeWithTag("chat_filter_unread").performClick()
         composeRule.onNodeWithTag("channel_row_safety").assertIsDisplayed()
         composeRule.onNodeWithTag("channel_row_warehouse").assertDoesNotExist()
 
-        composeRule.onNodeWithTag("chat_search_field").performScrollTo().performTextInput("loading bay")
-        composeRule.onNodeWithTag("channel_row_safety").performScrollTo().performClick()
+        composeRule.onNodeWithTag("chat_search_field").performTextInput("loading bay")
+        composeRule.onNodeWithTag("channel_row_safety").performClick()
         assertEquals("safety", openedConversation)
     }
 }

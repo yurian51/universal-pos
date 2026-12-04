@@ -2,11 +2,13 @@ package space.altavox.ui
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import space.altavox.data.local.AppDatabase
@@ -35,7 +37,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36], qualifiers = "w360dp-h640dp")
+@Config(sdk = [34], qualifiers = "w360dp-h640dp")
 class StartupAndAppDatabaseTest {
 
     @get:Rule
@@ -215,8 +217,8 @@ class StartupAndAppDatabaseTest {
             .performScrollTo()
             .assertIsDisplayed()
         composeRule.onNodeWithText("Signing in...").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("google_sign_in_progress_indicator")
-            .performScrollTo()
+        composeRule.onNodeWithTag("google_sign_in_button").performScrollTo()
+        composeRule.onNodeWithTag("google_sign_in_progress_indicator", useUnmergedTree = true)
             .assertIsDisplayed()
     }
 
@@ -247,6 +249,8 @@ class StartupAndAppDatabaseTest {
             }
         }
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("dashboard_lazy_list")
+            .performScrollToNode(hasTestTag("dashboard_core_overview_grid"))
         composeRule.onNodeWithTag("dashboard_core_overview_grid").assertIsDisplayed()
         composeRule.onNodeWithTag("dashboard_kpi_daily_sales").assertIsDisplayed()
     }

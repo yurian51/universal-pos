@@ -1,5 +1,72 @@
 package space.altavox.domain.model
 
+import androidx.annotation.Keep
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+
+@Keep
+@IgnoreExtraProperties
+data class BusinessInvitation(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val businessName: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val inviteeEmail: String = "",
+    val inviteeEmailHash: String = "",
+    val inviteeName: String = "",
+    val role: String = PosRole.CASHIER.name,
+    val branchId: String = "",
+    val permissions: List<String> = emptyList(),
+    val status: String = "PENDING", // PENDING, ACCEPTED, DECLINED, REVOKED
+    val invitedByUid: String = "",
+    val invitedByName: String = "",
+    val acceptedByUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CustomRoleTemplate(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val name: String = "",
+    val description: String = "",
+    val baseRole: String = PosRole.CASHIER.name,
+    val permissions: List<String> = emptyList(),
+    val createdByUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class RegisteredDevice(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val deviceId: String = "",
+    val deviceName: String = "",
+    val osVersion: String = "",
+    val appVersion: String = "",
+    val userId: String = "",
+    val userName: String = "",
+    val branchId: String = "",
+    val status: String = "ACTIVE", // ACTIVE, REVOKED
+    val isRevoked: Boolean = false,
+    val revokedByUid: String = "",
+    val revokedReason: String = "",
+    val lastActiveEpochMs: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
 object PlatformAdminAccess {
     const val CLAIM_NAME = "platform_admin"
 

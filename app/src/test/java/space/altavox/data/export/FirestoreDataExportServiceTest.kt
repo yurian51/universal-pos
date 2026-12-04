@@ -27,7 +27,7 @@ import java.io.File
 import java.util.zip.ZipInputStream
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [34])
 class FirestoreDataExportServiceTest {
 
     private lateinit var context: Context

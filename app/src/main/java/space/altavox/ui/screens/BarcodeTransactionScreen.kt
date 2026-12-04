@@ -250,6 +250,7 @@ fun BarcodeTransactionScreen(
             loyaltyPointValueMinor = state.activeBusiness?.loyaltyPointValueMinor ?: 100L,
             effectiveDiscountMinor = state.cartTotals.cartDiscountMinor,
             isSwahili = state.language == "sw",
+            customerSales = state.sales,
             onApplyManualDiscount = { discMinor, discPct, pinAuth -> viewModel.applyCartDiscount(discMinor, discPct, pinOverrideAuthorized = pinAuth, authorizedBy = if (pinAuth) "Manager PIN" else "") },
             onRedeemLoyaltyPoints = { pts, newDiscMinor ->
                 viewModel.applyLoyaltyDiscount(pts, newDiscMinor)

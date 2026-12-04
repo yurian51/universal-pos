@@ -251,9 +251,9 @@ class UsbPrinterUtility(private val context: Context) {
      * Registers a system broadcast listener for USB printer attach, detach, and permission
      * changes so [connectionStatus] updates automatically in real time.
      */
-    fun startMonitoring() {
+    fun startMonitoring(refreshImmediately: Boolean = true) {
         if (usbMonitorReceiver != null) {
-            getConnectionStatus()
+            if (refreshImmediately) getConnectionStatus()
             return
         }
         val receiver = object : BroadcastReceiver() {
@@ -272,7 +272,7 @@ class UsbPrinterUtility(private val context: Context) {
         }
         ContextCompat.registerReceiver(appContext, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
         usbMonitorReceiver = receiver
-        getConnectionStatus()
+        if (refreshImmediately) getConnectionStatus()
     }
 
     fun stopMonitoring() {

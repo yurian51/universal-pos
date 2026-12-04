@@ -21,8 +21,10 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Co
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
+import dagger.Lazy
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.awaitClose
@@ -32,6 +34,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -58,53 +62,63 @@ data class AuthUiState(
         get() = (status as? AuthUiStatus.Authenticated)?.user
 }
 
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class AuthViewModel @Inject constructor(
-    private val auth: FirebaseAuth
+    private val authLazy: Lazy<FirebaseAuth>
 ) : ViewModel() {
 
     private var autoSignInJob: Job? = null
+    private val authFlow = MutableStateFlow<FirebaseAuth?>(null)
 
-    private val localState = MutableStateFlow(
-        AuthUiState(
-            status = auth.currentUser?.let { AuthUiStatus.Authenticated(it) }
-                ?: AuthUiStatus.Unauthenticated
-        )
-    )
+    private val localState = MutableStateFlow(AuthUiState(status = AuthUiStatus.CheckingSession))
 
-    private val firebaseUserFlow: Flow<FirebaseUser?> = callbackFlow {
-        val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
-            trySend(firebaseAuth.currentUser)
+    init {
+        viewModelScope.launch {
+            val resolvedAuth = withContext(Dispatchers.IO) {
+                authLazy.get().also { it.currentUser }
+            }
+            authFlow.value = resolvedAuth
         }
-        auth.addAuthStateListener(listener)
-        awaitClose { auth.removeAuthStateListener(listener) }
     }
+
+    private suspend fun getAuth(): FirebaseAuth =
+        authFlow.value ?: withContext(Dispatchers.IO) { authLazy.get() }.also { authFlow.value = it }
+
+    private val firebaseUserFlow: Flow<FirebaseUser?> = authFlow
+        .filterNotNull()
+        .flatMapLatest { resolvedAuth ->
+            callbackFlow {
+                trySend(resolvedAuth.currentUser)
+                val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+                    trySend(firebaseAuth.currentUser)
+                }
+                resolvedAuth.addAuthStateListener(listener)
+                awaitClose { resolvedAuth.removeAuthStateListener(listener) }
+            }
+        }
 
     val uiState: StateFlow<AuthUiState> = combine(
         firebaseUserFlow,
         localState
     ) { firebaseUser, local ->
-        val resolvedUser = firebaseUser ?: auth.currentUser
         val resolvedStatus = when {
-            resolvedUser != null -> AuthUiStatus.Authenticated(resolvedUser)
+            firebaseUser != null -> AuthUiStatus.Authenticated(firebaseUser)
             local.isLoading -> AuthUiStatus.SigningIn
             else -> AuthUiStatus.Unauthenticated
         }
         local.copy(
             status = resolvedStatus,
-            isLoading = if (resolvedUser != null) false else local.isLoading
+            isLoading = if (firebaseUser != null) false else local.isLoading
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000L),
-        initialValue = AuthUiState(
-            status = auth.currentUser?.let { AuthUiStatus.Authenticated(it) }
-                ?: AuthUiStatus.CheckingSession
-        )
+        initialValue = AuthUiState(status = AuthUiStatus.CheckingSession)
     )
 
     fun attemptAutoSignIn(context: Context, credentialManager: CredentialManager) {
-        if (auth.currentUser != null || localState.value.hasAttemptedAutoSignIn || localState.value.isLoading) return
+        if (authFlow.value?.currentUser != null || localState.value.hasAttemptedAutoSignIn || localState.value.isLoading) return
         localState.update { it.copy(hasAttemptedAutoSignIn = true) }
 
         val clientId = resolveWebClientId(context) ?: return
@@ -122,12 +136,14 @@ class AuthViewModel @Inject constructor(
         autoSignInJob?.cancel()
         autoSignInJob = viewModelScope.launch {
             try {
+                val firebaseAuth = getAuth()
+                if (firebaseAuth.currentUser != null) return@launch
                 val result = credentialManager.getCredential(targetContext, request)
                 val credential = result.credential
                 if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                     val googleIdToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
                     val authCredential = GoogleAuthProvider.getCredential(googleIdToken, null)
-                    auth.signInWithCredential(authCredential).await()
+                    firebaseAuth.signInWithCredential(authCredential).await()
                     localState.update {
                         it.copy(
                             isLoading = false,
@@ -191,15 +207,16 @@ class AuthViewModel @Inject constructor(
         }
         viewModelScope.launch {
             try {
+                val firebaseAuth = getAuth()
                 val result = credentialManager.getCredential(activity, request)
                 val credential = result.credential
                 if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                     val googleIdToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
                     val authCredential = GoogleAuthProvider.getCredential(googleIdToken, null)
-                    auth.signInWithCredential(authCredential).await()
+                    firebaseAuth.signInWithCredential(authCredential).await()
                     localState.update {
                         it.copy(
-                            status = auth.currentUser?.let { user -> AuthUiStatus.Authenticated(user) }
+                            status = firebaseAuth.currentUser?.let { user -> AuthUiStatus.Authenticated(user) }
                                 ?: it.status,
                             isLoading = false,
                             errorMessage = null
@@ -261,7 +278,7 @@ class AuthViewModel @Inject constructor(
                 } catch (e: Exception) {
                     Log.w(AUTH_VM_TAG, "Failed to clear credential state: ${e.message}")
                 } finally {
-                    auth.signOut()
+                    getAuth().signOut()
                     localState.update {
                         it.copy(
                             isLoading = false,

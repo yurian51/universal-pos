@@ -273,7 +273,7 @@ fun InvoiceTemplateSelectionScreen(
                     )
                     Text(
                         text = if (isSw) {
-                            "Chagua kati ya miundo 13 ya Kitaalamu, Rahisi na Klasiki"
+                            "Chagua kati ya miundo 18 ya Kitaalamu, Kodi, Bora Zaidi na Rahisi"
                         } else {
                             "Choose from 18 professional, tax, premium and compact invoice layouts"
                         },

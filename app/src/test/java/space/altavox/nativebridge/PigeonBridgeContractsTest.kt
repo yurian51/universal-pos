@@ -44,7 +44,7 @@ import org.robolectric.annotation.Config
 import java.net.ServerSocket
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [34])
 class PigeonBridgeContractsTest {
 
     private lateinit var context: Application

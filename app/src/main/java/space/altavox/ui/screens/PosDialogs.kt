@@ -159,6 +159,7 @@ fun CheckoutDialog(
     requireMobileMoneyRef: Boolean = false,
     hasApplyCreditPermission: Boolean = true,
     defaultDueDateIso: String = "",
+    customerSales: List<Sale> = emptyList(),
     onVerifyManagerPin: ((String) -> Boolean)? = null
 ) {
     val posColors = LocalPosColors.current
@@ -254,10 +255,38 @@ fun CheckoutDialog(
         .filter { it.method == PaymentMethod.CUSTOMER_CREDIT }
         .sumOf { it.amountMinor }
     val usesCredit = creditAllocatedMinor > 0L || selectedMethod == PaymentMethod.CUSTOMER_CREDIT
+    val openCustomerBills = remember(selectedCustomer?.id, customerSales) {
+        val custId = selectedCustomer?.id
+        if (custId.isNullOrBlank()) emptyList()
+        else customerSales.filter { s ->
+            s.customerId == custId &&
+                s.status in setOf("COMPLETED", "PARTIALLY_REFUNDED") &&
+                ((s.totalMinor - s.paidMinor).coerceAtLeast(s.dueAmountMinor)) > 0L
+        }.map { s ->
+            val unpaid = (s.totalMinor - s.paidMinor).coerceAtLeast(s.dueAmountMinor).coerceAtLeast(0L)
+            space.altavox.domain.finance.OpenBill(
+                partyId = s.customerId,
+                partyName = s.customerName,
+                reference = s.receiptNumber,
+                dueDateIso = s.dueDateIso,
+                balanceMinor = unpaid
+            )
+        }
+    }
+    val creditAssessment = remember(selectedCustomer?.id, creditAllocatedMinor, openCustomerBills) {
+        space.altavox.domain.finance.CreditControlEngine.assessCheckoutCredit(
+            customerId = selectedCustomer?.id,
+            creditLimitMinor = selectedCustomer?.creditLimitMinor ?: 0L,
+            outstandingMinor = selectedCustomer?.outstandingBalanceMinor ?: 0L,
+            newCreditChargeMinor = creditAllocatedMinor,
+            customerOpenSales = openCustomerBills
+        )
+    }
     val remainingCreditLimit = CheckoutValidationHelper.remainingCreditLimitMinor(selectedCustomer)
     val creditLimitExceeded = selectedCustomer != null && creditAllocatedMinor > remainingCreditLimit
+    val hasOverdueInvoices = creditAssessment.overdueInvoiceCount > 0
     val creditPermissionMissing = creditAllocatedMinor > 0L && !hasApplyCreditPermission
-    val creditNeedsOverride = (creditLimitExceeded || creditPermissionMissing) && !creditOverrideApproved
+    val creditNeedsOverride = (creditLimitExceeded || hasOverdueInvoices || creditPermissionMissing) && !creditOverrideApproved
     val creditSatisfied = if (creditAllocatedMinor <= 0L) true else (hasCustomer && !creditNeedsOverride)
     val normalizedWalkInPhone = remember(walkInCustomerPhoneInput) {
         PhoneNormalizer.toE164Tz(walkInCustomerPhoneInput)
@@ -517,12 +546,28 @@ fun CheckoutDialog(
                                     text = "Due Date: ${defaultDueDateIso.ifBlank { "Net 30 / Set in Invoice Options" }}",
                                     style = MaterialTheme.typography.labelSmall
                                 )
+                                if (hasOverdueInvoices) {
+                                    Text(
+                                        text = if (isSwahili) {
+                                            "Onyo: Mteja ana ankara ${creditAssessment.overdueInvoiceCount} zilizochelewa (${MoneyFormatter.format(creditAssessment.overdueBalanceMinor, currency)})."
+                                        } else {
+                                            "Overdue warning: ${creditAssessment.overdueInvoiceCount} overdue invoice(s) totaling ${MoneyFormatter.format(creditAssessment.overdueBalanceMinor, currency)}."
+                                        },
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.testTag("checkout_overdue_warning")
+                                    )
+                                }
                                 if (creditNeedsOverride) {
                                     val reasonText = buildString {
                                         if (creditPermissionMissing) append("Role lacks APPLY_CREDIT. ")
                                         if (creditLimitExceeded) {
                                             val over = creditAllocatedMinor - remainingCreditLimit
-                                            append("Exceeds remaining credit limit by ${MoneyFormatter.format(over, currency)}.")
+                                            append("Exceeds remaining credit limit by ${MoneyFormatter.format(over, currency)}. ")
+                                        }
+                                        if (hasOverdueInvoices) {
+                                            append("Customer has overdue invoices requiring Manager PIN.")
                                         }
                                     }
                                     Text(

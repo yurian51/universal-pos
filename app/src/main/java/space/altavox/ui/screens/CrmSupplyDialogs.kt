@@ -725,7 +725,8 @@ fun MultiItemPurchaseOrderDialog(
     isSwahili: Boolean,
     initialSupplier: Supplier? = null,
     onDismiss: () -> Unit,
-    onCreate: (supplier: Supplier, lines: List<PurchaseLineInput>, paidMinor: Long, invoice: String, notes: String, receiveNow: Boolean) -> Unit
+    onCreate: (supplier: Supplier, lines: List<PurchaseLineInput>, paidMinor: Long, invoice: String, notes: String, receiveNow: Boolean) -> Unit,
+    onCreateWithStage: ((supplier: Supplier, lines: List<PurchaseLineInput>, paidMinor: Long, invoice: String, notes: String, receiveNow: Boolean, initialStatus: String) -> Unit)? = null
 ) {
     var selectedSupplier by remember(suppliers, initialSupplier?.id) {
         mutableStateOf(suppliers.firstOrNull { it.id == initialSupplier?.id } ?: suppliers.firstOrNull())
@@ -744,13 +745,14 @@ fun MultiItemPurchaseOrderDialog(
     var paidStr by remember { mutableStateOf("0") }
     var invoice by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
-    var receiveNow by remember { mutableStateOf(true) }
+    var docStage by remember { mutableStateOf("RECEIVED") } // RECEIVED, ORDERED, REQUESTED
+    val receiveNow = docStage == "RECEIVED"
 
     val totalCostMinor = lines.sumOf { it.orderedQty * it.unitCostMinor }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (isSwahili) "Oda ya Manunuzi (PO / GRN)" else "Multi-Item Purchase Order / Bill") },
+        title = { Text(if (isSwahili) "Oda ya Manunuzi (PR / PO / GRN)" else "Procurement: PR / Purchase Order / GRN") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -927,9 +929,20 @@ fun MultiItemPurchaseOrderDialog(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = receiveNow, onCheckedChange = { receiveNow = it })
-                        Text("Receive inventory immediately (GRN)", style = MaterialTheme.typography.bodySmall)
+                    Text(if (isSwahili) "Hatua ya Manunuzi" else "Procurement Stage", style = MaterialTheme.typography.labelMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            "RECEIVED" to (if (isSwahili) "Pokea Sasa (GRN)" else "Receive Now (GRN)"),
+                            "ORDERED" to (if (isSwahili) "Oda (PO)" else "Purchase Order"),
+                            "REQUESTED" to (if (isSwahili) "Ombi (PR)" else "Purchase Request")
+                        ).forEach { (stage, label) ->
+                            FilterChip(
+                                selected = docStage == stage,
+                                onClick = { docStage = stage },
+                                label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.testTag("po_stage_${stage.lowercase()}")
+                            )
+                        }
                     }
                 }
             }
@@ -941,17 +954,22 @@ fun MultiItemPurchaseOrderDialog(
                 modifier = Modifier.testTag("confirm_create_po_button"),
                 onClick = {
                     if (sup != null) {
-                        onCreate(
-                            sup,
-                            lines.toList(),
-                            MoneyFormatter.parseInputToMinor(paidStr, currency),
-                            invoice.trim(),
-                            notes.trim(),
-                            receiveNow
-                        )
+                        val paid = if (docStage == "REQUESTED") 0L else MoneyFormatter.parseInputToMinor(paidStr, currency)
+                        if (onCreateWithStage != null) {
+                            onCreateWithStage(sup, lines.toList(), paid, invoice.trim(), notes.trim(), receiveNow, docStage)
+                        } else {
+                            onCreate(sup, lines.toList(), paid, invoice.trim(), notes.trim(), receiveNow)
+                        }
                     }
                 }
-            ) { Text(if (isSwahili) "Hifadhi PO" else "Create PO (${lines.size})") }
+            ) {
+                val actionLabel = when (docStage) {
+                    "REQUESTED" -> if (isSwahili) "Tuma PR (${lines.size})" else "Submit PR (${lines.size})"
+                    "ORDERED" -> if (isSwahili) "Hifadhi PO (${lines.size})" else "Create PO (${lines.size})"
+                    else -> if (isSwahili) "Pokea GRN (${lines.size})" else "Post GRN (${lines.size})"
+                }
+                Text(actionLabel)
+            }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(if (isSwahili) "Ghairi" else "Cancel") } }
     )

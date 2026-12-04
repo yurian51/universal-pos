@@ -46,7 +46,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [34])
 class SettingsEventBusAndReceiptRobolectricTest {
 
     private lateinit var context: Context
@@ -190,7 +190,7 @@ class SettingsEventBusAndReceiptRobolectricTest {
         // Connectivity restored -> 200 ACKED
         nextCode = 200
         nextBody = """{"received":true}"""
-        val r2 = bus.drainPendingToN8n("org_bus", cfg, "whsec_bus")
+        val r2 = bus.drainPendingToN8n("org_bus", cfg, "whsec_bus", nowEpochMs = System.currentTimeMillis() + 60_000L)
         assertEquals(1, r2.deliveredCount)
         assertEquals("ACKED", db.eventDao().findById(evt.eventId, "org_bus")?.status)
         assertTrue(db.eventDao().getRetryableAndQueued("org_bus").isEmpty())
@@ -225,7 +225,8 @@ class SettingsEventBusAndReceiptRobolectricTest {
                 allowInsecureLocalHttp = false,
                 webhookEnvironment = N8nWebhookEnvironment.PRODUCTION
             ),
-            webhookSecret = "whsec_recovery"
+            webhookSecret = "whsec_recovery",
+            nowEpochMs = System.currentTimeMillis() + 60_000L
         )
 
         assertEquals(1, result.deliveredCount)

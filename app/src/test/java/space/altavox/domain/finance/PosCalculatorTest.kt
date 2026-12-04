@@ -338,9 +338,10 @@ class PosCalculatorTest {
             cogsReturnedMinor = 5000L
         )
         assertEquals(65000L, gross)
-        assertEquals(0L, PosCalculator.grossProfit(100L, 20L, 0L, cogsReturnedMinor = 50L))
+        assertEquals(100L, PosCalculator.grossProfit(100L, 20L, 0L, cogsReturnedMinor = 50L))
+        assertEquals(0L, PosCalculator.grossProfit(0L, 20L, 0L, cogsReturnedMinor = 50L))
         val net = PosCalculator.netProfit(gross, expensesMinor = 22000L)
-        assertEquals(38000L, net)
+        assertEquals(43000L, net)
     }
 
     @Test

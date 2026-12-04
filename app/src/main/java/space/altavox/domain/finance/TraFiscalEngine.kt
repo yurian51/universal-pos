@@ -177,6 +177,49 @@ object TraFiscalEngine {
         )
     }
 
+    fun buildTraVerificationUrl(
+        vfdSerialOrRegId: String,
+        receiptCounterOrNumber: String,
+        verificationDigestSha256: String
+    ): String {
+        val regId = vfdSerialOrRegId.trim().ifBlank { "UNCONFIGURED" }.replace(Regex("[^A-Za-z0-9_-]"), "")
+        val rcptNum = receiptCounterOrNumber.trim().ifBlank { "0" }.replace(Regex("[^A-Za-z0-9_-]"), "")
+        val shortCode = verificationDigestSha256.take(10).uppercase(Locale.US)
+        return "https://verify.tra.go.tz/$regId/$rcptNum/$shortCode"
+    }
+
+    fun buildTraVfdXmlPayload(
+        business: Business,
+        sale: Sale,
+        zNumber: String = "0001",
+        vfdCertConfigured: Boolean = false
+    ): String {
+        val fiscal = buildFiscalReceipt(business, sale, vfdCertConfigured)
+        fun esc(v: String) = v.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        val itemsXml = sale.items.joinToString("\n") { line ->
+            val name = esc(line["name"]?.toString().orEmpty())
+            val qty = (line["qty"] as? Number)?.toLong() ?: 1L
+            val amt = ((line["unitPriceMinor"] as? Number)?.toLong() ?: 0L) * qty
+            """    <ITEM><DESC>$name</DESC><QTY>$qty</QTY><AMT>$amt</AMT></ITEM>"""
+        }
+        return buildString {
+            appendLine("""<REGDATA>""")
+            appendLine("""  <TIN>${esc(business.tinNumber)}</TIN>""")
+            appendLine("""  <VRN>${esc(business.vatNumber)}</VRN>""")
+            appendLine("""  <ZNUM>${esc(zNumber)}</ZNUM>""")
+            appendLine("""  <RCTNUM>${esc(sale.receiptNumber)}</RCTNUM>""")
+            appendLine("""  <STATUS>${fiscal.status.name}</STATUS>""")
+            appendLine("""  <TOTALTAXEXCL>${fiscal.taxExclusiveMinor}</TOTALTAXEXCL>""")
+            appendLine("""  <TOTALTAXINCL>${fiscal.totalGrossMinor}</TOTALTAXINCL>""")
+            appendLine("""  <TOTALVAT>${fiscal.taxAmountMinor}</TOTALVAT>""")
+            appendLine("""  <VERIFICATIONDIGEST>${fiscal.verificationDigestSha256}</VERIFICATIONDIGEST>""")
+            appendLine("""  <ITEMS>""")
+            if (itemsXml.isNotBlank()) appendLine(itemsXml)
+            appendLine("""  </ITEMS>""")
+            append("""</REGDATA>""")
+        }
+    }
+
     private fun sha256Hex(input: String): String =
         MessageDigest.getInstance("SHA-256")
             .digest(input.toByteArray(Charsets.UTF_8))

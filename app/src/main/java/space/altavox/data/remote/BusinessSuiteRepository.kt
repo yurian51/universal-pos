@@ -6,6 +6,7 @@ import space.altavox.domain.model.AppNotificationRecord
 import space.altavox.domain.model.BankAccount
 import space.altavox.domain.model.BankTransaction
 import space.altavox.domain.model.Business
+import space.altavox.domain.model.GrnReceiveLineInput
 import space.altavox.domain.model.InventoryStocktake
 import space.altavox.domain.model.InventoryStocktakeLine
 import space.altavox.domain.model.ChequeEntry
@@ -15,6 +16,7 @@ import space.altavox.domain.model.PartyItemRate
 import space.altavox.domain.model.PartyPayment
 import space.altavox.domain.model.PartyTransfer
 import space.altavox.domain.model.PurchaseLineInput
+import space.altavox.domain.model.PurchaseOrder
 import space.altavox.domain.model.PurchaseReturn
 import space.altavox.domain.model.SaleDocument
 import space.altavox.domain.model.StockCountLineInput
@@ -379,7 +381,8 @@ class BusinessSuiteRepository(
         notes: String,
         receiveImmediately: Boolean,
         actorName: String,
-        actorRole: String
+        actorRole: String,
+        initialStatus: String = if (receiveImmediately) "RECEIVED" else "ORDERED"
     ): Result<String> {
         return try {
             val uid = requireUserId()
@@ -387,10 +390,16 @@ class BusinessSuiteRepository(
             require(lines.all { it.orderedQty > 0L && it.unitCostMinor >= 0L }) {
                 "Each purchase line must have positive quantity and valid cost."
             }
+            val effectiveStatus = when {
+                receiveImmediately -> "RECEIVED"
+                initialStatus in setOf("REQUESTED", "APPROVED", "ORDERED") -> initialStatus
+                else -> "ORDERED"
+            }
             val totalCost = lines.sumOf { it.orderedQty * it.unitCostMinor }
-            val cappedPaid = paidMinor.coerceIn(0L, totalCost)
+            val cappedPaid = if (effectiveStatus == "REQUESTED") 0L else paidMinor.coerceIn(0L, totalCost)
             val poId = newDocId("po")
-            val poNum = "PO-${System.currentTimeMillis().toString().takeLast(6)}"
+            val poPrefix = if (effectiveStatus == "REQUESTED") "PR" else "PO"
+            val poNum = "$poPrefix-${System.currentTimeMillis().toString().takeLast(6)}"
             val bizRef = db.collection("businesses").document(business.id)
             val poRef = bizRef.collection("purchases").document(poId)
             val supRef = bizRef.collection("suppliers").document(supplier.id)
@@ -404,7 +413,7 @@ class BusinessSuiteRepository(
                 }
 
                 // 2. Updates if GRN / immediate Purchase Bill
-                if (receiveImmediately) {
+                if (effectiveStatus == "RECEIVED") {
                     for ((line, pair) in prodReads) {
                         val (pRef, snap) = pair
                         if (!snap.exists()) {
@@ -449,11 +458,11 @@ class BusinessSuiteRepository(
                 if (supSnap.exists()) {
                     val curTotal = supSnap.getLong("totalPurchasedMinor") ?: 0L
                     val curBal = supSnap.getLong("outstandingBalanceMinor") ?: 0L
-                    val balanceAdd = if (receiveImmediately) (totalCost - cappedPaid) else 0L
+                    val balanceAdd = if (effectiveStatus == "RECEIVED") (totalCost - cappedPaid) else 0L
                     tx.update(
                         supRef,
                         mapOf(
-                            "totalPurchasedMinor" to (curTotal + if (receiveImmediately) totalCost else 0L),
+                            "totalPurchasedMinor" to (curTotal + if (effectiveStatus == "RECEIVED") totalCost else 0L),
                             "outstandingBalanceMinor" to (curBal + balanceAdd),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
@@ -461,7 +470,7 @@ class BusinessSuiteRepository(
                 }
 
                 val itemMaps = lines.map { line ->
-                    val recQty = if (receiveImmediately) line.orderedQty else 0L
+                    val recQty = if (effectiveStatus == "RECEIVED") line.orderedQty else 0L
                     mapOf(
                         "productId" to line.product.id,
                         "productName" to line.product.name,
@@ -482,9 +491,15 @@ class BusinessSuiteRepository(
                         "supplierName" to supplier.name.take(120),
                         "branchId" to branchId,
                         "warehouseId" to (lines.firstOrNull()?.product?.warehouseId ?: ""),
-                        "status" to if (receiveImmediately) "RECEIVED" else "ORDERED",
+                        "status" to effectiveStatus,
+                        "qcStatus" to if (effectiveStatus == "RECEIVED") "PASSED" else "PENDING",
+                        "qcNotes" to "",
+                        "approvedByUid" to if (effectiveStatus != "REQUESTED") uid else "",
+                        "approvedByName" to if (effectiveStatus != "REQUESTED") actorName.take(100) else "",
+                        "receivedByName" to if (effectiveStatus == "RECEIVED") actorName.take(100) else "",
                         "totalCostMinor" to totalCost,
                         "paidAmountMinor" to cappedPaid,
+                        "balanceMinor" to (totalCost - cappedPaid).coerceAtLeast(0L),
                         "invoiceNumber" to invoiceNumber.take(80),
                         "notes" to notes.take(300),
                         "items" to itemMaps,
@@ -493,7 +508,7 @@ class BusinessSuiteRepository(
                     )
                 )
 
-                if (receiveImmediately && totalCost > 0L) {
+                if (effectiveStatus == "RECEIVED" && totalCost > 0L) {
                     val jrn = AccountingEngine.buildPurchaseReceiveJournal(
                         purchaseId = poId,
                         poNumber = poNum,
@@ -525,7 +540,7 @@ class BusinessSuiteRepository(
                     auditMap(
                         business, uid, actorName, actorRole,
                         "CREATE_PURCHASE", "PURCHASE", poId,
-                        "$poNum (${lines.size} items) from ${supplier.name}, total=$totalCost",
+                        "$poNum [$effectiveStatus] (${lines.size} items) from ${supplier.name}, total=$totalCost",
                         branchId
                     )
                 )
@@ -535,6 +550,194 @@ class BusinessSuiteRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/purchases")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun approvePurchaseOrderAtomic(
+        business: Business,
+        purchase: PurchaseOrder,
+        actorName: String,
+        actorRole: String
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val bizRef = db.collection("businesses").document(business.id)
+            val poRef = bizRef.collection("purchases").document(purchase.id)
+            db.runTransaction { tx ->
+                val snap = tx.get(poRef)
+                val status = snap.getString("status") ?: "ORDERED"
+                if (status != "REQUESTED") {
+                    throw IllegalStateException("Only REQUESTED purchase requests can be approved (current: $status).")
+                }
+                tx.update(
+                    poRef,
+                    mapOf(
+                        "status" to "ORDERED",
+                        "approvedByUid" to uid,
+                        "approvedByName" to actorName.take(100),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    bizRef.collection("audit_logs").document(newDocId("aud")),
+                    auditMap(
+                        business, uid, actorName, actorRole,
+                        "APPROVE_PURCHASE", "PURCHASE", purchase.id,
+                        "Approved ${purchase.poNumber} -> ORDERED",
+                        purchase.branchId
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/purchases/${purchase.id}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun receivePurchasePartialAtomic(
+        business: Business,
+        purchase: PurchaseOrder,
+        receiveLines: List<GrnReceiveLineInput>,
+        qcStatus: String,
+        qcNotes: String,
+        actorName: String,
+        actorRole: String
+    ): Result<String> {
+        return try {
+            val uid = requireUserId()
+            val cleanQc = qcStatus.takeIf { it in setOf("PASSED", "HOLD", "FAILED") } ?: "PASSED"
+            val bizRef = db.collection("businesses").document(business.id)
+            val poRef = bizRef.collection("purchases").document(purchase.id)
+            val supRef = bizRef.collection("suppliers").document(purchase.supplierId)
+            val requestedByProd = receiveLines.associate { it.productId to it.receiveNowQty }
+
+            val nextStatusResult = db.runTransaction { tx ->
+                val poSnap = tx.get(poRef)
+                val status = poSnap.getString("status") ?: "ORDERED"
+                if (status == "RECEIVED" || status == "CANCELLED" || status == "RETURNED") {
+                    throw IllegalStateException("Purchase order is already $status.")
+                }
+                val plan = AccountingEngine.planPartialGrn(
+                    existingItems = purchase.items,
+                    requestedReceiveQtyByProduct = requestedByProd,
+                    totalCostMinor = purchase.totalCostMinor,
+                    paidAmountMinor = purchase.paidAmountMinor,
+                    qcStatus = cleanQc
+                )
+                if (cleanQc != "FAILED" && plan.receivedDeltaByProduct.isEmpty()) {
+                    throw IllegalStateException("Enter at least one quantity greater than zero to receive.")
+                }
+                val prodReads = plan.receivedDeltaByProduct.map { (pid, delta) ->
+                    val pRef = bizRef.collection("products").document(pid)
+                    Triple(pRef, delta, pid) to tx.get(pRef)
+                }
+                val supSnap = tx.get(supRef)
+
+                tx.update(
+                    poRef,
+                    mapOf(
+                        "status" to if (cleanQc == "FAILED") status else plan.nextStatus,
+                        "qcStatus" to cleanQc,
+                        "qcNotes" to qcNotes.take(300),
+                        "receivedByName" to actorName.take(100),
+                        "items" to plan.updatedItems,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                for ((triple, prodSnap) in prodReads) {
+                    val (pRef, delta, pid) = triple
+                    if (prodSnap.exists() && delta > 0L) {
+                        val prevQty = prodSnap.getLong("stockQty") ?: 0L
+                        val nextQty = prevQty + delta
+                        val pname = prodSnap.getString("name") ?: pid
+                        tx.update(pRef, mapOf("stockQty" to nextQty, "updatedAt" to FieldValue.serverTimestamp()))
+                        tx.set(
+                            bizRef.collection("stock_movements").document(newDocId("mov")),
+                            mapOf(
+                                "businessId" to business.id,
+                                "ownerId" to business.ownerId,
+                                "memberUids" to business.memberUids,
+                                "productId" to pid,
+                                "productName" to pname.take(160),
+                                "branchId" to purchase.branchId,
+                                "warehouseId" to purchase.warehouseId,
+                                "targetBranchId" to "",
+                                "type" to "PURCHASE_RECEIVE",
+                                "quantityDelta" to delta,
+                                "previousQty" to prevQty,
+                                "newQty" to nextQty,
+                                "reason" to "GRN ${purchase.poNumber} (QC: $cleanQc)".take(240),
+                                "referenceId" to purchase.id,
+                                "batchNumber" to "",
+                                "performedByUid" to uid,
+                                "performedByName" to actorName.take(100),
+                                "createdAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                }
+
+                if (supSnap.exists() && plan.newlyReceivedValueMinor > 0L) {
+                    val curTotal = supSnap.getLong("totalPurchasedMinor") ?: 0L
+                    val curBal = supSnap.getLong("outstandingBalanceMinor") ?: 0L
+                    tx.update(
+                        supRef,
+                        mapOf(
+                            "totalPurchasedMinor" to (curTotal + plan.newlyReceivedValueMinor),
+                            "outstandingBalanceMinor" to (curBal + plan.supplierPayableAddMinor),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+
+                if (plan.newlyReceivedValueMinor > 0L) {
+                    val poJournal = AccountingEngine.buildPurchaseReceiveJournal(
+                        purchaseId = purchase.id,
+                        poNumber = purchase.poNumber,
+                        totalCostMinor = plan.newlyReceivedValueMinor,
+                        paidMinor = plan.prepaidOffsetUsedMinor
+                    )
+                    tx.set(
+                        bizRef.collection("journal_entries").document(newDocId("jrn")),
+                        mapOf(
+                            "businessId" to business.id,
+                            "ownerId" to business.ownerId,
+                            "memberUids" to business.memberUids,
+                            "branchId" to purchase.branchId,
+                            "entryNumber" to poJournal.entryNumber,
+                            "sourceType" to poJournal.sourceType,
+                            "sourceId" to poJournal.sourceId,
+                            "description" to "${poJournal.description} (QC: $cleanQc)".take(240),
+                            "totalDebitMinor" to poJournal.totalDebitMinor,
+                            "totalCreditMinor" to poJournal.totalCreditMinor,
+                            "lines" to poJournal.lines,
+                            "createdByUid" to uid,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+
+                tx.set(
+                    bizRef.collection("audit_logs").document(newDocId("aud")),
+                    auditMap(
+                        business, uid, actorName, actorRole,
+                        "GRN_RECEIVE", "PURCHASE", purchase.id,
+                        "GRN ${purchase.poNumber} status=${plan.nextStatus} qc=$cleanQc value=${plan.newlyReceivedValueMinor}",
+                        purchase.branchId
+                    )
+                )
+                if (cleanQc == "FAILED") "QC_FAILED" else plan.nextStatus
+            }.await()
+            Result.success(nextStatusResult)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/purchases/${purchase.id}")
             Result.failure(e)
         }
     }

@@ -5,17 +5,34 @@ import space.altavox.domain.analyst.AnalysisInsight
 import space.altavox.domain.analyst.AnalyticalReport
 import space.altavox.domain.analyst.DeterministicAnalysisBundle
 import com.google.firebase.Firebase
+import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 
 private const val TAG = "AiOrchestrator"
-private const val DEFAULT_MODEL = "gemini-3.8-flash"
-private const val AI_TIMEOUT_MS = 60_000L
+private const val PRIMARY_MODEL = "gemini-4-hydrogen"
+private const val FALLBACK_MODEL = "gemini-3.5-flash-lite"
+private const val PRIMARY_TIMEOUT_MS = 25_000L
+private const val FALLBACK_TIMEOUT_MS = 35_000L
+
+private val TRANSIENT_HTTP_REGEX = Regex("\\b(?:429|503|504)\\b")
+private val NON_TRANSIENT_HTTP_REGEX = Regex("\\b(?:400|401|403)\\b")
+private val TRANSIENT_PHRASES = listOf(
+    "unavailable", "overloaded", "high demand", "resource exhausted",
+    "resource_exhausted", "quota", "rate limit", "too many requests", "deadline exceeded"
+)
 
 data class AiBiResponse(
     val answer: String,
@@ -37,29 +54,89 @@ interface AiModelAdapter {
 }
 
 class FirebaseAiAdapter : AiModelAdapter {
-    private val textModel by lazy {
-        Firebase.ai.generativeModel(modelName = DEFAULT_MODEL)
+    private val primaryTextModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL,
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
+            }
+        )
+    }
+
+    private val fallbackTextModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL,
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
+            }
+        )
+    }
+
+    private fun isTransientFailure(e: Exception): Boolean {
+        if (e is RequestTimeoutException || e is QuotaExceededException) return true
+        if (e is ServerException) {
+            val msg = e.message.orEmpty().lowercase()
+            if ("app check" in msg || NON_TRANSIENT_HTTP_REGEX.containsMatchIn(msg)) return false
+            return TRANSIENT_HTTP_REGEX.containsMatchIn(msg) || TRANSIENT_PHRASES.any { it in msg }
+        }
+        return false
+    }
+
+    private suspend fun <T> runWithFailover(
+        primary: GenerativeModel,
+        fallback: GenerativeModel,
+        block: suspend (GenerativeModel) -> T
+    ): T {
+        try {
+            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Primary model timed out; failing over to $FALLBACK_MODEL", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isTransientFailure(e)) throw e
+            Log.w(TAG, "Primary model hit transient error; failing over to $FALLBACK_MODEL", e)
+        }
+        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
     }
 
     override suspend fun generateStructuredJson(prompt: String, schema: Schema): String {
-        val model = Firebase.ai.generativeModel(
-            modelName = DEFAULT_MODEL,
+        val primaryJson = Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL,
             generationConfig = generationConfig {
                 responseMimeType = "application/json"
                 responseSchema = schema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
             }
         )
-        val response = withTimeout(AI_TIMEOUT_MS) {
-            model.generateContent(prompt)
+        val fallbackJson = Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = schema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
+            }
+        )
+        return runWithFailover(primaryJson, fallbackJson) { model ->
+            val buf = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                buf.append(chunk.text.orEmpty())
+            }
+            buf.toString().ifBlank { throw IllegalStateException("AI model returned empty JSON response.") }
         }
-        return response.text ?: throw IllegalStateException("AI model returned empty JSON response.")
     }
 
     override suspend fun generateText(prompt: String): String {
-        val response = withTimeout(AI_TIMEOUT_MS) {
-            textModel.generateContent(prompt)
+        return runWithFailover(primaryTextModel, fallbackTextModel) { model ->
+            val buf = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                buf.append(chunk.text.orEmpty())
+            }
+            buf.toString().ifBlank { throw IllegalStateException("AI model returned empty response.") }
         }
-        return response.text ?: throw IllegalStateException("AI model returned empty response.")
     }
 }
 
@@ -221,6 +298,36 @@ class AiOrchestrator(
             groundedDataContext = groundedDataContext,
             language = language
         )
+    }
+
+    suspend fun askPlatformAdminCopilot(
+        question: String,
+        platformContext: String,
+        language: String
+    ): Result<String> {
+        val langLabel = if (language == "sw") "Swahili (Kiswahili)" else "English"
+        val prompt = """
+            You are Universal Command AI Copilot for Altavox Technologies Platform Super Admins.
+            Respond in $langLabel. Use ONLY facts present in PLATFORM_TELEMETRY below. Do not invent tenant revenues, counts, or secrets.
+            Recommend concrete governance actions (tier upgrades, ERP module rollout, tenant health follow-ups, or bilingual broadcast drafts).
+
+            PLATFORM_TELEMETRY:
+            $platformContext
+
+            SUPER_ADMIN_PROMPT:
+            $question
+        """.trimIndent()
+        return try {
+            Result.success(adapter.generateText(prompt))
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Admin Copilot timed out", e)
+            Result.failure(IllegalStateException("Gemini timed out after failover attempt. Please try again."))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Admin Copilot failed", e)
+            Result.failure(e)
+        }
     }
 
     private val csvAnalystSchema = Schema.obj(

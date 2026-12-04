@@ -1,6 +1,7 @@
 package space.altavox.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -51,6 +52,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import space.altavox.domain.finance.AccountingEngine
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.model.BankAccount
 import space.altavox.domain.model.ChequeEntry
@@ -429,6 +431,67 @@ fun BankAndContraTab(
                         }
                         if (expanded) {
                             HorizontalDivider()
+                            var stmtBalanceInput by remember(bank.id) {
+                                mutableStateOf(MoneyFormatter.minorToPlainInput(bank.balanceMinor, currency))
+                            }
+                            val stmtBalanceMinor = MoneyFormatter.parseInputToMinor(stmtBalanceInput, currency)
+                            val recon = AccountingEngine.summarizeBankReconciliation(
+                                bookBalanceMinor = bank.balanceMinor,
+                                statementBalanceMinor = stmtBalanceMinor,
+                                transactions = bankTxs
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            if (isSwahili) "Uoanishaji wa Taarifa ya Benki" else "Statement Reconciliation",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Box(modifier = Modifier.testTag("bank_reconcile_matched_badge_${bank.id}")) {
+                                            PosStatusBadge(
+                                                label = if (recon.isMatched) "MATCHED" else "DIFF ${MoneyFormatter.format(recon.differenceMinor, currency)}",
+                                                foreground = if (recon.isMatched) posColors.success else posColors.warning,
+                                                container = if (recon.isMatched) posColors.successContainer else posColors.warningContainer
+                                            )
+                                        }
+                                    }
+                                    OutlinedTextField(
+                                        value = stmtBalanceInput,
+                                        onValueChange = { stmtBalanceInput = it.filter { ch -> ch.isDigit() || ch == '.' || ch == '-' } },
+                                        label = { Text(if (isSwahili) "Salio la Taarifa ya Benki ($currency)" else "Bank Statement Closing Balance ($currency)") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth().testTag("bank_statement_balance_input_${bank.id}")
+                                    )
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text(
+                                            "Unrec. Deposits: -${MoneyFormatter.format(recon.unreconciledDepositsMinor, currency)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = posColors.mutedText
+                                        )
+                                        Text(
+                                            "Unrec. Withdrawals: +${MoneyFormatter.format(recon.unreconciledWithdrawalsMinor, currency)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = posColors.mutedText
+                                        )
+                                    }
+                                    Text(
+                                        "Cleared Expect: ${MoneyFormatter.format(recon.expectedStatementBalanceMinor, currency)} • Variance: ${MoneyFormatter.format(recon.differenceMinor, currency)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (recon.isMatched) posColors.success else posColors.danger
+                                    )
+                                }
+                            }
                             if (bankTxs.isEmpty()) {
                                 Text("No bank transactions recorded yet for ${bank.bankName}.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
                             } else {
@@ -444,7 +507,8 @@ fun BankAndContraTab(
                                                 checked = tx.reconciled,
                                                 onCheckedChange = { checked ->
                                                     viewModel.suite.toggleBankTransactionReconciled(tx.id, checked)
-                                                }
+                                                },
+                                                modifier = Modifier.testTag("bank_tx_reconcile_checkbox_${tx.id}")
                                             )
                                             Column {
                                                 Text("${tx.type} ${if (tx.referenceNo.isNotBlank()) "• ${tx.referenceNo}" else ""}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)

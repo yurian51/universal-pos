@@ -21,8 +21,11 @@ import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Business
+import androidx.compose.material.icons.filled.BusinessCenter
 import androidx.compose.material.icons.filled.DesktopWindows
+import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Factory
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Flag
@@ -66,6 +69,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import space.altavox.domain.model.PosRole
 import space.altavox.ui.PosUiState
 import space.altavox.ui.components.BusinessLogoBadge
 import space.altavox.ui.theme.LocalPosColors
@@ -92,7 +96,18 @@ fun MenuHubScreen(
     val completionPct = biz?.profileCompletionPercent() ?: 20
     var query by remember { mutableStateOf("") }
 
-    val modules = remember(unreadNotifications, completionPct, state.language, state.isPlatformAdmin, state.businesses.size) {
+    val modules = remember(
+        unreadNotifications,
+        completionPct,
+        state.language,
+        state.isPlatformAdmin,
+        state.businesses.size,
+        biz?.enableHrPayroll,
+        biz?.enableAssets,
+        biz?.enableFleet,
+        biz?.enableProjects,
+        biz?.enableQuality
+    ) {
         buildList {
             if (state.isPlatformAdmin) {
                 add(
@@ -117,8 +132,35 @@ fun MenuHubScreen(
             add(MenuModuleEntry("Invoice Themes & Style", "Modern, Classic & Minimal layouts", "INVOICE_TEMPLATES", Icons.Filled.Palette, "Sales & Billing"))
 
             add(MenuModuleEntry("Inventory & Items", "Products, services, units & barcodes", "INVENTORY", Icons.Filled.Inventory2, "Inventory & Parties"))
-            add(MenuModuleEntry("BOM & Manufacturing", "Production recipes & restocking", "OPERATIONS_HUB", Icons.Filled.Factory, "Inventory & Parties"))
+            add(MenuModuleEntry("BOM, Manufacturing & QC", "Production WIP, recipes & quality checks", "OPERATIONS_HUB", Icons.Filled.Factory, "Inventory & Parties"))
             add(MenuModuleEntry("Parties & Transfers", "Customers, suppliers, item rates", "CRM_SUPPLY", Icons.Filled.Groups, "Inventory & Parties"))
+            if (biz?.enableHrPayroll != false) {
+                add(MenuModuleEntry(
+                    if (state.language == "sw") "Wafanyakazi & Mishahara (TRA)" else "HR & Tanzania Payroll",
+                    if (state.language == "sw") "PAYE, NSSF, SDL, WCF, mahudhurio & likizo" else "PAYE brackets, NSSF, SDL, WCF, attendance & leave",
+                    "HR_PAYROLL",
+                    Icons.Filled.Badge,
+                    if (state.language == "sw") "ERP ya Biashara" else "Enterprise ERP"
+                ))
+            }
+            if (biz?.enableAssets != false) {
+                add(MenuModuleEntry(
+                    if (state.language == "sw") "Mali za Kudumu (Assets)" else "Fixed Assets & Depreciation",
+                    if (state.language == "sw") "NBV, uchakavu kwenda GL & matengenezo" else "Asset register, monthly depreciation & GL journal",
+                    "FIXED_ASSETS",
+                    Icons.Filled.BusinessCenter,
+                    if (state.language == "sw") "ERP ya Biashara" else "Enterprise ERP"
+                ))
+            }
+            if (biz?.enableFleet != false || biz?.enableProjects != false) {
+                add(MenuModuleEntry(
+                    if (state.language == "sw") "Magari & Miradi (ERP)" else "Fleet & Projects ERP",
+                    if (state.language == "sw") "Safari, mafuta, huduma & bajeti ya miradi" else "Delivery fleet fuel/odometer & project task budgets",
+                    "FLEET_PROJECTS",
+                    Icons.Filled.LocalShipping,
+                    if (state.language == "sw") "ERP ya Biashara" else "Enterprise ERP"
+                ))
+            }
             add(MenuModuleEntry(
                 if (state.language == "sw") "QHSE na Usalama" else "QHSE & Field Safety",
                 if (state.language == "sw") "Ripoti hatari na fuatilia hatua za usalama" else "Report hazards and track corrective actions",
@@ -141,7 +183,7 @@ fun MenuHubScreen(
 
             add(MenuModuleEntry("Business Profile", "Logo, TIN, signature ($completionPct% ready)", "BUSINESS_PROFILE", Icons.Filled.Business, "Workspace & Settings"))
             add(MenuModuleEntry("Sync & Desktop App", "Workspace Sync ID & PC companion", "DESKTOP_APP", Icons.Filled.DesktopWindows, "Workspace & Settings"))
-            add(MenuModuleEntry("Users, Roles & Taxes", "4 Core Presets, 14 Roles, Tax Groups", "SETTINGS", Icons.Filled.Settings, "Workspace & Settings"))
+            add(MenuModuleEntry("Users, Roles & Taxes", "4 Core Presets, ${PosRole.entries.size} Roles, Tax Groups", "SETTINGS", Icons.Filled.Settings, "Workspace & Settings"))
             add(MenuModuleEntry("QR & Warranty Hub", "Verified receipts & serial lookup", "IDENTITY_HUB", Icons.Filled.QrCode2, "Workspace & Settings"))
             add(MenuModuleEntry("Profit & Risk Guard", "Discount caps & margin anomalies", "PROFIT_PROTECTION", Icons.Filled.Shield, "Intelligence & Team"))
             add(MenuModuleEntry(

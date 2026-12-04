@@ -141,6 +141,13 @@ data class Business(
     val invoicePrintSettingsJson: String = "{}",
     val enableRestaurantModule: Boolean = false,
     val enablePharmacyModule: Boolean = false,
+    val enableHrPayroll: Boolean = false,
+    val enableAssets: Boolean = false,
+    val enableFleet: Boolean = false,
+    val enableProjects: Boolean = false,
+    val enableQuality: Boolean = false,
+    val subscriptionTier: String = "STANDARD", // FREE, STANDARD, ENTERPRISE
+    val isSuspended: Boolean = false,
     val taxInclusivePricing: Boolean = false,
     val allowNegativeStock: Boolean = false,
     val requireMobileMoneyRef: Boolean = false,
@@ -466,6 +473,11 @@ data class PurchaseOrder(
     val balanceMinor: Long = 0L,
     val invoiceNumber: String = "",
     val notes: String = "",
+    val qcStatus: String = "PENDING", // PENDING, PASSED, HOLD, FAILED
+    val qcNotes: String = "",
+    val approvedByUid: String = "",
+    val approvedByName: String = "",
+    val receivedByName: String = "",
     val items: List<Map<String, Any>> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null

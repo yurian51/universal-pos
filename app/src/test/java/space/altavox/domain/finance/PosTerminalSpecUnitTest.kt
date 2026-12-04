@@ -32,7 +32,7 @@ import org.robolectric.annotation.Config
 import java.math.BigDecimal
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [34])
 class PosTerminalSpecUnitTest {
 
     private lateinit var db: AppDatabase

@@ -82,7 +82,8 @@ class LocalEventBus @Inject constructor(
     suspend fun drainPendingToN8n(
         orgId: String,
         config: N8nConnectionConfig,
-        webhookSecret: String
+        webhookSecret: String,
+        nowEpochMs: Long = System.currentTimeMillis()
     ): OutboxFlushResult {
         if (config.baseUrl.isBlank()) {
             val pending = eventDao.getRetryableAndQueued(orgId)
@@ -91,7 +92,7 @@ class LocalEventBus @Inject constructor(
 
         return outboxDrainMutex.withLock {
             eventDao.recoverInterruptedUploads(orgId)
-            val pending = eventDao.getDueForDelivery(orgId, System.currentTimeMillis(), DRAIN_BATCH_SIZE)
+            val pending = eventDao.getDueForDelivery(orgId, nowEpochMs, DRAIN_BATCH_SIZE)
             var delivered = 0
             var retried = 0
             var deadLettered = 0
@@ -147,7 +148,7 @@ class LocalEventBus @Inject constructor(
                             OfflineSyncStates.FAILED_RETRYABLE,
                             nextRetries,
                             err,
-                            OutboxBackoff.nextAttemptEpochMs(nextRetries, System.currentTimeMillis())
+                            OutboxBackoff.nextAttemptEpochMs(nextRetries, nowEpochMs)
                         )
                         retried++
                     }

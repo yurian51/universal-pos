@@ -22,7 +22,7 @@ import java.io.ByteArrayOutputStream
 import java.util.zip.ZipInputStream
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [34])
 class CsvAnalystEngineTest {
 
     @Test

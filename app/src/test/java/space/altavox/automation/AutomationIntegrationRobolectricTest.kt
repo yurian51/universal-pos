@@ -62,7 +62,7 @@ private class RecordingMockN8nTransport : N8nHttpTransport {
 }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [34])
 class AutomationIntegrationRobolectricTest {
 
     private lateinit var context: Context

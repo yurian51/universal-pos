@@ -69,4 +69,54 @@ object CreditControlEngine {
     fun wouldExceedLimit(limitMinor: Long, outstandingMinor: Long, newCreditMinor: Long): Boolean =
         limitMinor > 0L && newCreditMinor > 0L &&
             outstandingMinor.coerceAtLeast(0L) + newCreditMinor > limitMinor
+
+    data class CreditCheckoutAssessment(
+        val creditLimitMinor: Long,
+        val outstandingMinor: Long,
+        val remainingLimitMinor: Long,
+        val newCreditChargeMinor: Long,
+        val projectedBalanceMinor: Long,
+        val limitExceededByMinor: Long,
+        val overdueInvoiceCount: Int,
+        val overdueBalanceMinor: Long,
+        val requiresManagerOverride: Boolean
+    )
+
+    fun assessCheckoutCredit(
+        customerId: String?,
+        creditLimitMinor: Long,
+        outstandingMinor: Long,
+        newCreditChargeMinor: Long,
+        customerOpenSales: List<OpenBill>,
+        today: LocalDate = LocalDate.now()
+    ): CreditCheckoutAssessment {
+        val currentOutstanding = outstandingMinor.coerceAtLeast(0L)
+        val remaining = if (creditLimitMinor > 0L) (creditLimitMinor - currentOutstanding).coerceAtLeast(0L) else Long.MAX_VALUE
+        val charge = newCreditChargeMinor.coerceAtLeast(0L)
+        val projected = currentOutstanding + charge
+        val exceededBy = if (creditLimitMinor > 0L && charge > 0L && projected > creditLimitMinor) {
+            projected - creditLimitMinor
+        } else {
+            0L
+        }
+        val overdueBills = if (customerId.isNullOrBlank()) {
+            emptyList()
+        } else {
+            ageBills(customerOpenSales.filter { it.partyId == customerId }, today)
+                .filter { (it.daysOverdue ?: 0L) > 0L }
+        }
+        val overdueBal = overdueBills.sumOf { it.bill.balanceMinor }
+        val needsOverride = exceededBy > 0L || (charge > 0L && overdueBills.isNotEmpty())
+        return CreditCheckoutAssessment(
+            creditLimitMinor = creditLimitMinor,
+            outstandingMinor = currentOutstanding,
+            remainingLimitMinor = remaining,
+            newCreditChargeMinor = charge,
+            projectedBalanceMinor = projected,
+            limitExceededByMinor = exceededBy,
+            overdueInvoiceCount = overdueBills.size,
+            overdueBalanceMinor = overdueBal,
+            requiresManagerOverride = needsOverride
+        )
+    }
 }

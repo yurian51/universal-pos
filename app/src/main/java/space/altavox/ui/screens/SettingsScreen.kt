@@ -41,7 +41,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Business
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -49,6 +51,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MailOutline
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -56,6 +59,7 @@ import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -100,9 +104,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
+import space.altavox.data.backup.BackupEntityModule
 import space.altavox.data.backup.DatabaseSnapshotExporter
 import space.altavox.data.backup.DeviceBackupRestoreManager
 import space.altavox.data.backup.DeviceOperationalBackupScheduler
+import space.altavox.data.backup.EntityWorkspaceBackupEngine
+import space.altavox.data.backup.WorkspaceBackupPreview
 import space.altavox.data.local.AppDatabase
 import space.altavox.data.security.AndroidKeystoreVault
 import space.altavox.data.security.PortableBackupArchive
@@ -116,6 +123,7 @@ import space.altavox.domain.model.Business
 import space.altavox.domain.model.BusinessDefaults
 import space.altavox.domain.model.BusinessMember
 import space.altavox.domain.model.CoreRolePreset
+import space.altavox.domain.model.CustomRoleTemplate
 import space.altavox.domain.model.IndustryProfile
 import space.altavox.domain.model.PosPermission
 import space.altavox.domain.model.PosRole
@@ -206,6 +214,10 @@ fun SettingsScreen(
     var showStaffDialog by remember { mutableStateOf(false) }
     var editingStaff by remember { mutableStateOf<BusinessMember?>(null) }
     var staffToDelete by remember { mutableStateOf<BusinessMember?>(null) }
+    var showInviteDialog by remember { mutableStateOf(false) }
+    var showRoleTemplateDialog by remember { mutableStateOf(false) }
+    var editingRoleTemplate by remember { mutableStateOf<CustomRoleTemplate?>(null) }
+    var roleTemplateToDelete by remember { mutableStateOf<CustomRoleTemplate?>(null) }
 
     val posColors = LocalPosColors.current
     val context = LocalContext.current
@@ -744,8 +756,8 @@ fun SettingsScreen(
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(if (state.language == "sw") "Wafanyakazi na ruhusa" else "People & Access", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Text(
-                            if (state.language == "sw") "${state.members.size} watumiaji • Admin, Manager, Cashier & majukumu ${PosRole.entries.size}"
-                            else "${state.members.size} team members • Owner, Admin, Manager, Cashier & ${PosRole.entries.size}-role RBAC",
+                            if (state.language == "sw") "${state.members.size} watumiaji • ${state.businessInvitations.count { it.status == "PENDING" }} mialiko • ${state.roleTemplates.size} violezo"
+                            else "${state.members.size} team members • ${state.businessInvitations.count { it.status == "PENDING" }} pending invites • ${state.roleTemplates.size} templates",
                             style = MaterialTheme.typography.labelSmall,
                             color = posColors.mutedText
                         )
@@ -753,11 +765,24 @@ fun SettingsScreen(
                     if (!canManageStaff) {
                         Text(if (state.language == "sw") "Kutazama pekee" else "View only", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                     }
-                    if (canManageStaff) {
-                        Button(onClick = { editingStaff = null; showStaffDialog = true }, modifier = Modifier.testTag("add_staff_button")) {
-                            Icon(Icons.Filled.Add, contentDescription = null)
+                }
+                if (canManageStaff) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { showInviteDialog = true },
+                            modifier = Modifier.weight(1f).testTag("invite_staff_button")
+                        ) {
+                            Icon(Icons.Filled.MailOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (state.language == "sw") "Alika kwa Email" else "Send Invite")
+                        }
+                        OutlinedButton(
+                            onClick = { editingStaff = null; showStaffDialog = true },
+                            modifier = Modifier.weight(1f).testTag("add_staff_button")
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text(if (state.language == "sw") "Mfanyakazi" else "Assign Role")
+                            Text(if (state.language == "sw") "Weka Jukumu" else "Assign Role")
                         }
                     }
                 }
@@ -766,7 +791,7 @@ fun SettingsScreen(
                         item {
                             SettingsEmptyState(
                                 title = if (state.language == "sw") "Hakuna mtumiaji aliyeongezwa" else "No team members yet",
-                                description = if (state.language == "sw") "Ongeza wafanyakazi na uwape majukumu pamoja na ruhusa zinazohitajika." else "Add team members by email or UID and assign Admin, Manager, Cashier, or custom roles."
+                                description = if (state.language == "sw") "Ongeza wafanyakazi na uwape majukumu pamoja na ruhusa zinazohitajika." else "Invite staff by email or assign Admin, Manager, Cashier, or custom role templates."
                             )
                         }
                     }
@@ -806,6 +831,18 @@ fun SettingsScreen(
                                 }
                                 if (canManageStaff) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (!isOwner && m.userId != currentUid) {
+                                            IconButton(
+                                                onClick = { viewModel.toggleStaffMemberActive(m) },
+                                                modifier = Modifier.testTag("toggle_staff_active_${m.userId}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (m.isActive) Icons.Filled.Block else Icons.Filled.CheckCircle,
+                                                    contentDescription = if (m.isActive) "Suspend staff" else "Restore staff",
+                                                    tint = if (m.isActive) posColors.warning else posColors.success
+                                                )
+                                            }
+                                        }
                                         IconButton(
                                             onClick = { editingStaff = m; showStaffDialog = true },
                                             modifier = Modifier.testTag("edit_staff_${m.userId}")
@@ -819,6 +856,142 @@ fun SettingsScreen(
                                             ) {
                                                 Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove staff member", tint = posColors.danger)
                                             }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Staff Email Invitations section
+                    if (state.businessInvitations.isNotEmpty() || canManageStaff) {
+                        item {
+                            Row(
+                                Modifier.fillMaxWidth().padding(top = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    if (state.language == "sw") "Mialiko ya Barua Pepe (${state.businessInvitations.size})"
+                                    else "Staff Email Invitations (${state.businessInvitations.size})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        items(state.businessInvitations, key = { "inv_${it.id}" }) { inv ->
+                            val (invFg, invBg) = when (inv.status) {
+                                "ACCEPTED" -> posColors.success to posColors.successContainer
+                                "REVOKED", "DECLINED" -> posColors.danger to posColors.dangerContainer
+                                else -> posColors.warning to posColors.warningContainer
+                            }
+                            Card(
+                                shape = RoundedCornerShape(14.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                border = BorderStroke(1.dp, posColors.border),
+                                modifier = Modifier.testTag("business_invite_card_${inv.id}")
+                            ) {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(14.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(inv.inviteeName.ifBlank { inv.inviteeEmail }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                            PosStatusBadge(label = inv.status, foreground = invFg, container = invBg)
+                                        }
+                                        Text(
+                                            "${inv.inviteeEmail} • ${inv.role} • ${inv.permissions.size} permissions",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = posColors.mutedText
+                                        )
+                                    }
+                                    if (canManageStaff && inv.status == "PENDING") {
+                                        TextButton(
+                                            onClick = { viewModel.revokeInvitation(inv) },
+                                            modifier = Modifier.testTag("revoke_invite_${inv.id}")
+                                        ) {
+                                            Text(if (state.language == "sw") "Sitisha" else "Revoke", color = posColors.danger)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Custom Role Templates section
+                    item {
+                        Row(
+                            Modifier.fillMaxWidth().padding(top = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    if (state.language == "sw") "Violezo vya Majukumu (${state.roleTemplates.size})"
+                                    else "Custom Role Templates (${state.roleTemplates.size})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    if (state.language == "sw") "Tumia violezo kuweka ruhusa haraka" else "Reusable permission bundles for staff invites & assignment",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = posColors.mutedText
+                                )
+                            }
+                            if (canManageStaff) {
+                                OutlinedButton(
+                                    onClick = { editingRoleTemplate = null; showRoleTemplateDialog = true },
+                                    modifier = Modifier.testTag("add_role_template_button")
+                                ) {
+                                    Icon(Icons.Filled.Shield, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(if (state.language == "sw") "Kiolezo Kipya" else "New Template")
+                                }
+                            }
+                        }
+                    }
+                    items(state.roleTemplates, key = { "tpl_${it.id}" }) { tpl ->
+                        Card(
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, posColors.border),
+                            modifier = Modifier.testTag("role_template_card_${tpl.id}")
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(tpl.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                        PosStatusBadge(
+                                            label = tpl.baseRole,
+                                            foreground = posColors.accentBlue,
+                                            container = posColors.accentBlueContainer
+                                        )
+                                    }
+                                    Text(
+                                        "${tpl.permissions.size} permissions" + if (tpl.description.isNotBlank()) " • ${tpl.description}" else "",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = posColors.mutedText
+                                    )
+                                }
+                                if (canManageStaff) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = { editingRoleTemplate = tpl; showRoleTemplateDialog = true },
+                                            modifier = Modifier.testTag("edit_role_template_${tpl.id}")
+                                        ) {
+                                            Icon(Icons.Filled.Edit, contentDescription = "Edit role template")
+                                        }
+                                        IconButton(
+                                            onClick = { roleTemplateToDelete = tpl },
+                                            modifier = Modifier.testTag("delete_role_template_${tpl.id}")
+                                        ) {
+                                            Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete role template", tint = posColors.danger)
                                         }
                                     }
                                 }
@@ -1526,6 +1699,7 @@ fun SettingsScreen(
             existing = editingStaff,
             ownerId = state.activeBusiness?.ownerId.orEmpty(),
             branches = state.branches,
+            roleTemplates = state.roleTemplates,
             onLookupEmail = { emailQuery, callback ->
                 viewModel.lookupUserByEmail(emailQuery, callback)
             },
@@ -1533,6 +1707,55 @@ fun SettingsScreen(
             onSave = { uid, name, email, role, branchId, perms, active ->
                 viewModel.saveStaffMember(uid, name, email, role, branchId, perms, active)
                 showStaffDialog = false
+            }
+        )
+    }
+
+    if (showInviteDialog) {
+        val isOwner = state.activeBusiness?.ownerId == state.userProfile?.userId || state.isPlatformAdmin
+        StaffInviteDialog(
+            branches = state.branches,
+            roleTemplates = state.roleTemplates,
+            isOwner = isOwner,
+            language = state.language,
+            onDismiss = { showInviteDialog = false },
+            onSendInvite = { email, name, role, branchId, perms ->
+                viewModel.sendStaffInvitation(email, name, role, branchId, perms)
+                showInviteDialog = false
+            }
+        )
+    }
+
+    if (showRoleTemplateDialog) {
+        val isOwner = state.activeBusiness?.ownerId == state.userProfile?.userId || state.isPlatformAdmin
+        RoleTemplateEditorDialog(
+            existing = editingRoleTemplate,
+            isOwner = isOwner,
+            language = state.language,
+            onDismiss = { showRoleTemplateDialog = false },
+            onSave = { tplId, name, desc, baseRole, perms ->
+                viewModel.saveRoleTemplate(tplId, name, desc, baseRole, perms)
+                showRoleTemplateDialog = false
+            }
+        )
+    }
+
+    roleTemplateToDelete?.let { tpl ->
+        AlertDialog(
+            onDismissRequest = { roleTemplateToDelete = null },
+            title = { Text("Delete role template?") },
+            text = { Text("Delete custom template \"${tpl.name}\"? Existing assigned staff keep their current permissions.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.deleteRoleTemplate(tpl.id)
+                        roleTemplateToDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { roleTemplateToDelete = null }) { Text("Cancel") }
             }
         )
     }
@@ -1747,6 +1970,11 @@ private fun BusinessSettingsEditor(
     var widthMm by remember(biz.id) { mutableStateOf(biz.printerWidthMm) }
     var enableRestaurant by remember(biz.id) { mutableStateOf(biz.enableRestaurantModule) }
     var enablePharmacy by remember(biz.id) { mutableStateOf(biz.enablePharmacyModule) }
+    var enableHrPayroll by remember(biz.id) { mutableStateOf(biz.enableHrPayroll) }
+    var enableAssets by remember(biz.id) { mutableStateOf(biz.enableAssets) }
+    var enableFleet by remember(biz.id) { mutableStateOf(biz.enableFleet) }
+    var enableProjects by remember(biz.id) { mutableStateOf(biz.enableProjects) }
+    var enableQuality by remember(biz.id) { mutableStateOf(biz.enableQuality) }
     var taxInclusive by remember(biz.id) { mutableStateOf(biz.taxInclusivePricing) }
     var allowNegativeStock by remember(biz.id) { mutableStateOf(biz.allowNegativeStock) }
     var requireMobileMoneyRef by remember(biz.id) { mutableStateOf(biz.requireMobileMoneyRef) }
@@ -2517,6 +2745,26 @@ private fun BusinessSettingsEditor(
                     Switch(enabled = canManageSettings, checked = enablePharmacy, onCheckedChange = { enablePharmacy = it }, modifier = Modifier.testTag("toggle_pharmacy_module"))
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("HR & Statutory Tanzania Payroll (PAYE, NSSF, SDL, WCF)", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    Switch(enabled = canManageSettings, checked = enableHrPayroll, onCheckedChange = { enableHrPayroll = it }, modifier = Modifier.testTag("toggle_hr_payroll_module"))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Fixed Assets & Depreciation Register", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    Switch(enabled = canManageSettings, checked = enableAssets, onCheckedChange = { enableAssets = it }, modifier = Modifier.testTag("toggle_assets_module"))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Fleet, Trips & Fuel Tracking", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    Switch(enabled = canManageSettings, checked = enableFleet, onCheckedChange = { enableFleet = it }, modifier = Modifier.testTag("toggle_fleet_module"))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Projects, Tasks & Costing", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    Switch(enabled = canManageSettings, checked = enableProjects, onCheckedChange = { enableProjects = it }, modifier = Modifier.testTag("toggle_projects_module"))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Quality Control Inspections & Work Orders", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    Switch(enabled = canManageSettings, checked = enableQuality, onCheckedChange = { enableQuality = it }, modifier = Modifier.testTag("toggle_quality_module"))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text("Tax-Inclusive Catalog Pricing", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                         Text(
@@ -2905,6 +3153,11 @@ private fun BusinessSettingsEditor(
                         printerWidthMm = widthMm,
                         enableRestaurantModule = enableRestaurant,
                         enablePharmacyModule = enablePharmacy,
+                        enableHrPayroll = enableHrPayroll,
+                        enableAssets = enableAssets,
+                        enableFleet = enableFleet,
+                        enableProjects = enableProjects,
+                        enableQuality = enableQuality,
                         taxInclusivePricing = taxInclusive,
                         allowNegativeStock = allowNegativeStock,
                         requireMobileMoneyRef = requireMobileMoneyRef,
@@ -3192,102 +3445,74 @@ private fun SecurityPrinterBackupTab(
     var portableBackupPassword by remember { mutableStateOf("") }
     var exportMenuExpanded by remember { mutableStateOf(false) }
     var importMenuExpanded by remember { mutableStateOf(false) }
+    var showSelectiveExportDialog by remember { mutableStateOf(false) }
+    var pendingExportModules by remember { mutableStateOf(BackupEntityModule.entries.toSet()) }
+    var restorePreview by remember { mutableStateOf<WorkspaceBackupPreview?>(null) }
 
     val manualJsonBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                statusText = "Building manual JSON workspace snapshot..."
+                statusText = "Building SHA-256 verified JSON workspace snapshot..."
                 runCatching {
                     withContext(Dispatchers.IO) {
-                        val root = JSONObject().apply {
-                            put("exportedAtEpochMs", System.currentTimeMillis())
-                            put("app", AppBrand.APP_NAME)
-                            put("business", JSONObject().apply {
-                                put("id", state.activeBusiness?.id.orEmpty())
-                                put("name", state.activeBusiness?.name.orEmpty())
-                                put("currency", state.activeBusiness?.currency ?: "TZS")
-                                put("taxRateBps", state.activeBusiness?.taxRateBps ?: 1800L)
-                            })
-                            put("counts", JSONObject().apply {
-                                put("products", state.products.size)
-                                put("customers", state.customers.size)
-                                put("suppliers", state.suppliers.size)
-                                put("sales", state.sales.size)
-                                put("purchaseOrders", state.purchases.size)
-                                put("expenses", state.expenses.size)
-                            })
-                            put("products", JSONArray().apply {
-                                state.products.forEach { p ->
-                                    put(JSONObject().apply {
-                                        put("id", p.id)
-                                        put("name", p.name)
-                                        put("sku", p.sku)
-                                        put("barcode", p.barcode)
-                                        put("category", p.category)
-                                        put("unit", p.unit)
-                                        put("purchasePriceMinor", p.purchasePriceMinor)
-                                        put("sellingPriceMinor", p.sellingPriceMinor)
-                                        put("stockQty", p.stockQty)
-                                    })
-                                }
-                            })
-                            put("customers", JSONArray().apply {
-                                state.customers.forEach { c ->
-                                    put(JSONObject().apply {
-                                        put("id", c.id)
-                                        put("name", c.name)
-                                        put("phone", c.phone)
-                                        put("email", c.email)
-                                        put("outstandingBalanceMinor", c.outstandingBalanceMinor)
-                                    })
-                                }
-                            })
-                            put("suppliers", JSONArray().apply {
-                                state.suppliers.forEach { s ->
-                                    put(JSONObject().apply {
-                                        put("id", s.id)
-                                        put("name", s.name)
-                                        put("phone", s.phone)
-                                        put("email", s.email)
-                                        put("outstandingBalanceMinor", s.outstandingBalanceMinor)
-                                    })
-                                }
-                            })
-                            put("sales", JSONArray().apply {
-                                state.sales.forEach { sale ->
-                                    put(JSONObject().apply {
-                                        put("id", sale.id)
-                                        put("receiptNumber", sale.receiptNumber)
-                                        put("customerName", sale.customerName)
-                                        put("status", sale.status)
-                                        put("totalMinor", sale.totalMinor)
-                                        put("paidMinor", sale.paidMinor)
-                                        put("balanceMinor", sale.balanceMinor)
-                                    })
-                                }
-                            })
-                            put("expenses", JSONArray().apply {
-                                state.expenses.forEach { e ->
-                                    put(JSONObject().apply {
-                                        put("id", e.id)
-                                        put("title", e.title)
-                                        put("category", e.category)
-                                        put("amountMinor", e.amountMinor)
-                                    })
-                                }
-                            })
-                        }
+                        val jsonPayload = EntityWorkspaceBackupEngine.buildSnapshotJson(
+                            business = state.activeBusiness,
+                            selectedModules = pendingExportModules,
+                            products = state.products,
+                            customers = state.customers,
+                            suppliers = state.suppliers,
+                            expenses = state.expenses,
+                            bankAccounts = suiteState.bankAccounts
+                        )
                         context.contentResolver.openOutputStream(uri)?.use { out ->
-                            out.write(root.toString(2).toByteArray(Charsets.UTF_8))
+                            out.write(jsonPayload.toByteArray(Charsets.UTF_8))
                             out.flush()
                         } ?: error("Unable to open selected JSON destination.")
                     }
                 }.onSuccess {
-                    statusText = "Manual JSON workspace snapshot exported (${state.products.size} items, ${state.sales.size} sales, ${state.customers.size + state.suppliers.size} parties)."
+                    val summary = "Exported JSON snapshot (${pendingExportModules.joinToString { it.key }})."
+                    viewModel.logBackupExport("JSON_SNAPSHOT", summary)
+                    statusText = summary
                 }.onFailure { err ->
                     statusText = "JSON export failed: ${err.message}"
+                }
+            }
+        }
+    }
+
+    val restoreJsonBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                statusText = "Verifying backup SHA-256 checksum & calculating entity diff..."
+                val previewResult = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val rawJson = context.contentResolver.openInputStream(uri)
+                            ?.bufferedReader(Charsets.UTF_8)
+                            ?.use { it.readText() }
+                            ?: error("Unable to read backup file.")
+                        EntityWorkspaceBackupEngine.parseAndPreviewDiff(
+                            rawJson = rawJson,
+                            existingProducts = state.products,
+                            existingCustomers = state.customers,
+                            existingSuppliers = state.suppliers,
+                            existingExpenses = state.expenses,
+                            existingBanks = suiteState.bankAccounts
+                        ).getOrThrow()
+                    }
+                }
+                previewResult.onSuccess { preview ->
+                    restorePreview = preview
+                    statusText = if (preview.checksumVerified) {
+                        "SHA-256 verified. Review entity diff before applying."
+                    } else {
+                        "Legacy backup loaded. Review entity diff before applying."
+                    }
+                }.onFailure { err ->
+                    statusText = "Restore verification failed: ${err.message}"
                 }
             }
         }
@@ -3710,7 +3935,10 @@ private fun SecurityPrinterBackupTab(
                     OutlinedButton(
                         onClick = {
                             scope.launch {
-                                val nextId = prefsStore?.rotateDeviceSessionId()
+                                val nextId = prefsStore?.rotateDeviceSessionId().orEmpty()
+                                if (nextId.isNotBlank()) {
+                                    viewModel.updateDeviceSessionId(nextId)
+                                }
                                 statusText = "Rotated terminal session key: $nextId"
                             }
                         }
@@ -3800,10 +4028,10 @@ private fun SecurityPrinterBackupTab(
                             onDismissRequest = { exportMenuExpanded = false }
                         ) {
                             DropdownMenuItem(
-                                text = { Text("JSON workspace backup") },
+                                text = { Text("JSON workspace backup (Selective)") },
                                 onClick = {
                                     exportMenuExpanded = false
-                                    manualJsonBackupLauncher.launch("universal_pos_workspace_${System.currentTimeMillis()}.json")
+                                    showSelectiveExportDialog = true
                                 },
                                 modifier = Modifier.testTag("export_manual_json_backup_button")
                             )
@@ -3837,6 +4065,14 @@ private fun SecurityPrinterBackupTab(
                             expanded = importMenuExpanded,
                             onDismissRequest = { importMenuExpanded = false }
                         ) {
+                            DropdownMenuItem(
+                                text = { Text("JSON workspace restore (Diff)") },
+                                onClick = {
+                                    importMenuExpanded = false
+                                    restoreJsonBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                },
+                                modifier = Modifier.testTag("settings_restore_json_backup_button")
+                            )
                             DropdownMenuItem(
                                 text = { Text("Items (.xlsx / .csv)") },
                                 onClick = {
@@ -3899,13 +4135,17 @@ private fun SecurityPrinterBackupTab(
                     },
                     modifier = Modifier.fillMaxWidth().testTag("settings_sync_now")
                 ) { Text("Synchronize Pending Operations") }
-                Text(
-                    "This view reports this device's local queue only. Cross-device registration, revocation and server-side sync history are not connected yet.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = posColors.mutedText
-                )
             }
         }
+
+        RegisteredDevicesCard(
+            devices = state.registeredDevices,
+            currentDeviceSessionId = state.currentDeviceSessionId.ifBlank { prefs.deviceSessionId },
+            canManageDevices = state.hasPermission(PosPermission.MANAGE_EMPLOYEES) || state.hasPermission(PosPermission.MANAGE_SETTINGS),
+            language = state.language,
+            onRevokeDevice = { devId, reason -> viewModel.revokeDevice(devId, reason) },
+            onRestoreDevice = { devId -> viewModel.restoreDevice(devId) }
+        )
 
         HybridBridgeDiagnosticsCard(
             queuedOfflineCount = state.offlineQueue.size
@@ -4002,6 +4242,40 @@ private fun SecurityPrinterBackupTab(
                     showPortableBackupDialog = false
                     portableBackupPassword = ""
                 }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showSelectiveExportDialog) {
+        SelectiveBackupExportDialog(
+            isSwahili = state.language == "sw",
+            productCount = state.products.size,
+            customerCount = state.customers.size,
+            supplierCount = state.suppliers.size,
+            expenseCount = state.expenses.size,
+            bankCount = suiteState.bankAccounts.size,
+            onDismiss = { showSelectiveExportDialog = false },
+            onConfirm = { chosen ->
+                pendingExportModules = chosen
+                showSelectiveExportDialog = false
+                manualJsonBackupLauncher.launch("universal_pos_workspace_${System.currentTimeMillis()}.json")
+            }
+        )
+    }
+
+    restorePreview?.let { activePreview ->
+        WorkspaceRestoreDiffDialog(
+            preview = activePreview,
+            currentBusinessId = state.activeBusiness?.id.orEmpty(),
+            isSwahili = state.language == "sw",
+            onDismiss = { restorePreview = null },
+            onConfirmRestore = { chosenModules ->
+                restorePreview = null
+                statusText = "Applying selective workspace restore..."
+                viewModel.restoreWorkspaceBackup(activePreview, chosenModules) { res ->
+                    res.onSuccess { msg -> statusText = msg }
+                        .onFailure { err -> statusText = "Restore failed: ${err.message}" }
+                }
             }
         )
     }
@@ -4343,6 +4617,7 @@ private fun StaffRoleDialog(
     existing: BusinessMember?,
     ownerId: String,
     branches: List<space.altavox.domain.model.Branch>,
+    roleTemplates: List<CustomRoleTemplate> = emptyList(),
     onLookupEmail: (String, (Result<UserDirectoryEntry?>) -> Unit) -> Unit,
     onDismiss: () -> Unit,
     onSave: (String, String, String, PosRole, String, List<String>, Boolean) -> Unit
@@ -4450,6 +4725,21 @@ private fun StaffRoleDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("staff_name_input")
                 )
+                if (roleTemplates.isNotEmpty() && !isEditingOwner) {
+                    Text("Custom Role Templates", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        roleTemplates.forEach { tpl ->
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    role = RolePermissionMatrix.resolveRole(tpl.baseRole) ?: PosRole.CASHIER
+                                    selectedPerms = tpl.permissions.toSet()
+                                },
+                                label = { Text(tpl.name) }
+                            )
+                        }
+                    }
+                }
                 Text("Core Role Presets (Quick Assign)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                 val activePreset = CoreRolePreset.fromPosRole(role)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

@@ -33,7 +33,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [34])
 class ExcelAndTemplateEngineTest {
 
     @Test
@@ -304,18 +304,24 @@ class ExcelAndTemplateEngineTest {
         val maximumLongWords = NumberToWordsConverter.toCurrencyWords(Long.MAX_VALUE, "TZS")
         assertTrue("Maximum Long amount must be handled without overflow", maximumLongWords.contains("Quintillion"))
 
-        assertEquals(13, UniversalInvoiceTemplateStyle.entries.size)
-        assertEquals(3, InvoiceTemplateCategory.entries.size)
+        assertEquals(18, UniversalInvoiceTemplateStyle.entries.size)
+        assertEquals(4, InvoiceTemplateCategory.entries.size)
         assertTrue("Accent palette should offer at least twelve distinct choices", INVOICE_ACCENT_PRESETS.size >= 12)
         assertEquals("Accent presets must be unique", INVOICE_ACCENT_PRESETS.size, INVOICE_ACCENT_PRESETS.map { it.hex }.distinct().size)
         listOf(
             UniversalInvoiceTemplateStyle.CORPORATE_CLASSIC,
-            UniversalInvoiceTemplateStyle.PREMIUM_GRADIENT,
             UniversalInvoiceTemplateStyle.EXECUTIVE_DARK,
             UniversalInvoiceTemplateStyle.TEAL_WAVE,
-            UniversalInvoiceTemplateStyle.PREMIUM_GOLD
+            UniversalInvoiceTemplateStyle.LANDSCAPE_A5
         ).forEach { style ->
             assertEquals("${style.code} must be in the professional gallery", InvoiceTemplateCategory.PROFESSIONAL, style.category)
+        }
+        listOf(
+            UniversalInvoiceTemplateStyle.PREMIUM_GRADIENT,
+            UniversalInvoiceTemplateStyle.PREMIUM_GOLD,
+            UniversalInvoiceTemplateStyle.PREMIUM_ACK
+        ).forEach { style ->
+            assertEquals("${style.code} must be in the premium gallery", InvoiceTemplateCategory.PREMIUM, style.category)
         }
 
         val payload = UniversalInvoiceTemplateEngine.fromSale(biz, sale, customer)
@@ -334,7 +340,7 @@ class ExcelAndTemplateEngineTest {
             if (style == UniversalInvoiceTemplateStyle.COMPACT_HALF_PAGE) {
                 assertTrue("Compact template must request A5 paper", html.contains("@page { size: A5 portrait;"))
             }
-            if (style == UniversalInvoiceTemplateStyle.THERMAL_80MM) {
+            if (style == UniversalInvoiceTemplateStyle.THERMAL_80MM || style == UniversalInvoiceTemplateStyle.THERMAL_58MM) {
                 assertTrue("Thermal HTML missing compact qr-row", html.contains("""class="qr-row""""))
             } else {
                 assertTrue("HTML for ${style.code} missing amount in words", html.contains("One Hundred Eighteen Thousand"))

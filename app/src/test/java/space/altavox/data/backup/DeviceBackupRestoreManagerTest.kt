@@ -19,7 +19,7 @@ import java.io.File
 import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [34])
 class DeviceBackupRestoreManagerTest {
     private val databaseName = "universal_pos_offline.db"
 

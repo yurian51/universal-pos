@@ -4,6 +4,7 @@ import space.altavox.data.remote.PosRepository
 import space.altavox.domain.model.AppNotificationRecord
 import space.altavox.domain.model.BankAccount
 import space.altavox.domain.model.BankTransaction
+import space.altavox.domain.model.GrnReceiveLineInput
 import space.altavox.domain.model.InventoryStocktake
 import space.altavox.domain.model.InventoryStocktakeLine
 import space.altavox.domain.model.ChequeEntry
@@ -15,6 +16,7 @@ import space.altavox.domain.model.PartyTransfer
 import space.altavox.domain.model.PosPermission
 import space.altavox.domain.model.PosRole
 import space.altavox.domain.model.PurchaseLineInput
+import space.altavox.domain.model.PurchaseOrder
 import space.altavox.domain.model.PurchaseReturn
 import space.altavox.domain.model.SaleDocument
 import space.altavox.domain.model.StockCountLineInput
@@ -179,13 +181,14 @@ class BusinessSuiteViewModelDelegate(
         paidMinor: Long,
         invoiceNumber: String,
         notes: String,
-        receiveImmediately: Boolean
+        receiveImmediately: Boolean,
+        initialStatus: String = if (receiveImmediately) "RECEIVED" else "ORDERED"
     ) {
         val base = baseStateFlow.value
         val biz = base.activeBusiness ?: return
         val branch = base.activeBranch ?: return
-        if (!base.hasPermission(PosPermission.MANAGE_INVENTORY)) {
-            notifyFn("Permission denied: MANAGE_INVENTORY required")
+        if (!base.hasPermission(PosPermission.MANAGE_INVENTORY) && !base.hasPermission(PosPermission.APPROVE_REPLENISHMENT)) {
+            notifyFn("Permission denied: MANAGE_INVENTORY or APPROVE_REPLENISHMENT required")
             return
         }
         val (actorName, actorRole) = actorInfo()
@@ -200,11 +203,62 @@ class BusinessSuiteViewModelDelegate(
                 notes = notes,
                 receiveImmediately = receiveImmediately,
                 actorName = actorName,
-                actorRole = actorRole
+                actorRole = actorRole,
+                initialStatus = initialStatus
             ).onSuccess { poNum ->
                 notifyFn("Purchase $poNum recorded (${lines.size} items)")
             }.onFailure {
                 notifyFn(it.message ?: "Purchase creation failed")
+            }
+        }
+    }
+
+    fun approvePurchaseOrder(po: PurchaseOrder) {
+        val base = baseStateFlow.value
+        val biz = base.activeBusiness ?: return
+        if (!base.hasPermission(PosPermission.MANAGE_INVENTORY) && !base.hasPermission(PosPermission.APPROVE_REPLENISHMENT)) {
+            notifyFn("Permission denied: APPROVE_REPLENISHMENT or MANAGE_INVENTORY required")
+            return
+        }
+        val (actorName, actorRole) = actorInfo()
+        scope.launch {
+            suiteRepo.approvePurchaseOrderAtomic(biz, po, actorName, actorRole)
+                .onSuccess { notifyFn("${po.poNumber} approved for ordering") }
+                .onFailure { notifyFn(it.message ?: "Approval failed") }
+        }
+    }
+
+    fun receivePurchasePartial(
+        po: PurchaseOrder,
+        receiveLines: List<GrnReceiveLineInput>,
+        qcStatus: String,
+        qcNotes: String
+    ) {
+        val base = baseStateFlow.value
+        val biz = base.activeBusiness ?: return
+        if (!base.hasPermission(PosPermission.MANAGE_INVENTORY)) {
+            notifyFn("Permission denied: MANAGE_INVENTORY required")
+            return
+        }
+        val (actorName, actorRole) = actorInfo()
+        scope.launch {
+            suiteRepo.receivePurchasePartialAtomic(
+                business = biz,
+                purchase = po,
+                receiveLines = receiveLines,
+                qcStatus = qcStatus,
+                qcNotes = qcNotes,
+                actorName = actorName,
+                actorRole = actorRole
+            ).onSuccess { nextStatus ->
+                val msg = if (nextStatus == "QC_FAILED") {
+                    "QC FAILED recorded for ${po.poNumber} — inventory blocked"
+                } else {
+                    "GRN recorded for ${po.poNumber} ($nextStatus • QC $qcStatus)"
+                }
+                notifyFn(msg)
+            }.onFailure {
+                notifyFn(it.message ?: "GRN failed")
             }
         }
     }

@@ -725,6 +725,7 @@ fun PosTerminalScreen(
             requireMobileMoneyRef = state.activeBusiness?.requireMobileMoneyRef == true,
             hasApplyCreditPermission = state.hasPermission(PosPermission.APPLY_CREDIT),
             defaultDueDateIso = state.selectedDueDateIso,
+            customerSales = state.sales,
             onVerifyManagerPin = viewModel::verifyManagerPin
         )
     }

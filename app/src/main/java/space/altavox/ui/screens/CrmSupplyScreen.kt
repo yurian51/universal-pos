@@ -513,20 +513,55 @@ fun CrmSupplyScreen(
                                             Text("${po.poNumber} • ${po.supplierName}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                                             Text("Invoice: ${po.invoiceNumber.ifBlank { "Pending" }} • ${po.items.size} items • ${MoneyFormatter.formatTimestamp(po.createdAt, tz)}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                                         }
-                                        PosStatusBadge(
-                                            label = po.status,
-                                            foreground = if (po.status == "RECEIVED") posColors.success else posColors.warning,
-                                            container = if (po.status == "RECEIVED") posColors.successContainer else posColors.warningContainer
-                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            if (po.qcStatus.isNotBlank() && po.qcStatus != "PENDING") {
+                                                PosStatusBadge(
+                                                    label = "QC ${po.qcStatus}",
+                                                    foreground = when (po.qcStatus) {
+                                                        "PASSED" -> posColors.success
+                                                        "FAILED" -> posColors.danger
+                                                        else -> posColors.warning
+                                                    },
+                                                    container = when (po.qcStatus) {
+                                                        "PASSED" -> posColors.successContainer
+                                                        "FAILED" -> MaterialTheme.colorScheme.errorContainer
+                                                        else -> posColors.warningContainer
+                                                    }
+                                                )
+                                            }
+                                            PosStatusBadge(
+                                                label = po.status,
+                                                foreground = when (po.status) {
+                                                    "RECEIVED" -> posColors.success
+                                                    "REQUESTED" -> posColors.accentBlue
+                                                    else -> posColors.warning
+                                                },
+                                                container = when (po.status) {
+                                                    "RECEIVED" -> posColors.successContainer
+                                                    "REQUESTED" -> MaterialTheme.colorScheme.primaryContainer
+                                                    else -> posColors.warningContainer
+                                                }
+                                            )
+                                        }
                                     }
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                         Text("Total: ${MoneyFormatter.format(po.totalCostMinor, currency)} • Paid: ${MoneyFormatter.format(po.paidAmountMinor, currency)}", style = MaterialTheme.typography.bodySmall)
                                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            if (po.status != "RECEIVED" && po.status != "CANCELLED") {
-                                                Button(onClick = { receivePurchaseTarget = po }) {
+                                            if (po.status == "REQUESTED") {
+                                                Button(
+                                                    onClick = { viewModel.suite.approvePurchaseOrder(po) },
+                                                    modifier = Modifier.testTag("approve_po_${po.id}")
+                                                ) {
+                                                    Text(if (isSwahili) "Idhinisha PR" else "Approve PR")
+                                                }
+                                            } else if (po.status != "RECEIVED" && po.status != "CANCELLED" && po.status != "RETURNED") {
+                                                Button(
+                                                    onClick = { receivePurchaseTarget = po },
+                                                    modifier = Modifier.testTag("receive_grn_${po.id}")
+                                                ) {
                                                     Text("Receive GRN")
                                                 }
-                                            } else {
+                                            } else if (po.status == "RECEIVED") {
                                                 OutlinedButton(
                                                     onClick = { returnPurchaseTarget = po },
                                                     modifier = Modifier.testTag("debit_note_${po.poNumber}")
@@ -741,14 +776,18 @@ fun CrmSupplyScreen(
             suppliers = state.suppliers,
             products = state.products,
             currency = currency,
-                    isSwahili = isSwahili,
-                    initialSupplier = purchaseSupplierTarget,
-                    onDismiss = { showPoDialog = false; purchaseSupplierTarget = null },
-                    onCreate = { sup, lines, paid, inv, notes, receiveNow ->
-                        viewModel.suite.createMultiItemPurchase(sup, lines, paid, inv, notes, receiveNow)
-                        showPoDialog = false
-                        purchaseSupplierTarget = null
-
+            isSwahili = isSwahili,
+            initialSupplier = purchaseSupplierTarget,
+            onDismiss = { showPoDialog = false; purchaseSupplierTarget = null },
+            onCreate = { sup, lines, paid, inv, notes, receiveNow ->
+                viewModel.suite.createMultiItemPurchase(sup, lines, paid, inv, notes, receiveNow)
+                showPoDialog = false
+                purchaseSupplierTarget = null
+            },
+            onCreateWithStage = { sup, lines, paid, inv, notes, receiveNow, stage ->
+                viewModel.suite.createMultiItemPurchase(sup, lines, paid, inv, notes, receiveNow, initialStatus = stage)
+                showPoDialog = false
+                purchaseSupplierTarget = null
             }
         )
     }
@@ -761,6 +800,10 @@ fun CrmSupplyScreen(
             onDismiss = { receivePurchaseTarget = null },
             onConfirm = {
                 viewModel.receivePendingPurchase(po)
+                receivePurchaseTarget = null
+            },
+            onConfirmPartial = { receiveLines, qcStatus, qcNotes ->
+                viewModel.suite.receivePurchasePartial(po, receiveLines, qcStatus, qcNotes)
                 receivePurchaseTarget = null
             }
         )

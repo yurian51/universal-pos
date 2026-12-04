@@ -4,10 +4,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import space.altavox.domain.model.Branch
 import space.altavox.domain.model.Business
@@ -25,7 +27,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [34])
 class QhseCenterScreenTest {
 
     @get:Rule
@@ -120,8 +122,10 @@ class QhseCenterScreenTest {
             }
         }
 
+        composeRule.onNodeWithTag("qhse_center_screen").performScrollToNode(hasTestTag("qhse_start_event-1"))
         composeRule.onNodeWithTag("qhse_start_event-1").performClick()
         assertEquals("IN_PROGRESS", lastStatus)
+        composeRule.onNodeWithTag("qhse_center_screen").performScrollToNode(hasTestTag("qhse_resolve_event-1"))
         composeRule.onNodeWithTag("qhse_resolve_event-1").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("qhse_resolution_note").performTextInput("Guard rail installed and checked")
         composeRule.onNodeWithTag("qhse_confirm_resolution").performClick()
