@@ -34,6 +34,7 @@ import space.altavox.domain.finance.PhoneNormalizer
 import space.altavox.domain.finance.RepeatVisitCouponPolicy
 import space.altavox.domain.finance.CashDrawerReconciliationEngine
 import space.altavox.domain.finance.SplitPaymentEntry
+import space.altavox.domain.model.AppReleaseInfo
 import space.altavox.domain.model.AuditLog
 import space.altavox.domain.model.Branch
 import space.altavox.domain.model.Business
@@ -835,6 +836,34 @@ class PosRepository(
                     }
                 }
         }
+    }
+
+    fun observeAndroidReleaseManifest(): Flow<AppReleaseInfo?> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("platform_releases")
+                .document("android")
+                .snapshots()
+                .map { snapshot ->
+                    if (!snapshot.exists()) null
+                    else snapshot.toObject(AppReleaseInfo::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    if (error.isFirestorePermissionDenied()) {
+                        emit(null)
+                    } else {
+                        val exceptionToLog = firestoreError ?: (error as? Exception)
+                        if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                            handleFirestoreError(exceptionToLog, OperationType.GET, "platform_releases/android")
+                        }
+                        throw error
+                    }
+                }
+        )
     }
 
     fun observeBranches(businessId: String): Flow<List<Branch>> {

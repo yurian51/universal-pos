@@ -1,4 +1,4 @@
-name: Universal POS Android Release CI
+name: Universal POS Android Release & Auto-Deploy CI
 
 on:
   push:
@@ -25,15 +25,26 @@ concurrency:
 
 jobs:
   build_and_test:
-    name: Build, Test and Package Android APK
+    name: Build, Test and Package Android APK/AAB
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    outputs:
+      effective_version_code: ${{ steps.version_meta.outputs.version_code }}
+      effective_version_name: ${{ steps.version_meta.outputs.version_name }}
+      release_channel: ${{ steps.version_meta.outputs.release_channel }}
+      download_url: ${{ steps.version_meta.outputs.download_url }}
+      release_notes: ${{ steps.version_meta.outputs.release_notes }}
+      release_signing_configured: ${{ steps.signing_check.outputs.configured }}
     env:
       GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
       KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
       STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
       KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+      FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+      FIREBASE_APP_ID: ${{ secrets.FIREBASE_APP_ID }}
+      FIREBASE_TESTER_GROUPS: ${{ secrets.FIREBASE_TESTER_GROUPS }}
+      PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
 
     steps:
       - name: Checkout repository
@@ -48,13 +59,50 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
-      # The repository currently has gradle-wrapper.properties but does not
-      # contain gradlew or gradle-wrapper.jar. Install the exact pinned Gradle
-      # version instead of calling a missing wrapper.
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
       - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "9.3.1"
+
+      - name: Compute release version & channel metadata
+        id: version_meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            RAW_TAG="${GITHUB_REF_NAME#v}"
+            VERSION_CODE="$((2 + GITHUB_RUN_NUMBER))"
+            VERSION_NAME="${RAW_TAG}"
+            DOWNLOAD_URL="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${GITHUB_REF_NAME}"
+            RELEASE_CHANNEL="GITHUB_TAG"
+          elif [[ "${GITHUB_REF}" == "refs/heads/main" || "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            VERSION_CODE="$((2 + GITHUB_RUN_NUMBER))"
+            VERSION_NAME="1.1.${GITHUB_RUN_NUMBER}"
+            DOWNLOAD_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest"
+            RELEASE_CHANNEL="MAIN_CI"
+          else
+            VERSION_CODE="2"
+            VERSION_NAME="1.1.0-pr.${GITHUB_RUN_NUMBER}"
+            DOWNLOAD_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest"
+            RELEASE_CHANNEL="BRANCH_CI"
+          fi
+
+          COMMIT_MSG="$(git log -1 --pretty=%s 2>/dev/null || echo 'Automated build from main')"
+          SAFE_NOTES="$(printf '%s' "$COMMIT_MSG" | tr '\r\n' ' ' | cut -c1-900)"
+
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "download_url=${DOWNLOAD_URL}" >> "$GITHUB_OUTPUT"
+          echo "release_channel=${RELEASE_CHANNEL}" >> "$GITHUB_OUTPUT"
+          echo "release_notes=${SAFE_NOTES}" >> "$GITHUB_OUTPUT"
+
+          echo "EFFECTIVE_VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
+          echo "EFFECTIVE_VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
 
       - name: Verify Android project
         shell: bash
@@ -86,7 +134,8 @@ jobs:
           keytool -list -keystore "$KEYSTORE_PATH" -storepass android -alias androiddebugkey >/dev/null
           echo "Verified temporary debug signing keystore."
 
-      - name: Validate release signing configuration
+      - name: Validate release signing and distribution configuration
+        id: signing_check
         shell: bash
         run: |
           set -euo pipefail
@@ -105,9 +154,23 @@ jobs:
               exit 1
             fi
             echo "RELEASE_SIGNING_CONFIGURED=true" >> "$GITHUB_ENV"
+            echo "configured=true" >> "$GITHUB_OUTPUT"
           else
             echo "RELEASE_SIGNING_CONFIGURED=false" >> "$GITHUB_ENV"
+            echo "configured=false" >> "$GITHUB_OUTPUT"
             echo "::notice::Release signing secrets are not configured. Debug APK will still be built."
+          fi
+
+          if [[ -n "${FIREBASE_SERVICE_ACCOUNT:-}" && -n "${FIREBASE_APP_ID:-}" ]]; then
+            echo "FIREBASE_DIST_ENABLED=true" >> "$GITHUB_ENV"
+          else
+            echo "FIREBASE_DIST_ENABLED=false" >> "$GITHUB_ENV"
+          fi
+
+          if [[ -n "${PLAY_SERVICE_ACCOUNT_JSON:-}" ]]; then
+            echo "PLAY_UPLOAD_ENABLED=true" >> "$GITHUB_ENV"
+          else
+            echo "PLAY_UPLOAD_ENABLED=false" >> "$GITHUB_ENV"
           fi
 
       - name: Decode and validate release keystore
@@ -122,13 +185,25 @@ jobs:
           echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
 
       - name: Run Android Lint static analysis
-        run: ./scripts/with-firebase-config.sh gradle :app:lintDebug --stacktrace
+        run: >
+          ./scripts/with-firebase-config.sh gradle :app:lintDebug
+          -PappVersionCode="${EFFECTIVE_VERSION_CODE}"
+          -PappVersionName="${EFFECTIVE_VERSION_NAME}"
+          --stacktrace
 
       - name: Run all debug unit and Robolectric tests
-        run: ./scripts/with-firebase-config.sh gradle :app:testDebugUnitTest --stacktrace
+        run: >
+          ./scripts/with-firebase-config.sh gradle :app:testDebugUnitTest
+          -PappVersionCode="${EFFECTIVE_VERSION_CODE}"
+          -PappVersionName="${EFFECTIVE_VERSION_NAME}"
+          --stacktrace
 
       - name: Build Debug APK and AAB
-        run: ./scripts/with-firebase-config.sh gradle :app:assembleDebug :app:bundleDebug --stacktrace
+        run: >
+          ./scripts/with-firebase-config.sh gradle :app:assembleDebug :app:bundleDebug
+          -PappVersionCode="${EFFECTIVE_VERSION_CODE}"
+          -PappVersionName="${EFFECTIVE_VERSION_NAME}"
+          --stacktrace
 
       - name: Verify Debug artifacts and calculate SHA-256
         shell: bash
@@ -152,7 +227,11 @@ jobs:
           REQUIRE_GOOGLE_SERVICES_CONFIG: "true"
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./scripts/with-firebase-config.sh gradle :app:assembleRelease :app:bundleRelease --stacktrace
+        run: >
+          ./scripts/with-firebase-config.sh gradle :app:assembleRelease :app:bundleRelease
+          -PappVersionCode="${EFFECTIVE_VERSION_CODE}"
+          -PappVersionName="${EFFECTIVE_VERSION_NAME}"
+          --stacktrace
 
       - name: Verify Release APK/AAB, stage src/releases/, and calculate SHA-256
         if: ${{ env.RELEASE_SIGNING_CONFIGURED == 'true' }}
@@ -216,22 +295,137 @@ jobs:
             src/releases/app-release.aab.sha256
             src/releases/SHA256SUMS.txt
 
+      - name: Publish rolling signed main release on GitHub
+        if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.RELEASE_SIGNING_CONFIGURED == 'true' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: main-latest
+          name: Universal POS v${{ env.EFFECTIVE_VERSION_NAME }} (build ${{ env.EFFECTIVE_VERSION_CODE }})
+          generate_release_notes: true
+          make_latest: true
+          fail_on_unmatched_files: true
+          files: |
+            src/releases/app-release.apk
+            src/releases/app-release.apk.sha256
+            src/releases/app-release.aab
+            src/releases/app-release.aab.sha256
+            src/releases/SHA256SUMS.txt
+
+      - name: Distribute APK to Firebase App Distribution
+        if: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && env.FIREBASE_DIST_ENABLED == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          SA_FILE="${RUNNER_TEMP}/firebase-dist-sa.json"
+          trap 'rm -f "$SA_FILE"' EXIT
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$SA_FILE"
+          chmod 600 "$SA_FILE"
+
+          APK_TO_DISTRIBUTE="src/releases/app-debug.apk"
+          if [[ "${RELEASE_SIGNING_CONFIGURED:-false}" == "true" && -f "src/releases/app-release.apk" ]]; then
+            APK_TO_DISTRIBUTE="src/releases/app-release.apk"
+          fi
+
+          GROUPS="${FIREBASE_TESTER_GROUPS:-testers}"
+          export GOOGLE_APPLICATION_CREDENTIALS="$SA_FILE"
+          npx --yes firebase-tools@13 appdistribution:distribute "$APK_TO_DISTRIBUTE" \
+            --app "$FIREBASE_APP_ID" \
+            --groups "$GROUPS" \
+            --release-notes "v${EFFECTIVE_VERSION_NAME} (build ${EFFECTIVE_VERSION_CODE}): ${{ steps.version_meta.outputs.release_notes }}"
+
+      - name: Upload signed AAB to Google Play Internal Testing
+        if: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && env.RELEASE_SIGNING_CONFIGURED == 'true' && env.PLAY_UPLOAD_ENABLED == 'true' }}
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: space.altavox.universalpos
+          releaseFiles: src/releases/app-release.aab
+          track: internal
+          status: completed
+
       - name: Write build summary
         if: always()
         shell: bash
         run: |
           {
-            echo "# Universal POS Android CI"
+            echo "# Universal POS Android CI/CD"
             echo ""
             echo "- Developer: Altavox Tech"
             echo "- Website: https://altavox.space"
             echo "- Ref: ${GITHUB_REF}"
             echo "- Commit: ${GITHUB_SHA}"
+            echo "- Version: v${EFFECTIVE_VERSION_NAME:-1.1.0} (code ${EFFECTIVE_VERSION_CODE:-2})"
             echo "- Gradle: 9.3.1"
-            echo "- Debug APK: generated only if build step succeeds"
-            if [[ "${RELEASE_SIGNING_CONFIGURED:-false}" == "true" ]]; then
-              echo "- Signed release: enabled"
-            else
-              echo "- Signed release: skipped (signing secrets not configured)"
-            fi
+            echo "- Signed release: ${RELEASE_SIGNING_CONFIGURED:-false}"
+            echo "- Firebase App Distribution: ${FIREBASE_DIST_ENABLED:-false}"
+            echo "- Google Play Internal Upload: ${PLAY_UPLOAD_ENABLED:-false}"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy_firebase_and_notify:
+    name: Deploy Firebase Rules, Functions and Release Notice
+    needs: build_and_test
+    if: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    env:
+      FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+      FIREBASE_PROJECT_ID: space-altavox-universalp-c28ef
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (for Firestore Emulator)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install root and Cloud Functions dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
+          (cd functions && npm install --no-audit --no-fund)
+
+      - name: Run Firestore security rules and Cloud Functions tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx --yes firebase-tools@13 emulators:exec --only firestore --project demo-no-project "node --test firestore.test.js"
+          (cd functions && npm test)
+
+      - name: Deploy Firestore Rules, Indexes, Functions and Publish Release Manifest
+        if: ${{ env.FIREBASE_SERVICE_ACCOUNT != '' }}
+        shell: bash
+        env:
+          APP_VERSION_CODE: ${{ needs.build_and_test.outputs.effective_version_code }}
+          APP_VERSION_NAME: ${{ needs.build_and_test.outputs.effective_version_name }}
+          RELEASE_CHANNEL: ${{ needs.build_and_test.outputs.release_channel }}
+          RELEASE_NOTES: ${{ needs.build_and_test.outputs.release_notes }}
+          DOWNLOAD_URL: ${{ needs.build_and_test.outputs.download_url }}
+        run: |
+          set -euo pipefail
+          SA_FILE="${RUNNER_TEMP}/firebase-deploy-sa.json"
+          trap 'rm -f "$SA_FILE"' EXIT
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$SA_FILE"
+          chmod 600 "$SA_FILE"
+          export GOOGLE_APPLICATION_CREDENTIALS="$SA_FILE"
+
+          npx --yes firebase-tools@13 deploy \
+            --only firestore:rules,firestore:indexes,functions \
+            --project "${FIREBASE_PROJECT_ID}" \
+            --non-interactive \
+            --force
+
+          node scripts/publish-release-manifest.js
+
+      - name: Notice if FIREBASE_SERVICE_ACCOUNT is not configured
+        if: ${{ env.FIREBASE_SERVICE_ACCOUNT == '' }}
+        shell: bash
+        run: |
+          echo "::notice::FIREBASE_SERVICE_ACCOUNT secret is not set. Skipped automated Firebase deploy and /platform_releases/android update."

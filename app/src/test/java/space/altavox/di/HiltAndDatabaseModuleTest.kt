@@ -135,4 +135,23 @@ class HiltAndDatabaseModuleTest {
         val workerResult = worker.doWork()
         assertTrue(workerResult is ListenableWorker.Result.Success)
     }
+
+    @Test
+    fun `firebase functions initializes with NoOpInstanceIdRegistrar without eager legacy iid`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val app = com.google.firebase.FirebaseApp.getApps(context).firstOrNull()
+            ?: com.google.firebase.FirebaseApp.initializeApp(
+                context,
+                com.google.firebase.FirebaseOptions.Builder()
+                    .setApplicationId("1:754456491575:android:38e2a0915e85a90a85b1b2")
+                    .setApiKey("AIzaSyTestKeyForUnitTestOnly000000000000")
+                    .setProjectId("space-altavox-universalp-c28ef")
+                    .build()
+            )
+        assertNotNull(app)
+        val iidInternal = app.get(com.google.firebase.iid.internal.FirebaseInstanceIdInternal::class.java)
+        assertNotNull(iidInternal)
+        assertNull(iidInternal.token)
+        assertNotNull(com.google.firebase.functions.FirebaseFunctions.getInstance(app, "us-central1"))
+    }
 }

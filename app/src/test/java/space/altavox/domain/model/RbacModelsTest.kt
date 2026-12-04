@@ -8,11 +8,11 @@ import org.junit.Test
 class RbacModelsTest {
 
     @Test
-    fun `super administrator and business owner receive all granular permissions`() {
-        val superAdmin = BusinessMember(
+    fun `tenant admin and business owner receive all granular permissions while legacy super admin fails closed`() {
+        val tenantAdmin = BusinessMember(
             id = "m1",
             userId = "u1",
-            role = "Super Administrator",
+            role = PosRole.ADMIN.name,
             isActive = true
         )
         val owner = BusinessMember(
@@ -21,11 +21,18 @@ class RbacModelsTest {
             role = PosRole.BUSINESS_OWNER.name,
             isActive = true
         )
+        val legacySuperAdmin = BusinessMember(
+            id = "m3",
+            userId = "u3",
+            role = "Super Administrator",
+            isActive = true
+        )
 
-        assertEquals(PosRole.PLATFORM_SUPER_ADMIN, RolePermissionMatrix.resolveRole(superAdmin.role))
+        assertEquals(PosRole.PLATFORM_SUPER_ADMIN, RolePermissionMatrix.resolveRole(legacySuperAdmin.role))
         PosPermission.entries.forEach { perm ->
-            assertTrue("Super Admin missing $perm", RolePermissionMatrix.hasPermission(superAdmin, perm))
+            assertTrue("Tenant Admin missing $perm", RolePermissionMatrix.hasPermission(tenantAdmin, perm))
             assertTrue("Business Owner missing $perm", RolePermissionMatrix.hasPermission(owner, perm))
+            assertFalse("Legacy Super Admin should fail closed for $perm", RolePermissionMatrix.hasPermission(legacySuperAdmin, perm))
         }
     }
 

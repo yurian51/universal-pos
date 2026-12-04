@@ -85,11 +85,12 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var lazyFirestoreExportService: Lazy<FirestoreDataExportService>
 
-    private var latestIntent by mutableStateOf<Intent?>(null)
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        latestIntent = intent
+        configureAppCheck(this, intent)
+        val initialFirebaseReady = runCatching {
+            FirebaseApp.getApps(applicationContext).isNotEmpty() || FirebaseApp.initializeApp(applicationContext) != null
+        }.getOrDefault(false)
         enableEdgeToEdge()
 
         setContent {
@@ -100,35 +101,10 @@ class MainActivity : ComponentActivity() {
             val systemDark = isSystemInDarkTheme()
             val hasInternet by remember(context) { context.networkConnectivityFlow() }.collectAsStateWithLifecycle(initialValue = false)
             val isDarkTheme = prefs.darkTheme ?: systemDark
-            val currentIntent = latestIntent
-
-            var authStackReady by remember { mutableStateOf(false) }
-            var isFirebaseInitialized by remember { mutableStateOf(true) }
 
             LaunchedEffect(Unit) {
-                // Allow initial frame & SurfaceSyncGroup window transaction to complete immediately
-                withFrameNanos { }
-                val initialized = withContext(Dispatchers.IO) {
-                    val appCtx = context.applicationContext
-                    runCatching { configureAppCheck(appCtx, currentIntent) }
-                    val hasFirebase = runCatching {
-                        FirebaseApp.getApps(appCtx).isNotEmpty() || FirebaseApp.initializeApp(appCtx) != null
-                    }.getOrDefault(false)
-                    if (hasFirebase) {
-                        runCatching { lazyFirebaseAuth.get() }
-                    }
+                withContext(Dispatchers.IO) {
                     runCatching { prefsStore.ensureDeviceSessionId() }
-                    hasFirebase
-                }
-                isFirebaseInitialized = initialized
-                authStackReady = true
-            }
-
-            LaunchedEffect(currentIntent) {
-                if (authStackReady && currentIntent != null) {
-                    withContext(Dispatchers.IO) {
-                        runCatching { configureAppCheck(context.applicationContext, currentIntent) }
-                    }
                 }
             }
 
@@ -137,24 +113,20 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    if (!authStackReady) {
-                        WorkspaceLoadingScreen(isSwahili = prefs.preferredLanguage == "sw")
-                    } else {
-                        AppNavigation(
-                            isDarkTheme = isDarkTheme,
-                            hasInternet = hasInternet,
-                            isFirebaseInitialized = isFirebaseInitialized,
-                            prefs = prefs,
-                            prefsStore = prefsStore,
-                            onWarmWorkspaceServices = {
-                                lazyPosRepository.get()
-                                lazyFirestoreExportService.get()
-                            },
-                            onToggleDarkTheme = {
-                                scope.launch { prefsStore.setDarkTheme(!isDarkTheme) }
-                            }
-                        )
-                    }
+                    AppNavigation(
+                        isDarkTheme = isDarkTheme,
+                        hasInternet = hasInternet,
+                        isFirebaseInitialized = initialFirebaseReady,
+                        prefs = prefs,
+                        prefsStore = prefsStore,
+                        onWarmWorkspaceServices = {
+                            lazyPosRepository.get()
+                            lazyFirestoreExportService.get()
+                        },
+                        onToggleDarkTheme = {
+                            scope.launch { prefsStore.setDarkTheme(!isDarkTheme) }
+                        }
+                    )
                 }
             }
         }
@@ -163,7 +135,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        latestIntent = intent
+        configureAppCheck(this, intent)
     }
 }
 

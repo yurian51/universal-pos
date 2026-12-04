@@ -992,7 +992,7 @@ test("Enterprise RBAC roles, dining tables, and quotation conversion pass rules"
       .collection("businesses")
       .doc("biz_1")
       .collection("members")
-      .doc("mem_fin")
+      .doc("fin_user_1")
       .set({
         businessId: "biz_1",
         ownerId: ALICE_UID,
@@ -2863,3 +2863,55 @@ test("business owner membership governance fields cannot be changed by owner sel
   await assertFails(ownerMember.update({ permissions: [], updatedAt: nowTs() }));
   await assertSucceeds(ownerMember.update({ displayName: "Alice Updated", updatedAt: nowTs() }));
 });
+
+test("Signed-in users can read /platform_releases/android while only verified platform admins can write valid HTTPS manifests", async () => {
+  const adminDb = testEnv.authenticatedContext("platform_admin_rel_1", {
+    email: "altavoxtechnologies@gmail.com",
+    email_verified: true,
+    platform_admin: true,
+    firebase: { sign_in_provider: "google.com" },
+  }).firestore();
+  const regularDb = verifiedAuthContext(BOB_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  const validRelease = {
+    platform: "android",
+    latestVersionCode: 12,
+    latestVersionName: "1.1.12",
+    minSupportedVersionCode: 2,
+    releaseChannel: "MAIN_CI",
+    commitSha: "abcdef123456",
+    releaseNotes: "Automated release build from main",
+    downloadUrl: "https://github.com/altavox/universal-pos/releases/latest",
+    playStoreUrl: "https://play.google.com/store/apps/details?id=space.altavox.universalpos",
+    publishedBy: "github-actions",
+    updatedAt: nowTs(),
+  };
+
+  // Unauthenticated and regular users cannot publish releases
+  await assertFails(unauthDb.collection("platform_releases").doc("android").set(validRelease));
+  await assertFails(regularDb.collection("platform_releases").doc("android").set(validRelease));
+  await assertFails(unauthDb.collection("platform_releases").doc("android").get());
+
+  // Platform admin cannot publish unsafe non-HTTPS URLs or invalid versionCode
+  await assertFails(adminDb.collection("platform_releases").doc("android").set({
+    ...validRelease,
+    downloadUrl: "http://insecure.example.com/app.apk",
+  }));
+  await assertFails(adminDb.collection("platform_releases").doc("android").set({
+    ...validRelease,
+    latestVersionCode: 0,
+  }));
+
+  // Valid manifest write succeeds for platform admin
+  await assertSucceeds(adminDb.collection("platform_releases").doc("android").set(validRelease));
+
+  // Regular signed-in user can read it, but cannot modify or delete it
+  await assertSucceeds(regularDb.collection("platform_releases").doc("android").get());
+  await assertFails(regularDb.collection("platform_releases").doc("android").update({
+    latestVersionCode: 99,
+    updatedAt: nowTs(),
+  }));
+  await assertFails(regularDb.collection("platform_releases").doc("android").delete());
+});
+

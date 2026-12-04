@@ -3,11 +3,13 @@ package space.altavox.ui.navigation
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
@@ -82,6 +84,7 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Store
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerValue
@@ -177,9 +180,12 @@ import space.altavox.ui.screens.engines.OperationsHubScreen
 import space.altavox.ui.screens.engines.QhseCenterScreen
 import space.altavox.ui.screens.engines.ProfitProtectionScreen
 import space.altavox.ui.screens.engines.PulseStudioScreen
+import space.altavox.BuildConfig
 import space.altavox.ui.screens.engines.TreasuryCommandScreen
 import space.altavox.ui.screens.engines.VoiceCommerceDialog
 import space.altavox.ui.theme.LocalPosColors
+import space.altavox.ui.update.AppUpdateCoordinator
+import space.altavox.ui.update.PlayUpdateStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -287,6 +293,20 @@ fun PosAppScaffold(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val posColors = LocalPosColors.current
+    var playUpdateStatus by remember { mutableStateOf(PlayUpdateStatus()) }
+    var dismissedUpdateVersion by remember { mutableStateOf(0L) }
+    val playUpdateLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            scope.launch {
+                playUpdateStatus = AppUpdateCoordinator.queryPlayUpdateStatus(context)
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
+        playUpdateStatus = AppUpdateCoordinator.queryPlayUpdateStatus(context)
+    }
     // Let the global workspace bar collapse while a screen's scroll container moves.
     // This returns vertical space to inventory/settings lists without removing navigation.
     val topAppBarScrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
@@ -1067,6 +1087,80 @@ fun PosAppScaffold(
                         }
                     }
                 }
+                val manifestRelease = state.androidRelease
+                val hasManifestUpdate = manifestRelease?.isNewerThan(BuildConfig.VERSION_CODE) == true
+                val hasPlayUpdate = playUpdateStatus.isPlayUpdateAvailable || playUpdateStatus.isDownloadedReadyToInstall
+                val availableVersionCode = maxOf(
+                    manifestRelease?.latestVersionCode ?: 0L,
+                    playUpdateStatus.availableVersionCode.toLong()
+                )
+                val forceRequired = manifestRelease?.isBelowMinimum(BuildConfig.VERSION_CODE) == true
+                AnimatedVisibility(
+                    visible = (hasManifestUpdate || hasPlayUpdate) && (forceRequired || availableVersionCode > dismissedUpdateVersion)
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.fillMaxWidth().testTag("app_update_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.SystemUpdate,
+                                contentDescription = if (state.language == "sw") "Sasisho jipya linapatikana" else "New version available",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            val verName = manifestRelease?.latestVersionName?.takeIf { it.isNotBlank() }
+                            Text(
+                                text = when {
+                                    playUpdateStatus.isDownloadedReadyToInstall ->
+                                        if (state.language == "sw") "Sasisho liko tayari · Anzisha upya" else "Update downloaded · Restart to install"
+                                    verName != null ->
+                                        if (state.language == "sw") "Toleo jipya v$verName linapatikana" else "New update v$verName available"
+                                    else ->
+                                        if (state.language == "sw") "Toleo jipya linapatikana" else "New app update available"
+                                },
+                                modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            TextButton(
+                                onClick = {
+                                    AppUpdateCoordinator.triggerUpdateAction(
+                                        context = context,
+                                        releaseInfo = manifestRelease,
+                                        playStatus = playUpdateStatus,
+                                        playUpdateLauncher = playUpdateLauncher,
+                                        onStatusMessage = viewModel::notify
+                                    )
+                                },
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("app_update_banner_button")
+                            ) {
+                                Text(
+                                    text = if (state.language == "sw") "Sasisha" else "Update",
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            if (!forceRequired) {
+                                IconButton(
+                                    onClick = { dismissedUpdateVersion = availableVersionCode },
+                                    modifier = Modifier.minimumInteractiveComponentSize().testTag("app_update_dismiss_button")
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Close,
+                                        contentDescription = if (state.language == "sw") "Funga arifa ya sasisho" else "Dismiss update banner",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 HorizontalDivider(color = posColors.border)
                 }
             },
@@ -1420,7 +1514,36 @@ fun PosAppScaffold(
                             )
                             PosNavDestination.ABOUT -> AboutScreen(
                                 deviceSessionId = prefs.deviceSessionId,
-                                preferredPrinterName = prefs.preferredPrinterName
+                                preferredPrinterName = prefs.preferredPrinterName,
+                                androidRelease = state.androidRelease,
+                                isPlayUpdateAvailable = playUpdateStatus.isPlayUpdateAvailable,
+                                isPlayUpdateDownloaded = playUpdateStatus.isDownloadedReadyToInstall,
+                                isSwahili = state.language == "sw",
+                                onTriggerUpdate = {
+                                    AppUpdateCoordinator.triggerUpdateAction(
+                                        context = context,
+                                        releaseInfo = state.androidRelease,
+                                        playStatus = playUpdateStatus,
+                                        playUpdateLauncher = playUpdateLauncher,
+                                        onStatusMessage = viewModel::notify
+                                    )
+                                },
+                                onCheckUpdate = {
+                                    scope.launch {
+                                        playUpdateStatus = AppUpdateCoordinator.queryPlayUpdateStatus(context)
+                                        val newer = state.androidRelease?.isNewerThan(BuildConfig.VERSION_CODE) == true ||
+                                            playUpdateStatus.isPlayUpdateAvailable
+                                        if (!newer) {
+                                            viewModel.notify(
+                                                if (state.language == "sw") {
+                                                    "Una toleo la hivi karibuni (v${BuildConfig.VERSION_NAME})."
+                                                } else {
+                                                    "You're on the latest version (v${BuildConfig.VERSION_NAME})."
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
                             )
                         }
                     }

@@ -14,7 +14,10 @@ service cloud.firestore {
     // Global Security Primitives
     // -------------------------------------------------------------------------
     function isSignedIn() {
-      return request.auth != null && request.auth.token.email_verified == true;
+      return request.auth != null && (
+        request.auth.token.get('email_verified', false) == true ||
+        request.auth.token.get('firebase', {}).get('sign_in_provider', '') == 'google.com'
+      );
     }
 
     // Platform admins are granted by the platform_admin custom claim (see functions/scripts/platform-admin.js),
@@ -33,7 +36,7 @@ service cloud.firestore {
     }
 
     function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
     function isValidTimestamp(ts) {
@@ -93,7 +96,7 @@ service cloud.firestore {
     }
 
     function isActiveMember(businessId) {
-      return isSignedIn() && (
+      return isSignedIn() && businessExists(businessId) && (
         businessDoc(businessId).data.ownerId == request.auth.uid || (
           request.auth.uid in businessDoc(businessId).data.memberUids &&
           exists(memberPath(businessId)) &&
@@ -162,19 +165,24 @@ service cloud.firestore {
       return conversation != null && isPrivateDirectConversation(conversation);
     }
 
-    function subdocHasAnyPerm(businessId, prev, perms) {
-      return isActiveMember(businessId) && (prev.ownerId == request.auth.uid || (
+    function subdocMemberAllowed(biz, businessId, prev, perms) {
+      return (biz.ownerId == request.auth.uid && prev.ownerId == request.auth.uid) || (
+        request.auth.uid in biz.memberUids &&
         request.auth.uid in prev.memberUids &&
         exists(memberPath(businessId)) &&
         memberAllows(memberData(businessId), perms)
-      ));
+      );
+    }
+
+    function subdocHasAnyPerm(businessId, prev, perms) {
+      return businessExists(businessId) &&
+             subdocMemberAllowed(businessDoc(businessId).data, businessId, prev, perms);
     }
 
     function hasAnyPermission(businessId, perms) {
-      let biz = businessDoc(businessId).data;
-      return isSignedIn() && (
-        biz.ownerId == request.auth.uid || (
-          request.auth.uid in biz.memberUids &&
+      return isSignedIn() && businessExists(businessId) && (
+        businessDoc(businessId).data.ownerId == request.auth.uid || (
+          request.auth.uid in businessDoc(businessId).data.memberUids &&
           exists(memberPath(businessId)) &&
           memberAllows(memberData(businessId), perms)
         )
@@ -239,13 +247,18 @@ service cloud.firestore {
     }
 
     function optStr(data, key, maxLen) {
-      let v = data.get(key, null);
-      return v == null || (v is string && v.size() <= maxLen);
+      let v = data.get(key, '');
+      return (v is string && v.size() <= maxLen) || v == null;
     }
 
     function optIntGe0(data, key) {
       let v = data.get(key, 0);
       return v is int && v >= 0;
+    }
+
+    function optIntRange(data, key, def, minVal, maxVal) {
+      let v = data.get(key, def);
+      return v is int && v >= minVal && v <= maxVal;
     }
 
     // -------------------------------------------------------------------------
@@ -267,34 +280,40 @@ service cloud.firestore {
       return v is string && v.size() <= maxLen;
     }
 
+    function sRange(v, minLen, maxLen) {
+      return v is string && v.size() >= minLen && v.size() <= maxLen;
+    }
+
     function isValidBusiness(data) {
-      return sMax(data.name, 120) && data.name.size() >= 2 &&
-             sMax(data.businessType, 60) && data.businessType.size() >= 2 &&
-             sMax(data.country, 80) && data.country.size() >= 2 &&
-             sMax(data.currency, 10) && data.currency.size() >= 3 &&
-             sMax(data.timezone, 80) && data.timezone.size() >= 3 &&
+      let accentHex = data.get('invoiceAccentColorHex', '');
+      let promos = data.get('promoCodes', []);
+      return sRange(data.name, 2, 120) &&
+             sRange(data.businessType, 2, 60) &&
+             sRange(data.country, 2, 80) &&
+             sRange(data.currency, 3, 10) &&
+             sRange(data.timezone, 3, 80) &&
              data.taxRateBps is int && data.taxRateBps >= 0 && data.taxRateBps <= 5000 &&
              sMax(data.get('logoBase64', ''), 1000000) &&
              sMax(data.get('signatureBase64', ''), 1000000) &&
              optStr(data, 'logoUrl', 2048) &&
              optStr(data, 'signatureUrl', 2048) &&
-             (data.get('invoiceAccentColorHex', '') == '' || data.get('invoiceAccentColorHex', '').matches('^#[0-9A-Fa-f]{6}$')) &&
+             (accentHex == '' || (accentHex is string && accentHex.matches('^#[0-9A-Fa-f]{6}$'))) &&
              data.get('printerWidthMm', 80) in [58, 80] &&
              data.get('receiptQrSize', 'COMPACT') in ['SMALL', 'COMPACT', 'STANDARD'] &&
              data.get('dateFormat', 'DD/MM/YYYY') in ['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD'] &&
-              data.get('timeFormat', '24H') in ['12H', '24H'] &&
+             data.get('timeFormat', '24H') in ['12H', '24H'] &&
              data.get('decimalSeparator', '.') in ['.', ','] &&
              data.get('groupingSeparator', ',') in ['.', ',', ' ', "'"] &&
-             data.get('quantityDecimalPlaces', 0) is int && data.get('quantityDecimalPlaces', 0) >= 0 && data.get('quantityDecimalPlaces', 0) <= 4 &&
-             data.get('roundOffStepMinor', 0) is int && data.get('roundOffStepMinor', 0) >= 0 && data.get('roundOffStepMinor', 0) <= 1000 &&
-             data.get('parkedBillStaleHours', 4) is int && data.get('parkedBillStaleHours', 4) >= 1 && data.get('parkedBillStaleHours', 4) <= 72 &&
-             data.get('cashierMaxDiscountPct', 5) is int && data.get('cashierMaxDiscountPct', 5) >= 0 && data.get('cashierMaxDiscountPct', 5) <= 100 &&
-             data.get('managerMaxDiscountPct', 20) is int && data.get('managerMaxDiscountPct', 20) >= 0 && data.get('managerMaxDiscountPct', 20) <= 100 &&
-             data.get('repeatVisitCouponEveryN', 5) is int && data.get('repeatVisitCouponEveryN', 5) >= 0 && data.get('repeatVisitCouponEveryN', 5) <= 10000 &&
-             data.get('repeatVisitCouponPercent', 5) is int && data.get('repeatVisitCouponPercent', 5) >= 1 && data.get('repeatVisitCouponPercent', 5) <= 100 &&
-             data.get('couponValidityDays', 30) is int && data.get('couponValidityDays', 30) >= 1 && data.get('couponValidityDays', 30) <= 3650 &&
+             optIntRange(data, 'quantityDecimalPlaces', 0, 0, 4) &&
+             optIntRange(data, 'roundOffStepMinor', 0, 0, 1000) &&
+             optIntRange(data, 'parkedBillStaleHours', 4, 1, 72) &&
+             optIntRange(data, 'cashierMaxDiscountPct', 5, 0, 100) &&
+             optIntRange(data, 'managerMaxDiscountPct', 20, 0, 100) &&
+             optIntRange(data, 'repeatVisitCouponEveryN', 5, 0, 10000) &&
+             optIntRange(data, 'repeatVisitCouponPercent', 5, 1, 100) &&
+             optIntRange(data, 'couponValidityDays', 30, 1, 3650) &&
              data.get('offlineConflictPolicy', 'RECONCILE') in ['RECONCILE', 'ACCEPT_NEGATIVE'] &&
-             data.get('promoCodes', []) is list && data.get('promoCodes', []).size() <= 100 &&
+             promos is list && promos.size() <= 100 &&
              data.get('initialSetupComplete', true) is bool &&
              data.get('enableItemModule', true) is bool &&
              data.get('enableStockMaintenance', true) is bool &&
@@ -349,44 +368,66 @@ service cloud.firestore {
       return role in ['ORGANIZATION_OWNER', 'BUSINESS_OWNER', 'ADMIN', 'SUPER_ADMIN'];
     }
 
-    function isValidProduct(data) {
+    function isValidProductCore(data) {
       return isValidId(data.branchId) &&
              optStr(data, 'warehouseId', 128) &&
-             sMax(data.name, 160) && data.name.size() >= 1 &&
-             sMax(data.sku, 64) && data.sku.size() >= 1 &&
-             optStr(data, 'barcode', 64) &&
+             sRange(data.name, 1, 160) &&
+             sRange(data.sku, 1, 64) &&
+             sRange(data.category, 1, 80) &&
+             data.get('itemType', 'PRODUCT') in ['PRODUCT', 'SERVICE'] &&
+             sRange(data.unit, 1, 30) &&
+             data.purchasePriceMinor is int && data.purchasePriceMinor >= 0 &&
+             data.sellingPriceMinor is int && data.sellingPriceMinor >= 0 &&
+             data.wholesalePriceMinor is int && data.wholesalePriceMinor >= 0 &&
+             data.isActive is bool;
+    }
+
+    function isValidProductTaxStock(data) {
+      return data.taxRateBps is int && data.taxRateBps >= 0 && data.taxRateBps <= 5000 &&
+             data.get('taxCalculationType', 'PERCENTAGE') in ['PERCENTAGE', 'FIXED_AMOUNT'] &&
+             optIntGe0(data, 'fixedTaxMinorPerUnit') &&
              optStr(data, 'hsnCode', 40) &&
-             data.get('mrpMinor', 0) is int && data.get('mrpMinor', 0) >= 0 &&
-             sMax(data.category, 80) && data.category.size() >= 1 &&
+             optIntGe0(data, 'mrpMinor') &&
+             data.stockQty is int && (data.stockQty >= 0 || businessDoc(data.businessId).data.get('allowNegativeStock', false) == true) &&
+             data.minStockLevel is int && data.minStockLevel >= 0 &&
+             optIntGe0(data, 'damagedQty') &&
+             optIntGe0(data, 'expiredQty') &&
+             data.get('isQuarantined', false) is bool;
+    }
+
+    function isValidProductMeta(data) {
+      return optStr(data, 'barcode', 64) &&
              optStr(data, 'brand', 80) &&
              optStr(data, 'variantName', 80) &&
              optStr(data, 'size', 40) &&
              optStr(data, 'color', 40) &&
              optStr(data, 'weightOrMeasure', 60) &&
-             data.get('itemType', 'PRODUCT') in ['PRODUCT', 'SERVICE'] &&
              optStr(data, 'description', 500) &&
-             sMax(data.unit, 30) && data.unit.size() >= 1 &&
-             data.purchasePriceMinor is int && data.purchasePriceMinor >= 0 &&
-             data.sellingPriceMinor is int && data.sellingPriceMinor >= 0 &&
-             data.wholesalePriceMinor is int && data.wholesalePriceMinor >= 0 &&
-             data.taxRateBps is int && data.taxRateBps >= 0 && data.taxRateBps <= 5000 &&
-             data.get('taxCalculationType', 'PERCENTAGE') in ['PERCENTAGE', 'FIXED_AMOUNT'] &&
-             data.get('fixedTaxMinorPerUnit', 0) is int && data.get('fixedTaxMinorPerUnit', 0) >= 0 &&
-             data.stockQty is int && (data.stockQty >= 0 || businessDoc(data.businessId).data.get('allowNegativeStock', false) == true) &&
-             data.minStockLevel is int && data.minStockLevel >= 0 &&
-             data.get('damagedQty', 0) is int && data.get('damagedQty', 0) >= 0 &&
-             data.get('expiredQty', 0) is int && data.get('expiredQty', 0) >= 0 &&
-             data.get('warrantyMonths', 0) is int && data.get('warrantyMonths', 0) >= 0 && data.get('warrantyMonths', 0) <= 240 &&
+             optIntRange(data, 'warrantyMonths', 0, 0, 240) &&
              optStr(data, 'batchNumber', 64) &&
              optStr(data, 'serialNumber', 80) &&
              optStr(data, 'expiryDateIso', 32) &&
              data.get('requiresPrescription', false) is bool &&
              optStr(data, 'manufacturer', 120) &&
-             optStr(data, 'registrationRef', 80) &&
-             data.get('isQuarantined', false) is bool &&
-             data.isActive is bool &&
+             optStr(data, 'registrationRef', 80);
+    }
+
+    function isValidProduct(data) {
+      return isValidProductCore(data) &&
+             isValidProductTaxStock(data) &&
+             isValidProductMeta(data) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidProductUpdate(data, affected) {
+      return isValidTimestamp(data.createdAt) &&
+             (!affected.hasAny(['branchId', 'warehouseId', 'name', 'sku', 'category', 'itemType', 'unit', 'purchasePriceMinor', 'sellingPriceMinor', 'wholesalePriceMinor', 'isActive']) ||
+              isValidProductCore(data)) &&
+             (!affected.hasAny(['taxRateBps', 'taxCalculationType', 'fixedTaxMinorPerUnit', 'hsnCode', 'mrpMinor', 'stockQty', 'minStockLevel', 'damagedQty', 'expiredQty', 'isQuarantined']) ||
+              isValidProductTaxStock(data)) &&
+             (!affected.hasAny(['barcode', 'brand', 'variantName', 'size', 'color', 'weightOrMeasure', 'description', 'warrantyMonths', 'batchNumber', 'serialNumber', 'expiryDateIso', 'requiresPrescription', 'manufacturer', 'registrationRef']) ||
+              isValidProductMeta(data));
     }
 
     function isValidStocktake(data) {
@@ -468,15 +509,52 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
-    function isValidSaleIdentity(data) {
-      return sMax(data.receiptNumber, 64) && data.receiptNumber.size() >= 2 &&
-             sMax(data.idempotencyKey, 128) && data.idempotencyKey.size() >= 4 &&
-             isValidId(data.branchId) && isValidId(data.cashierUid) &&
-             optStr(data, 'cashierName', 100) && optStr(data, 'customerId', 128) &&
-             optStr(data, 'customerName', 120) && optStr(data, 'customerPhone', 40) &&
-             optStr(data, 'repeatVisitCouponCode', 8) &&
+    function isValidSaleVoidFields(data) {
+      return data.status != 'CANCELLED' || (
+        optStr(data, 'voidReason', 240) &&
+        optStr(data, 'voidedByUid', 128) &&
+        optStr(data, 'voidedByName', 100)
+      );
+    }
+
+    function isValidSale(data) {
+      let dSrc = data.get('discountSource', 'NONE');
+      let pCode = data.get('promoCode', '');
+      return sRange(data.receiptNumber, 2, 64) &&
+             sRange(data.idempotencyKey, 4, 128) &&
+             isValidId(data.branchId) &&
+             optStr(data, 'cashierName', 100) &&
              data.status in ['HELD', 'QUOTATION', 'COMPLETED', 'PARTIALLY_REFUNDED', 'REFUNDED', 'CANCELLED'] &&
-             (data.status != 'QUOTATION' || data.paidMinor == 0);
+             (data.status != 'QUOTATION' || data.paidMinor == 0) &&
+             data.subtotalMinor is int && data.subtotalMinor >= 0 &&
+             data.discountMinor is int && data.discountMinor >= 0 &&
+             data.taxMinor is int && data.taxMinor >= 0 &&
+             data.totalMinor is int && data.totalMinor >= 0 &&
+             data.paidMinor is int && data.paidMinor >= 0 &&
+             optIntGe0(data, 'dueAmountMinor') && data.balanceMinor is int &&
+             data.refundedMinor is int && data.refundedMinor >= 0 && data.refundedMinor <= data.totalMinor &&
+             data.costOfGoodsMinor is int && data.costOfGoodsMinor >= 0 &&
+             optStr(data, 'paymentSummary', 200) &&
+             data.syncStatus in ['SYNCHRONIZED', 'PENDING', 'FAILED', 'RECONCILIATION_REQUIRED'] &&
+             data.items is list && data.items.size() >= 1 && data.items.size() <= 100 &&
+             data.get('taxEnabled', true) is bool &&
+             optIntGe0(data, 'additionalChargeMinor') &&
+             data.get('roundOffMinor', 0) is int &&
+             (pCode == null || sMax(pCode, 32)) &&
+             dSrc in ['NONE', 'MANUAL', 'PROMO', 'LOYALTY', 'REPEAT_COUPON'] &&
+             (!(dSrc in ['PROMO', 'REPEAT_COUPON']) || (pCode is string && pCode.size() >= 2)) &&
+             isValidSaleVoidFields(data) &&
+             (!data.keys().hasAny(['customerId', 'customerName', 'customerPhone', 'repeatVisitCouponCode']) || (
+               optStr(data, 'customerId', 128) && optStr(data, 'customerName', 120) &&
+               optStr(data, 'customerPhone', 40) && optStr(data, 'repeatVisitCouponCode', 8)
+             )) &&
+             (!data.keys().hasAny(['notes', 'prescriptionRef', 'tableName', 'invoicePrefix', 'dueDateIso', 'transactionTimeLabel', 'additionalChargeLabel', 'discountAppliedBy']) || (
+               optStr(data, 'notes', 300) && optStr(data, 'prescriptionRef', 120) &&
+               optStr(data, 'tableName', 80) && optStr(data, 'invoicePrefix', 16) &&
+               optStr(data, 'dueDateIso', 32) && optStr(data, 'transactionTimeLabel', 32) &&
+               optStr(data, 'additionalChargeLabel', 100) && optStr(data, 'discountAppliedBy', 100)
+             )) &&
+             isValidTimestamp(data.createdAt) && isValidTimestamp(data.updatedAt);
     }
 
     function isValidSaleAmounts(data) {
@@ -491,38 +569,6 @@ service cloud.firestore {
              optStr(data, 'paymentSummary', 200) &&
              data.syncStatus in ['SYNCHRONIZED', 'PENDING', 'FAILED', 'RECONCILIATION_REQUIRED'] &&
              data.items is list && data.items.size() >= 1 && data.items.size() <= 100;
-    }
-
-    function isValidSaleDetails(data) {
-      return (!data.keys().hasAny(['notes', 'prescriptionRef', 'tableName', 'invoicePrefix', 'dueDateIso', 'transactionTimeLabel']) ||
-              (optStr(data, 'notes', 300) && optStr(data, 'prescriptionRef', 120) &&
-               optStr(data, 'tableName', 80) && optStr(data, 'invoicePrefix', 16) &&
-               optStr(data, 'dueDateIso', 32) && optStr(data, 'transactionTimeLabel', 32))) &&
-             (!data.keys().hasAny(['taxEnabled', 'additionalChargeLabel', 'additionalChargeMinor', 'roundOffMinor']) ||
-              (data.get('taxEnabled', true) is bool && optStr(data, 'additionalChargeLabel', 100) &&
-               optIntGe0(data, 'additionalChargeMinor') && data.get('roundOffMinor', 0) is int)) &&
-             (!data.keys().hasAny(['discountAppliedBy', 'promoCode', 'discountSource']) ||
-              (optStr(data, 'discountAppliedBy', 100) && optStr(data, 'promoCode', 32) &&
-               data.get('discountSource', 'NONE') in ['NONE', 'MANUAL', 'PROMO', 'LOYALTY', 'REPEAT_COUPON'] &&
-               (!(data.get('discountSource', 'NONE') in ['PROMO', 'REPEAT_COUPON']) || data.get('promoCode', '').size() >= 2))) &&
-             (!data.keys().hasAny(['voidReason', 'voidedByUid', 'voidedByName']) ||
-              (optStr(data, 'voidReason', 240) && optStr(data, 'voidedByUid', 128) && optStr(data, 'voidedByName', 100)));
-    }
-
-    function isValidSale(data) {
-      return isValidSaleIdentity(data) && isValidSaleAmounts(data) && isValidSaleDetails(data) &&
-             isValidTimestamp(data.createdAt) && isValidTimestamp(data.updatedAt);
-    }
-
-    // Revalidate changed field groups to stay within Firestore's expression limit; unchanged legacy fields are not revalidated.
-    function isValidSaleUpdate(data, affected) {
-      return isValidTimestamp(data.createdAt) && isValidTimestamp(data.updatedAt) &&
-             (!affected.hasAny(['receiptNumber', 'idempotencyKey', 'branchId', 'cashierUid', 'cashierName', 'customerId', 'customerName', 'customerPhone', 'repeatVisitCouponCode', 'status', 'paidMinor']) ||
-              isValidSaleIdentity(data)) &&
-             (!affected.hasAny(['subtotalMinor', 'discountMinor', 'taxMinor', 'totalMinor', 'paidMinor', 'dueAmountMinor', 'balanceMinor', 'refundedMinor', 'costOfGoodsMinor', 'paymentSummary', 'syncStatus', 'items']) ||
-              isValidSaleAmounts(data)) &&
-             (!affected.hasAny(['notes', 'prescriptionRef', 'tableName', 'invoicePrefix', 'dueDateIso', 'transactionTimeLabel', 'taxEnabled', 'additionalChargeLabel', 'additionalChargeMinor', 'roundOffMinor', 'discountAppliedBy', 'promoCode', 'discountSource', 'voidReason', 'voidedByUid', 'voidedByName']) ||
-              isValidSaleDetails(data));
     }
 
     function isValidPayment(data) {
@@ -887,6 +933,46 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidHttpsOrEmpty(data, key, maxLen) {
+      let v = data.get(key, '');
+      return v == null || (v is string && v.size() <= maxLen && (v == '' || v.matches('^https://.*')));
+    }
+
+    function isValidAppRelease(data, platformId) {
+      return data.platform == platformId &&
+             data.platform in ['android', 'desktop', 'web'] &&
+             data.latestVersionCode is int && data.latestVersionCode >= 1 && data.latestVersionCode <= 100000000 &&
+             sRange(data.latestVersionName, 1, 64) &&
+             optIntRange(data, 'minSupportedVersionCode', 1, 1, 100000000) &&
+             sRange(data.releaseChannel, 2, 32) &&
+             optStr(data, 'commitSha', 64) &&
+             optStr(data, 'releaseNotes', 1000) &&
+             isValidHttpsOrEmpty(data, 'downloadUrl', 512) &&
+             isValidHttpsOrEmpty(data, 'playStoreUrl', 512) &&
+             optStr(data, 'publishedBy', 100) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // -------------------------------------------------------------------------
+    // /platform_releases/{platformId}
+    // Signed-in clients can read the active release manifest to detect updates
+    // delivered via Google Play, Firebase App Distribution, or GitHub Releases.
+    // Writes are restricted to verified platform admins or backend CI Admin SDK.
+    // -------------------------------------------------------------------------
+    match /platform_releases/{platformId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isPlatformAdmin() &&
+                               platformId in ['android', 'desktop', 'web'] &&
+                               incoming().keys().hasAll(['platform', 'latestVersionCode', 'latestVersionName', 'releaseChannel', 'updatedAt']) &&
+                               incoming().keys().hasOnly([
+                                 'platform', 'latestVersionCode', 'latestVersionName', 'minSupportedVersionCode',
+                                 'releaseChannel', 'commitSha', 'releaseNotes', 'downloadUrl', 'playStoreUrl',
+                                 'publishedBy', 'updatedAt'
+                               ]) &&
+                               isValidAppRelease(incoming(), platformId);
+      allow delete: if isPlatformAdmin() && platformId in ['android', 'desktop', 'web'];
+    }
+
     // -------------------------------------------------------------------------
     // /global_announcements/{announcementId}
     // -------------------------------------------------------------------------
@@ -978,11 +1064,14 @@ service cloud.firestore {
                        isValidBusiness(incoming());
       allow update: if isSignedIn() &&
                        isValidId(businessId) &&
-                       (isBusinessOwner(businessId) || hasPermission(businessId, 'MANAGE_SETTINGS')) &&
+                       (existing().ownerId == request.auth.uid ||
+                        (request.auth.uid in existing().memberUids &&
+                         exists(memberPath(businessId)) &&
+                         memberAllows(memberData(businessId), ['MANAGE_SETTINGS']))) &&
                        isValidBusiness(incoming()) &&
                        incoming().ownerId == existing().ownerId &&
                        incoming().createdAt == existing().createdAt &&
-                       (isBusinessOwner(businessId) || incoming().memberUids == existing().memberUids) &&
+                       (existing().ownerId == request.auth.uid || incoming().memberUids == existing().memberUids) &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'businessType', 'industryProfiles', 'initialSetupComplete', 'enableItemModule', 'enableStockMaintenance', 'enableManufacturingBom', 'country', 'currency', 'baseCurrency', 'fxRatesSummary', 'fiscalPeriodLabel', 'timezone', 'timeFormat', 'taxRateBps', 'tinNumber', 'vatNumber', 'address', 'pincode', 'phone', 'secondaryPhone', 'email', 'description', 'businessCategory', 'logoBase64', 'logoUrl', 'signatureBase64', 'signatureUrl', 'showSignatureOnInvoice', 'showBusinessTypeOnInvoice', 'showBusinessCategoryOnInvoice', 'receiptHeaderNote', 'receiptFooter', 'showLogoOnReceipt', 'showQrOnReceipt', 'receiptQrSize', 'printerWidthMm', 'invoiceTemplateStyle', 'invoiceAccentColorHex', 'invoiceBankDetails', 'invoiceTermsAndConditions', 'invoiceSignatureLabel', 'invoiceShowTaxTable', 'invoiceShowAmountInWords', 'invoiceShowPartyBalance', 'enableRestaurantModule', 'enablePharmacyModule', 'taxInclusivePricing', 'allowNegativeStock', 'requireMobileMoneyRef', 'parkedBillStaleHours', 'reserveStockForParkedBills', 'managerOverridePin', 'cashierMaxDiscountPct', 'managerMaxDiscountPct', 'offlineConflictPolicy', 'profitAlertMaxDiscountPct', 'profitAlertMinMarginPct', 'profitAlertCashVarianceMinor', 'dateFormat', 'quantityDecimalPlaces', 'decimalSeparator', 'groupingSeparator', 'expenseCategories', 'promoCodes', 'loyaltyPointValueMinor', 'repeatVisitCouponEveryN', 'repeatVisitCouponPercent', 'couponValidityDays', 'syncShareCode', 'roundOffStepMinor', 'memberUids', 'updatedAt']);
       allow delete: if isSignedIn() && isValidId(businessId) && existing().ownerId == request.auth.uid;
 
@@ -1035,51 +1124,77 @@ service cloud.firestore {
         allow list: if (isActiveMember(businessId) && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
                          isValidId(businessId) && isValidId(connectionId) &&
-                         hasPermission(businessId, 'MANAGE_SETTINGS') &&
+                         hasAnyPermission(businessId, ['MANAGE_MARKETPLACE', 'MANAGE_SETTINGS']) &&
                          hasBusinessTenantFields(incoming(), businessId) &&
-                         incoming().providerCode is string &&
-                         incoming().providerCode.matches('^[A-Z0-9_]{2,40}$') &&
-                         incoming().credentialReference is string &&
-                         (incoming().credentialReference == '' ||
-                           incoming().credentialReference.matches('^(vault|server-secret)://[A-Za-z0-9_./:-]{1,180}$')) &&
-                         incoming().status in ['NEEDS_CONFIGURATION', 'UNVERIFIED', 'DISABLED'] &&
-                         incoming().isActive is bool &&
-                         (incoming().isActive || incoming().status == 'DISABLED') &&
-                         (incoming().status != 'DISABLED' || !incoming().isActive) &&
-                         incoming().lastVerifiedAtEpochMs == null &&
-                         incoming().verificationReference == null;
+                         (
+                           (
+                             'providerCode' in incoming() &&
+                             incoming().providerCode is string &&
+                             incoming().providerCode.matches('^[A-Z0-9_]{2,40}$') &&
+                             incoming().credentialReference is string &&
+                             (incoming().credentialReference == '' ||
+                               incoming().credentialReference.matches('^(vault|server-secret)://[A-Za-z0-9_./:-]{1,180}$')) &&
+                             incoming().status in ['NEEDS_CONFIGURATION', 'UNVERIFIED', 'DISABLED'] &&
+                             incoming().isActive is bool &&
+                             (incoming().isActive || incoming().status == 'DISABLED') &&
+                             (incoming().status != 'DISABLED' || !incoming().isActive) &&
+                             incoming().lastVerifiedAtEpochMs == null &&
+                             incoming().verificationReference == null
+                           ) ||
+                           (
+                             !('providerCode' in incoming()) &&
+                             incoming().appKey is string && incoming().appKey.size() >= 2 && incoming().appKey.size() <= 80 &&
+                             incoming().status in ['CATALOG_ONLY', 'CONFIGURED', 'SANDBOX_TESTED', 'DISABLED'] &&
+                             incoming().updatedByUid == request.auth.uid &&
+                             isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt)
+                           )
+                         );
         allow update: if isSignedIn() &&
                          isValidId(businessId) && isValidId(connectionId) &&
-                         hasPermission(businessId, 'MANAGE_SETTINGS') &&
+                         isMemberOfDoc(existing()) &&
+                         hasAnyPermission(businessId, ['MANAGE_MARKETPLACE', 'MANAGE_SETTINGS']) &&
                          immutableTenantFields() &&
                          (isBusinessOwner(businessId) || incoming().memberUids == existing().memberUids) &&
-                         incoming().providerCode is string &&
-                         incoming().providerCode.matches('^[A-Z0-9_]{2,40}$') &&
-                         incoming().credentialReference is string &&
-                         (incoming().credentialReference == '' ||
-                           incoming().credentialReference.matches('^(vault|server-secret)://[A-Za-z0-9_./:-]{1,180}$')) &&
-                         incoming().isActive is bool &&
-                         (incoming().isActive || incoming().status == 'DISABLED') &&
-                         (incoming().status != 'DISABLED' || !incoming().isActive) &&
-                         (incoming().status == existing().status ||
-                           (incoming().status in ['NEEDS_CONFIGURATION', 'UNVERIFIED', 'DISABLED'] &&
-                            incoming().lastVerifiedAtEpochMs == null &&
-                            incoming().verificationReference == null)) &&
-                         ((!incoming().diff(existing()).affectedKeys().hasAny(['providerCode', 'credentialReference', 'isActive'])) ||
-                           (incoming().status in ['NEEDS_CONFIGURATION', 'UNVERIFIED', 'DISABLED'] &&
-                            incoming().lastVerifiedAtEpochMs == null &&
-                            incoming().verificationReference == null)) &&
-                         ((!incoming().diff(existing()).affectedKeys().hasAny(['lastVerifiedAtEpochMs', 'verificationReference'])) ||
-                           (incoming().status in ['NEEDS_CONFIGURATION', 'UNVERIFIED', 'DISABLED'] &&
-                            incoming().lastVerifiedAtEpochMs == null &&
-                            incoming().verificationReference == null)) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly([
-                           'providerCode', 'credentialReference', 'isActive', 'status',
-                           'lastVerifiedAtEpochMs', 'verificationReference', 'memberUids', 'updatedAt'
-                         ]);
+                         (
+                           (
+                             'providerCode' in existing() &&
+                             incoming().providerCode is string &&
+                             incoming().providerCode.matches('^[A-Z0-9_]{2,40}$') &&
+                             incoming().credentialReference is string &&
+                             (incoming().credentialReference == '' ||
+                               incoming().credentialReference.matches('^(vault|server-secret)://[A-Za-z0-9_./:-]{1,180}$')) &&
+                             incoming().isActive is bool &&
+                             (incoming().isActive || incoming().status == 'DISABLED') &&
+                             (incoming().status != 'DISABLED' || !incoming().isActive) &&
+                             (incoming().status == existing().status ||
+                               (incoming().status in ['NEEDS_CONFIGURATION', 'UNVERIFIED', 'DISABLED'] &&
+                                incoming().lastVerifiedAtEpochMs == null &&
+                                incoming().verificationReference == null)) &&
+                             ((!incoming().diff(existing()).affectedKeys().hasAny(['providerCode', 'credentialReference', 'isActive'])) ||
+                               (incoming().status in ['NEEDS_CONFIGURATION', 'UNVERIFIED', 'DISABLED'] &&
+                                incoming().lastVerifiedAtEpochMs == null &&
+                                incoming().verificationReference == null)) &&
+                             ((!incoming().diff(existing()).affectedKeys().hasAny(['lastVerifiedAtEpochMs', 'verificationReference'])) ||
+                               (incoming().status in ['NEEDS_CONFIGURATION', 'UNVERIFIED', 'DISABLED'] &&
+                                incoming().lastVerifiedAtEpochMs == null &&
+                                incoming().verificationReference == null)) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'providerCode', 'credentialReference', 'isActive', 'status',
+                               'lastVerifiedAtEpochMs', 'verificationReference', 'memberUids', 'updatedAt'
+                             ])
+                           ) ||
+                           (
+                             !('providerCode' in existing()) &&
+                             incoming().status in ['CATALOG_ONLY', 'CONFIGURED', 'SANDBOX_TESTED', 'DISABLED'] &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'status', 'webhookUrl', 'maskedApiKey', 'lastTestResult',
+                               'scopesSummary', 'updatedByUid', 'memberUids', 'updatedAt'
+                             ])
+                           )
+                         );
         allow delete: if isSignedIn() &&
                          isValidId(businessId) && isValidId(connectionId) &&
-                         hasPermission(businessId, 'MANAGE_SETTINGS');
+                         hasAnyPermission(businessId, ['MANAGE_MARKETPLACE', 'MANAGE_SETTINGS']);
       }
 
       // Business-scoped invoice template library. Provider fiscal verification
@@ -1138,12 +1253,9 @@ service cloud.firestore {
                          hasBusinessTenantFields(incoming(), businessId) &&
                          (
                            (isBusinessOwner(businessId) &&
-                             (existing().userId != existing().ownerId ||
-                               (incoming().role == existing().role &&
-                                incoming().isActive == existing().isActive &&
-                                incoming().permissions == existing().permissions &&
-                                incoming().branchId == existing().branchId &&
-                                incoming().memberUids == existing().memberUids))) ||
+                             (incoming().userId != incoming().ownerId ||
+                               (incoming().isActive == true &&
+                                incoming().role in ['ORGANIZATION_OWNER', 'BUSINESS_OWNER', 'ADMIN']))) ||
                            (
                              hasPermission(businessId, 'MANAGE_EMPLOYEES') &&
                              incoming().userId != incoming().ownerId &&
@@ -1158,7 +1270,13 @@ service cloud.firestore {
                          incoming().userId == existing().userId &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'role', 'branchId', 'permissions', 'isActive', 'memberUids', 'updatedAt']) &&
                          (
-                           isBusinessOwner(businessId) ||
+                           (isBusinessOwner(businessId) &&
+                             (existing().userId != existing().ownerId ||
+                               (incoming().role == existing().role &&
+                                incoming().isActive == existing().isActive &&
+                                incoming().permissions == existing().permissions &&
+                                incoming().branchId == existing().branchId &&
+                                incoming().memberUids == existing().memberUids))) ||
                            (
                              hasPermission(businessId, 'MANAGE_EMPLOYEES') &&
                              existing().userId != existing().ownerId &&
@@ -1182,17 +1300,18 @@ service cloud.firestore {
         let data = request.resource.data;
         let prev = resource.data;
         let affected = data.diff(prev).affectedKeys();
-        return isMemberOfDoc(prev) &&
+        let isStockPatch = affected.hasOnly(['stockQty', 'damagedQty', 'expiredQty', 'isQuarantined', 'updatedAt']);
+        return (prev.ownerId == request.auth.uid || request.auth.uid in prev.memberUids) &&
                data.businessId == prev.businessId &&
                data.ownerId == prev.ownerId &&
                data.createdAt == prev.createdAt &&
                isValidTimestamp(data.updatedAt) &&
                (
-                 (affected.hasOnly(['stockQty', 'damagedQty', 'expiredQty', 'isQuarantined', 'updatedAt']) &&
+                 (isStockPatch &&
                   data.stockQty is int &&
                   (data.stockQty >= 0 || allowsNegativeStock(bizId)) &&
-                  data.get('damagedQty', 0) is int && data.get('damagedQty', 0) >= 0 &&
-                  data.get('expiredQty', 0) is int && data.get('expiredQty', 0) >= 0 &&
+                  optIntGe0(data, 'damagedQty') &&
+                  optIntGe0(data, 'expiredQty') &&
                   data.get('isQuarantined', false) is bool &&
                   (affected.hasOnly(['stockQty', 'updatedAt'])
                     ? subdocHasAnyPerm(bizId, prev, ['CREATE_SALES', 'PROCESS_REFUNDS', 'MANAGE_INVENTORY', 'VOID_SALE'])
@@ -1201,9 +1320,10 @@ service cloud.firestore {
                   isValidMemberList(data.memberUids) &&
                   data.ownerId in data.memberUids &&
                   prev.ownerId == request.auth.uid) ||
-                 (affected.hasOnly(['branchId', 'warehouseId', 'name', 'sku', 'barcode', 'category', 'brand', 'variantName', 'size', 'color', 'weightOrMeasure', 'itemType', 'description', 'unit', 'purchasePriceMinor', 'sellingPriceMinor', 'wholesalePriceMinor', 'taxRateBps', 'taxCalculationType', 'fixedTaxMinorPerUnit', 'hsnCode', 'mrpMinor', 'stockQty', 'minStockLevel', 'damagedQty', 'expiredQty', 'batchNumber', 'serialNumber', 'warrantyMonths', 'expiryDateIso', 'requiresPrescription', 'manufacturer', 'registrationRef', 'isQuarantined', 'isActive', 'memberUids', 'updatedAt']) &&
+                 (!isStockPatch &&
+                  affected.hasOnly(['branchId', 'warehouseId', 'name', 'sku', 'barcode', 'category', 'brand', 'variantName', 'size', 'color', 'weightOrMeasure', 'itemType', 'description', 'unit', 'purchasePriceMinor', 'sellingPriceMinor', 'wholesalePriceMinor', 'taxRateBps', 'taxCalculationType', 'fixedTaxMinorPerUnit', 'hsnCode', 'mrpMinor', 'stockQty', 'minStockLevel', 'damagedQty', 'expiredQty', 'batchNumber', 'serialNumber', 'warrantyMonths', 'expiryDateIso', 'requiresPrescription', 'manufacturer', 'registrationRef', 'isQuarantined', 'isActive', 'memberUids', 'updatedAt']) &&
                   subdocHasAnyPerm(bizId, prev, ['MANAGE_INVENTORY']) &&
-                  isValidProduct(data))
+                  isValidProductUpdate(data, affected))
                );
       }
 
@@ -1413,41 +1533,74 @@ service cloud.firestore {
         allow delete: if false;
       }
 
+      function validRefundAfter(refundPath, saleId, delta) {
+        let rAfter = getAfter(refundPath).data;
+        return rAfter.saleId == saleId &&
+               rAfter.amountMinor == delta &&
+               rAfter.processedByUid == request.auth.uid;
+      }
+
       function validRefundForSale(bizId, saleId, next, prev) {
         let refundId = next.get('lastRefundId', '');
         let refundPath = /databases/$(database)/documents/businesses/$(bizId)/refunds/$(refundId);
         return isValidId(refundId) && !exists(refundPath) &&
-               getAfter(refundPath).data.saleId == saleId &&
-               getAfter(refundPath).data.amountMinor == next.refundedMinor - prev.refundedMinor &&
-               getAfter(refundPath).data.processedByUid == request.auth.uid;
+               validRefundAfter(refundPath, saleId, next.refundedMinor - prev.refundedMinor);
+      }
+
+      function memberAllowsSaleEdit(m, needDiscount) {
+        return m.isActive == true && (
+          m.role in ['ORGANIZATION_OWNER', 'BUSINESS_OWNER', 'SUPER_ADMIN'] ||
+          (m.permissions.hasAny(['CREATE_SALES', 'EDIT_TRANSACTIONS']) &&
+           (!needDiscount || m.permissions.hasAny(['APPLY_DISCOUNTS'])))
+        );
+      }
+
+      function subdocCanEditBiz(biz, bizId, prev, needDiscount) {
+        return (biz.ownerId == request.auth.uid && prev.ownerId == request.auth.uid) || (
+          request.auth.uid in biz.memberUids &&
+          request.auth.uid in prev.memberUids &&
+          exists(memberPath(bizId)) &&
+          memberAllowsSaleEdit(memberData(bizId), needDiscount)
+        );
+      }
+
+      function subdocCanEditSale(bizId, prev, needDiscount) {
+        return businessExists(bizId) &&
+               subdocCanEditBiz(businessDoc(bizId).data, bizId, prev, needDiscount);
       }
 
       function canUpdateSale(bizId, saleId) {
         let next = request.resource.data;
         let prev = resource.data;
         let affected = next.diff(prev).affectedKeys();
-        return isMemberOfDoc(prev) &&
+        return (prev.ownerId == request.auth.uid || request.auth.uid in prev.memberUids) &&
                next.businessId == prev.businessId &&
                next.ownerId == prev.ownerId &&
                next.createdAt == prev.createdAt &&
                next.receiptNumber == prev.receiptNumber &&
                next.idempotencyKey == prev.idempotencyKey &&
                next.cashierUid == prev.cashierUid &&
-               isValidSaleUpdate(next, affected) &&
+               isValidTimestamp(next.createdAt) &&
+               isValidTimestamp(next.updatedAt) &&
                (
                  (
                    prev.status in ['HELD', 'QUOTATION'] &&
                    next.status in ['HELD', 'QUOTATION', 'CANCELLED'] &&
+                   (next.status != 'QUOTATION' || next.paidMinor == 0) &&
                    affected.hasOnly(['customerId', 'customerName', 'status', 'subtotalMinor', 'discountMinor', 'taxMinor', 'totalMinor', 'paidMinor', 'dueAmountMinor', 'balanceMinor', 'costOfGoodsMinor', 'paymentSummary', 'syncStatus', 'items', 'notes', 'prescriptionRef', 'tableName', 'updatedAt']) &&
-                   (next.discountMinor == 0 || hasPermission(bizId, 'APPLY_DISCOUNTS')) &&
-                   subdocHasAnyPerm(bizId, prev, ['CREATE_SALES', 'EDIT_TRANSACTIONS'])
+                   isValidSaleAmounts(next) &&
+                   optStr(next, 'customerId', 128) && optStr(next, 'customerName', 120) &&
+                   optStr(next, 'notes', 300) && optStr(next, 'prescriptionRef', 120) && optStr(next, 'tableName', 80) &&
+                   subdocCanEditSale(bizId, prev, next.discountMinor != 0)
                  ) ||
                  (
                    prev.status in ['COMPLETED', 'PARTIALLY_REFUNDED'] &&
                    next.status in ['PARTIALLY_REFUNDED', 'REFUNDED'] &&
-                   next.refundedMinor > prev.refundedMinor &&
+                   next.refundedMinor is int && next.refundedMinor > prev.refundedMinor &&
+                   next.refundedMinor <= next.totalMinor &&
                    next.status == (next.refundedMinor == next.totalMinor ? 'REFUNDED' : 'PARTIALLY_REFUNDED') &&
                    affected.hasOnly(['status', 'refundedMinor', 'lastRefundId', 'notes', 'updatedAt']) &&
+                   optStr(next, 'notes', 300) &&
                    validRefundForSale(bizId, saleId, next, prev) &&
                    subdocHasAnyPerm(bizId, prev, ['PROCESS_REFUNDS'])
                  ) ||
@@ -1456,13 +1609,16 @@ service cloud.firestore {
                    next.status == 'CANCELLED' &&
                    affected.hasOnly(['status', 'voidReason', 'voidedByUid', 'voidedByName', 'notes', 'updatedAt']) &&
                    next.get('voidedByUid', '') == request.auth.uid &&
-                   next.get('voidReason', '').size() >= 3 &&
+                   next.get('voidReason', '') is string &&
+                   next.get('voidReason', '').size() >= 3 && next.get('voidReason', '').size() <= 240 &&
+                   optStr(next, 'voidedByName', 100) && optStr(next, 'notes', 300) &&
                    subdocHasAnyPerm(bizId, prev, ['VOID_SALE'])
                  ) ||
                  (
                    !(prev.status in ['REFUNDED', 'CANCELLED']) &&
                    affected.hasOnly(['dueAmountMinor', 'paidMinor', 'updatedAt']) &&
-                   next.paidMinor > prev.paidMinor &&
+                   next.paidMinor is int && next.paidMinor > prev.paidMinor &&
+                   next.get('dueAmountMinor', 0) is int && next.get('dueAmountMinor', 0) >= 0 &&
                    prev.get('dueAmountMinor', 0) > 0 &&
                    next.get('dueAmountMinor', 0) < prev.get('dueAmountMinor', 0) &&
                    next.paidMinor - prev.paidMinor == prev.get('dueAmountMinor', 0) - next.get('dueAmountMinor', 0) &&
@@ -1471,6 +1627,7 @@ service cloud.firestore {
                  (
                    !(prev.status in ['REFUNDED', 'CANCELLED']) &&
                    affected.hasOnly(['syncStatus', 'updatedAt']) &&
+                   next.syncStatus in ['SYNCHRONIZED', 'PENDING', 'FAILED', 'RECONCILIATION_REQUIRED'] &&
                    subdocHasAnyPerm(bizId, prev, ['CREATE_SALES'])
                  )
                );
@@ -1479,46 +1636,59 @@ service cloud.firestore {
       function validRepeatCoupon(path, saleId, saleData) {
         let coupon = get(path).data;
         let updatedCoupon = getAfter(path).data;
-        return coupon.customerId == saleData.get('customerId', '') &&
+        return exists(path) &&
+               coupon.customerId == saleData.get('customerId', '') &&
                coupon.usedAt == null && coupon.expiresAt is timestamp && coupon.expiresAt > request.time &&
                updatedCoupon.usedBySaleId == saleId && updatedCoupon.usedAt == request.time;
       }
 
       function validPromoRedemption(path, bizId, saleId, promoCode) {
         let reservation = get(path).data;
-        return reservation.businessId == bizId && reservation.saleId == saleId &&
+        return exists(path) &&
+               reservation.businessId == bizId && reservation.saleId == saleId &&
                reservation.uid == request.auth.uid && reservation.promoCode == promoCode &&
                reservation.expiresAt is timestamp && reservation.expiresAt > request.time;
       }
 
-      function hasPromoReservation(bizId, saleId, saleData) {
-        let promoCode = saleData.get('promoCode', '');
-        let discountSource = saleData.get('discountSource', 'NONE');
-        let reservationPath = /databases/$(database)/documents/businesses/$(bizId)/promo_redemptions/$(saleId);
-        let couponPath = /databases/$(database)/documents/businesses/$(bizId)/coupons/$(promoCode);
-        return promoCode == '' || (
-          promoCode is string && promoCode.size() >= 2 && promoCode.size() <= 32 &&
-          (discountSource == 'REPEAT_COUPON'
-            ? exists(couponPath) && validRepeatCoupon(couponPath, saleId, saleData)
-            : exists(reservationPath) && validPromoRedemption(reservationPath, bizId, saleId, promoCode))
+      function hasPromoReservation(bizId, saleId, saleData, pCode) {
+        return pCode == '' || pCode == null || (
+          pCode is string && pCode.size() >= 2 &&
+          (saleData.get('discountSource', 'NONE') == 'REPEAT_COUPON'
+            ? validRepeatCoupon(/databases/$(database)/documents/businesses/$(bizId)/coupons/$(pCode), saleId, saleData)
+            : validPromoRedemption(/databases/$(database)/documents/businesses/$(bizId)/promo_redemptions/$(saleId), bizId, saleId, pCode))
         );
       }
 
-      function hasSaleMemberPermissions(bizId, saleData) {
-        let member = memberData(bizId);
+      function hasSaleMemberPermissions(member, saleData, pCode) {
         return member.isActive == true && (
           member.role in ['ORGANIZATION_OWNER', 'BUSINESS_OWNER', 'SUPER_ADMIN'] ||
           (member.permissions.hasAny(['CREATE_SALES']) &&
-           ((saleData.discountMinor == 0 && saleData.get('promoCode', '') == '') || member.permissions.hasAny(['APPLY_DISCOUNTS'])))
+           ((saleData.discountMinor == 0 && (pCode == '' || pCode == null)) || member.permissions.hasAny(['APPLY_DISCOUNTS'])))
         );
       }
 
-      function hasSaleCreatePermissions(bizId, saleData) {
-        let biz = businessDoc(bizId).data;
-        return isSignedIn() && (biz.ownerId == request.auth.uid || (
-          request.auth.uid in biz.memberUids && exists(memberPath(bizId)) &&
-          hasSaleMemberPermissions(bizId, saleData)
-        ));
+      function hasSaleAccessForBiz(biz, bizId, saleData, pCode) {
+        let mPath = memberPath(bizId);
+        return saleData.businessId == bizId &&
+               saleData.ownerId == biz.ownerId &&
+               isValidMemberList(saleData.memberUids) &&
+               saleData.ownerId in saleData.memberUids &&
+               (biz.ownerId == request.auth.uid || (
+                 request.auth.uid in biz.memberUids &&
+                 exists(mPath) &&
+                 hasSaleMemberPermissions(get(mPath).data, saleData, pCode)
+               ));
+      }
+
+      function canCreateSale(bizId, saleId) {
+        let data = request.resource.data;
+        let pCode = data.get('promoCode', '');
+        let bizPath = /databases/$(database)/documents/businesses/$(bizId);
+        return data.cashierUid == request.auth.uid &&
+               isValidSale(data) &&
+               hasPromoReservation(bizId, saleId, data, pCode) &&
+               exists(bizPath) &&
+               hasSaleAccessForBiz(get(bizPath).data, bizId, data, pCode);
       }
 
       match /promo_usage/{promoId} {
@@ -1536,13 +1706,7 @@ service cloud.firestore {
       match /sales/{saleId} {
         allow get: if (isSignedIn() && isValidId(businessId) && isValidId(saleId) && canGetBusinessSubdoc(businessId) && hasPermission(businessId, 'VIEW_SALES'));
         allow list: if (hasPermission(businessId, 'VIEW_SALES') && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
-        allow create: if isSignedIn() &&
-                         isValidId(businessId) && isValidId(saleId) &&
-                         isValidSale(incoming()) &&
-                         hasPromoReservation(businessId, saleId, incoming()) &&
-                         incoming().cashierUid == request.auth.uid &&
-                         hasSaleCreatePermissions(businessId, incoming()) &&
-                         hasBusinessTenantFields(incoming(), businessId);
+        allow create: if isSignedIn() && isValidId(businessId) && isValidId(saleId) && canCreateSale(businessId, saleId);
         allow update: if isSignedIn() &&
                          isValidId(businessId) && isValidId(saleId) &&
                          canUpdateSale(businessId, saleId);
@@ -1895,24 +2059,6 @@ service cloud.firestore {
         allow update, delete: if false;
       }
 
-      // Engine 10: Marketplace Integration Connections
-      match /integration_connections/{connectionId} {
-        allow get: if isValidId(businessId) && isValidId(connectionId) && canGetBusinessSubdoc(businessId);
-        allow list: if (isActiveMember(businessId) && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
-        allow create: if isSignedIn() && isValidId(businessId) && isValidId(connectionId) &&
-                         incoming().appKey is string && incoming().appKey.size() >= 2 && incoming().appKey.size() <= 80 &&
-                         incoming().status in ['CATALOG_ONLY', 'CONFIGURED', 'SANDBOX_TESTED', 'DISABLED'] &&
-                         incoming().updatedByUid == request.auth.uid &&
-                         isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
-                         hasAnyPermission(businessId, ['MANAGE_MARKETPLACE', 'MANAGE_SETTINGS']) &&
-                         hasBusinessTenantFields(incoming(), businessId);
-        allow update: if isSignedIn() && isValidId(businessId) && isValidId(connectionId) &&
-                         isMemberOfDoc(existing()) && immutableTenantFields() &&
-                         incoming().status in ['CATALOG_ONLY', 'CONFIGURED', 'SANDBOX_TESTED', 'DISABLED'] &&
-                         hasAnyPermission(businessId, ['MANAGE_MARKETPLACE', 'MANAGE_SETTINGS']) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'webhookUrl', 'maskedApiKey', 'lastTestResult', 'scopesSummary', 'updatedByUid', 'memberUids', 'updatedAt']);
-        allow delete: if isSignedIn() && isValidId(businessId) && isValidId(connectionId) && isBusinessOwner(businessId);
-      }
 
       // Business Suite Sales Documents (Sale Orders, Pro-forma, Delivery Challans, Recurring Invoices)
       match /sale_documents/{docId} {

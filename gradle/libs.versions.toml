@@ -45,6 +45,7 @@ mlkitTranslate = "17.0.3"
 hilt = "2.59.2"
 hiltNavigationCompose = "1.2.0"
 workRuntime = "2.10.0"
+playAppUpdate = "2.1.0"
 
 
 [libraries]
@@ -108,6 +109,8 @@ hilt-android-compiler = { group = "com.google.dagger", name = "hilt-android-comp
 androidx-hilt-navigation-compose = { group = "androidx.hilt", name = "hilt-navigation-compose", version.ref = "hiltNavigationCompose" }
 androidx-work-runtime-ktx = { group = "androidx.work", name = "work-runtime-ktx", version.ref = "workRuntime" }
 androidx-work-testing = { group = "androidx.work", name = "work-testing", version.ref = "workRuntime" }
+play-app-update = { group = "com.google.android.play", name = "app-update", version.ref = "playAppUpdate" }
+play-app-update-ktx = { group = "com.google.android.play", name = "app-update-ktx", version.ref = "playAppUpdate" }
 
 
 [plugins]

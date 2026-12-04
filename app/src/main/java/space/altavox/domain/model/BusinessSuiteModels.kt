@@ -316,6 +316,34 @@ data class GlobalAnnouncement(
     val expiresAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
+data class AppReleaseInfo(
+    @DocumentId val id: String = "",
+    val platform: String = "android",
+    val latestVersionCode: Long = 0L,
+    val latestVersionName: String = "",
+    val minSupportedVersionCode: Long = 1L,
+    val releaseChannel: String = "MAIN_CI",
+    val commitSha: String = "",
+    val releaseNotes: String = "",
+    val downloadUrl: String = "",
+    val playStoreUrl: String = "",
+    val publishedBy: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun isNewerThan(installedVersionCode: Int): Boolean =
+        latestVersionCode > installedVersionCode.toLong()
+
+    fun isBelowMinimum(installedVersionCode: Int): Boolean =
+        minSupportedVersionCode > installedVersionCode.toLong()
+
+    fun resolveUpdateUrl(): String =
+        downloadUrl.takeIf { it.startsWith("https://") }
+            ?: playStoreUrl.takeIf { it.startsWith("https://") }
+            ?: "https://play.google.com/store/apps/details?id=${AppBrand.PACKAGE_ID}"
+}
+
 data class ReturnLineItem(
     val productId: String,
     val name: String,

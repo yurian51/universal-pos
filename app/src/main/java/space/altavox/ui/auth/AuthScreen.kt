@@ -114,7 +114,7 @@ fun AuthScreen(
     LaunchedEffect(Unit) {
         withFrameNanos { }
         withFrameNanos { }
-        delay(450L)
+        delay(1200L)
         val manager = withContext(Dispatchers.IO) {
             runCatching { CredentialManager.create(context) }.getOrNull()
         }

@@ -43,6 +43,7 @@ import space.altavox.domain.finance.SaleTotals
 import space.altavox.domain.finance.TrialBalanceRow
 import space.altavox.domain.finance.SplitPaymentEntry
 import space.altavox.domain.finance.TaxCalculationType
+import space.altavox.domain.model.AppReleaseInfo
 import space.altavox.domain.model.AuditLog
 import space.altavox.domain.model.Branch
 import space.altavox.domain.model.Business
@@ -265,6 +266,7 @@ data class PosUiState(
     val inspectingDiagnosticsBusinessId: String? = null,
     val globalAnnouncements: List<GlobalAnnouncement> = emptyList(),
     val globalAnnouncementReadIds: Set<String> = emptySet(),
+    val androidRelease: AppReleaseInfo? = null,
     val businesses: List<Business> = emptyList(),
     val activeBusiness: Business? = null,
     val branches: List<Branch> = emptyList(),
@@ -363,7 +365,8 @@ private data class PlatformUiData(
     val businesses: List<Business> = emptyList(),
     val announcements: List<GlobalAnnouncement> = emptyList(),
     val readAnnouncementIds: Set<String> = emptySet(),
-    val crossTenantRulesPending: Boolean = false
+    val crossTenantRulesPending: Boolean = false,
+    val androidRelease: AppReleaseInfo? = null
 )
 
 private data class LedgerBusinessData(
@@ -417,16 +420,18 @@ class PosViewModel @AssistedInject constructor(
     private val localState = MutableStateFlow(PosLocalState())
     private val activeBizIdFlow = MutableStateFlow("")
     private val platformUiDataFlow = combine(
-        safeRepoFlow(emptyList()) { repository.observeBusinesses() },
+        safeRepoFlow(emptyList(), reportToGlobalError = true) { repository.observeBusinesses() },
         safeRepoFlow(emptyList()) { repository.observeGlobalAnnouncements() },
         safeRepoFlow(emptyList()) { repository.observeGlobalAnnouncementReadIds() },
-        repository.crossTenantRulesPending
-    ) { businesses, announcements, readIds, rulesPending ->
+        repository.crossTenantRulesPending,
+        safeRepoFlow<AppReleaseInfo?>(null) { repository.observeAndroidReleaseManifest() }
+    ) { businesses, announcements, readIds, rulesPending, androidRelease ->
         PlatformUiData(
             businesses = businesses,
             announcements = announcements,
             readAnnouncementIds = readIds.toSet(),
-            crossTenantRulesPending = rulesPending
+            crossTenantRulesPending = rulesPending,
+            androidRelease = androidRelease
         )
     }
     val serviceOrders: StateFlow<List<ServiceOrderEntity>> = activeBizIdFlow
@@ -637,15 +642,26 @@ class PosViewModel @AssistedInject constructor(
         }
     }
 
-    private fun <T> safeRepoFlow(defaultValue: T, factory: () -> Flow<T>): Flow<T> =
+    private fun <T> safeRepoFlow(
+        defaultValue: T,
+        reportToGlobalError: Boolean = false,
+        factory: () -> Flow<T>
+    ): Flow<T> =
         factory().catch { error ->
             val fsError = generateSequence(error) { it.cause }
                 .filterIsInstance<FirebaseFirestoreException>()
                 .firstOrNull()
             if (fsError == null && error is CancellationException) throw error
             val root = fsError ?: error
-            Log.w(TAG, "Firestore stream error", root)
-            localState.update { it.copy(errorMessage = root.message ?: "Data sync error") }
+            val isPermissionDenied = fsError?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+            if (isPermissionDenied) {
+                Log.w(TAG, "Firestore subcollection permission skipped (${root.message})")
+            } else {
+                Log.w(TAG, "Firestore stream error", root)
+                if (reportToGlobalError) {
+                    localState.update { it.copy(errorMessage = root.message ?: "Data sync error") }
+                }
+            }
             emit(defaultValue)
         }
 
@@ -855,6 +871,7 @@ class PosViewModel @AssistedInject constructor(
             inspectingDiagnosticsBusinessId = local.inspectingDiagnosticsBusinessId,
             globalAnnouncements = platform.announcements,
             globalAnnouncementReadIds = platform.readAnnouncementIds,
+            androidRelease = platform.androidRelease,
             businesses = platform.businesses,
             activeBusiness = activeBiz,
             branches = core.branches,
