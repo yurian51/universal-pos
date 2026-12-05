@@ -2,14 +2,14 @@
 
 This register is ordered by financial integrity, security, and operational risk. “Status” refers to the current source checkout and validation snapshot, not a production deployment.
 
-## TD-01 — Offline sale queue has no upload/acknowledgement path in the scheduled worker
+## TD-01 — Scheduled sync does not invoke the offline-sale upload/acknowledgement path
 
-- **Priority:** P0 / Critical
-- **Evidence:** `app/src/main/java/space/altavox/nativebridge/services/BackgroundSyncService.kt:26-70`
-- **Observed behavior:** The worker counts pending offline sales but drains only configured n8n outbox events.
-- **Reproduction:** Queue a sale, run `PosSyncWorker`, and inspect the local sale state and remote business sales. The worker reports the pending count without committing/acknowledging the sale.
-- **Impact:** Cross-device sales and stock can diverge; the UI may imply sync without durable server acknowledgement.
-- **Remediation:** Add a server-authoritative sale-sync endpoint and durable idempotency/reconciliation state machine. Never delete or acknowledge a local sale before a matching server receipt.
+- **Priority:** P1 / High
+- **Evidence:** `BackgroundSyncService.kt:26-70`; `PosRepository.kt:4213-4320`; `PosViewModel.kt:2593-2627`
+- **Observed behavior:** Foreground sync processes queued sales through `syncPendingOfflineSales`, while `PosSyncWorker` only drains the n8n outbox and reports queued sale counts.
+- **Reproduction:** Queue a sale and run the scheduled worker; compare it with the foreground sync action.
+- **Impact:** Queued sales are not retried by the scheduled worker and can remain unsynchronized after app termination or unattended reconnection.
+- **Remediation:** Invoke one shared server-authoritative sale-sync pipeline from both foreground and WorkManager execution. Never acknowledge or delete a local sale before a matching server receipt.
 - **Verification:** Worker integration tests cover retry, app restart, duplicate submission, timeout-after-commit, and stock conflict.
 - **Status:** Open.
 
@@ -46,16 +46,16 @@ This register is ordered by financial integrity, security, and operational risk.
 - **Verification:** CI validates each migration path, row counts, indexes, and referential/data integrity.
 - **Status:** Open.
 
-## TD-05 — Firebase emulator rules suite has not passed in this environment
+## TD-05 — Firestore emulator dependencies must be restored before local rule tests
 
 - **Priority:** P1 / Medium
 - **Evidence:** `firestore.test.js`, root `package.json`
-- **Observed behavior:** Emulator launched; tests stopped before assertions because `@firebase/rules-unit-testing` was missing locally.
-- **Reproduction:** Run the rules emulator command before restoring root npm dependencies.
-- **Impact:** No current pass evidence for Firestore rule changes.
-- **Remediation:** Run `npm ci` from the repository root and rerun the configured emulator command. Preserve failures and fix them rather than skipping tests.
-- **Verification:** Full rules suite passes after clean install.
-- **Status:** Blocked pending dependency restore and rerun.
+- **Observed behavior:** The first test attempt stopped before assertions because `@firebase/rules-unit-testing` was missing locally; after `npm ci`, the suite passed 35/35.
+- **Reproduction:** Remove/omit installed root dependencies, then run the rules emulator command.
+- **Impact:** Local rule tests are not runnable until locked dependencies are restored; CI has an `npm ci` step.
+- **Remediation:** Keep dependency restoration before running the emulator test command.
+- **Verification:** `npx --yes firebase-tools@13.35.1 emulators:exec --only firestore --project demo-no-project "node --test firestore.test.js"` passed 35 tests.
+- **Status:** Closed for this checkout; dependency bootstrap requirement documented.
 
 ## TD-06 — Firebase runtime configuration is unavailable in this checkout
 
@@ -79,13 +79,24 @@ This register is ordered by financial integrity, security, and operational risk.
 - **Verification:** CI and local Flutter analyzer/tests pass with the pinned SDK.
 - **Status:** Blocked by missing toolchain.
 
-## TD-08 — Root documentation overstated offline sync and used stale Room version
+## TD-08 — Root documentation overstated scheduled offline sync and used stale Room version
 
 - **Priority:** P2 / Medium
-- **Evidence:** Prior root `README.md` described Room v8 and implied queued offline sale synchronization; current implementation is Room v16 and the worker does not upload sales.
-- **Observed behavior:** Documentation was inconsistent with source.
+- **Evidence:** Prior root `README.md` described Room v8 and implied queued offline sale synchronization; current implementation is Room v16 and the scheduled worker does not upload sales.
+- **Observed behavior:** Documentation was inconsistent with source: foreground sale sync exists, but scheduled WorkManager sale sync does not.
 - **Reproduction:** Compare the former README claims with `AppDatabase.kt` and `BackgroundSyncService.kt`.
 - **Impact:** Operators and developers can assume a sale was synchronized when only locally queued.
-- **Remediation:** README now identifies Room v16 and explicitly says offline sale upload is incomplete; the older root audit report is marked historical.
+- **Remediation:** README now identifies Room v16 and distinguishes foreground sale sync from scheduled outbox-only work; superseded architecture/acceptance snapshots link to the current audit.
 - **Verification:** Review public feature descriptions against this matrix after every release.
 - **Status:** Documentation correction made; underlying TD-01 remains open.
+
+## TD-09 — High-severity advisories in development dependencies
+
+- **Priority:** P2 / Medium
+- **Evidence:** Root `package.json:11-15`; `npm audit` output for `@grpc/grpc-js` and `websocket-driver`.
+- **Observed behavior:** Full `npm audit` reports 6 high-severity transitive dev-dependency advisories; `npm audit --omit=dev --audit-level=high` reports 0 vulnerabilities.
+- **Reproduction:** From the repository root, run `npm ci`, then `npm audit`.
+- **Impact:** Development and CI environments can be exposed if vulnerable packages process untrusted data.
+- **Remediation:** Update compatible dev dependency versions/lockfile without forced major downgrade; track any remaining advisory with an explicit expiry.
+- **Verification:** Full audit is clean or accepted residual risk is documented; Firestore rule tests pass after updates.
+- **Status:** Open.

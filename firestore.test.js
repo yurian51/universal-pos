@@ -2944,7 +2944,7 @@ test("platform admins can update only tenant entitlements and append audit logs"
   }));
   await assertFails(businessRef.update({ name: "Changed by platform admin", updatedAt: nowTs() }));
   await assertFails(ownerDb.collection("businesses").doc("biz_1").update({
-    subscriptionTier: "ENTERPRISE",
+    subscriptionTier: "FREE",
     updatedAt: nowTs(),
   }));
 

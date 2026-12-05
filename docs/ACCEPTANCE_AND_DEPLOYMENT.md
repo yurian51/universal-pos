@@ -3,6 +3,8 @@
 **Developed by Altavox Tech** · [https://altavox.space](https://altavox.space)  
 **Application ID:** `space.altavox.universalpos` | **Version:** `1.0.0` (`versionCode = 1`) | **Min SDK:** 26 | **Target SDK:** 36
 
+> Historical verification snapshot: the Room version and test results below predate the current checkout. Use [the current audit](./audit/ARCHITECTURE_AUDIT.md) and [feature matrix](./audit/FEATURE_COMPLETENESS_MATRIX.md) for present status.
+
 ---
 
 ## 1. Acceptance Criteria Verification Matrix

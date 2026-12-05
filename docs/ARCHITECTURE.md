@@ -1,5 +1,7 @@
 # Universal POS — Business Operating Intelligence Architecture
 
+> Historical architecture diagram. The current Android Room schema is v16 and the current feature/validation status is maintained in [the current audit](./audit/ARCHITECTURE_AUDIT.md).
+
 ## 1. System Overview (Android Client + Firebase Runtime + Companion Blueprints)
 
 ```

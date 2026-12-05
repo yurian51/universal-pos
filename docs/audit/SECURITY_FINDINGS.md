@@ -34,18 +34,31 @@ The Android Kotlin compile passed. The Cloud Functions unit suite passed 29 test
 - **Verification method:** Maintainer confirms Console restrictions/rotation and CI secret scanning passes on the full relevant history.
 - **Current status:** External maintainer action required; no privileged credential was observed in this review.
 
-### S-03 — Firestore rules verification is blocked in this environment
+### S-03 — Firestore rule tests initially lacked installed test dependencies
 
 - **Finding ID:** S-03
 - **Severity:** Medium (verification gap)
 - **File path:** `firestore.rules`, `firestore.test.js`, `package.json`
 - **Relevant lines:** `package.json:13`; `firestore.test.js:5` and `firestore.test.js:2923-2962`
-- **Actual observed behavior:** The Firestore emulator started, but `node --test firestore.test.js` failed before assertions with `Cannot find module '@firebase/rules-unit-testing'`. Rules coverage therefore remains unverified for this worktree.
+- **Actual observed behavior:** The first emulator run failed before assertions with `Cannot find module '@firebase/rules-unit-testing'`. After `npm ci`, the complete Firestore emulator suite passed: 35 passed, 0 failed.
 - **Reproduction procedure:** Run `npx --yes firebase-tools@13.35.1 emulators:exec --only firestore --project demo-no-project "node --test firestore.test.js"` in the current environment without restoring root npm dependencies.
 - **Business impact:** Recent tenant and platform-entitlement rule changes lack a passing emulator result in this validation session; a compile or Functions unit test does not prove Firestore rule behavior.
-- **Recommended correction:** Restore the exact root lockfile dependencies with `npm ci`, rerun the emulator suite, and fix any assertion or rules compilation failures.
-- **Verification method:** Full Firestore emulator test suite passes from a clean dependency install, including cross-tenant denials, active-member checks, and platform entitlement field restrictions.
-- **Current status:** Blocked by missing local dependency; not evidence of a rules bypass.
+- **Recommended correction:** Keep the root lockfile and emulator test command in CI; rerun from a clean dependency install after future rule changes.
+- **Verification method:** `npx --yes firebase-tools@13.35.1 emulators:exec --only firestore --project demo-no-project "node --test firestore.test.js"`; includes cross-tenant denials, active-member checks, and platform entitlement field restrictions.
+- **Current status:** Closed for this checkout after dependencies were restored and all 35 rules tests passed. The initial local dependency issue was not evidence of a rules bypass.
+
+### S-04 — High-severity advisories remain in the root development dependency tree
+
+- **Finding ID:** S-04
+- **Severity:** Medium (development/test tooling; production dependency audit is clean)
+- **File path:** `package.json`, `package-lock.json`
+- **Relevant lines:** `package.json:11-15`
+- **Actual observed behavior:** `npm audit` reported 6 high-severity advisories in transitive development dependencies, including `@grpc/grpc-js` via Firebase Firestore and `websocket-driver`. `npm audit --omit=dev --audit-level=high` reported 0 production dependency vulnerabilities.
+- **Reproduction procedure:** Run `npm ci`, then run `npm audit` and `npm audit --omit=dev --audit-level=high` from the repository root.
+- **Business impact:** Vulnerable test/development dependencies can affect developer workstations or CI if exposed to untrusted input; they are not included in the audited production dependency set.
+- **Recommended correction:** Upgrade the compatible development dependency chain and refresh the lockfile. Do not apply a forced major downgrade of Firebase merely to suppress advisories.
+- **Verification method:** `npm audit` reports no high/critical advisories, or each remaining dev-only advisory has an explicit, time-bound accepted risk; Firestore tests still pass.
+- **Current status:** Open; production-only dependency audit passed.
 
 ## Controls observed
 

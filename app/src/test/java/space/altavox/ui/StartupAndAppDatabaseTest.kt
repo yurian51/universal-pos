@@ -1,12 +1,13 @@
 package space.altavox.ui
 
 import android.content.Context
-import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
@@ -218,17 +219,17 @@ class StartupAndAppDatabaseTest {
         composeRule.onNodeWithTag("auth_email_input").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("auth_password_input").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("email_password_auth_button").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Sign in with phone", substring = true).assertDoesNotExist()
-        composeRule.onNodeWithText("Sign in with Facebook", substring = true).assertDoesNotExist()
-        composeRule.onNodeWithText("verified email", substring = true).assertDoesNotExist()
-        composeRule.onNodeWithText("Universal POS").performScrollTo().assertIsDisplayed()
+        composeRule.onAllNodesWithText("Sign in with phone", substring = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("Sign in with Facebook", substring = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("verified email", substring = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("Universal POS").get(1).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Developed by Altavox Tech").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Secured by Google Sign-In", substring = true).assertDoesNotExist()
+        composeRule.onAllNodesWithText("Secured by Google Sign-In", substring = true).assertCountEquals(0)
 
         composeRule.onNodeWithTag("auth_tab_sign_up").performScrollTo().performClick()
         composeRule.onNodeWithTag("auth_confirm_password_input").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Sign up with Google").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Sign up with phone", substring = true).assertDoesNotExist()
+        composeRule.onAllNodesWithText("Sign up with phone", substring = true).assertCountEquals(0)
     }
 
     @Test

@@ -20,8 +20,9 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * WorkManager [CoroutineWorker] responsible for draining queued offline Room/SQLite
- * records toward remote Firebase/API endpoints when connectivity constraints are met.
+ * WorkManager worker for draining configured automation outbox events.
+ * Offline sales use the foreground repository sync path; this worker currently
+ * reports their pending count but does not submit them.
  */
 class PosSyncWorker(
     appContext: Context,
@@ -94,8 +95,7 @@ class PosSyncWorker(
 }
 
 /**
- * Reliable WorkManager-backed background synchronization scheduler coordinating
- * local Room/SQLite caches and outbox queues with remote Firebase/API services.
+ * WorkManager-backed scheduler for connectivity-constrained outbox delivery.
  */
 @Singleton
 class BackgroundSyncService @Inject constructor(

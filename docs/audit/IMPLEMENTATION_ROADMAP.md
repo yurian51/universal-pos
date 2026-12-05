@@ -18,10 +18,10 @@ The roadmap favors merchant data integrity and secure operation before adding mo
 - **Acceptance:** Forged signature rejected; exact/concurrent replay applies once; callback after process restart reconciles; refund and partial refund are ledger-consistent.
 - **External dependencies:** Provider merchant accounts, callback URLs, credentials, and provider sandbox/live approvals.
 
-### 3. Re-run security rules validation and preserve coverage
+### 3. Preserve security rules validation
 
-- **Work:** `npm ci`, run the Firestore emulator suite, address any failing assertion or rules compilation issue; retain tenant-isolation, membership lifecycle, role escalation, and platform entitlement tests.
-- **Acceptance:** Clean-install test command passes, including all added tests; no security gate is disabled.
+- **Work:** Keep `npm ci` and the Firestore emulator suite as required checks; retain tenant-isolation, membership lifecycle, role escalation, and platform entitlement tests.
+- **Acceptance:** The current suite passes 35 tests after clean dependency restore; future changes preserve that result and no security gate is disabled.
 
 ## P1 — Accounting and data preservation
 
@@ -63,7 +63,7 @@ The roadmap favors merchant data integrity and secure operation before adding mo
 - Android Kotlin compile: passed in this snapshot.
 - Firebase Android configuration: missing; obtain it through the protected build workflow before runtime/release validation.
 - Functions tests: 29 passed; 3 emulator-dependent tests skipped.
-- Firestore rules tests: blocked by missing installed root test dependency; restore with `npm ci` and rerun.
+- Firestore rules tests: 35 passed after restoring dependencies with `npm ci`.
 - Flutter checks: blocked by missing Flutter CLI.
-- Autopilot unit test: result pending in the audit snapshot; update the matrix after completion.
+- Autopilot unit test: 5 passed.
 - No deployment or production readiness claim is made. Do not release until P0 gates and required external configuration are verified.

@@ -26,22 +26,23 @@ The audit examined the Android runtime and current database/sync/payment code, F
 |---|---|
 | `:app:compileDebugKotlin --no-daemon` | Passed. Gradle warned that `google-services.json` is missing; a Kotlin compile does not validate Firebase runtime configuration. |
 | `functions` `npm test` | 29 passed, 0 failed, 3 emulator-dependent tests skipped. |
-| Targeted `BusinessAutopilotEngineTest` | Started; result is pending in this audit snapshot. |
-| Firestore emulator tests | Emulator started, but the test process failed to load `@firebase/rules-unit-testing`; root npm dependencies must be restored before this suite can verify the rules. |
+| Targeted `BusinessAutopilotEngineTest` | 5 passed. |
+| Focused Room and staff governance tests | 10 passed (6 startup/database tests and 4 staff-governance Compose tests). The Gradle test timeout was raised from 2 to 10 minutes so the selected Robolectric tests can complete. |
+| Firestore emulator tests | 35 passed, 0 failed after restoring root npm dependencies. |
 | Flutter analyze/tests | Not run: `flutter` is not available on the current PATH. |
 
 Do not treat the older root-level architecture report's historical test totals or Room version as current validation. This report supersedes that snapshot for the current worktree.
 
 ## Findings
 
-### A-01 — Offline sale queue is not drained by the scheduled sync worker
+### A-01 — Scheduled sync omits the foreground offline-sale synchronization path
 
-- **Severity:** Critical / P0
-- **File and lines:** `app/src/main/java/space/altavox/nativebridge/services/BackgroundSyncService.kt:26-70`
-- **Observed behavior:** `PosSyncWorker` reads queued sales and includes their count in its result, but the remote flush call is only `eventBus.drainPendingToN8n(...)` for outbox events. The worker does not submit queued sales or mark them acknowledged.
-- **Reproduction:** Queue an offline sale for a business, run that business's WorkManager sync request with a configured n8n endpoint, and inspect the worker's result and sale queue. The worker reports the pending count; no sale upload/ack path is present in this worker.
-- **Business impact:** A merchant can mistake a queued sale for a synchronized sale. Central inventory, sales reporting, and reconciliation can remain stale across devices.
-- **Recommended correction:** Implement a server-authoritative, idempotent sale-sync endpoint with durable transaction IDs, stock validation, server acknowledgement, retry/dead-letter states, and explicit reconciliation for conflicts. Retain the local record until the server confirms the exact transaction.
+- **Severity:** High / P1
+- **File and lines:** `app/src/main/java/space/altavox/nativebridge/services/BackgroundSyncService.kt:26-70`; `app/src/main/java/space/altavox/data/remote/PosRepository.kt:4213-4320`; `app/src/main/java/space/altavox/ui/PosViewModel.kt:2593-2627`
+- **Observed behavior:** `PosSyncWorker` reads queued sales and includes their count in its result, but drains only configured n8n outbox events. A separate foreground `syncOfflineQueueNow()` path invokes `PosRepository.syncPendingOfflineSales(...)`, which commits through `completeSaleAtomic` and updates queue state.
+- **Reproduction:** Queue an offline sale and run its WorkManager sync request; the worker does not invoke the sale repository path. Then trigger the app's foreground sync action while online and inspect the sale submission result and local queue status.
+- **Business impact:** Scheduled background retries do not provide end-to-end sale synchronization. Sales remain queued until the foreground path runs, reducing recovery reliability after app termination or unattended reconnection.
+- **Recommended correction:** Share one server-authoritative, idempotent sale-sync pipeline between foreground and WorkManager paths, with durable transaction IDs, server acknowledgement, retry/dead-letter states, and explicit conflict reconciliation. Retain the local record until the server confirms the exact transaction.
 - **Verification:** Add worker/repository integration tests for online sync, duplicate retry, server timeout after commit, app restart, and conflicting stock; confirm server and local records reconcile.
 - **Status:** Open.
 
