@@ -1,9 +1,81 @@
 const { initializeApp } = require("firebase-admin/app");
 const { FieldValue, Timestamp, getFirestore } = require("firebase-admin/firestore");
 const { HttpsError, onCall } = require("firebase-functions/v2/https");
+const {
+  attemptOutcome, hashManagerPin, isLockedOut, isValidBusinessId, isValidManagerPin, matchesManagerPin
+} = require("./manager-pin");
 
 initializeApp();
 const db = getFirestore(undefined, "ai-studio-android-universa-faa3f273-73f6-4e4b-835b-a5c998f61f48");
+
+const MANAGER_ROLES = ["ORGANIZATION_OWNER", "BUSINESS_OWNER", "SUPER_ADMIN"];
+
+function managerPinRef(businessId) {
+  return db.collection("businesses").doc(businessId).collection("security").doc("manager_pin");
+}
+
+async function requireBusinessMember(uid, businessId, { settingsAccess = false } = {}) {
+  const businessRef = db.collection("businesses").doc(businessId);
+  const [business, member] = await Promise.all([
+    businessRef.get(),
+    businessRef.collection("members").doc(uid).get()
+  ]);
+  if (!business.exists) throw new HttpsError("not-found", "Business not found.");
+  if (business.data().ownerId === uid) return;
+
+  const memberData = member.exists ? member.data() : null;
+  if (memberData?.isActive !== true) {
+    throw new HttpsError("permission-denied", "You are not an active member of this business.");
+  }
+  if (!settingsAccess) return;
+
+  const hasSettingsAccess = MANAGER_ROLES.includes(memberData.role) ||
+    (Array.isArray(memberData.permissions) && memberData.permissions.includes("MANAGE_SETTINGS"));
+  if (!hasSettingsAccess) {
+    throw new HttpsError("permission-denied", "Changing the manager PIN requires settings access.");
+  }
+}
+
+exports.setManagerOverridePin = onCall({ region: "us-central1" }, async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError("unauthenticated", "Sign in to change the manager PIN.");
+  const { businessId, pin } = request.data ?? {};
+  if (!isValidBusinessId(businessId)) throw new HttpsError("invalid-argument", "A valid businessId is required.");
+  if (!isValidManagerPin(pin)) throw new HttpsError("invalid-argument", "Manager PIN must be 4 to 8 digits.");
+
+  await requireBusinessMember(uid, businessId, { settingsAccess: true });
+  const record = await hashManagerPin(pin);
+  const batch = db.batch();
+  batch.set(managerPinRef(businessId), { ...record, updatedBy: uid, updatedAt: FieldValue.serverTimestamp() });
+  batch.update(db.collection("businesses").doc(businessId), { managerOverridePin: FieldValue.delete() });
+  await batch.commit();
+  return { configured: true };
+});
+
+exports.verifyManagerOverridePin = onCall({ region: "us-central1" }, async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError("unauthenticated", "Sign in to authorize this action.");
+  const { businessId, pin } = request.data ?? {};
+  if (!isValidBusinessId(businessId)) throw new HttpsError("invalid-argument", "A valid businessId is required.");
+  if (!isValidManagerPin(pin)) return { approved: false };
+
+  await requireBusinessMember(uid, businessId);
+  const ref = managerPinRef(businessId);
+  return db.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(ref);
+    if (!snapshot.exists) {
+      throw new HttpsError("failed-precondition", "Manager PIN is not set. Ask the business owner to set it in Settings.");
+    }
+    const record = snapshot.data();
+    const nowMs = Date.now();
+    if (isLockedOut(record, nowMs)) {
+      throw new HttpsError("resource-exhausted", "Too many incorrect attempts. Try again in 15 minutes.");
+    }
+    const matched = await matchesManagerPin(pin, record);
+    transaction.set(ref, attemptOutcome(record, matched, nowMs), { merge: true });
+    return { approved: matched };
+  });
+});
 
 async function listActiveBusinessIds(firestore, uid) {
   const members = await firestore.collectionGroup("members")

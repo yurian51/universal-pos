@@ -1102,6 +1102,11 @@ service cloud.firestore {
         allow read, write: if false;
       }
 
+      // Manager override PIN verifier. Written and checked only by Cloud Functions.
+      match /security/{docId} {
+        allow read, write: if false;
+      }
+
       // Branches
       match /branches/{branchId} {
         allow get: if isValidId(businessId) && isValidId(branchId) && canGetBusinessSubdoc(businessId);
