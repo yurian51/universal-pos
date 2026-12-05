@@ -9,6 +9,8 @@
 - Adds an Android Jetpack Compose screen with live QR preview, three editing levels, preset selection, custom palette and module-shape controls; primary workflow labels support Swahili and English.
 - Saves the selected design in device-local preferences namespaced by the active business ID, so switching tenants does not overwrite another tenant's local design.
 - Adds a non-PII certificate QR reference payload. The subject's display name is deliberately excluded.
+- Adds a tenant-scoped Certificate Studio with five visual themes, live certificate preview, editable issuer/recipient/title/date fields, QR reference generation, local draft persistence and Android share-sheet support for the verification reference.
+- Adds unit coverage for certificate payload privacy, tenant binding, record-detail integrity and required identifiers.
 
 ## Tenant isolation contract
 
@@ -16,7 +18,9 @@ The catalog is immutable shared product data. A selected design and all customiz
 
 ## Important implementation boundaries
 
-- The Android screen and tenant-isolated local preferences are now present. Cloud synchronization of creative settings, certificate record management, public verification endpoints, document export/share flows and integration into receipts/invoices remain outstanding.
+- QR design choices and the latest certificate draft are stored in device-local preferences namespaced by tenant ID. They are not yet synced to the cloud or encrypted as tenant records.
+- Certificate Studio currently creates a preview and a deterministic reference payload; it is not a full certificate issuance ledger. PNG/PDF export, server-backed verification, certificate lifecycle management and invoice/receipt integration remain outstanding.
+- The share action shares the verification reference as text; it does not yet export a print-ready certificate file.
 - The certificate digest is a deterministic integrity reference, not a digital signature. A production verification service must authenticate the issuer and status using server-controlled records; a client-generated SHA-256 digest alone must not be presented as proof of authenticity.
 - QR artwork is not a substitute for QR validation. Every export path must preserve the quiet zone, strong foreground/background contrast, adequate physical size and a scanner-tested payload.
 - Existing receipt/product QR formats and invoice rendering are not changed in this phase.
@@ -25,5 +29,6 @@ The catalog is immutable shared product data. A selected design and all customiz
 
 1. Promote tenant-scoped design preferences from device-local storage to encrypted/synced tenant settings with Firestore rules and conflict-safe offline synchronization.
 2. Add logo/image import, file export/share, and scanner-based QR regression tests across representative Android devices and print sizes.
-3. Add certificate, membership, employee ID and business-document records with a server-backed verification lifecycle.
-4. Integrate selected tenant styles into receipts, invoices, labels and digital identity exports, with regression tests for existing QR payloads.
+3. Extend Certificate Studio into a full certificate register with server-backed verification, revocation/expiry lifecycle and print-ready PNG/PDF export.
+4. Add membership, employee ID and business-document studios with reusable tenant-scoped templates.
+5. Integrate selected tenant styles into receipts, invoices, labels and digital identity exports, with regression tests for existing QR payloads.
