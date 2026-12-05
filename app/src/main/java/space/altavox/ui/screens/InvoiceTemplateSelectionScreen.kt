@@ -616,7 +616,7 @@ fun InvoiceTemplateSelectionScreen(
 }
 
 @Composable
-private fun TemplateWireframeCard(
+internal fun TemplateWireframeCard(
     style: UniversalInvoiceTemplateStyle,
     selected: Boolean,
     accentColor: Color,

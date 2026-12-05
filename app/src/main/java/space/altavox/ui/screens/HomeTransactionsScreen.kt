@@ -770,13 +770,22 @@ private fun SaleTransactionCard(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(if (isSwahili) "Chagua muonekano wa risiti kwanza" else "Choose the receipt layout first")
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        if (isSwahili) "Gusa muundo wa kuona chini, kisha chagua PDF, PNG au JPG." else "Tap a visual layout below, then choose PDF, PNG or JPG.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = LocalPosColors.current.mutedText
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         UniversalInvoiceTemplateStyle.entries.forEach { style ->
-                            FilterChip(
+                            TemplateWireframeCard(
+                                style = style,
                                 selected = selectedTemplateStyle == style,
+                                accentColor = MaterialTheme.colorScheme.primary,
+                                isSw = isSwahili,
                                 onClick = { selectedTemplateStyle = style },
-                                label = { Text(if (isSwahili) style.swahiliName else style.displayName) },
-                                modifier = Modifier.testTag("share_template_${style.code}")
                             )
                         }
                     }

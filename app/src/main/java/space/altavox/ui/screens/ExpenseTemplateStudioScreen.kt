@@ -536,10 +536,28 @@ fun ExpenseTemplateStudioScreen(
                 ) {
                     Column(
                         modifier = Modifier
-                            .horizontalScroll(rememberScrollState())
                             .padding(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(biz.name.ifBlank { "Universal POS" }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text(if (isSw) "MCHANGANUO WA MATUMIZI • ONYESHO HALISI" else "EXPENSE REGISTER • REAL FORMAT PREVIEW", style = MaterialTheme.typography.labelSmall, color = brandAccentColor)
+                            }
+                            Surface(shape = RoundedCornerShape(6.dp), color = brandAccentColor.copy(alpha = 0.12f)) {
+                                Text(biz.currency.ifBlank { "TZS" }, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = brandAccentColor)
+                            }
+                        }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
                         Row(
                             modifier = Modifier
                                 .background(brandAccentColor, RoundedCornerShape(6.dp))

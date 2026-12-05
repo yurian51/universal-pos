@@ -121,6 +121,7 @@ import space.altavox.domain.inventory.InventoryExpiryStatus
 import space.altavox.domain.inventory.ProductImportValidationEngine
 import space.altavox.domain.inventory.ProductImportValidationResult
 import space.altavox.domain.model.Business
+import space.altavox.domain.model.BusinessCategoryCatalog
 import space.altavox.domain.model.BusinessServiceCatalog
 import space.altavox.domain.model.IndustryProfile
 import space.altavox.domain.model.PosPermission
@@ -1532,6 +1533,7 @@ fun InventoryScreen(
             defaultTaxBps = state.activeBusiness?.taxRateBps ?: 1800L,
             pharmacyEnabled = state.activeBusiness?.enablePharmacyModule == true,
             industryProfiles = BusinessDnaEngine.activeProfiles(state.activeBusiness),
+            businessCategory = state.activeBusiness?.businessCategory.orEmpty(),
             categoryOptions = state.products.map { it.category.trim() }.filter { it.isNotBlank() }.distinct().sorted(),
             unitOptions = state.products.map { it.unit.trim() }.filter { it.isNotBlank() }.distinct().sorted(),
             existingProducts = state.products,
@@ -2262,6 +2264,7 @@ private fun ProductEditorDialog(
     defaultTaxBps: Long,
     pharmacyEnabled: Boolean,
     industryProfiles: Set<IndustryProfile>,
+    businessCategory: String,
     categoryOptions: List<String>,
     unitOptions: List<String>,
     existingProducts: List<Product>,
@@ -2641,8 +2644,9 @@ private fun ProductEditorDialog(
                     OutlinedTextField(value = description, onValueChange = { description = it.take(500) }, label = { Text("Service description (optional)") }, minLines = 2, modifier = Modifier.fillMaxWidth().testTag("service_description_input"))
                     OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Service category") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Text("Service unit", style = MaterialTheme.typography.labelSmall)
-                    val profileServiceUnits = remember(industryProfiles) {
-                        BusinessServiceCatalog.supportedUnitsForProfiles(industryProfiles)
+                    val profileServiceUnits = remember(industryProfiles, businessCategory) {
+                        (BusinessServiceCatalog.supportedUnitsForProfiles(industryProfiles) +
+                            BusinessCategoryCatalog.supportedUnits(businessCategory)).distinct()
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         profileServiceUnits.forEach { option ->
@@ -2997,7 +3001,10 @@ private fun ProductEditorDialog(
                             category = category.trim().ifBlank { "General" },
                             brand = brand.trim(),
                             unit = if (itemType == "SERVICE") {
-                                BusinessServiceCatalog.normalizeServiceUnit(serviceUnit, industryProfiles)
+                                val normalized = BusinessServiceCatalog.normalizeServiceUnit(serviceUnit, industryProfiles)
+                                if (normalized == "Service" && serviceUnit.isNotBlank()) {
+                                    serviceUnit.trim().take(40)
+                                } else normalized
                             } else unit.trim().ifBlank { "Pcs" },
                             purchasePriceMinor = if (itemType == "SERVICE") 0L else buy,
                             sellingPriceMinor = sell,
