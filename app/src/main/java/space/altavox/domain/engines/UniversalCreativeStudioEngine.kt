@@ -9,18 +9,26 @@ data class CreativeCertificateRecord(val certificateId:String,val issuerBusiness
 /** Tenant-neutral catalog and offline renderer. Persist selections against the active business. */
 object UniversalCreativeStudioEngine {
  private val hexColor=Regex("^#[0-9A-Fa-f]{6}$")
+ private fun luminance(hex:String):Double {
+  val rgb=hex.substring(1).chunked(2).map { it.toInt(16)/255.0 }.map { if(it<=0.04045) it/12.92 else Math.pow((it+0.055)/1.055,2.4) }
+  return 0.2126*rgb[0]+0.7152*rgb[1]+0.0722*rgb[2]
+ }
+ private fun contrastRatio(a:String,b:String):Double {
+  val x=luminance(a);val y=luminance(b)
+  return (maxOf(x,y)+0.05)/(minOf(x,y)+0.05)
+ }
  val templates=listOf(
   CreativeQrTemplate("classic_mono","Classic Mono",CreativeTemplateCategory.CLASSIC,"#111827","#111827","#FFFFFF",CreativeQrModuleStyle.SQUARE,"High-contrast black and white"),
-  CreativeQrTemplate("ocean_dots","Ocean Dots",CreativeTemplateCategory.CREATIVE,"#22D3EE","#2563EB","#FFFFFF",CreativeQrModuleStyle.DOTS,"Cyan-to-blue dotted modules"),
-  CreativeQrTemplate("aurora","Aurora Gradient",CreativeTemplateCategory.CREATIVE,"#06B6D4","#A78BFA","#FFFFFF",CreativeQrModuleStyle.ROUNDED,"Cool multicolor gradient"),
+  CreativeQrTemplate("ocean_dots","Ocean Dots",CreativeTemplateCategory.CREATIVE,"#0E7490","#1D4ED8","#FFFFFF",CreativeQrModuleStyle.DOTS,"Cyan-to-blue dotted modules"),
+  CreativeQrTemplate("aurora","Aurora Gradient",CreativeTemplateCategory.CREATIVE,"#0E7490","#6D28D9","#FFFFFF",CreativeQrModuleStyle.ROUNDED,"Cool multicolor gradient"),
   CreativeQrTemplate("royal_gold","Royal Gold",CreativeTemplateCategory.PREMIUM,"#FDE68A","#B7791F","#111111",CreativeQrModuleStyle.ROUNDED,"Gold on deep charcoal"),
   CreativeQrTemplate("corporate_navy","Corporate Navy",CreativeTemplateCategory.CORPORATE,"#0F172A","#2563EB","#FFFFFF",CreativeQrModuleStyle.SQUARE,"Formal corporate identity"),
   CreativeQrTemplate("emerald","Emerald Business",CreativeTemplateCategory.CORPORATE,"#065F46","#10B981","#FFFFFF",CreativeQrModuleStyle.ROUNDED,"Green business palette"),
   CreativeQrTemplate("ruby","Ruby Accent",CreativeTemplateCategory.PREMIUM,"#7F1D1D","#EF4444","#FFFFFF",CreativeQrModuleStyle.ROUNDED,"Warm premium red"),
-  CreativeQrTemplate("violet_neon","Violet Neon",CreativeTemplateCategory.FUTURISTIC,"#7C3AED","#22D3EE","#0B1020",CreativeQrModuleStyle.DOTS,"Neon-inspired dark treatment"),
+  CreativeQrTemplate("violet_neon","Violet Neon",CreativeTemplateCategory.FUTURISTIC,"#C4B5FD","#67E8F9","#0B1020",CreativeQrModuleStyle.DOTS,"Neon-inspired dark treatment"),
   CreativeQrTemplate("slate_minimal","Slate Minimal",CreativeTemplateCategory.CLASSIC,"#334155","#64748B","#F8FAFC",CreativeQrModuleStyle.ROUNDED,"Quiet neutral palette"),
   CreativeQrTemplate("sunrise","African Sunrise",CreativeTemplateCategory.CREATIVE,"#B45309","#DC2626","#FFFDF7",CreativeQrModuleStyle.DOTS,"Warm earth-inspired palette"),
-  CreativeQrTemplate("ice_blue","Ice Blue",CreativeTemplateCategory.CORPORATE,"#0284C7","#7DD3FC","#FFFFFF",CreativeQrModuleStyle.ROUNDED,"Light blue corporate palette"),
+  CreativeQrTemplate("ice_blue","Ice Blue",CreativeTemplateCategory.CORPORATE,"#0369A1","#075985","#FFFFFF",CreativeQrModuleStyle.ROUNDED,"Light blue corporate palette"),
   CreativeQrTemplate("obsidian_luxe","Obsidian Luxe",CreativeTemplateCategory.PREMIUM,"#FBBF24","#F59E0B","#09090B",CreativeQrModuleStyle.SQUARE,"Black and amber premium palette")
  )
  fun template(id:String)=templates.firstOrNull{it.id==id}
@@ -30,6 +38,8 @@ object UniversalCreativeStudioEngine {
   if(!hexColor.matches(d.foregroundStart))add("Invalid start color")
   if(!hexColor.matches(d.foregroundEnd))add("Invalid end color")
   if(!hexColor.matches(d.background))add("Invalid background color")
+  if(hexColor.matches(d.foregroundStart)&&hexColor.matches(d.background)&&contrastRatio(d.foregroundStart,d.background)<4.5)add("Start color contrast is too low for reliable scanning")
+  if(hexColor.matches(d.foregroundEnd)&&hexColor.matches(d.background)&&contrastRatio(d.foregroundEnd,d.background)<4.5)add("End color contrast is too low for reliable scanning")
   if(d.quietZoneModules !in 4..12)add("Quiet zone must be between 4 and 12 modules")
   if(d.centerLabel.length>32)add("Center label is too long")
  }
