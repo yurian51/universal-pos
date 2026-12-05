@@ -182,6 +182,8 @@ import space.altavox.ui.screens.engines.ProfitProtectionScreen
 import space.altavox.ui.screens.engines.PulseStudioScreen
 import space.altavox.BuildConfig
 import space.altavox.ui.screens.engines.TreasuryCommandScreen
+import space.altavox.ui.screens.engines.UniversalCreativeStudioScreen
+import space.altavox.ui.screens.engines.CertificateStudioScreen
 import space.altavox.ui.screens.engines.VoiceCommerceDialog
 import space.altavox.ui.theme.LocalPosColors
 import space.altavox.ui.update.AppUpdateCoordinator
@@ -232,6 +234,8 @@ enum class PosNavDestination(
     COMMAND_CENTER(Icons.Filled.Forum, NavGroup.COMMUNICATION, "Chat"),
     HEALTH_MARKET(Icons.Filled.Favorite, NavGroup.PLATFORM, "Health & Apps"),
     IDENTITY_HUB(Icons.Filled.QrCode2, NavGroup.PLATFORM, "QR & Warranty"),
+    CREATIVE_STUDIO(Icons.Filled.AutoAwesome, NavGroup.PLATFORM, "Creative Studio"),
+    CERTIFICATE_STUDIO(Icons.Filled.CheckCircle, NavGroup.PLATFORM, "Certificate Studio"),
     AUTOMATION(Icons.Filled.Hub, NavGroup.PLATFORM, "n8n Automation"),
     BUSINESS_PROFILE(Icons.Filled.Business, NavGroup.PLATFORM, "Business Profile"),
     SETTINGS(Icons.Filled.Settings, NavGroup.PLATFORM, "Settings"),
@@ -428,6 +432,8 @@ fun PosAppScaffold(
             "COMMAND_CENTER" -> PosNavDestination.COMMAND_CENTER
             "HEALTH_SCORE", "MARKETPLACE", "HEALTH_MARKET" -> PosNavDestination.HEALTH_MARKET
             "IDENTITY_HUB" -> PosNavDestination.IDENTITY_HUB
+            "CREATIVE_STUDIO", "UNIVERSAL_CREATIVE_STUDIO" -> PosNavDestination.CREATIVE_STUDIO
+            "CERTIFICATE_STUDIO", "CERTIFICATES" -> PosNavDestination.CERTIFICATE_STUDIO
             "AUTOMATION", "N8N" -> PosNavDestination.AUTOMATION
             "SETTINGS" -> PosNavDestination.SETTINGS
             "INVOICE_TEMPLATES", "TEMPLATES", "INVOICE_THEMES" -> PosNavDestination.INVOICE_TEMPLATES
@@ -1513,6 +1519,8 @@ fun PosAppScaffold(
                                 engineState = engineState,
                                 engineDelegate = viewModel.engines
                             )
+                            PosNavDestination.CREATIVE_STUDIO -> UniversalCreativeStudioScreen(state = state)
+                            PosNavDestination.CERTIFICATE_STUDIO -> CertificateStudioScreen(state = state)
                             PosNavDestination.IDENTITY_HUB -> IdentityHubScreen(
                                 posState = state,
                                 engineState = engineState,
