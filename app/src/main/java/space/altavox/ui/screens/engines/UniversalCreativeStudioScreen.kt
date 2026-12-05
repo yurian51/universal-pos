@@ -62,6 +62,8 @@ fun UniversalCreativeStudioScreen(state: PosUiState) {
     val clipboard = LocalClipboardManager.current
     val tenantId = state.activeBusiness?.id.orEmpty()
     val businessName = state.activeBusiness?.name ?: "Business"
+    val isSwahili = state.language == "sw"
+    fun tr(sw: String, en: String): String = if (isSwahili) sw else en
     val prefs = remember(tenantId) {
         context.getSharedPreferences("universal_creative_studio_${tenantId.ifBlank { "unassigned" }}", android.content.Context.MODE_PRIVATE)
     }
@@ -139,9 +141,9 @@ fun UniversalCreativeStudioScreen(state: PosUiState) {
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Universal Creative Studio", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text("QR identity designs for $businessName", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("Choose a look, preview it, then save it for this business.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(tr("Universal Creative Studio", "Universal Creative Studio"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text(tr("Miundo ya QR ya utambulisho wa $businessName", "QR identity designs for $businessName"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(tr("Chagua muundo, uangazie kisha uhifadhi kwa biashara hii.", "Choose a look, preview it, then save it for this business."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
             Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -153,11 +155,11 @@ fun UniversalCreativeStudioScreen(state: PosUiState) {
                     }
                 }
                 Text(businessName, fontWeight = FontWeight.SemiBold)
-                Text("Live QR preview", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(tr("Mwonekano wa QR moja kwa moja", "Live QR preview"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("1. Choose your editing level", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(tr("1. Chagua kiwango cha uhariri", "1. Choose your editing level"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 CreativeStudioMode.entries.forEach { option ->
                     FilterChip(selected = mode == option, onClick = { mode = option; saved = false }, label = { Text(option.name.lowercase().replaceFirstChar { it.uppercase() }) })
@@ -165,16 +167,16 @@ fun UniversalCreativeStudioScreen(state: PosUiState) {
             }
             Text(
                 when (mode) {
-                    CreativeStudioMode.SIMPLE -> "Simple: choose a ready-made design and save."
-                    CreativeStudioMode.ADVANCED -> "Advanced: adjust colors and QR module shape."
-                    CreativeStudioMode.PROFESSIONAL -> "Professional: fine-tune colors and the QR content payload."
+                    CreativeStudioMode.SIMPLE -> tr("Rahisi: chagua muundo uliopo kisha uhifadhi.", "Simple: choose a ready-made design and save.")
+                    CreativeStudioMode.ADVANCED -> tr("Juu: badilisha rangi na umbo la nukta za QR.", "Advanced: adjust colors and QR module shape.")
+                    CreativeStudioMode.PROFESSIONAL -> tr("Kitaalamu: rekebisha rangi na maudhui ya QR.", "Professional: fine-tune colors and the QR content payload.")
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
         HorizontalDivider()
-        Text("2. Design collection", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text(tr("2. Mkusanyiko wa miundo", "2. Design collection"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         UniversalCreativeStudioEngine.templates.groupBy { it.category }.forEach { (category, templates) ->
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(category.name.lowercase().replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
@@ -214,11 +216,11 @@ fun UniversalCreativeStudioScreen(state: PosUiState) {
         }
         if (mode != CreativeStudioMode.SIMPLE) {
             HorizontalDivider()
-            Text("3. Customize colors", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            OutlinedTextField(foregroundStart, { foregroundStart = it.uppercase(); saved = false }, modifier = Modifier.fillMaxWidth(), label = { Text("Start color (HEX)") }, singleLine = true)
-            OutlinedTextField(foregroundEnd, { foregroundEnd = it.uppercase(); saved = false }, modifier = Modifier.fillMaxWidth(), label = { Text("End color (HEX)") }, singleLine = true)
-            OutlinedTextField(background, { background = it.uppercase(); saved = false }, modifier = Modifier.fillMaxWidth(), label = { Text("Background color (HEX)") }, singleLine = true)
-            Text("QR module shape", style = MaterialTheme.typography.labelLarge)
+            Text(tr("3. Badilisha rangi", "3. Customize colors"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            OutlinedTextField(foregroundStart, { foregroundStart = it.uppercase(); saved = false }, modifier = Modifier.fillMaxWidth(), label = { Text(tr("Rangi ya mwanzo (HEX)", "Start color (HEX)")) }, singleLine = true)
+            OutlinedTextField(foregroundEnd, { foregroundEnd = it.uppercase(); saved = false }, modifier = Modifier.fillMaxWidth(), label = { Text(tr("Rangi ya mwisho (HEX)", "End color (HEX)")) }, singleLine = true)
+            OutlinedTextField(background, { background = it.uppercase(); saved = false }, modifier = Modifier.fillMaxWidth(), label = { Text(tr("Rangi ya mandharinyuma (HEX)", "Background color (HEX)")) }, singleLine = true)
+            Text(tr("Umbo la nukta za QR", "QR module shape"), style = MaterialTheme.typography.labelLarge)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 CreativeQrModuleStyle.entries.forEach { shape ->
                     FilterChip(selected = moduleStyle == shape, onClick = { moduleStyle = shape; saved = false }, label = { Text(shape.name.lowercase().replaceFirstChar { it.uppercase() }) })
@@ -226,8 +228,8 @@ fun UniversalCreativeStudioScreen(state: PosUiState) {
             }
         }
         if (mode == CreativeStudioMode.PROFESSIONAL) {
-            OutlinedTextField(payload, { payload = it }, modifier = Modifier.fillMaxWidth(), label = { Text("QR content") }, minLines = 2)
-            Text("Avoid putting private customer details directly inside a QR code. Prefer a short reference that opens a protected verification page.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            OutlinedTextField(payload, { payload = it }, modifier = Modifier.fillMaxWidth(), label = { Text(tr("Maudhui ya QR", "QR content")) }, minLines = 2)
+            Text(tr("Epuka kuweka taarifa binafsi za mteja moja kwa moja ndani ya QR. Tumia rejea fupi inayofungua ukurasa salama wa uthibitisho.", "Avoid putting private customer details directly inside a QR code. Prefer a short reference that opens a protected verification page."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (validation.isNotEmpty()) {
             Text(validation.joinToString(" • "), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -249,22 +251,22 @@ fun UniversalCreativeStudioScreen(state: PosUiState) {
         ) {
             androidx.compose.material3.Icon(if (saved) Icons.Default.Check else Icons.Default.Save, contentDescription = null)
             Spacer(Modifier.width(8.dp))
-            Text(if (saved) "Saved for this business" else "Save this business design")
+            Text(if (saved) tr("Imehifadhiwa kwa biashara hii", "Saved for this business") else tr("Hifadhi muundo wa biashara hii", "Save this business design"))
         }
         if (mode == CreativeStudioMode.PROFESSIONAL && validation.isEmpty() && payload.isNotBlank()) {
             TextButton(onClick = {
                 val svg = runCatching { UniversalCreativeStudioEngine.renderQrSvg(payload, design) }.getOrDefault("")
                 if (svg.isNotBlank()) clipboard.setText(androidx.compose.ui.text.AnnotatedString(svg))
             }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                Text("Copy QR as SVG")
+                Text(tr("Nakili QR kama SVG", "Copy QR as SVG"))
             }
         }
         TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(payload)) }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
             androidx.compose.material3.Icon(Icons.Default.ContentCopy, contentDescription = null)
             Spacer(Modifier.width(6.dp))
-            Text("Copy QR content")
+            Text(tr("Nakili maudhui ya QR", "Copy QR content"))
         }
-        if (tenantId.isBlank()) Text("Select a business before saving its design.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-        Text("Saved locally on this device. Cloud sync and export are separate integration steps.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (tenantId.isBlank()) Text(tr("Chagua biashara kabla ya kuhifadhi muundo wake.", "Select a business before saving its design."), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        Text(tr("Imehifadhiwa kwenye kifaa hiki. Usawazishaji wa wingu na uhamishaji vitaongezwa katika hatua zinazofuata.", "Saved locally on this device. Cloud sync and export are separate integration steps."), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
