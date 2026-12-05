@@ -4067,6 +4067,8 @@ class PosViewModel @AssistedInject constructor(
     fun publishGlobalAnnouncement(
         title: String,
         message: String,
+        swahiliTitle: String = "",
+        swahiliMessage: String = "",
         severity: String,
         targetRoute: String
     ) {
@@ -4076,7 +4078,14 @@ class PosViewModel @AssistedInject constructor(
         }
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                repository.publishGlobalAnnouncement(title, message, severity, targetRoute)
+                repository.publishGlobalAnnouncement(
+                    title = title,
+                    message = message,
+                    swahiliTitle = swahiliTitle,
+                    swahiliMessage = swahiliMessage,
+                    severity = severity,
+                    targetRoute = targetRoute
+                )
             }
             result.onSuccess {
                 notify(if (localState.value.language == "sw") "Tangazo limechapishwa kwa watumiaji wote" else "Global announcement published to all workspaces")

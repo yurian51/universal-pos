@@ -67,6 +67,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import space.altavox.domain.engines.BusinessDnaEngine
 import space.altavox.domain.model.Business
+import space.altavox.domain.settings.parseTaxRateBasisPoints
 import space.altavox.ui.theme.LocalPosColors
 
 private data class BusinessTypeChoice(
@@ -299,8 +300,10 @@ fun BusinessSetupScreen(
         return
     }
 
-    val validTaxRate = taxRateInput.toDoubleOrNull()?.takeIf { it.isFinite() && it in 0.0..50.0 }
-    val canSave = businessName.isNotBlank() && selectedBusinessType.isNotBlank() && (!taxEnabled || validTaxRate != null)
+    val taxRateResult = remember(taxEnabled, taxRateInput) {
+        if (taxEnabled) parseTaxRateBasisPoints(taxRateInput) else Result.success(0L)
+    }
+    val canSave = businessName.isNotBlank() && selectedBusinessType.isNotBlank() && taxRateResult.isSuccess
     val posColors = LocalPosColors.current
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -429,7 +432,10 @@ fun BusinessSetupScreen(
                         label = { Text(if (isSwahili) "Kiwango cha kodi (%)" else "Tax rate (%)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
-                        isError = validTaxRate == null
+                        isError = taxEnabled && taxRateResult.isFailure,
+                        supportingText = if (taxEnabled && taxRateResult.isFailure) {
+                            { Text(taxRateResult.exceptionOrNull()?.localizedMessage ?: if (isSwahili) "Kiwango cha kodi si sahihi." else "Enter a valid tax rate.") }
+                        } else null
                     )
                 }
                 SetupSwitchRow(
@@ -519,7 +525,11 @@ fun BusinessSetupScreen(
                 Button(
                     onClick = {
                         val profile = BusinessDnaEngine.findMatchingProfile(selectedBusinessType)
-                        val rateBps = if (taxEnabled) ((validTaxRate ?: 0.0) * 100.0).toLong() else 0L
+                        val rateBps = taxRateResult.getOrElse {
+                            errorMessage = it.localizedMessage
+                                ?: if (isSwahili) "Kiwango cha kodi si sahihi." else "Enter a valid tax rate."
+                            return@Button
+                        }
                         val updatedBusiness = business.copy(
                             name = businessName.trim(),
                             businessType = selectedBusinessType,

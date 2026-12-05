@@ -6509,6 +6509,8 @@ class PosRepository(
     suspend fun publishGlobalAnnouncement(
         title: String,
         message: String,
+        swahiliTitle: String = "",
+        swahiliMessage: String = "",
         severity: String,
         targetRoute: String
     ): Result<String> {
@@ -6533,6 +6535,8 @@ class PosRepository(
                     mapOf(
                         "title" to cleanTitle,
                         "message" to cleanMessage,
+                        "swahiliTitle" to swahiliTitle.trim().take(120),
+                        "swahiliMessage" to swahiliMessage.trim().take(600),
                         "severity" to cleanSeverity,
                         "targetRoute" to cleanRoute,
                         "status" to "PUBLISHED",

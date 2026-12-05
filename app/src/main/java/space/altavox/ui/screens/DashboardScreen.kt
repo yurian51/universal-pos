@@ -397,7 +397,7 @@ fun DashboardScreen(
                                 ) {
                                     Icon(Icons.Filled.Campaign, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
                                     Text(
-                                        text = ann.title,
+                                        text = ann.localizedTitle(isSw),
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier.weight(1f)
@@ -413,7 +413,7 @@ fun DashboardScreen(
                                     }
                                 }
                                 Text(
-                                    text = ann.message,
+                                    text = ann.localizedMessage(isSw),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

@@ -120,6 +120,8 @@ fun PlatformAdminScreen(
     var tenantCountryFilter by remember { mutableStateOf("ALL") }
     var announcementTitle by remember { mutableStateOf("") }
     var announcementMessage by remember { mutableStateOf("") }
+    var announcementSwahiliTitle by remember { mutableStateOf("") }
+    var announcementSwahiliMessage by remember { mutableStateOf("") }
     var selectedSeverity by remember { mutableStateOf("INFO") }
     var selectedRoute by remember { mutableStateOf("DASHBOARD") }
     var managingEntitlementBiz by remember { mutableStateOf<Business?>(null) }
@@ -501,10 +503,30 @@ fun PlatformAdminScreen(
                             OutlinedTextField(
                                 value = announcementMessage,
                                 onValueChange = { announcementMessage = it },
-                                label = { Text(if (isSw) "Ujumbe wa Tangazo" else "Broadcast Message") },
+                                label = { Text(if (isSw) "Ujumbe wa Tangazo (English)" else "Broadcast Message (English)") },
                                 minLines = 2,
                                 maxLines = 4,
                                 modifier = Modifier.fillMaxWidth().testTag("admin_announcement_message_input")
+                            )
+                            Text(
+                                if (isSw) "Toleo la Kiswahili (si lazima)" else "Swahili variant (optional)",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            OutlinedTextField(
+                                value = announcementSwahiliTitle,
+                                onValueChange = { announcementSwahiliTitle = it },
+                                label = { Text("Kichwa cha Tangazo (Kiswahili)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("admin_announcement_swahili_title_input")
+                            )
+                            OutlinedTextField(
+                                value = announcementSwahiliMessage,
+                                onValueChange = { announcementSwahiliMessage = it },
+                                label = { Text("Ujumbe wa Tangazo (Kiswahili)") },
+                                minLines = 2,
+                                maxLines = 4,
+                                modifier = Modifier.fillMaxWidth().testTag("admin_announcement_swahili_message_input")
                             )
                             Text(if (isSw) "Kiwango cha Umuhimu" else "Severity", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -532,12 +554,16 @@ fun PlatformAdminScreen(
                                     viewModel.publishGlobalAnnouncement(
                                         title = announcementTitle,
                                         message = announcementMessage,
+                                        swahiliTitle = announcementSwahiliTitle,
+                                        swahiliMessage = announcementSwahiliMessage,
                                         severity = selectedSeverity,
                                         targetRoute = selectedRoute
                                     )
                                     if (announcementTitle.trim().length >= 2 && announcementMessage.trim().length >= 3) {
                                         announcementTitle = ""
                                         announcementMessage = ""
+                                        announcementSwahiliTitle = ""
+                                        announcementSwahiliMessage = ""
                                     }
                                 },
                                 enabled = announcementTitle.trim().length >= 2 && announcementMessage.trim().length >= 3,
@@ -914,8 +940,8 @@ private fun AnnouncementAdminCard(
                     }
                 }
             }
-            Text(announcement.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            Text(announcement.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(announcement.localizedTitle(isSw), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Text(announcement.localizedMessage(isSw), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(
                 "Target: ${announcement.targetRoute} · By: ${announcement.createdByEmail.ifBlank { announcement.createdByUid }}",
                 style = MaterialTheme.typography.labelSmall,

@@ -124,6 +124,29 @@ object BusinessServiceCatalog {
 
     fun supportedProfiles(): Set<IndustryProfile> = presetsByProfile.keys
 
+    fun supportedUnitsForProfiles(profiles: Set<IndustryProfile>): List<String> {
+        val catalogUnits = forProfiles(profiles).map { it.unit }.distinct()
+        val baseUnits = when {
+            IndustryProfile.PHARMACY in profiles || IndustryProfile.HEALTHCARE in profiles ->
+                listOf("Prescription", "Visit", "Test", "Appointment", "Delivery", "Session", "Dose", "Package")
+            IndustryProfile.STATIONERY in profiles || IndustryProfile.STATIONERY_AND_SERVICES in profiles ->
+                listOf("Page", "Copy", "Print", "Set", "Book", "Photo", "File", "Application", "Design", "Job", "Piece", "Document", "Delivery")
+            IndustryProfile.RESTAURANT in profiles || IndustryProfile.HOSPITALITY in profiles ->
+                listOf("Order", "Plate", "Event", "Visit", "Load", "Hour", "Trip", "Table")
+            else -> listOf("Job", "Session", "Hour", "Day", "Visit", "Item", "Order", "Delivery", "Service")
+        }
+        return (catalogUnits + baseUnits).distinct().sortedWith(compareBy<String> { it.lowercase() })
+    }
+
+    fun normalizeServiceUnit(unit: String, profiles: Set<IndustryProfile>): String {
+        val clean = unit.trim().take(40)
+        if (clean.isBlank()) return "Service"
+        val allowed = supportedUnitsForProfiles(profiles).toSet()
+        return if (allowed.any { it.equals(clean, ignoreCase = true) }) {
+            allowed.first { it.equals(clean, ignoreCase = true) }
+        } else clean
+    }
+
     private fun preset(name: String, category: String, unit: String, description: String) =
         BusinessServicePreset(name, category, unit, description)
 }

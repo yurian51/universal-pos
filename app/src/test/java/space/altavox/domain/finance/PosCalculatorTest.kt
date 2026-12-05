@@ -9,6 +9,7 @@ import java.math.RoundingMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class PosCalculatorTest {
@@ -480,6 +481,23 @@ class PosCalculatorTest {
         val bs = AccountingEngine.computeBalanceSheet(tb)
         assertTrue(bs.isBalanced)
         assertEquals(bs.totalAssetsMinor, bs.totalLiabilitiesAndEquityMinor)
+    }
+
+    @Test
+    fun accountingEngine_rejectsJournalTotalsThatOverflow() {
+        assertThrows(IllegalArgumentException::class.java) {
+            AccountingEngine.buildValidatedJournal(
+                entryNumber = "JRN-OVERFLOW",
+                sourceType = "ADJUSTMENT",
+                sourceId = "overflow_1",
+                description = "Overflow test",
+                rawLines = listOf(
+                    JournalLineInput("1010", "Cash", debitMinor = Long.MAX_VALUE),
+                    JournalLineInput("1010", "Cash", debitMinor = 1L),
+                    JournalLineInput("4000", "Sales Revenue", creditMinor = Long.MAX_VALUE)
+                )
+            )
+        }
     }
 
     @Test(expected = IllegalArgumentException::class)

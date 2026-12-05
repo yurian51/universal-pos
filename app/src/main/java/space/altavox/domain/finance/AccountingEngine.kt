@@ -48,6 +48,18 @@ data class BalanceSheetSummary(
 
 object AccountingEngine {
 
+    private fun safeLongSum(values: Iterable<Long>): Long {
+        var total = 0L
+        for (value in values) {
+            total = try {
+                Math.addExact(total, value)
+            } catch (_: ArithmeticException) {
+                throw IllegalArgumentException("Journal total exceeds the supported 64-bit range.")
+            }
+        }
+        return total
+    }
+
     data class AccountSpec(
         val code: String,
         val name: String,
@@ -84,8 +96,8 @@ object AccountingEngine {
                 "Journal line ${line.accountCode} cannot have both debit and credit."
             }
         }
-        val totalDebit = lines.sumOf { it.debitMinor }
-        val totalCredit = lines.sumOf { it.creditMinor }
+        val totalDebit = safeLongSum(lines.map { it.debitMinor })
+        val totalCredit = safeLongSum(lines.map { it.creditMinor })
         require(totalDebit > 0L && totalDebit == totalCredit) {
             "Double-entry invariant violated: TOTAL DEBITS ($totalDebit) != TOTAL CREDITS ($totalCredit)."
         }

@@ -19,11 +19,13 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -59,6 +61,7 @@ internal fun GeneralPreferencesTab(
     val supportedLanguages = remember(state.language) { OnDeviceUiTranslator.supportedLanguages(state.language) }
     var selectedLanguage by remember(state.language) { mutableStateOf(state.language) }
     var languageMenuExpanded by remember { mutableStateOf(false) }
+    var languageSearch by remember { mutableStateOf("") }
     var isApplyingLanguage by remember { mutableStateOf(false) }
     var languageMessage by remember { mutableStateOf<String?>(null) }
     val selectedLanguageName = supportedLanguages.firstOrNull { it.languageTag.equals(selectedLanguage, true) }
@@ -97,7 +100,20 @@ internal fun GeneralPreferencesTab(
                             modifier = Modifier.heightIn(max = 360.dp)
                         ) {
                             Column(Modifier.verticalScroll(rememberScrollState())) {
-                                supportedLanguages.forEach { language ->
+                                OutlinedTextField(
+                                    value = languageSearch,
+                                    onValueChange = { languageSearch = it },
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).testTag("general_language_search"),
+                                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                                    placeholder = { Text("English, Kiswahili, Français...") },
+                                    singleLine = true
+                                )
+                                val filteredLanguages = supportedLanguages.filter { language ->
+                                    languageSearch.trim().isBlank() ||
+                                        language.displayName.contains(languageSearch.trim(), ignoreCase = true) ||
+                                        language.languageTag.contains(languageSearch.trim(), ignoreCase = true)
+                                }
+                                filteredLanguages.forEach { language ->
                                     DropdownMenuItem(
                                         text = { Text("${language.displayName} (${language.languageTag})") },
                                         onClick = {

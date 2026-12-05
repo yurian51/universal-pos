@@ -2,9 +2,28 @@ package space.altavox.domain.erp
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class ErpDomainEnginesTest {
+
+    @Test
+    fun `payroll statutory deductions use exact basis point rounding`() {
+        val payslip = TanzaniaPayrollEngine.computeEmployeePayslip(
+            EmployeeRecord(
+                id = "e1",
+                fullName = "Exact Payroll",
+                basicSalaryMinor = 100_001L,
+                allowancesMinor = 0L,
+                isActive = true
+            ),
+            "TZS"
+        )
+        assertEquals(10_000L, payslip.nssfEmployeeMinor)
+        assertEquals(10_000L, payslip.nssfEmployerMinor)
+        assertEquals(3_500L, payslip.sdlMinor)
+        assertEquals(500L, payslip.wcfMinor)
+    }
 
     @Test
     fun `TRA PAYE brackets compute exact statutory deductions and balanced GL journal`() {
@@ -85,10 +104,39 @@ class ErpDomainEnginesTest {
         val rbComp = FixedAssetEngine.computeMonthlyDepreciation(rbAsset)
         assertEquals(40_000L, rbComp.depreciationMinor)
 
+        val roundingAsset = straightAsset.copy(
+            purchaseCostMinor = 1_000L,
+            salvageValueMinor = 1L,
+            usefulLifeMonths = 6L
+        )
+        val roundingComp = FixedAssetEngine.computeMonthlyDepreciation(roundingAsset)
+        assertEquals(167L, roundingComp.depreciationMinor)
+
         val depJournal = FixedAssetEngine.buildDepreciationJournal("dep_001", "2026-12", 2, 140_000L)
         assertEquals("ADJUSTMENT", depJournal.sourceType)
         assertEquals(140_000L, depJournal.totalDebitMinor)
         assertEquals(140_000L, depJournal.totalCreditMinor)
+    }
+
+    @Test
+    fun `erp summary rejects 64-bit overflow instead of wrapping`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            ErpOperationsEngine.summarizeFleet(
+                vehicles = emptyList(),
+                logs = listOf(
+                    FleetTripLog(id = "l1", costMinor = Long.MAX_VALUE),
+                    FleetTripLog(id = "l2", costMinor = 1L)
+                )
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ErpOperationsEngine.summarizeProjects(
+                listOf(
+                    ProjectRecord(id = "p1", budgetMinor = Long.MAX_VALUE),
+                    ProjectRecord(id = "p2", budgetMinor = 1L)
+                )
+            )
+        }
     }
 
     @Test

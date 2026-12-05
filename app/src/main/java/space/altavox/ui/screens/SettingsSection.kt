@@ -25,17 +25,17 @@ internal enum class SettingsSection(
             if (normalized.isBlank()) return entries.toList()
             val queryTokens = normalized.split(Regex("\\s+")).filter { it.isNotBlank() }
             return entries.filter { section ->
-                val searchableFields = listOf(section.title.lowercase()) + section.keywords.map { it.lowercase() }
-                searchableFields.any { field ->
-                    field.split(Regex("\\s+")).any { word -> word.startsWith(normalized) }
-                } ||
-                    (queryTokens.isNotEmpty() && queryTokens.all { token ->
-                        searchableFields.any { field ->
-                            field.split(Regex("\\s+")).any { word ->
-                                word.startsWith(token) || (word.length >= 3 && token.startsWith(word))
-                            }
+                val searchableFields = (listOf(section.title) + section.keywords)
+                    .map { it.lowercase().trim() }
+                    .toSet()
+                if (searchableFields.any { field -> normalized.length >= 3 && field.contains(normalized) }) return@filter true
+                queryTokens.isNotEmpty() && queryTokens.all { token ->
+                    searchableFields.any { field ->
+                        field.contains(token) || field.split(Regex("\\s+")).any { word ->
+                            word.startsWith(token) || token.startsWith(word)
                         }
-                    })
+                    }
+                }
             }
         }
     }

@@ -29,6 +29,25 @@ data class QualitySummary(
 
 object ErpOperationsEngine {
 
+    private fun safeSum(values: Iterable<Long>): Long {
+        var total = 0L
+        for (value in values) {
+            total = try {
+                Math.addExact(total, value)
+            } catch (_: ArithmeticException) {
+                throw IllegalArgumentException("ERP total exceeds the supported 64-bit range.")
+            }
+        }
+        return total
+    }
+
+    private fun safeSum(values: Iterable<Double>): Double =
+        values.fold(0.0) { total, value ->
+            val next = total + value
+            if (!next.isFinite()) throw IllegalArgumentException("ERP decimal total is outside the supported range.")
+            next
+        }
+
     fun summarizeFleet(
         vehicles: List<FleetVehicleRecord>,
         logs: List<FleetTripLog>
@@ -38,18 +57,18 @@ object ErpOperationsEngine {
         serviceDueVehicles = vehicles.count {
             it.nextServiceOdometerKm > 0L && it.currentOdometerKm >= it.nextServiceOdometerKm
         },
-        totalDistanceKm = logs.sumOf { it.distanceKm.coerceAtLeast(0L) },
-        totalFuelLiters = logs.sumOf { it.fuelLiters.coerceAtLeast(0.0) },
-        totalOperatingCostMinor = logs.sumOf { it.costMinor.coerceAtLeast(0L) }
+        totalDistanceKm = safeSum(logs.map { it.distanceKm.coerceAtLeast(0L) }),
+        totalFuelLiters = safeSum(logs.map { it.fuelLiters.coerceAtLeast(0.0) }),
+        totalOperatingCostMinor = safeSum(logs.map { it.costMinor.coerceAtLeast(0L) })
     )
 
     fun summarizeProjects(projects: List<ProjectRecord>): ProjectCostSummary = ProjectCostSummary(
         totalProjects = projects.size,
         activeProjects = projects.count { it.status == "ACTIVE" || it.status == "PLANNING" },
         overBudgetProjects = projects.count { it.budgetMinor > 0L && it.spentCostMinor > it.budgetMinor },
-        totalBudgetMinor = projects.sumOf { it.budgetMinor.coerceAtLeast(0L) },
-        totalSpentMinor = projects.sumOf { it.spentCostMinor.coerceAtLeast(0L) },
-        totalBilledMinor = projects.sumOf { it.billedMinor.coerceAtLeast(0L) }
+        totalBudgetMinor = safeSum(projects.map { it.budgetMinor.coerceAtLeast(0L) }),
+        totalSpentMinor = safeSum(projects.map { it.spentCostMinor.coerceAtLeast(0L) }),
+        totalBilledMinor = safeSum(projects.map { it.billedMinor.coerceAtLeast(0L) })
     )
 
     fun summarizeQuality(inspections: List<QualityInspectionRecord>): QualitySummary {
@@ -57,8 +76,8 @@ object ErpOperationsEngine {
         val passed = inspections.count { it.status == "PASSED" }
         val hold = inspections.count { it.status == "HOLD" }
         val failed = inspections.count { it.status == "FAILED" }
-        val totalUnits = inspections.sumOf { it.inspectedQty.coerceAtLeast(0L) }
-        val totalDefects = inspections.sumOf { it.defectQty.coerceAtLeast(0L) }
+        val totalUnits = safeSum(inspections.map { it.inspectedQty.coerceAtLeast(0L) })
+        val totalDefects = safeSum(inspections.map { it.defectQty.coerceAtLeast(0L) })
         return QualitySummary(
             totalInspections = total,
             passedCount = passed,

@@ -41,6 +41,29 @@ data class PayrollRunSummary(
  */
 object TanzaniaPayrollEngine {
 
+    private fun multiplyBasisPoints(value: Long, basisPoints: Long): Long {
+        require(value >= 0L && basisPoints >= 0L) { "Payroll values cannot be negative." }
+        return try {
+            val product = Math.multiplyExact(value, basisPoints)
+            val numerator = product + 5_000L
+            Math.floorDiv(numerator, 10_000L)
+        } catch (_: ArithmeticException) {
+            throw IllegalArgumentException("Payroll percentage calculation exceeds the supported 64-bit range.")
+        }
+    }
+
+    private fun safeSubtract(a: Long, b: Long): Long = try {
+        Math.subtractExact(a, b)
+    } catch (_: ArithmeticException) {
+        throw IllegalArgumentException("Payroll amount exceeds the supported 64-bit range.")
+    }
+
+    private fun safeAdd(a: Long, b: Long): Long = try {
+        Math.addExact(a, b)
+    } catch (_: ArithmeticException) {
+        throw IllegalArgumentException("Payroll total exceeds the supported 64-bit range.")
+    }
+
     /**
      * Tanzania TRA Mainland Monthly PAYE tax bands (major currency units):
      * - 0 .. 270,000: 0%
@@ -58,25 +81,25 @@ object TanzaniaPayrollEngine {
         val band4 = 1_000_000L * scale
 
         val tax = when {
-            taxablePayMinor <= band1 -> 0.0
-            taxablePayMinor <= band2 -> (taxablePayMinor - band1) * 0.08
-            taxablePayMinor <= band3 -> (20_000L * scale) + (taxablePayMinor - band2) * 0.20
-            taxablePayMinor <= band4 -> (68_000L * scale) + (taxablePayMinor - band3) * 0.25
-            else -> (128_000L * scale) + (taxablePayMinor - band4) * 0.30
+            taxablePayMinor <= band1 -> 0L
+            taxablePayMinor <= band2 -> multiplyBasisPoints(safeSubtract(taxablePayMinor, band1), 800L)
+            taxablePayMinor <= band3 -> safeAdd(20_000L * scale, multiplyBasisPoints(safeSubtract(taxablePayMinor, band2), 2_000L))
+            taxablePayMinor <= band4 -> safeAdd(68_000L * scale, multiplyBasisPoints(safeSubtract(taxablePayMinor, band3), 2_500L))
+            else -> safeAdd(128_000L * scale, multiplyBasisPoints(safeSubtract(taxablePayMinor, band4), 3_000L))
         }
-        return tax.roundToLong().coerceAtLeast(0L)
+        return tax.coerceAtLeast(0L)
     }
 
     fun computeEmployeePayslip(employee: EmployeeRecord, currency: String = "TZS"): PayslipComputation {
-        val gross = employee.grossPayMinor
-        val nssfEmp = (gross * 0.10).roundToLong().coerceAtLeast(0L)
-        val nssfEmployer = (gross * 0.10).roundToLong().coerceAtLeast(0L)
-        val taxable = (gross - nssfEmp).coerceAtLeast(0L)
+        val gross = employee.grossPayMinor.coerceAtLeast(0L)
+        val nssfEmp = multiplyBasisPoints(gross, 1_000L)
+        val nssfEmployer = multiplyBasisPoints(gross, 1_000L)
+        val taxable = safeSubtract(gross, nssfEmp).coerceAtLeast(0L)
         val paye = computeMonthlyPayeMinor(taxable, currency)
-        val sdl = (gross * 0.035).roundToLong().coerceAtLeast(0L)
-        val wcf = (gross * 0.005).roundToLong().coerceAtLeast(0L)
-        val net = (gross - nssfEmp - paye).coerceAtLeast(0L)
-        val totalEmployerCost = gross + nssfEmployer + sdl + wcf
+        val sdl = multiplyBasisPoints(gross, 350L)
+        val wcf = multiplyBasisPoints(gross, 50L)
+        val net = safeSubtract(safeSubtract(gross, nssfEmp), paye).coerceAtLeast(0L)
+        val totalEmployerCost = safeAdd(safeAdd(safeAdd(gross, nssfEmployer), sdl), wcf)
 
         return PayslipComputation(
             employeeId = employee.id,
@@ -100,19 +123,30 @@ object TanzaniaPayrollEngine {
     ): PayrollRunSummary {
         val activeEmployees = employees.filter { it.isActive && it.grossPayMinor > 0L }
         val slips = activeEmployees.map { computeEmployeePayslip(it, currency) }
+        fun safeSlipSum(selector: (PayrollPayslip) -> Long): Long {
+            var total = 0L
+            for (slip in slips) {
+                total = try {
+                    Math.addExact(total, selector(slip))
+                } catch (_: ArithmeticException) {
+                    throw IllegalArgumentException("Payroll total exceeds the supported 64-bit range.")
+                }
+            }
+            return total
+        }
         return PayrollRunSummary(
             periodLabel = periodLabel,
             currency = currency,
             employeeCount = slips.size,
             payslips = slips,
-            totalGrossMinor = slips.sumOf { it.grossPayMinor },
-            totalPayeMinor = slips.sumOf { it.payeMinor },
-            totalNssfEmployeeMinor = slips.sumOf { it.nssfEmployeeMinor },
-            totalNssfEmployerMinor = slips.sumOf { it.nssfEmployerMinor },
-            totalSdlMinor = slips.sumOf { it.sdlMinor },
-            totalWcfMinor = slips.sumOf { it.wcfMinor },
-            totalNetPayMinor = slips.sumOf { it.netPayMinor },
-            totalEmployerCostMinor = slips.sumOf { it.totalEmployerCostMinor }
+            totalGrossMinor = safeSlipSum { it.grossPayMinor },
+            totalPayeMinor = safeSlipSum { it.payeMinor },
+            totalNssfEmployeeMinor = safeSlipSum { it.nssfEmployeeMinor },
+            totalNssfEmployerMinor = safeSlipSum { it.nssfEmployerMinor },
+            totalSdlMinor = safeSlipSum { it.sdlMinor },
+            totalWcfMinor = safeSlipSum { it.wcfMinor },
+            totalNetPayMinor = safeSlipSum { it.netPayMinor },
+            totalEmployerCostMinor = safeSlipSum { it.totalEmployerCostMinor }
         )
     }
 

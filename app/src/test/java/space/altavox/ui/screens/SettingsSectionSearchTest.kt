@@ -57,6 +57,13 @@ class SettingsSectionSearchTest {
     }
 
     @Test
+    fun substringSearchFindsBusinessAndDeviceAreas() {
+        assertTrue(searchSettingsSections("lowstock").contains(SettingsSection.SECURITY_DEVICES).not())
+        assertTrue(searchSettingsSections("template").contains(SettingsSection.INVOICE_TEMPLATES))
+        assertTrue(searchSettingsSections("appearance").contains(SettingsSection.GENERAL))
+    }
+
+    @Test
     fun unknownSearchDoesNotInventDestinations() {
         assertTrue(searchSettingsSections("quantum settings").isEmpty())
     }

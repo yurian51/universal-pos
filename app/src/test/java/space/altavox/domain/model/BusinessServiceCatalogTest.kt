@@ -28,6 +28,26 @@ class BusinessServiceCatalogTest {
     }
 
     @Test
+    fun profileSpecificUnitsKeepPharmacySeparateFromStationeryUnits() {
+        val pharmacyUnits = BusinessServiceCatalog.supportedUnitsForProfiles(setOf(IndustryProfile.PHARMACY))
+        val stationeryUnits = BusinessServiceCatalog.supportedUnitsForProfiles(setOf(IndustryProfile.STATIONERY_AND_SERVICES))
+
+        assertTrue(pharmacyUnits.contains("Prescription"))
+        assertTrue(pharmacyUnits.contains("Visit"))
+        assertTrue(pharmacyUnits.none { it == "Page" || it == "Copy" || it == "Print" })
+        assertTrue(stationeryUnits.contains("Page"))
+        assertTrue(stationeryUnits.none { it == "Prescription" || it == "Dose" })
+    }
+
+    @Test
+    fun normalizeServiceUnitTrimsAndCanonicalizesKnownUnits() {
+        val profiles = setOf(IndustryProfile.PHARMACY)
+        assertEquals("Prescription", BusinessServiceCatalog.normalizeServiceUnit(" prescription ", profiles))
+        assertEquals("Custom Unit", BusinessServiceCatalog.normalizeServiceUnit(" Custom Unit ", profiles))
+        assertEquals("Service", BusinessServiceCatalog.normalizeServiceUnit("", profiles))
+    }
+
+    @Test
     fun unknownProfilesProduceNoSuggestions() {
         assertTrue(BusinessServiceCatalog.forProfiles(emptySet()).isEmpty())
     }

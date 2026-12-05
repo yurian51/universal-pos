@@ -2641,11 +2641,26 @@ private fun ProductEditorDialog(
                     OutlinedTextField(value = description, onValueChange = { description = it.take(500) }, label = { Text("Service description (optional)") }, minLines = 2, modifier = Modifier.fillMaxWidth().testTag("service_description_input"))
                     OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Service category") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Text("Service unit", style = MaterialTheme.typography.labelSmall)
+                    val profileServiceUnits = remember(industryProfiles) {
+                        BusinessServiceCatalog.supportedUnitsForProfiles(industryProfiles)
+                    }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        listOf("Job", "Page", "Copy", "Print", "Set", "Book", "Photo", "File", "Application", "Design", "Hour", "Day", "Visit", "Service").forEach { option ->
-                            FilterChip(selected = serviceUnit == option, onClick = { serviceUnit = option }, label = { Text(option) })
+                        profileServiceUnits.forEach { option ->
+                            FilterChip(
+                                selected = serviceUnit.equals(option, ignoreCase = true),
+                                onClick = { serviceUnit = option },
+                                label = { Text(option) }
+                            )
                         }
                     }
+                    OutlinedTextField(
+                        value = serviceUnit,
+                        onValueChange = { serviceUnit = it.take(40) },
+                        label = { Text(if (isSwahili) "Chaguo maalum / kifaa cha huduma" else "Custom service unit") },
+                        supportingText = { Text(if (isSwahili) "Mfano: matibabu, tunda, mzunguko, mteja" else "Example: visit, prescription, test, project") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("service_unit_input")
+                    )
                     OutlinedTextField(value = sellPrice, onValueChange = { sellPrice = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } }, label = { Text("Service charge / unit ($currency)*") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth().testTag("service_charge_input"))
                     Text("Service tax", style = MaterialTheme.typography.labelLarge)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2981,7 +2996,9 @@ private fun ProductEditorDialog(
                             mrpMinor = MoneyFormatter.parseInputToMinor(mrpPrice, currency).coerceAtLeast(0L),
                             category = category.trim().ifBlank { "General" },
                             brand = brand.trim(),
-                            unit = if (itemType == "SERVICE") serviceUnit else unit.trim().ifBlank { "Pcs" },
+                            unit = if (itemType == "SERVICE") {
+                                BusinessServiceCatalog.normalizeServiceUnit(serviceUnit, industryProfiles)
+                            } else unit.trim().ifBlank { "Pcs" },
                             purchasePriceMinor = if (itemType == "SERVICE") 0L else buy,
                             sellingPriceMinor = sell,
                             wholesalePriceMinor = whole,
