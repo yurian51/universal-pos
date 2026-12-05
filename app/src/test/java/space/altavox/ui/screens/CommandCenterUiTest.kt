@@ -115,4 +115,30 @@ class CommandCenterUiTest {
         composeRule.onNodeWithTag("channel_row_safety").performClick()
         assertEquals("safety", openedConversation)
     }
+
+    @Test
+    fun `conversation row can mute notifications from its menu`() {
+        val channel = ConversationChannel(id = "operations", name = "Operations")
+        var mutedConversation = ""
+        composeRule.setContent {
+            MaterialTheme {
+                ConversationListPane(
+                    channels = listOf(channel),
+                    messages = emptyList(),
+                    currentUid = "viewer-1",
+                    activeId = channel.id,
+                    isSw = false,
+                    canChat = true,
+                    onSelect = {},
+                    onNewChannel = {},
+                    onToggleMute = { mutedConversation = it.id }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("channel_menu_operations").performClick()
+        composeRule.onNodeWithText("Mute notifications").performClick()
+
+        assertEquals("operations", mutedConversation)
+    }
 }

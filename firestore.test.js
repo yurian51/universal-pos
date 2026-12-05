@@ -1321,6 +1321,23 @@ test("Engine collections enforce tenant isolation, RBAC permissions, and immutab
       updatedAt: nowTs(),
     })
   );
+  const mutePreferenceRef = cashierDb.collection("users").doc(CASHIER_UID)
+    .collection("conversation_preferences").doc("mute_ch_general");
+  await assertSucceeds(mutePreferenceRef.set({
+    userId: CASHIER_UID,
+    businessId: "biz_1",
+    conversationId: "ch_general",
+    isMuted: true,
+    updatedAt: nowTs(),
+  }));
+  await assertSucceeds(mutePreferenceRef.update({ isMuted: false, updatedAt: nowTs() }));
+  await assertSucceeds(
+    cashierDb.collection("users").doc(CASHIER_UID).collection("conversation_preferences")
+      .where("businessId", "==", "biz_1").get()
+  );
+  await assertFails(bobDb.collection("users").doc(CASHIER_UID)
+    .collection("conversation_preferences").doc("mute_ch_general").get());
+  await assertFails(mutePreferenceRef.update({ conversationId: "ch_other", updatedAt: nowTs() }));
   const msgRef = aliceDb.collection("businesses").doc("biz_1").collection("team_messages").doc("msg_1");
   await assertSucceeds(
     msgRef.set({

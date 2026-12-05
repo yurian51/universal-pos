@@ -202,6 +202,30 @@ service cloud.firestore {
       );
     }
 
+    function conversationPreferencePath(businessId, conversationId) {
+      return /databases/$(database)/documents/businesses/$(businessId)/conversations/$(conversationId);
+    }
+
+    function canAccessConversationPreference(businessId, conversationId) {
+      let path = conversationPreferencePath(businessId, conversationId);
+      return isValidId(businessId) &&
+             isValidId(conversationId) &&
+             isActiveMember(businessId) &&
+             hasPermission(businessId, 'USE_COMMAND_CENTER') &&
+             exists(path) &&
+             canReadConversation(businessId, get(path).data);
+    }
+
+    function isValidConversationPreference(data, businessId, conversationId) {
+      return data.keys().hasAll(['userId', 'businessId', 'conversationId', 'isMuted', 'updatedAt']) &&
+             data.keys().hasOnly(['userId', 'businessId', 'conversationId', 'isMuted', 'updatedAt']) &&
+             data.userId == request.auth.uid &&
+             data.businessId == businessId &&
+             data.conversationId == conversationId &&
+             data.isMuted is bool &&
+             isValidTimestamp(data.updatedAt);
+    }
+
     function canReadTeamMessage(businessId, data) {
       let privateDm = data.get('conversationType', '') == 'DM' &&
                       data.get('memberUids', []) is list &&
@@ -1051,6 +1075,34 @@ service cloud.firestore {
                                  incoming().announcementId == announcementId &&
                                  isValidTimestamp(incoming().readAt);
         allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      }
+
+      match /conversation_preferences/{preferenceId} {
+        allow get, list: if isSignedIn() &&
+                            isValidId(userId) &&
+                            request.auth.uid == userId;
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         request.auth.uid == userId &&
+                         isValidId(preferenceId) &&
+                         isValidConversationPreference(incoming(), incoming().businessId, incoming().conversationId) &&
+                         canAccessConversationPreference(incoming().businessId, incoming().conversationId);
+        allow update: if isSignedIn() &&
+                         isValidId(userId) &&
+                         request.auth.uid == userId &&
+                         isValidId(preferenceId) &&
+                         isValidConversationPreference(incoming(), existing().businessId, existing().conversationId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().businessId == existing().businessId &&
+                         incoming().conversationId == existing().conversationId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['isMuted', 'updatedAt']) &&
+                         canAccessConversationPreference(existing().businessId, existing().conversationId);
+        allow delete: if isSignedIn() &&
+                         isValidId(userId) &&
+                         request.auth.uid == userId &&
+                         isValidId(preferenceId) &&
+                         isValidConversationPreference(existing(), existing().businessId, existing().conversationId) &&
+                         canAccessConversationPreference(existing().businessId, existing().conversationId);
       }
     }
 

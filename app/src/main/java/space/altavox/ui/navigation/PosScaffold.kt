@@ -512,6 +512,7 @@ fun PosAppScaffold(
             message.readByUids.isNotEmpty() &&
             currentUidForChat !in message.readByUids
     }
+    val mutedConversationIds = engineState.mutedConversationIds
 
     LaunchedEffect(activeDest, state.activeBusiness?.id) {
         if (activeDest != PosNavDestination.COMMAND_CENTER) visibleChatConversationId = null
@@ -524,7 +525,8 @@ fun PosAppScaffold(
         engineState.teamMessages,
         activeDest,
         currentUidForChat,
-        visibleChatConversationId
+        visibleChatConversationId,
+        mutedConversationIds
     ) {
         if (state.isBootstrapping) return@LaunchedEffect
         val newestMessageTime = engineState.teamMessages.mapNotNull { it.createdAt?.toDate()?.time }.maxOrNull()
@@ -539,7 +541,8 @@ fun PosAppScaffold(
         val incoming = newestUnreadIncomingMessage(
             messages = engineState.teamMessages,
             currentUid = currentUidForChat,
-            afterEpochMs = baselineMessageTime
+            afterEpochMs = baselineMessageTime,
+            mutedConversationIds = mutedConversationIds
         )
         if (newestMessageTime != null && newestMessageTime > baselineMessageTime) {
             lastChatPopupEpochMs = newestMessageTime
