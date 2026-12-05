@@ -98,7 +98,13 @@ data class PosStrings(
     val totalExpense: String = "Total Expense",
     val saveExpense: String = "Save Expense",
     val cancelAction: String = "Cancel",
-    val saveAction: String = "Save"
+    val saveAction: String = "Save",
+    val scanReceipt: String = "Read receipt image",
+    val receiptOcrProcessing: String = "Reading receipt...",
+    val receiptOcrSuccess: String = "Receipt text found. Review the fields before saving.",
+    val receiptOcrNoText: String = "No readable text found. Try a clearer image.",
+    val receiptOcrFailure: String = "Could not read receipt",
+    val receiptOcrExpenseTitle: String = "Receipt from"
 )
 
 object PosLocalization {
@@ -180,6 +186,12 @@ object PosLocalization {
         totalExpense = "Jumla ya Gharama",
         saveExpense = "Hifadhi Gharama",
         cancelAction = "Ghairi",
+        scanReceipt = "Soma picha ya risiti",
+        receiptOcrProcessing = "Inasoma risiti...",
+        receiptOcrSuccess = "Maandishi ya risiti yamepatikana. Kagua sehemu kabla ya kuhifadhi.",
+        receiptOcrNoText = "Hakuna maandishi yaliyosomeka. Jaribu picha iliyo wazi zaidi.",
+        receiptOcrFailure = "Imeshindwa kusoma risiti",
+        receiptOcrExpenseTitle = "Risiti kutoka kwa",
         saveAction = "Hifadhi"
     )
 
@@ -234,7 +246,13 @@ object PosLocalization {
         "expenseQuantity" to "expense.quantity", "expenseRate" to "expense.rate", "expenseAmount" to "expense.amount",
         "includeExpenseTax" to "expense.include_tax", "expenseTaxAmount" to "expense.tax_amount",
         "optionalNotes" to "expense.optional_notes", "totalExpense" to "expense.total",
-        "saveExpense" to "expense.save", "cancelAction" to "common.cancel", "saveAction" to "common.save"
+        "saveExpense" to "expense.save", "cancelAction" to "common.cancel", "saveAction" to "common.save",
+        "scanReceipt" to "expense.scan_receipt",
+        "receiptOcrProcessing" to "expense.receipt_ocr_processing",
+        "receiptOcrSuccess" to "expense.receipt_ocr_success",
+        "receiptOcrNoText" to "expense.receipt_ocr_no_text",
+        "receiptOcrFailure" to "expense.receipt_ocr_failure",
+        "receiptOcrExpenseTitle" to "expense.receipt_title"
     )
 
     private val approvedPacks = java.util.concurrent.ConcurrentHashMap<String, Map<String, String>>()
@@ -307,6 +325,12 @@ object PosLocalization {
         "expense.optional_notes" to strings.optionalNotes,
         "expense.total" to strings.totalExpense,
         "expense.save" to strings.saveExpense,
+        "expense.scan_receipt" to strings.scanReceipt,
+        "expense.receipt_ocr_processing" to strings.receiptOcrProcessing,
+        "expense.receipt_ocr_success" to strings.receiptOcrSuccess,
+        "expense.receipt_ocr_no_text" to strings.receiptOcrNoText,
+        "expense.receipt_ocr_failure" to strings.receiptOcrFailure,
+        "expense.receipt_title" to strings.receiptOcrExpenseTitle,
         "common.cancel" to strings.cancelAction,
         "common.save" to strings.saveAction
     )
@@ -405,7 +429,13 @@ object PosLocalization {
             totalExpense = valuesByField.getValue("totalExpense"),
             saveExpense = valuesByField.getValue("saveExpense"),
             cancelAction = valuesByField.getValue("cancelAction"),
-            saveAction = valuesByField.getValue("saveAction")
+            saveAction = valuesByField.getValue("saveAction"),
+            scanReceipt = valuesByField.getValue("scanReceipt"),
+            receiptOcrProcessing = valuesByField.getValue("receiptOcrProcessing"),
+            receiptOcrSuccess = valuesByField.getValue("receiptOcrSuccess"),
+            receiptOcrNoText = valuesByField.getValue("receiptOcrNoText"),
+            receiptOcrFailure = valuesByField.getValue("receiptOcrFailure"),
+            receiptOcrExpenseTitle = valuesByField.getValue("receiptOcrExpenseTitle")
         )
     }
 
