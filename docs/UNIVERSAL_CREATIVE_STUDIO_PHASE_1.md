@@ -6,7 +6,7 @@
 - Adds Square, Rounded and Dots module rendering while retaining square finder patterns.
 - Adds an SVG renderer that uses the existing Commerce Identity QR matrix generator and a default four-module quiet zone.
 - Adds input validation for hex colors, template IDs, quiet-zone bounds, optional center-label length and a minimum 4.5:1 foreground/background contrast ratio.
-- Adds an Android Jetpack Compose screen with live QR preview, three editing levels, preset selection, custom palette and module-shape controls.
+- Adds an Android Jetpack Compose screen with live QR preview, three editing levels, preset selection, custom palette and module-shape controls; primary workflow labels support Swahili and English.
 - Saves the selected design in device-local preferences namespaced by the active business ID, so switching tenants does not overwrite another tenant's local design.
 - Adds a non-PII certificate QR reference payload. The subject's display name is deliberately excluded.
 
