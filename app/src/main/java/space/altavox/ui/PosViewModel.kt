@@ -3439,7 +3439,7 @@ class PosViewModel @AssistedInject constructor(
         }
     }
 
-    fun createBranch(name: String, code: String, address: String, phone: String, manager: String) {
+    fun createBranch(name: String, code: String, address: String, phone: String, manager: String, latitude: Double? = null, longitude: Double? = null, locationAccuracyMeters: Double? = null) {
         val state = uiState.value
         val biz = state.activeBusiness ?: return
         if (!state.hasPermission(PosPermission.MANAGE_SETTINGS)) {
@@ -3447,13 +3447,13 @@ class PosViewModel @AssistedInject constructor(
             return
         }
         viewModelScope.launch {
-            repository.createBranch(biz, name, code, address, phone, manager)
+            repository.createBranch(biz, name, code, address, phone, manager, latitude, longitude, locationAccuracyMeters)
                 .onSuccess { notify("Branch $name created") }
                 .onFailure { notify(it.message ?: "Failed to create branch") }
         }
     }
 
-    fun updateBranch(branchId: String, name: String, code: String, address: String, phone: String, manager: String) {
+    fun updateBranch(branchId: String, name: String, code: String, address: String, phone: String, manager: String, latitude: Double? = null, longitude: Double? = null, locationAccuracyMeters: Double? = null) {
         val state = uiState.value
         val business = state.activeBusiness ?: return
         if (!state.hasPermission(PosPermission.MANAGE_SETTINGS)) {
@@ -3469,6 +3469,9 @@ class PosViewModel @AssistedInject constructor(
                 address = address,
                 phone = phone,
                 managerName = manager,
+                latitude = latitude,
+                longitude = longitude,
+                locationAccuracyMeters = locationAccuracyMeters,
                 actorName = state.userProfile?.displayName ?: userDisplayName,
                 actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
             ).onSuccess { notify("Branch settings saved") }
@@ -3548,7 +3551,7 @@ class PosViewModel @AssistedInject constructor(
         }
     }
 
-    fun createWarehouse(branchId: String, name: String, location: String, makeDefault: Boolean) {
+    fun createWarehouse(branchId: String, name: String, location: String, makeDefault: Boolean, latitude: Double? = null, longitude: Double? = null, locationAccuracyMeters: Double? = null) {
         val state = uiState.value
         val biz = state.activeBusiness ?: return
         if (!state.hasPermission(PosPermission.MANAGE_SETTINGS)) {
@@ -3562,6 +3565,9 @@ class PosViewModel @AssistedInject constructor(
                 name = name,
                 location = location,
                 makeDefault = makeDefault,
+                latitude = latitude,
+                longitude = longitude,
+                locationAccuracyMeters = locationAccuracyMeters,
                 actorName = state.userProfile?.displayName ?: userDisplayName,
                 actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
             ).onSuccess { notify("Warehouse $name created") }
@@ -3574,7 +3580,10 @@ class PosViewModel @AssistedInject constructor(
         branchId: String,
         name: String,
         location: String,
-        makeDefault: Boolean
+        makeDefault: Boolean,
+        latitude: Double? = null,
+        longitude: Double? = null,
+        locationAccuracyMeters: Double? = null
     ) {
         val state = uiState.value
         val biz = state.activeBusiness ?: return
@@ -3590,6 +3599,9 @@ class PosViewModel @AssistedInject constructor(
                 name = name,
                 location = location,
                 makeDefault = makeDefault,
+                latitude = latitude,
+                longitude = longitude,
+                locationAccuracyMeters = locationAccuracyMeters,
                 actorName = state.userProfile?.displayName ?: userDisplayName,
                 actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
             ).onSuccess { notify("Warehouse $name updated") }

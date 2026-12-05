@@ -5,6 +5,8 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.KeyguardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.content.pm.PackageManager
 import android.location.Geocoder
 import android.location.Location
@@ -135,6 +137,7 @@ import space.altavox.domain.settings.AuditRecordFilter
 import space.altavox.domain.settings.InvoiceTemplateDefinition
 import space.altavox.domain.settings.IntegrationConnection
 import space.altavox.domain.settings.IntegrationStatus
+import space.altavox.domain.settings.LocationAccuracyEngine
 import space.altavox.domain.settings.AuditRecordView
 import space.altavox.domain.settings.exportAuditRecordsCsv
 import space.altavox.domain.settings.filterAuditRecords
@@ -711,6 +714,17 @@ fun SettingsScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = posColors.mutedText
                                     )
+                                    if (br.latitude != null && br.longitude != null) {
+                                        Text("GPS: ${"%.6f".format(Locale.US, br.latitude)} , ${"%.6f".format(Locale.US, br.longitude)}${br.locationAccuracyMeters?.let { " • ±${it.toInt()} m" }.orEmpty()}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                    }
+                                }
+                                if (br.latitude != null && br.longitude != null) {
+                                    IconButton(onClick = {
+                                        val uri = Uri.parse("geo:${br.latitude},${br.longitude}?q=${br.latitude},${br.longitude}(${Uri.encode(br.name)})")
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                                    }) {
+                                        Icon(Icons.Filled.MyLocation, contentDescription = "Open branch location")
+                                    }
                                 }
                                 if (canManageSettings) {
                                     IconButton(
@@ -736,7 +750,18 @@ fun SettingsScreen(
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     Text(warehouse.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                     Text("${state.branches.firstOrNull { it.id == warehouse.branchId }?.name ?: "Branch unavailable"} • ${warehouse.location}", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                                    if (warehouse.latitude != null && warehouse.longitude != null) {
+                                        Text("GPS: ${"%.6f".format(Locale.US, warehouse.latitude)} , ${"%.6f".format(Locale.US, warehouse.longitude)}${warehouse.locationAccuracyMeters?.let { " • ±${it.toInt()} m" }.orEmpty()}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                    }
                                     if (warehouse.isDefault) Text("DEFAULT WAREHOUSE", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold)
+                                }
+                                if (warehouse.latitude != null && warehouse.longitude != null) {
+                                    IconButton(onClick = {
+                                        val uri = Uri.parse("geo:${warehouse.latitude},${warehouse.longitude}?q=${warehouse.latitude},${warehouse.longitude}(${Uri.encode(warehouse.name)})")
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                                    }) {
+                                        Icon(Icons.Filled.MyLocation, contentDescription = "Open warehouse location")
+                                    }
                                 }
                                 if (canManageSettings) {
                                     IconButton(onClick = { editingWarehouse = warehouse; showWarehouseDialog = true }, modifier = Modifier.testTag("edit_warehouse_${warehouse.id}")) {
@@ -1341,8 +1366,33 @@ fun SettingsScreen(
         var name by remember { mutableStateOf("") }
         var code by remember { mutableStateOf("") }
         var address by remember { mutableStateOf("") }
+        var latitudeText by remember { mutableStateOf("") }
+        var longitudeText by remember { mutableStateOf("") }
+        var locationAccuracyMeters by remember { mutableStateOf<Double?>(null) }
+        var locationStatus by remember { mutableStateOf<String?>(null) }
         var phone by remember { mutableStateOf("") }
         var manager by remember { mutableStateOf("") }
+        val locationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { permissions ->
+            if (permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true || permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true) {
+                requestCurrentBusinessLocation(context.applicationContext) { location ->
+                    if (location == null) {
+                        locationStatus = if (isSwahili) "Eneo halikupatikana. Washa GPS." else "Location unavailable. Turn on GPS."
+                    } else {
+                        latitudeText = String.format(Locale.US, "%.6f", location.latitude)
+                        longitudeText = String.format(Locale.US, "%.6f", location.longitude)
+                        locationAccuracyMeters = location.accuracy.toDouble().takeIf { it.isFinite() && it >= 0.0 }
+                        val resolved = resolveBusinessLocation(context.applicationContext, location)
+                        if (address.isBlank()) address = resolved.address
+                        locationStatus = if (isSwahili) "Eneo limepatikana (usahihi: ${locationAccuracyMeters?.toInt() ?: 0} m)" else "Location captured (accuracy: ${locationAccuracyMeters?.toInt() ?: 0} m)"
+                    }
+                }
+            } else {
+                locationStatus = if (isSwahili) "Ruhusa ya eneo haijatolewa." else "Location permission was not granted."
+            }
+        }
+        val coordinateResult = remember(latitudeText, longitudeText) {
+            LocationAccuracyEngine.parseCoordinatePair(latitudeText, longitudeText)
+        }
         AlertDialog(
             onDismissRequest = { showAddBranch = false },
             title = { Text("Create Branch & Warehouse") },
@@ -1351,13 +1401,22 @@ fun SettingsScreen(
                     OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Branch Name*") }, singleLine = true)
                     OutlinedTextField(value = code, onValueChange = { code = it }, label = { Text("Code (e.g. ARU-02)") }, singleLine = true)
                     OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Address") }, singleLine = true)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = latitudeText, onValueChange = { latitudeText = it }, label = { Text("Latitude") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = longitudeText, onValueChange = { longitudeText = it }, label = { Text("Longitude") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    OutlinedButton(onClick = { locationPermissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Filled.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Use current location")
+                    }
+                    locationStatus?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
                     OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone") }, singleLine = true)
                     OutlinedTextField(value = manager, onValueChange = { manager = it }, label = { Text("Manager Name") }, singleLine = true)
                 }
             },
             confirmButton = {
-                Button(enabled = name.isNotBlank(), onClick = {
-                    viewModel.createBranch(name.trim(), code.trim(), address.trim(), phone.trim(), manager.trim())
+                Button(enabled = name.isNotBlank() && coordinateResult.isSuccess, onClick = {
+                    val coordinates = coordinateResult.getOrNull()
+                    viewModel.createBranch(name.trim(), code.trim(), address.trim(), phone.trim(), manager.trim(), coordinates?.latitude, coordinates?.longitude, locationAccuracyMeters)
                     showAddBranch = false
                 }) { Text("Create") }
             },
@@ -1369,7 +1428,32 @@ fun SettingsScreen(
         var name by remember(branch.id) { mutableStateOf(branch.name) }
         var code by remember(branch.id) { mutableStateOf(branch.code) }
         var address by remember(branch.id) { mutableStateOf(branch.address) }
+        var latitudeText by remember(branch.id) { mutableStateOf(branch.latitude?.let { String.format(Locale.US, "%.6f", it) }.orEmpty()) }
+        var longitudeText by remember(branch.id) { mutableStateOf(branch.longitude?.let { String.format(Locale.US, "%.6f", it) }.orEmpty()) }
+        var locationAccuracyMeters by remember(branch.id) { mutableStateOf(branch.locationAccuracyMeters) }
+        var locationStatus by remember(branch.id) { mutableStateOf<String?>(null) }
         var phone by remember(branch.id) { mutableStateOf(branch.phone) }
+        val locationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { permissions ->
+            if (permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true || permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true) {
+                requestCurrentBusinessLocation(context.applicationContext) { location ->
+                    if (location == null) {
+                        locationStatus = if (isSwahili) "Eneo halikupatikana. Washa GPS." else "Location unavailable. Turn on GPS."
+                    } else {
+                        latitudeText = String.format(Locale.US, "%.6f", location.latitude)
+                        longitudeText = String.format(Locale.US, "%.6f", location.longitude)
+                        locationAccuracyMeters = location.accuracy.toDouble().takeIf { it.isFinite() && it >= 0.0 }
+                        val resolved = resolveBusinessLocation(context.applicationContext, location)
+                        if (address.isBlank()) address = resolved.address
+                        locationStatus = if (isSwahili) "Eneo limepatikana (usahihi: ${locationAccuracyMeters?.toInt() ?: 0} m)" else "Location captured (accuracy: ${locationAccuracyMeters?.toInt() ?: 0} m)"
+                    }
+                }
+            } else {
+                locationStatus = if (isSwahili) "Ruhusa ya eneo haijatolewa." else "Location permission was not granted."
+            }
+        }
+        val coordinateResult = remember(latitudeText, longitudeText) {
+            LocationAccuracyEngine.parseCoordinatePair(latitudeText, longitudeText)
+        }
         var manager by remember(branch.id) { mutableStateOf(branch.managerName) }
         AlertDialog(
             onDismissRequest = { editingBranch = null },
@@ -1385,15 +1469,24 @@ fun SettingsScreen(
                     OutlinedTextField(value = name, onValueChange = { name = it.take(100) }, label = { Text("Branch name*") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = code, onValueChange = { code = it.take(20) }, label = { Text("Branch code*") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = address, onValueChange = { address = it.take(240) }, label = { Text("Address") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = latitudeText, onValueChange = { latitudeText = it }, label = { Text("Latitude") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = longitudeText, onValueChange = { longitudeText = it }, label = { Text("Longitude") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    OutlinedButton(onClick = { locationPermissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Filled.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(if (isSwahili) "Tumia eneo la sasa" else "Use current location")
+                    }
+                    locationStatus?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
                     OutlinedTextField(value = phone, onValueChange = { phone = it.take(40) }, label = { Text("Phone") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = manager, onValueChange = { manager = it.take(100) }, label = { Text("Manager name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 }
             },
             confirmButton = {
                 Button(
-                    enabled = name.trim().length in 2..100 && code.trim().length in 2..20 && state.hasPermission(PosPermission.MANAGE_SETTINGS),
+                    enabled = name.trim().length in 2..100 && code.trim().length in 2..20 && coordinateResult.isSuccess && state.hasPermission(PosPermission.MANAGE_SETTINGS),
                     onClick = {
-                        viewModel.updateBranch(branch.id, name.trim(), code.trim(), address.trim(), phone.trim(), manager.trim())
+                        val coordinates = coordinateResult.getOrNull()
+                        viewModel.updateBranch(branch.id, name.trim(), code.trim(), address.trim(), phone.trim(), manager.trim(), coordinates?.latitude, coordinates?.longitude, locationAccuracyMeters)
                         editingBranch = null
                     }
                 ) { Text("Save changes") }
@@ -1406,7 +1499,32 @@ fun SettingsScreen(
         val existing = editingWarehouse
         var name by remember(existing?.id) { mutableStateOf(existing?.name.orEmpty()) }
         var location by remember(existing?.id) { mutableStateOf(existing?.location.orEmpty()) }
+        var latitudeText by remember(existing?.id) { mutableStateOf(existing?.latitude?.let { String.format(Locale.US, "%.6f", it) }.orEmpty()) }
+        var longitudeText by remember(existing?.id) { mutableStateOf(existing?.longitude?.let { String.format(Locale.US, "%.6f", it) }.orEmpty()) }
+        var locationAccuracyMeters by remember(existing?.id) { mutableStateOf(existing?.locationAccuracyMeters) }
+        var locationStatus by remember(existing?.id) { mutableStateOf<String?>(null) }
         var branchId by remember(existing?.id) { mutableStateOf(existing?.branchId ?: state.branches.firstOrNull()?.id.orEmpty()) }
+        val locationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { permissions ->
+            if (permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true || permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true) {
+                requestCurrentBusinessLocation(context.applicationContext) { locationValue ->
+                    if (locationValue == null) {
+                        locationStatus = if (isSwahili) "Eneo halikupatikana. Washa GPS." else "Location unavailable. Turn on GPS."
+                    } else {
+                        latitudeText = String.format(Locale.US, "%.6f", locationValue.latitude)
+                        longitudeText = String.format(Locale.US, "%.6f", locationValue.longitude)
+                        locationAccuracyMeters = locationValue.accuracy.toDouble().takeIf { it.isFinite() && it >= 0.0 }
+                        val resolved = resolveBusinessLocation(context.applicationContext, locationValue)
+                        if (location.isBlank()) location = resolved.address
+                        locationStatus = if (isSwahili) "Eneo limepatikana (usahihi: ${locationAccuracyMeters?.toInt() ?: 0} m)" else "Location captured (accuracy: ${locationAccuracyMeters?.toInt() ?: 0} m)"
+                    }
+                }
+            } else {
+                locationStatus = if (isSwahili) "Ruhusa ya eneo haijatolewa." else "Location permission was not granted."
+            }
+        }
+        val coordinateResult = remember(latitudeText, longitudeText) {
+            LocationAccuracyEngine.parseCoordinatePair(latitudeText, longitudeText)
+        }
         var makeDefault by remember(existing?.id) { mutableStateOf(existing?.isDefault ?: false) }
         AlertDialog(
             onDismissRequest = { showWarehouseDialog = false; editingWarehouse = null },
@@ -1415,6 +1533,14 @@ fun SettingsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Warehouse name*") }, singleLine = true)
                     OutlinedTextField(value = location, onValueChange = { location = it }, label = { Text("Location / zone") }, singleLine = true)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = latitudeText, onValueChange = { latitudeText = it }, label = { Text("Latitude") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = longitudeText, onValueChange = { longitudeText = it }, label = { Text("Longitude") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    OutlinedButton(onClick = { locationPermissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Filled.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(if (isSwahili) "Tumia eneo la sasa" else "Use current location")
+                    }
+                    locationStatus?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
                     Text("Branch", style = MaterialTheme.typography.labelMedium)
                     state.branches.forEach { branch ->
                         FilterChip(
@@ -1432,10 +1558,11 @@ fun SettingsScreen(
             },
             confirmButton = {
                 Button(
-                    enabled = name.trim().length >= 2 && branchId.isNotBlank() && state.hasPermission(PosPermission.MANAGE_SETTINGS),
+                    enabled = name.trim().length >= 2 && branchId.isNotBlank() && coordinateResult.isSuccess && state.hasPermission(PosPermission.MANAGE_SETTINGS),
                     onClick = {
-                        if (existing == null) viewModel.createWarehouse(branchId, name.trim(), location.trim(), makeDefault)
-                        else viewModel.updateWarehouse(existing.id, branchId, name.trim(), location.trim(), makeDefault)
+                        val coordinates = coordinateResult.getOrNull()
+                        if (existing == null) viewModel.createWarehouse(branchId, name.trim(), location.trim(), makeDefault, coordinates?.latitude, coordinates?.longitude, locationAccuracyMeters)
+                        else viewModel.updateWarehouse(existing.id, branchId, name.trim(), location.trim(), makeDefault, coordinates?.latitude, coordinates?.longitude, locationAccuracyMeters)
                         showWarehouseDialog = false
                         editingWarehouse = null
                     }
@@ -1955,6 +2082,9 @@ private fun BusinessSettingsEditor(
     var tin by remember(biz.id) { mutableStateOf(biz.tinNumber) }
     var vat by remember(biz.id) { mutableStateOf(biz.vatNumber) }
     var address by remember(biz.id) { mutableStateOf(biz.address) }
+    var latitudeText by remember(biz.id) { mutableStateOf(biz.latitude?.let { String.format(Locale.US, "%.6f", it) }.orEmpty()) }
+    var longitudeText by remember(biz.id) { mutableStateOf(biz.longitude?.let { String.format(Locale.US, "%.6f", it) }.orEmpty()) }
+    var businessLocationAccuracyMeters by remember(biz.id) { mutableStateOf<Double?>(null) }
     var phone by remember(biz.id) { mutableStateOf(biz.phone) }
     var logoBase64 by remember(biz.id, biz.logoBase64) { mutableStateOf(biz.logoBase64) }
     var logoUrl by remember(biz.id, biz.logoUrl) { mutableStateOf(biz.logoUrl) }
@@ -2011,6 +2141,9 @@ private fun BusinessSettingsEditor(
                             resolveBusinessLocation(context.applicationContext, location)
                         }
                         address = details.address
+                        latitudeText = String.format(Locale.US, "%.6f", location.latitude)
+                        longitudeText = String.format(Locale.US, "%.6f", location.longitude)
+                        businessLocationAccuracyMeters = location.accuracy.toDouble().takeIf { it.isFinite() && it >= 0.0 }
                         if (details.country.isNotBlank()) country = details.country
                         timezone = TimeZone.getDefault().id
                         isResolvingBusinessLocation = false
@@ -2455,6 +2588,26 @@ private fun BusinessSettingsEditor(
                     enabled = canManageSettings,value = address, onValueChange = { address = it }, label = { Text("Address") }, singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(
                     enabled = canManageSettings,value = phone, onValueChange = { phone = it }, label = { Text("Phone") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        enabled = canManageSettings,
+                        value = latitudeText,
+                        onValueChange = { latitudeText = it },
+                        label = { Text("Latitude") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        enabled = canManageSettings,
+                        value = longitudeText,
+                        onValueChange = { longitudeText = it },
+                        label = { Text("Longitude") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
                 OutlinedButton(
                     enabled = canManageSettings && !isResolvingBusinessLocation,
@@ -3142,6 +3295,8 @@ private fun BusinessSettingsEditor(
                         tinNumber = tin.trim(),
                         vatNumber = vat.trim(),
                         address = address.trim(),
+                        latitude = runCatching { latitudeText.toDouble() }.getOrNull()?.takeIf { it.isFinite() && it in -90.0..90.0 },
+                        longitude = runCatching { longitudeText.toDouble() }.getOrNull()?.takeIf { it.isFinite() && it in -180.0..180.0 },
                         phone = phone.trim(),
                         logoBase64 = logoBase64,
                         logoUrl = logoUrl,

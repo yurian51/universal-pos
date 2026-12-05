@@ -144,6 +144,13 @@ class PosRepository(
     private val appContext: Context? = null,
     private val localEventBus: space.altavox.data.automation.LocalEventBus? = null
 ) {
+    private fun validateLocationCoordinates(latitude: Double?, longitude: Double?, accuracyMeters: Double?) {
+        require((latitude == null) == (longitude == null)) { "Latitude and longitude must be provided together." }
+        require(latitude == null || latitude.isFinite() && latitude in -90.0..90.0) { "Latitude must be between -90 and 90." }
+        require(longitude == null || longitude.isFinite() && longitude in -180.0..180.0) { "Longitude must be between -180 and 180." }
+        require(accuracyMeters == null || accuracyMeters.isFinite() && accuracyMeters >= 0.0) { "Location accuracy must be non-negative." }
+    }
+
     constructor(context: Context) : this(
         db = FirebaseFirestore.getInstance(
             context.applicationContext.getString(R.string.firestore_database_id)
@@ -1330,6 +1337,8 @@ class PosRepository(
                     "tinNumber" to business.tinNumber.take(60),
                     "vatNumber" to business.vatNumber.take(60),
                     "address" to business.address.take(240),
+                    "latitude" to business.latitude,
+                    "longitude" to business.longitude,
                     "pincode" to business.pincode.take(40),
                     "phone" to business.phone.take(40),
                     "secondaryPhone" to business.secondaryPhone.take(40),
@@ -1428,6 +1437,8 @@ class PosRepository(
                     "tinNumber" to business.tinNumber.trim().take(60),
                     "vatNumber" to business.vatNumber.trim().take(60),
                     "address" to business.address.trim().take(240),
+                    "latitude" to business.latitude,
+                    "longitude" to business.longitude,
                     "pincode" to business.pincode.trim().take(40),
                     "phone" to business.phone.trim().take(40),
                     "secondaryPhone" to business.secondaryPhone.trim().take(40),
@@ -1709,10 +1720,14 @@ class PosRepository(
         code: String,
         address: String,
         phone: String,
-        managerName: String
+        managerName: String,
+        latitude: Double? = null,
+        longitude: Double? = null,
+        locationAccuracyMeters: Double? = null
     ): Result<String> {
         return try {
             val uid = requireUserId()
+            validateLocationCoordinates(latitude, longitude, locationAccuracyMeters)
             require(business.id.isNotBlank()) { "Business context is required." }
             require(name.trim().length in 2..100) { "Branch name must contain 2-100 characters." }
             require(code.trim().length in 2..20) { "Branch code must contain 2-20 characters." }
@@ -1752,7 +1767,10 @@ class PosRepository(
                         "memberUids" to business.memberUids,
                         "branchId" to branchId,
                         "name" to "${name.trim().take(80)} Warehouse",
-                        "location" to code.trim().take(20),
+                        "location" to address.trim().take(200).ifBlank { code.trim().take(20) },
+                        "latitude" to latitude,
+                        "longitude" to longitude,
+                        "locationAccuracyMeters" to locationAccuracyMeters,
                         "isDefault" to true,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
@@ -1790,11 +1808,15 @@ class PosRepository(
         address: String,
         phone: String,
         managerName: String,
+        latitude: Double? = null,
+        longitude: Double? = null,
+        locationAccuracyMeters: Double? = null,
         actorName: String = auth.currentUser?.displayName ?: "Owner",
         actorRole: String = PosRole.BUSINESS_OWNER.name
     ): Result<Unit> {
         return try {
             val uid = requireUserId()
+            validateLocationCoordinates(latitude, longitude, locationAccuracyMeters)
             require(business.id.isNotBlank() && branchId.isNotBlank()) { "Business and branch are required." }
             require(name.trim().length in 2..100) { "Branch name must contain 2-100 characters." }
             require(code.trim().length in 2..20) { "Branch code must contain 2-20 characters." }
@@ -1813,6 +1835,9 @@ class PosRepository(
                         "name" to name.trim().take(100),
                         "code" to code.trim().take(20),
                         "address" to address.trim().take(240),
+                        "latitude" to latitude,
+                        "longitude" to longitude,
+                        "locationAccuracyMeters" to locationAccuracyMeters,
                         "phone" to phone.trim().take(40),
                         "managerName" to managerName.trim().take(100),
                         "updatedAt" to FieldValue.serverTimestamp()
@@ -2085,11 +2110,15 @@ class PosRepository(
         name: String,
         location: String,
         makeDefault: Boolean = false,
+        latitude: Double? = null,
+        longitude: Double? = null,
+        locationAccuracyMeters: Double? = null,
         actorName: String = auth.currentUser?.displayName ?: "Owner",
         actorRole: String = PosRole.BUSINESS_OWNER.name
     ): Result<String> {
         return try {
             val uid = requireUserId()
+            validateLocationCoordinates(latitude, longitude, locationAccuracyMeters)
             require(business.id.isNotBlank() && branchId.isNotBlank()) { "Business and branch are required." }
             require(name.trim().length in 2..100) { "Warehouse name must contain 2-100 characters." }
             val bizRef = db.collection("businesses").document(business.id)
@@ -2132,6 +2161,9 @@ class PosRepository(
                         "branchId" to branchId,
                         "name" to name.trim().take(100),
                         "location" to location.trim().take(200),
+                        "latitude" to latitude,
+                        "longitude" to longitude,
+                        "locationAccuracyMeters" to locationAccuracyMeters,
                         "isDefault" to makeDefault,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
@@ -2162,11 +2194,15 @@ class PosRepository(
         name: String,
         location: String,
         makeDefault: Boolean,
+        latitude: Double? = null,
+        longitude: Double? = null,
+        locationAccuracyMeters: Double? = null,
         actorName: String = auth.currentUser?.displayName ?: "Owner",
         actorRole: String = PosRole.BUSINESS_OWNER.name
     ): Result<Unit> {
         return try {
             val uid = requireUserId()
+            validateLocationCoordinates(latitude, longitude, locationAccuracyMeters)
             require(warehouseId.isNotBlank() && branchId.isNotBlank()) { "Warehouse and branch are required." }
             require(name.trim().length in 2..100) { "Warehouse name must contain 2-100 characters." }
             val bizRef = db.collection("businesses").document(business.id)
@@ -2215,6 +2251,9 @@ class PosRepository(
                         "branchId" to branchId,
                         "name" to name.trim().take(100),
                         "location" to location.trim().take(200),
+                        "latitude" to latitude,
+                        "longitude" to longitude,
+                        "locationAccuracyMeters" to locationAccuracyMeters,
                         "isDefault" to makeDefault,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
