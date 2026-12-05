@@ -70,6 +70,7 @@ fun UniversalCreativeStudioScreen(state: PosUiState) {
     var foregroundStart by remember(tenantId) { mutableStateOf("#111827") }
     var foregroundEnd by remember(tenantId) { mutableStateOf("#111827") }
     var background by remember(tenantId) { mutableStateOf("#FFFFFF") }
+    var moduleStyle by remember(tenantId) { mutableStateOf(CreativeQrModuleStyle.SQUARE) }
     var payload by remember(tenantId) { mutableStateOf("UPOS|BUSINESS|$tenantId") }
     var saved by remember(tenantId) { mutableStateOf(false) }
 
@@ -80,6 +81,7 @@ fun UniversalCreativeStudioScreen(state: PosUiState) {
         foregroundStart = prefs.getString("foreground_start", base?.foregroundStart ?: "#111827") ?: "#111827"
         foregroundEnd = prefs.getString("foreground_end", base?.foregroundEnd ?: "#111827") ?: "#111827"
         background = prefs.getString("background", base?.background ?: "#FFFFFF") ?: "#FFFFFF"
+        moduleStyle = runCatching { CreativeQrModuleStyle.valueOf(prefs.getString("module_style", base?.moduleStyle?.name ?: "SQUARE") ?: "SQUARE") }.getOrDefault(base?.moduleStyle ?: CreativeQrModuleStyle.SQUARE)
         payload = "UPOS|BUSINESS|$tenantId"
         saved = false
     }
@@ -89,7 +91,7 @@ fun UniversalCreativeStudioScreen(state: PosUiState) {
         foregroundStart = foregroundStart,
         foregroundEnd = foregroundEnd,
         background = background,
-        moduleStyle = UniversalCreativeStudioEngine.designFor(selectedTemplateId)?.moduleStyle ?: CreativeQrModuleStyle.SQUARE
+        moduleStyle = moduleStyle
     )
     val validation = UniversalCreativeStudioEngine.validate(design)
     val qrBitmap = remember(payload, design, validation) {
@@ -186,6 +188,7 @@ fun UniversalCreativeStudioScreen(state: PosUiState) {
                                     foregroundStart = template.foregroundStart
                                     foregroundEnd = template.foregroundEnd
                                     background = template.background
+                                    moduleStyle = template.moduleStyle
                                     saved = false
                                 },
                                 colors = CardDefaults.cardColors(containerColor = if (chosen) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer)
@@ -215,6 +218,12 @@ fun UniversalCreativeStudioScreen(state: PosUiState) {
             OutlinedTextField(foregroundStart, { foregroundStart = it.uppercase(); saved = false }, modifier = Modifier.fillMaxWidth(), label = { Text("Start color (HEX)") }, singleLine = true)
             OutlinedTextField(foregroundEnd, { foregroundEnd = it.uppercase(); saved = false }, modifier = Modifier.fillMaxWidth(), label = { Text("End color (HEX)") }, singleLine = true)
             OutlinedTextField(background, { background = it.uppercase(); saved = false }, modifier = Modifier.fillMaxWidth(), label = { Text("Background color (HEX)") }, singleLine = true)
+            Text("QR module shape", style = MaterialTheme.typography.labelLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CreativeQrModuleStyle.entries.forEach { shape ->
+                    FilterChip(selected = moduleStyle == shape, onClick = { moduleStyle = shape; saved = false }, label = { Text(shape.name.lowercase().replaceFirstChar { it.uppercase() }) })
+                }
+            }
         }
         if (mode == CreativeStudioMode.PROFESSIONAL) {
             OutlinedTextField(payload, { payload = it }, modifier = Modifier.fillMaxWidth(), label = { Text("QR content") }, minLines = 2)
@@ -231,6 +240,7 @@ fun UniversalCreativeStudioScreen(state: PosUiState) {
                     .putString("foreground_start", foregroundStart)
                     .putString("foreground_end", foregroundEnd)
                     .putString("background", background)
+                    .putString("module_style", moduleStyle.name)
                     .apply()
                 saved = true
             },
@@ -240,6 +250,14 @@ fun UniversalCreativeStudioScreen(state: PosUiState) {
             androidx.compose.material3.Icon(if (saved) Icons.Default.Check else Icons.Default.Save, contentDescription = null)
             Spacer(Modifier.width(8.dp))
             Text(if (saved) "Saved for this business" else "Save this business design")
+        }
+        if (mode == CreativeStudioMode.PROFESSIONAL && validation.isEmpty() && payload.isNotBlank()) {
+            TextButton(onClick = {
+                val svg = runCatching { UniversalCreativeStudioEngine.renderQrSvg(payload, design) }.getOrDefault("")
+                if (svg.isNotBlank()) clipboard.setText(androidx.compose.ui.text.AnnotatedString(svg))
+            }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                Text("Copy QR as SVG")
+            }
         }
         TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(payload)) }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
             androidx.compose.material3.Icon(Icons.Default.ContentCopy, contentDescription = null)
