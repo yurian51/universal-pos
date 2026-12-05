@@ -2201,6 +2201,8 @@ private fun ProductQrPreviewDialog(
                 QrMatrixCanvas(
                     content = payload,
                     sizeDp = 156.dp,
+                    showBrandLogo = business?.showLogoOnQr == true,
+                    logoBase64 = business?.logoBase64.orEmpty(),
                     modifier = Modifier.testTag("product_qr_preview_canvas")
                 )
                 Text(

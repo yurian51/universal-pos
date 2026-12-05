@@ -33,7 +33,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Inventory2
@@ -50,6 +49,8 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -85,6 +86,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -140,6 +142,10 @@ fun AuthScreen(
                 authViewModel.signInWithGoogle(context, manager)
             }
         },
+        onEmailPasswordAuth = { email, password, confirmPassword, isSignUp ->
+            authViewModel.authenticateWithEmailPassword(email, password, confirmPassword, isSignUp)
+        },
+        onPasswordReset = authViewModel::sendPasswordResetEmail,
         onClearError = { authViewModel.clearError() }
     )
 }
@@ -189,6 +195,8 @@ private val AUTH_PILLARS = listOf(
 fun AuthScreenContent(
     authState: AuthUiState,
     onGoogleSignIn: () -> Unit,
+    onEmailPasswordAuth: (String, String, String, Boolean) -> Unit = { _, _, _, _ -> },
+    onPasswordReset: (String) -> Unit = {},
     onClearError: () -> Unit = {}
 ) {
     var selectedAuthTab by remember { mutableIntStateOf(0) }
@@ -266,6 +274,8 @@ fun AuthScreenContent(
                             onClearError()
                         },
                         onGoogleSignIn = onGoogleSignIn,
+                        onEmailPasswordAuth = onEmailPasswordAuth,
+                        onPasswordReset = onPasswordReset,
                         modifier = Modifier
                             .weight(0.88f)
                             .widthIn(max = 470.dp)
@@ -301,6 +311,8 @@ fun AuthScreenContent(
                                 onClearError()
                             },
                             onGoogleSignIn = onGoogleSignIn,
+                            onEmailPasswordAuth = onEmailPasswordAuth,
+                            onPasswordReset = onPasswordReset,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -719,9 +731,14 @@ private fun AuthPortalCard(
     isSwahili: Boolean,
     onSelectTab: (Int) -> Unit,
     onGoogleSignIn: () -> Unit,
+    onEmailPasswordAuth: (String, String, String, Boolean) -> Unit,
+    onPasswordReset: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val posColors = LocalPosColors.current
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
 
     Card(
         modifier = modifier,
@@ -803,9 +820,9 @@ private fun AuthPortalCard(
                     )
                     Text(
                         text = if (isSwahili) {
-                            "Ingia kwa akaunti ya Google iliyothibitishwa"
+                            "Ingia kwa akaunti yako"
                         } else {
-                            "Verified Google Identity • Zero-Trust POS"
+                            "Sign in to your account"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = posColors.mutedText
@@ -870,20 +887,49 @@ private fun AuthPortalCard(
             Text(
                 text = if (selectedAuthTab == 0) {
                     if (isSwahili) {
-                        "Tumia akaunti yako ya Google kuingia moja kwa moja kwenye biashara, stoo na leja zako."
+                        "Ingia kwa barua pepe na nenosiri, au endelea na Google."
                     } else {
-                        "Continue with your Google account to access your business workspace, inventory, and ledgers."
+                        "Sign in with your email and password, or continue with Google."
                     }
                 } else {
                     if (isSwahili) {
-                        "Fungua nafasi mpya ya biashara moja kwa moja kwa akaunti yako ya Google."
+                        "Tengeneza akaunti kwa barua pepe na nenosiri, au jisajili kwa Google."
                     } else {
-                        "Create a new business workspace in seconds using your verified Google account."
+                        "Create an account with email and password, or sign up with Google."
                     }
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+
+            OutlinedTextField(
+                value = email,
+                onValueChange = { email = it; onClearError() },
+                enabled = !authState.isLoading,
+                label = { Text(if (isSwahili) "Barua pepe" else "Email") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("auth_email_input")
+            )
+            OutlinedTextField(
+                value = password,
+                onValueChange = { password = it; onClearError() },
+                enabled = !authState.isLoading,
+                label = { Text(if (isSwahili) "Nenosiri" else "Password") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth().testTag("auth_password_input")
+            )
+            if (selectedAuthTab == 1) {
+                OutlinedTextField(
+                    value = confirmPassword,
+                    onValueChange = { confirmPassword = it; onClearError() },
+                    enabled = !authState.isLoading,
+                    label = { Text(if (isSwahili) "Rudia nenosiri" else "Confirm password") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth().testTag("auth_confirm_password_input")
+                )
+            }
 
             AnimatedVisibility(visible = !authState.errorMessage.isNullOrBlank()) {
                 Surface(
@@ -905,73 +951,112 @@ private fun AuthPortalCard(
                 }
             }
 
+            AnimatedVisibility(visible = !authState.noticeMessage.isNullOrBlank()) {
+                Surface(
+                    color = posColors.successContainer,
+                    border = BorderStroke(1.dp, posColors.success.copy(alpha = 0.35f)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("auth_notice_banner")
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                ) {
+                    Text(
+                        text = authState.noticeMessage.orEmpty(),
+                        color = posColors.success,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+
             Button(
-                onClick = onGoogleSignIn,
+                onClick = {
+                    onEmailPasswordAuth(email, password, confirmPassword, selectedAuthTab == 1)
+                },
                 enabled = !authState.isLoading,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp)
-                    .testTag("google_sign_in_button"),
+                    .testTag("email_password_auth_button"),
                 shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = SlateNavy900,
-                    contentColor = Color.White,
-                    disabledContainerColor = SlateNavy900.copy(alpha = 0.65f),
-                    disabledContentColor = Color.White.copy(alpha = 0.85f)
-                ),
-                elevation = ButtonDefaults.buttonElevation(defaultElevation = 3.dp)
+                colors = ButtonDefaults.buttonColors(containerColor = AzurePrimary600)
             ) {
                 if (authState.isLoading) {
                     AuthProgressIndicator(
                         modifier = Modifier
                             .size(20.dp)
-                            .testTag("google_sign_in_progress_indicator"),
+                            .testTag("email_auth_progress_indicator"),
                         tint = Color.White,
                         contentDescription = if (isSwahili) "Inathibitisha akaunti" else "Verifying account"
                     )
                     Spacer(Modifier.width(12.dp))
+                    Text(if (isSwahili) "Inachakata..." else "Please wait...")
+                } else {
                     Text(
                         text = if (selectedAuthTab == 0) {
-                            if (isSwahili) "Inaingia..." else "Signing in..."
+                            if (isSwahili) "Ingia" else "Sign in"
                         } else {
-                            if (isSwahili) "Inafungua akaunti..." else "Creating workspace..."
+                            if (isSwahili) "Tengeneza akaunti" else "Create account"
                         },
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.Bold
                     )
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = Color.White,
-                                modifier = Modifier.size(30.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    GoogleGEmblem(modifier = Modifier.size(18.dp))
-                                }
-                            }
-                            Text(
-                                text = if (selectedAuthTab == 0) "Sign in with Google" else "Sign up with Google",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = AzurePrimary500
-                        )
-                    }
                 }
+            }
+            if (selectedAuthTab == 0) {
+                Text(
+                    text = if (isSwahili) "Umesahau nenosiri?" else "Forgot password?",
+                    color = AzurePrimary600,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .clickable(enabled = !authState.isLoading) { onPasswordReset(email) }
+                        .testTag("auth_forgot_password")
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                HorizontalDivider(modifier = Modifier.weight(1f), color = posColors.border)
+                Text(
+                    text = if (isSwahili) "AU ENDELEA NA" else "OR CONTINUE WITH",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = posColors.mutedText
+                )
+                HorizontalDivider(modifier = Modifier.weight(1f), color = posColors.border)
+            }
+            OutlinedButton(
+                onClick = onGoogleSignIn,
+                enabled = !authState.isLoading,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .testTag("google_sign_in_button"),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                if (authState.isLoading) {
+                    AuthProgressIndicator(
+                        modifier = Modifier.size(20.dp).testTag("google_sign_in_progress_indicator"),
+                        tint = SlateNavy900,
+                        contentDescription = if (isSwahili) "Inathibitisha akaunti" else "Verifying account"
+                    )
+                    Spacer(Modifier.width(10.dp))
+                } else {
+                    Surface(shape = CircleShape, color = Color.White, modifier = Modifier.size(24.dp)) {
+                        Box(contentAlignment = Alignment.Center) {
+                            GoogleGEmblem(modifier = Modifier.size(16.dp))
+                        }
+                    }
+                    Spacer(Modifier.width(10.dp))
+                }
+                Text(
+                    text = if (selectedAuthTab == 0) "Sign in with Google" else "Sign up with Google",
+                    fontWeight = FontWeight.SemiBold
+                )
             }
 
             // Compact enterprise readiness strip
@@ -987,15 +1072,23 @@ private fun AuthPortalCard(
 
             HorizontalDivider(color = posColors.border)
 
-            Text(
-                text = if (isSwahili) {
-                    "Inalindwa na Firebase Auth (Google na barua pepe iliyothibitishwa) pamoja na ruhusa za majukumu 14."
-                } else {
-                    "Secured by Firebase Authentication (Google + verified email) & 14-Role Zero-Trust Access Control."
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = posColors.mutedText
-            )
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = "Universal POS",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Developed by Altavox Tech",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = posColors.mutedText
+                )
+            }
 
         }
     }

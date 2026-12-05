@@ -484,7 +484,12 @@ object UniversalInvoiceTemplateEngine {
             else -> 2
         }
         val qrSvg = if (business.showQrOnReceipt) {
-            CommerceIdentityEngine.encodeQrSvg(payload.qrPayload, modulePx = qrModulePx, quietZoneModules = 1)
+            CommerceIdentityEngine.encodeQrSvg(
+                payload.qrPayload,
+                modulePx = qrModulePx,
+                quietZoneModules = 1,
+                logoBase64 = business.logoBase64.takeIf { business.showLogoOnQr }
+            )
         } else ""
 
         val taxedItems = payload.items.filter { item ->
@@ -828,7 +833,12 @@ object UniversalInvoiceTemplateEngine {
             else -> 2
         }
         val qrSvg = if (business.showQrOnReceipt) {
-            CommerceIdentityEngine.encodeQrSvg(payload.qrPayload, modulePx = qrModulePx, quietZoneModules = 1)
+            CommerceIdentityEngine.encodeQrSvg(
+                payload.qrPayload,
+                modulePx = qrModulePx,
+                quietZoneModules = 1,
+                logoBase64 = business.logoBase64.takeIf { business.showLogoOnQr }
+            )
         } else ""
         val logoHtml = buildSafeLogoImgHtml(
             business = business,
@@ -957,7 +967,7 @@ object UniversalInvoiceTemplateEngine {
 
                     drawFrame()
                     var y = 40f
-                    val logoBmp = if (business.showLogoOnReceipt) decodeLogoBitmap(business) else null
+                    val logoBmp = if (business.showLogoOnReceipt || business.showLogoOnQr) decodeLogoBitmap(business) else null
 
                     val bannerHeader = templateStyle == UniversalInvoiceTemplateStyle.MODERN_ACCENT ||
                         templateStyle == UniversalInvoiceTemplateStyle.PREMIUM_GRADIENT ||
@@ -1103,6 +1113,17 @@ object UniversalInvoiceTemplateEngine {
                                         }
                                     }
                                 }
+                            }
+                            if (business.showLogoOnQr && logoBmp != null) {
+                                val logoSize = qrSize * 0.19f
+                                val logoRect = RectF(
+                                    38f + (qrSize - logoSize) / 2f,
+                                    y + (qrSize - logoSize) / 2f,
+                                    38f + (qrSize + logoSize) / 2f,
+                                    y + (qrSize + logoSize) / 2f
+                                )
+                                canvas.drawRect(logoRect, Paint().apply { color = android.graphics.Color.WHITE })
+                                canvas.drawBitmap(logoBmp, null, logoRect, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
                             }
                             termsLeftX = 108f
                             canvas.drawText("Verify: ${payload.upiCode}", termsLeftX, y + 18f, boldPaint)

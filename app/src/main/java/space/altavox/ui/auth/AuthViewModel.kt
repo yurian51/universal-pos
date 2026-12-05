@@ -56,6 +56,7 @@ data class AuthUiState(
     val status: AuthUiStatus = AuthUiStatus.CheckingSession,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
+    val noticeMessage: String? = null,
     val hasAttemptedAutoSignIn: Boolean = false
 ) {
     val currentUser: FirebaseUser?
@@ -89,9 +90,9 @@ class AuthViewModel @Inject constructor(
         .filterNotNull()
         .flatMapLatest { resolvedAuth ->
             callbackFlow {
-                trySend(resolvedAuth.currentUser)
+                trySend(resolvedAuth.currentUser?.takeIf { it.isEligibleForWorkspace() })
                 val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
-                    trySend(firebaseAuth.currentUser)
+                    trySend(firebaseAuth.currentUser?.takeIf { it.isEligibleForWorkspace() })
                 }
                 resolvedAuth.addAuthStateListener(listener)
                 awaitClose { resolvedAuth.removeAuthStateListener(listener) }
@@ -270,6 +271,129 @@ class AuthViewModel @Inject constructor(
         }
     }
 
+    fun authenticateWithEmailPassword(
+        email: String,
+        password: String,
+        confirmPassword: String,
+        isSignUp: Boolean
+    ) {
+        val normalizedEmail = email.trim()
+        if (normalizedEmail.isBlank() || password.isBlank()) {
+            updateAuthFeedback(error = "Enter your email and password.")
+            return
+        }
+        if (!android.util.Patterns.EMAIL_ADDRESS.matcher(normalizedEmail).matches()) {
+            updateAuthFeedback(error = "Enter a valid email address.")
+            return
+        }
+        if (isSignUp && password.length < 6) {
+            updateAuthFeedback(error = "Use a password with at least 6 characters.")
+            return
+        }
+        if (isSignUp && password != confirmPassword) {
+            updateAuthFeedback(error = "Passwords do not match.")
+            return
+        }
+
+        autoSignInJob?.cancel()
+        autoSignInJob = null
+        localState.update { it.copy(isLoading = true, errorMessage = null, noticeMessage = null) }
+        viewModelScope.launch {
+            try {
+                val firebaseAuth = getAuth()
+                if (isSignUp) {
+                    firebaseAuth.createUserWithEmailAndPassword(normalizedEmail, password).await()
+                    val newUser = firebaseAuth.currentUser
+                        ?: error("Firebase created an account but did not return the signed-in user.")
+                    try {
+                        newUser.sendEmailVerification().await()
+                    } finally {
+                        firebaseAuth.signOut()
+                    }
+                    localState.update {
+                        it.copy(
+                            isLoading = false,
+                            errorMessage = null,
+                            noticeMessage = "Account created. Verify your email using the link we sent, then sign in."
+                        )
+                    }
+                } else {
+                    val result = firebaseAuth.signInWithEmailAndPassword(normalizedEmail, password).await()
+                    val user = result.user
+                        ?: error("Firebase sign-in completed without returning a user.")
+                    if (!user.isEmailVerified) {
+                        try {
+                            user.sendEmailVerification().await()
+                        } finally {
+                            firebaseAuth.signOut()
+                        }
+                        localState.update {
+                            it.copy(
+                                isLoading = false,
+                                errorMessage = null,
+                                noticeMessage = "Verify your email before signing in. We sent a verification link to your inbox."
+                            )
+                        }
+                    } else {
+                        localState.update {
+                            it.copy(isLoading = false, errorMessage = null, noticeMessage = null)
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(AUTH_VM_TAG, "Email/password authentication failed", e)
+                localState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = e.localizedMessage ?: "Email and password authentication failed.",
+                        noticeMessage = null
+                    )
+                }
+            }
+        }
+    }
+
+    fun sendPasswordResetEmail(email: String) {
+        val normalizedEmail = email.trim()
+        if (!android.util.Patterns.EMAIL_ADDRESS.matcher(normalizedEmail).matches()) {
+            updateAuthFeedback(error = "Enter a valid email address first.")
+            return
+        }
+        localState.update { it.copy(isLoading = true, errorMessage = null, noticeMessage = null) }
+        viewModelScope.launch {
+            try {
+                getAuth().sendPasswordResetEmail(normalizedEmail).await()
+                localState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = null,
+                        noticeMessage = "Password reset link sent. Check your email."
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(AUTH_VM_TAG, "Password reset email failed", e)
+                localState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = e.localizedMessage ?: "Could not send the password reset email.",
+                        noticeMessage = null
+                    )
+                }
+            }
+        }
+    }
+
+    private fun updateAuthFeedback(error: String) {
+        localState.update { it.copy(isLoading = false, errorMessage = error, noticeMessage = null) }
+    }
+
+    private fun FirebaseUser.isEligibleForWorkspace(): Boolean =
+        isEmailVerified || providerData.any { it.providerId == "google.com" }
+
     fun signOut(credentialManager: CredentialManager, onSignOutComplete: () -> Unit = {}) {
         viewModelScope.launch {
             withContext(NonCancellable) {
@@ -293,7 +417,7 @@ class AuthViewModel @Inject constructor(
 
     fun clearError() {
         localState.update {
-            it.copy(errorMessage = null)
+            it.copy(errorMessage = null, noticeMessage = null)
         }
     }
 

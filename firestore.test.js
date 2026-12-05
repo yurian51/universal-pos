@@ -349,7 +349,11 @@ test("Unverified email accounts cannot access Firestore", async () => {
   await assertFails(
     unverifiedDb.collection("users").doc(ALICE_UID).set({
       userId: ALICE_UID,
+      displayName: "Alice Owner",
       email: "alice@karibu.co.tz",
+      language: "en",
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
     })
   );
 });
@@ -1711,7 +1715,7 @@ test("Owner can update invoice template settings and manage loan_accounts with s
     })
   );
 
-  // Full 41-field PosRepository.updateBusinessSettings() payload by owner must succeed
+  // Full settings payload by owner must remain writable through the validated business rules.
   await assertSucceeds(
     aliceDb.collection("businesses").doc("biz_1").update({
       name: "Karibu Mart Ltd",
@@ -1737,6 +1741,7 @@ test("Owner can update invoice template settings and manage loan_accounts with s
       receiptFooter: "Asante kwa kutuunga mkono",
       showLogoOnReceipt: true,
       showQrOnReceipt: true,
+      showLogoOnQr: true,
       receiptQrSize: "COMPACT",
       printerWidthMm: 80,
       invoiceTemplateStyle: "EXECUTIVE_SIDEBAR",
@@ -2914,4 +2919,3 @@ test("Signed-in users can read /platform_releases/android while only verified pl
   }));
   await assertFails(regularDb.collection("platform_releases").doc("android").delete());
 });
-

@@ -130,6 +130,7 @@ data class Business(
     val receiptFooter: String = "Thank you for your business! Karibu tena.",
     val showLogoOnReceipt: Boolean = true,
     val showQrOnReceipt: Boolean = true,
+    val showLogoOnQr: Boolean = false,
     val receiptQrSize: String = "COMPACT",
     val printerWidthMm: Long = 80L,
     val invoiceTemplateStyle: String = "MODERN_ACCENT",

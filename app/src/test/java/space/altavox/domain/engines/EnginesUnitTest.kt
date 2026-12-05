@@ -301,6 +301,11 @@ class EnginesUnitTest {
         assertTrue(svg.startsWith("<svg"))
         assertTrue(svg.contains("fill=\"#000000\""))
         assertTrue(svg.contains("</svg>"))
+
+        val brandedSvg = CommerceIdentityEngine.encodeQrSvg(payload, logoBase64 = "aGVsbG8=")
+        assertTrue(brandedSvg.contains("data:image/jpeg;base64,aGVsbG8="))
+        assertTrue(brandedSvg.contains("<rect x="))
+        assertFalse(CommerceIdentityEngine.encodeQrSvg(payload, logoBase64 = "\"><script>").contains("<script>"))
     }
 
     @Test

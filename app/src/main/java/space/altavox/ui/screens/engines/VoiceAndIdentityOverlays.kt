@@ -11,6 +11,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -81,6 +82,7 @@ import space.altavox.ui.PosUiState
 import space.altavox.ui.PosViewModel
 import space.altavox.ui.hardware.BarcodeScannerDialog
 import space.altavox.ui.hardware.rememberCameraPermissionForScanner
+import space.altavox.ui.components.BusinessLogoUtils
 import space.altavox.ui.theme.JetBrainsMonoFamily
 import space.altavox.ui.theme.LocalPosColors
 
@@ -88,29 +90,50 @@ import space.altavox.ui.theme.LocalPosColors
 fun QrMatrixCanvas(
     content: String,
     modifier: Modifier = Modifier,
-    sizeDp: Dp = 156.dp
+    sizeDp: Dp = 156.dp,
+    showBrandLogo: Boolean = false,
+    logoBase64: String = ""
 ) {
     val matrix = remember(content) { CommerceIdentityEngine.encodeQrMatrix(content) }
+    val logoBitmap = remember(showBrandLogo, logoBase64) {
+        if (showBrandLogo) BusinessLogoUtils.decodeImageBitmap(logoBase64) else null
+    }
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = Color.White,
         border = BorderStroke(1.dp, LocalPosColors.current.border),
         modifier = modifier.size(sizeDp)
     ) {
-        Canvas(modifier = Modifier.fillMaxSize().padding(10.dp)) {
-            val n = matrix.size
-            if (n <= 0) return@Canvas
-            val cellW = size.width / n.toFloat()
-            val cellH = size.height / n.toFloat()
-            for (r in 0 until n) {
-                for (c in 0 until n) {
-                    if (matrix[r][c]) {
-                        drawRect(
-                            color = Color.Black,
-                            topLeft = Offset(c * cellW, r * cellH),
-                            size = Size(cellW + 0.5f, cellH + 0.5f)
-                        )
+        Box(contentAlignment = Alignment.Center) {
+            Canvas(modifier = Modifier.fillMaxSize().padding(10.dp)) {
+                val n = matrix.size
+                if (n <= 0) return@Canvas
+                val cellW = size.width / n.toFloat()
+                val cellH = size.height / n.toFloat()
+                for (r in 0 until n) {
+                    for (c in 0 until n) {
+                        if (matrix[r][c]) {
+                            drawRect(
+                                color = Color.Black,
+                                topLeft = Offset(c * cellW, r * cellH),
+                                size = Size(cellW + 0.5f, cellH + 0.5f)
+                            )
+                        }
                     }
+                }
+            }
+            if (logoBitmap != null) {
+                Surface(
+                    shape = RoundedCornerShape(4.dp),
+                    color = Color.White,
+                    modifier = Modifier.size(sizeDp * 0.19f)
+                ) {
+                    Image(
+                        bitmap = logoBitmap,
+                        contentDescription = "Business logo in QR code",
+                        contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize().padding(2.dp)
+                    )
                 }
             }
         }

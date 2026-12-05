@@ -2096,6 +2096,7 @@ private fun BusinessSettingsEditor(
     var footer by remember(biz.id) { mutableStateOf(biz.receiptFooter) }
     var showLogoOnReceipt by remember(biz.id) { mutableStateOf(biz.showLogoOnReceipt) }
     var showQrOnReceipt by remember(biz.id) { mutableStateOf(biz.showQrOnReceipt) }
+    var showLogoOnQr by remember(biz.id) { mutableStateOf(biz.showLogoOnQr) }
     var receiptQrSize by remember(biz.id) { mutableStateOf(biz.receiptQrSize.ifBlank { "COMPACT" }) }
     var widthMm by remember(biz.id) { mutableStateOf(biz.printerWidthMm) }
     var enableRestaurant by remember(biz.id) { mutableStateOf(biz.enableRestaurantModule) }
@@ -2683,6 +2684,22 @@ private fun BusinessSettingsEditor(
                     Text("Include compact QR verification badge", style = MaterialTheme.typography.bodySmall)
                     Switch(enabled = canManageSettings, checked = showQrOnReceipt, onCheckedChange = { showQrOnReceipt = it }, modifier = Modifier.testTag("toggle_qr_on_receipt"))
                 }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Show uploaded business logo inside generated QR codes", style = MaterialTheme.typography.bodySmall)
+                    Switch(
+                        enabled = canManageSettings && logoBase64.isNotBlank(),
+                        checked = showLogoOnQr,
+                        onCheckedChange = { showLogoOnQr = it },
+                        modifier = Modifier.testTag("toggle_logo_on_qr")
+                    )
+                }
+                if (logoBase64.isBlank()) {
+                    Text(
+                        "Upload a business logo to enable QR branding.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = posColors.mutedText
+                    )
+                }
                 if (showQrOnReceipt) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.QrCode2, contentDescription = null, tint = posColors.mutedText, modifier = Modifier.size(18.dp))
@@ -2735,7 +2752,9 @@ private fun BusinessSettingsEditor(
                             if (showQrOnReceipt) {
                                 QrMatrixCanvas(
                                     content = "UPOS:PREVIEW:${biz.id.take(8)}",
-                                    sizeDp = BusinessLogoUtils.resolveReceiptQrSizeDp(receiptQrSize)
+                                    sizeDp = BusinessLogoUtils.resolveReceiptQrSizeDp(receiptQrSize),
+                                    showBrandLogo = showLogoOnQr,
+                                    logoBase64 = logoBase64
                                 )
                             }
                         }
@@ -3304,6 +3323,7 @@ private fun BusinessSettingsEditor(
                         receiptFooter = footer.trim(),
                         showLogoOnReceipt = showLogoOnReceipt,
                         showQrOnReceipt = showQrOnReceipt,
+                        showLogoOnQr = showLogoOnQr,
                         receiptQrSize = receiptQrSize,
                         printerWidthMm = widthMm,
                         enableRestaurantModule = enableRestaurant,
@@ -5292,5 +5312,3 @@ private fun resolveBusinessLocation(context: Context, location: Location): Busin
         country = place?.countryName.orEmpty()
     )
 }
-
-

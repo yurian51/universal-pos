@@ -1,5 +1,6 @@
 package space.altavox.ui.export
 
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
@@ -17,8 +18,10 @@ import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.print.PrintAttributes
 import android.print.PrintManager
+import android.util.Log
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.core.content.FileProvider
 import space.altavox.domain.engines.CommerceIdentityEngine
 import space.altavox.domain.finance.MoneyFormatter
@@ -40,6 +43,7 @@ enum class InvoiceShareFormat(val extension: String, val mimeType: String) {
 object ReceiptAndExportHelper {
 
     private const val MAX_SHARED_IMAGE_PIXELS = 12_000_000
+    private const val SHARE_TAG = "ReceiptAndExport"
 
     fun shareInvoiceFile(
         context: Context,
@@ -343,7 +347,12 @@ object ReceiptAndExportHelper {
             sale.id.ifBlank { sale.receiptNumber }
         )
         val qrSvg = if (business.showQrOnReceipt) {
-            CommerceIdentityEngine.encodeQrSvg(qrPayload, modulePx = qrModulePx, quietZoneModules = 1)
+            CommerceIdentityEngine.encodeQrSvg(
+                qrPayload,
+                modulePx = qrModulePx,
+                quietZoneModules = 1,
+                logoBase64 = business.logoBase64.takeIf { business.showLogoOnQr }
+            )
         } else ""
         val logoHtml = if (business.showLogoOnReceipt && (business.logoBase64.isNotBlank() || business.logoUrl.isNotBlank())) {
             val remoteUrl = business.logoUrl.trim().takeIf {
@@ -860,29 +869,64 @@ object ReceiptAndExportHelper {
         return out.toByteArray()
     }
 
-    fun shareTextViaIntent(context: Context, subject: String, text: String) {
-        val intent = Intent(Intent.ACTION_SEND).apply {
+    fun createMultiChannelTextShareIntent(phone: String, subject: String, text: String): Intent {
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, subject)
             putExtra(Intent.EXTRA_TEXT, text)
         }
-        val chooser = Intent.createChooser(intent, subject).apply {
+        val chooser = Intent.createChooser(
+            shareIntent,
+            "$subject — WhatsApp, Telegram, Facebook, or more"
+        ).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        runCatching { context.startActivity(chooser) }
+
+        val digits = toInternationalPhoneDigits(phone)
+        if (digits != null) {
+            val whatsappIntent = Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse("https://wa.me/$digits?text=${Uri.encode(text)}")
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(whatsappIntent))
+        }
+        return chooser
+    }
+
+    private fun toInternationalPhoneDigits(phone: String): String? {
+        val trimmed = phone.trim()
+        if (trimmed.isEmpty() || trimmed.any { it !in '0'..'9' && it !in "+ -()" }) {
+            return null
+        }
+        if (trimmed.count { it == '+' } > 1 || ('+' in trimmed && !trimmed.startsWith('+'))) return null
+
+        val digits = trimmed.filter(Char::isDigit)
+        val explicitInternational = trimmed.startsWith('+') || (digits.length in 11..15 && digits.firstOrNull() != '0')
+        return digits.takeIf { explicitInternational && it.length in 8..15 && it.firstOrNull() != '0' }
+    }
+
+    fun shareTextViaIntent(context: Context, subject: String, text: String) {
+        val chooser = createMultiChannelTextShareIntent("", subject, text)
+        startShareActivity(context, chooser)
     }
 
     fun shareWhatsAppOrReminder(context: Context, phone: String, subject: String, message: String) {
-        val digits = phone.filter { it.isDigit() }
-        if (digits.length >= 7) {
-            val encoded = Uri.encode(message)
-            val waIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$digits?text=$encoded")).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            val started = runCatching { context.startActivity(waIntent) }.isSuccess
-            if (started) return
+        val chooser = createMultiChannelTextShareIntent(phone, subject, message)
+        startShareActivity(context, chooser)
+    }
+
+    private fun startShareActivity(context: Context, chooser: Intent) {
+        try {
+            context.startActivity(chooser)
+        } catch (error: ActivityNotFoundException) {
+            Log.e(SHARE_TAG, "No compatible app is available to share this content", error)
+            Toast.makeText(context, "No compatible app is available to share this content.", Toast.LENGTH_LONG).show()
+        } catch (error: SecurityException) {
+            Log.e(SHARE_TAG, "Sharing this content was blocked by the system", error)
+            Toast.makeText(context, "Sharing this content was blocked by the system.", Toast.LENGTH_LONG).show()
         }
-        shareTextViaIntent(context, subject, message)
     }
 
     fun buildSaleDocumentText(business: Business, doc: SaleDocument): String {
@@ -950,7 +994,8 @@ object ReceiptAndExportHelper {
                 val qrSvg = CommerceIdentityEngine.encodeQrSvg(
                     CommerceIdentityEngine.buildProductProvenancePayload(prod, currency),
                     modulePx = 2,
-                    quietZoneModules = 1
+                    quietZoneModules = 1,
+                    logoBase64 = business.logoBase64.takeIf { business.showLogoOnQr }
                 )
                 repeat(copiesEach.coerceIn(1, 20)) {
                     append(

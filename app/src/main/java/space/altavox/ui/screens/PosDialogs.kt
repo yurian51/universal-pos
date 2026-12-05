@@ -1295,6 +1295,8 @@ fun ReceiptPreviewDialog(
                                 QrMatrixCanvas(
                                     content = qrPayload,
                                     sizeDp = qrSizeDp,
+                                    showBrandLogo = biz.showLogoOnQr,
+                                    logoBase64 = biz.logoBase64,
                                     modifier = Modifier.testTag("receipt_qr_canvas")
                                 )
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {

@@ -1,6 +1,7 @@
 package space.altavox.ui
 
 import android.content.Context
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -9,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import space.altavox.data.local.AppDatabase
@@ -199,6 +201,70 @@ class StartupAndAppDatabaseTest {
     }
 
     @Test
+    fun authScreenContent_exposesEmailPasswordAndGoogleAuthOptions() {
+        composeRule.setContent {
+            UniversalPosTheme {
+                AuthScreenContent(
+                    authState = AuthUiState(status = AuthUiStatus.Unauthenticated),
+                    onGoogleSignIn = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("google_sign_in_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Sign in with Google").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("auth_email_input").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("auth_password_input").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("email_password_auth_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Sign in with phone", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Sign in with Facebook", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("verified email", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Universal POS").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Developed by Altavox Tech").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Secured by Google Sign-In", substring = true).assertDoesNotExist()
+
+        composeRule.onNodeWithTag("auth_tab_sign_up").performScrollTo().performClick()
+        composeRule.onNodeWithTag("auth_confirm_password_input").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Sign up with Google").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Sign up with phone", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun authScreenContent_submitsEmailPasswordRegistrationFromSignUpTab() {
+        var submittedEmail = ""
+        var submittedPassword = ""
+        var submittedConfirmation = ""
+        var submittedAsSignUp = false
+        composeRule.setContent {
+            UniversalPosTheme {
+                AuthScreenContent(
+                    authState = AuthUiState(status = AuthUiStatus.Unauthenticated),
+                    onGoogleSignIn = {},
+                    onEmailPasswordAuth = { email, password, confirmation, isSignUp ->
+                        submittedEmail = email
+                        submittedPassword = password
+                        submittedConfirmation = confirmation
+                        submittedAsSignUp = isSignUp
+                    }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("auth_tab_sign_up").performScrollTo().performClick()
+        composeRule.onNodeWithTag("auth_email_input").performScrollTo().performTextInput("owner@example.com")
+        composeRule.onNodeWithTag("auth_password_input").performScrollTo().performTextInput("safe-pass-123")
+        composeRule.onNodeWithTag("auth_confirm_password_input").performScrollTo().performTextInput("safe-pass-123")
+        composeRule.onNodeWithTag("email_password_auth_button").performScrollTo().performClick()
+
+        assertEquals("owner@example.com", submittedEmail)
+        assertEquals("safe-pass-123", submittedPassword)
+        assertEquals("safe-pass-123", submittedConfirmation)
+        assertTrue(submittedAsSignUp)
+    }
+
+    @Test
     fun authScreenContent_showsBrandedIdentityProgressDuringGoogleSignIn() {
         composeRule.setContent {
             UniversalPosTheme {
@@ -216,7 +282,7 @@ class StartupAndAppDatabaseTest {
         composeRule.onNodeWithText("VERIFYING IDENTITY")
             .performScrollTo()
             .assertIsDisplayed()
-        composeRule.onNodeWithText("Signing in...").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Please wait...").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("google_sign_in_button").performScrollTo()
         composeRule.onNodeWithTag("google_sign_in_progress_indicator", useUnmergedTree = true)
             .assertIsDisplayed()

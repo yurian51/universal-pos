@@ -1317,7 +1317,9 @@ private fun LiveInvoicePaperPreview(
                         if (business.showQrOnReceipt) {
                             QrMatrixCanvas(
                                 content = payload.qrPayload,
-                                sizeDp = qrSizeDp
+                                sizeDp = qrSizeDp,
+                                showBrandLogo = business.showLogoOnQr,
+                                logoBase64 = business.logoBase64
                             )
                         }
                     }

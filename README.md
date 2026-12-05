@@ -22,7 +22,7 @@ Website: [https://altavox.space](https://altavox.space)
 
 ### What Runs Live in This Android Application
 1. **Authentication, Security & Account Lifecycle**:
-   - Google Sign-In via Jetpack `CredentialManager` (`GetSignInWithGoogleOption`) -> Firebase Authentication, paired with `AppCheckInit`.
+   - Email/password sign-in and sign-up with verified-email gating, password reset, and Google Sign-In via Jetpack `CredentialManager` (`GetSignInWithGoogleOption`) -> Firebase Authentication, paired with `AppCheckInit`.
    - Hardware-backed **Android Keystore (`AndroidKeyStore`) AES-256-GCM** encryption (`AndroidKeystoreVault`) with SHA-256 encrypted backup envelopes (`sealBackupEnvelope` / `unsealBackupEnvelope`) and **DataStore** preferences (`PosPreferencesStore`).
    - Multi-tenant workspace bootstrap (`businesses`, `branches`, `warehouses`, `members`, `accounts`, `audit_logs`) with Fail-Closed Firestore Security Rules (`firestore.rules`) and a re-authenticated **Delete Account** flow cascading across Firestore and local Room tables.
 2. **POS Terminal, Barcode Scanning & Customized Printing**:
@@ -127,4 +127,8 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`SECURITY.md`](SECURITY.md).
 - Detailed behavior and boundaries: [docs/CASH_DRAWER_RECONCILIATION.md](docs/CASH_DRAWER_RECONCILIATION.md).
 - Expense posting now validates and normalizes input, writes the expense and double-entry journal atomically, and appends a cashier-attributed immutable audit event in the same Firestore transaction.
 - Detailed behavior and boundaries: [docs/EXPENSE_POSTING_CONTROLS.md](docs/EXPENSE_POSTING_CONTROLS.md).
-- Receivable reminders can be filtered to overdue customers and include overdue invoice references, due dates, day counts, and balances in bilingual WhatsApp drafts.
+- Receivable reminders can be filtered to overdue customers and include overdue invoice references, due dates, day counts, and balances in bilingual message drafts.
+- Invoice, statement, reminder, and catalog text sharing opens Android's app chooser, with an optional prefilled WhatsApp chat for international phone numbers and other compatible installed apps (such as Telegram, Facebook/Messenger, email, and SMS). Sharing is user-initiated; it does not post to social feeds or send messages through unconfigured third-party APIs.
+- Barcode sticker sheets provide machine-readable Code 39 and product-provenance QR labels; tenants can optionally embed their business logo in generated QR artwork.
+- Vyapar public-feature comparison, regional boundaries, and follow-up gaps: [docs/VYAPAR_PARITY_AND_CHANNEL_SHARING.md](docs/VYAPAR_PARITY_AND_CHANNEL_SHARING.md).
+- Email/password accounts must verify their email before tenant access. Firebase Console must enable Email/Password and Google providers; Google release sign-in also depends on the configured OAuth client in `GOOGLE_SERVICES_JSON_BASE64`.
