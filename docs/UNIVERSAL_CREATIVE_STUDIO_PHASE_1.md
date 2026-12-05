@@ -19,8 +19,8 @@ The catalog is immutable shared product data. A selected design and all customiz
 ## Important implementation boundaries
 
 - QR design choices and the latest certificate draft are stored in device-local preferences namespaced by tenant ID. They are not yet synced to the cloud or encrypted as tenant records.
-- Certificate Studio currently creates a preview and a deterministic reference payload; it is not a full certificate issuance ledger. PNG/PDF export, server-backed verification, certificate lifecycle management and invoice/receipt integration remain outstanding.
-- The share action shares the verification reference as text; it does not yet export a print-ready certificate file.
+- Certificate Studio currently creates a preview and a deterministic reference payload; it is not a full certificate issuance ledger. PNG export, server-backed verification, certificate lifecycle management and invoice/receipt integration remain outstanding.
+- Certificate Studio can now create a landscape PDF and share it through Android's system share sheet. PNG export and editable multi-page print layouts remain outstanding.
 - The certificate digest is a deterministic integrity reference, not a digital signature. A production verification service must authenticate the issuer and status using server-controlled records; a client-generated SHA-256 digest alone must not be presented as proof of authenticity.
 - QR artwork is not a substitute for QR validation. Every export path must preserve the quiet zone, strong foreground/background contrast, adequate physical size and a scanner-tested payload.
 - Existing receipt/product QR formats and invoice rendering are not changed in this phase.
@@ -29,6 +29,6 @@ The catalog is immutable shared product data. A selected design and all customiz
 
 1. Promote tenant-scoped design preferences from device-local storage to encrypted/synced tenant settings with Firestore rules and conflict-safe offline synchronization.
 2. Add logo/image import, file export/share, and scanner-based QR regression tests across representative Android devices and print sizes.
-3. Extend Certificate Studio into a full certificate register with server-backed verification, revocation/expiry lifecycle and print-ready PNG/PDF export.
+3. Extend Certificate Studio into a full certificate register with server-backed verification, revocation/expiry lifecycle and print-ready PNG export.
 4. Add membership, employee ID and business-document studios with reusable tenant-scoped templates.
 5. Integrate selected tenant styles into receipts, invoices, labels and digital identity exports, with regression tests for existing QR payloads.
