@@ -152,9 +152,11 @@ fun CertificateStudioScreen(state: PosUiState) {
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(tr("1. Chagua mandhari", "1. Choose a theme"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                themes.forEach { item ->
-                    FilterChip(selected = themeId == item.id, onClick = { themeId = item.id; saved = false }, label = { Text(item.label) })
+            themes.chunked(2).forEach { pair ->
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    pair.forEach { item ->
+                        FilterChip(selected = themeId == item.id, onClick = { themeId = item.id; saved = false }, label = { Text(item.label) })
+                    }
                 }
             }
         }
