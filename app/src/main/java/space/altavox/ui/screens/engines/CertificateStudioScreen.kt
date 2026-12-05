@@ -4,6 +4,13 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Paint
+import android.graphics.LinearGradient
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.graphics.pdf.PdfDocument
+import androidx.core.content.FileProvider
+import java.io.File
+import java.io.FileOutputStream
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -85,6 +92,7 @@ fun CertificateStudioScreen(state: PosUiState) {
     var expiryDate by remember(tenantId) { mutableStateOf("") }
     var verificationPayload by remember(tenantId) { mutableStateOf("") }
     var saved by remember(tenantId) { mutableStateOf(false) }
+    var exportError by remember(tenantId) { mutableStateOf("") }
     val theme = themes.firstOrNull { it.id == themeId } ?: themes.first()
     LaunchedEffect(tenantId) {
         themeId = prefs.getString("theme_id", "royal_gold") ?: "royal_gold"
@@ -199,6 +207,71 @@ fun CertificateStudioScreen(state: PosUiState) {
                 Spacer(Modifier.width(6.dp))
                 Text(tr("Nakili rejea", "Copy reference"))
             }
+            Button(
+                onClick = {
+                    exportError = runCatching {
+                        val folder = File(context.cacheDir, "shared_invoices").apply { mkdirs() }
+                        val safeId = certificateId.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                        val output = File(folder, "Certificate-${safeId}.pdf")
+                        val document = PdfDocument()
+                        try {
+                            val page = document.startPage(PdfDocument.PageInfo.Builder(842, 595, 1).create())
+                            val canvas = page.canvas
+                            val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                shader = LinearGradient(0f, 0f, 842f, 595f, theme.start.toArgb(), theme.end.toArgb(), Shader.TileMode.CLAMP)
+                            }
+                            canvas.drawRect(0f, 0f, 842f, 595f, bg)
+                            val frame = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = theme.accent.toArgb(); style = Paint.Style.STROKE; strokeWidth = 3f }
+                            canvas.drawRoundRect(24f, 24f, 818f, 571f, 18f, 18f, frame)
+                            frame.strokeWidth = 1f
+                            canvas.drawRoundRect(38f, 38f, 804f, 557f, 12f, 12f, frame)
+                            fun centered(text: String, y: Float, size: Float, color: Int, bold: Boolean = false) {
+                                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                    this.color = color
+                                    textSize = size
+                                    textAlign = Paint.Align.CENTER
+                                    typeface = Typeface.create(if (bold) "serif" else "sans-serif", if (bold) Typeface.BOLD else Typeface.NORMAL)
+                                }
+                                canvas.drawText(text.take(100), 421f, y, paint)
+                            }
+                            centered(businessName.uppercase(), 100f, 22f, theme.accent.toArgb(), true)
+                            centered("CERTIFICATE OF RECOGNITION", 142f, 13f, theme.ink.toArgb(), true)
+                            val rule = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = theme.accent.toArgb(); strokeWidth = 1.5f }
+                            canvas.drawLine(150f, 164f, 692f, 164f, rule)
+                            centered("This certificate is proudly presented to", 205f, 15f, theme.ink.copy(alpha = 0.85f).toArgb())
+                            centered(recipient, 260f, if (recipient.length > 28) 26f else 34f, theme.ink.toArgb(), true)
+                            centered(certificateTitle, 310f, if (certificateTitle.length > 36) 17f else 22f, theme.accent.toArgb(), true)
+                            centered("Issued: $issuedDate", 360f, 13f, theme.ink.toArgb())
+                            if (expiryDate.isNotBlank()) centered("Valid until: $expiryDate", 382f, 12f, theme.ink.toArgb())
+                            centered("Certificate ID: $certificateId", 414f, 12f, theme.accent.toArgb(), true)
+                            if (qrBitmap != null) {
+                                val qrPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                                canvas.drawBitmap(qrBitmap, null, android.graphics.Rect(370, 430, 472, 532), qrPaint)
+                            }
+                            centered("Scan to verify • Reference: $verificationPayload", 548f, 8f, theme.ink.toArgb())
+                            document.finishPage(page)
+                            FileOutputStream(output).use { document.writeTo(it) }
+                        } finally {
+                            document.close()
+                        }
+                        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", output)
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "application/pdf"
+                            putExtra(Intent.EXTRA_SUBJECT, "Certificate $certificateId")
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        context.startActivity(Intent.createChooser(send, tr("Shiriki cheti cha PDF", "Share certificate PDF")))
+                        ""
+                    }.exceptionOrNull()?.let { it.message ?: tr("Imeshindwa kutengeneza PDF", "PDF export failed") } ?: ""
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                androidx.compose.material3.Icon(Icons.Default.Share, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(tr("Hamisha / shiriki cheti PDF", "Export / share certificate PDF"))
+            }
+            if (exportError.isNotBlank()) Text(exportError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             TextButton(onClick = {
                 val shareText = listOf("Certificate: $certificateId", "Issuer: $businessName", "Verification reference: $verificationPayload").joinToString("\n")
                 val intent = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_SUBJECT, "Certificate $certificateId"); putExtra(Intent.EXTRA_TEXT, shareText) }
