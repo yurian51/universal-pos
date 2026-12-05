@@ -151,7 +151,7 @@ fun UniversalCreativeStudioScreen(state: PosUiState) {
                     Image(bitmap = qrBitmap.asImageBitmap(), contentDescription = "QR preview", modifier = Modifier.size(216.dp).background(Color.White, RoundedCornerShape(12.dp)).padding(8.dp))
                 } else {
                     Box(Modifier.size(216.dp).background(Color.White, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-                        Text("QR preview unavailable", color = Color.DarkGray)
+                        Text(tr("Mwonekano wa QR haupatikani", "QR preview unavailable"), color = Color.DarkGray)
                     }
                 }
                 Text(businessName, fontWeight = FontWeight.SemiBold)
@@ -162,7 +162,7 @@ fun UniversalCreativeStudioScreen(state: PosUiState) {
             Text(tr("1. Chagua kiwango cha uhariri", "1. Choose your editing level"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 CreativeStudioMode.entries.forEach { option ->
-                    FilterChip(selected = mode == option, onClick = { mode = option; saved = false }, label = { Text(option.name.lowercase().replaceFirstChar { it.uppercase() }) })
+                    FilterChip(selected = mode == option, onClick = { mode = option; saved = false }, label = { Text(when (option) { CreativeStudioMode.SIMPLE -> tr("Rahisi", "Simple"); CreativeStudioMode.ADVANCED -> tr("Juu", "Advanced"); CreativeStudioMode.PROFESSIONAL -> tr("Kitaalamu", "Professional") }) })
                 }
             }
             Text(
