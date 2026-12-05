@@ -2745,6 +2745,28 @@ test("Platform Super Admin can read cross-tenant businesses and publish global a
   // Private DMs remain hidden even from platform admins
   await assertFails(adminDb.collection("businesses").doc("biz_1").collection("conversations").doc("dm_secret").get());
 
+  // Support access is document-level, read-only, and requires an active unexpired unrevoked session for this admin
+  const supportSessionRef = (db) => db.collection("support_sessions").doc(`${adminUid}_biz_1`);
+  const seedSupportSession = (overrides) => testEnv.withSecurityRulesDisabled((ctx) => supportSessionRef(ctx.firestore()).set({
+    adminUid, businessId: "biz_1", reason: "Investigating a sync failure", durationMinutes: 30,
+    startedAt: nowTs(), expiresAt: new Date(Date.now() + 30 * 60 * 1000), revokedAt: null, ...overrides,
+  }));
+  const productDoc = () => adminDb.collection("businesses").doc("biz_1").collection("products").doc("prod_1");
+  await assertFails(productDoc().get());
+  await seedSupportSession({});
+  await assertSucceeds(productDoc().get());
+  await assertFails(productDoc().set({ name: "Tampered" }, { merge: true }));
+  await assertFails(adminDb.collection("businesses").doc("biz_1").collection("products").get());
+  await assertFails(supportSessionRef(adminDb).set({ adminUid, businessId: "biz_1", expiresAt: new Date(Date.now() + 1e9) }));
+  await assertSucceeds(supportSessionRef(adminDb).get());
+  await seedSupportSession({ expiresAt: new Date(Date.now() - 60 * 1000) });
+  await assertFails(productDoc().get());
+  await seedSupportSession({ revokedAt: nowTs() });
+  await assertFails(productDoc().get());
+  await seedSupportSession({ adminUid: "someone_else" });
+  await assertFails(productDoc().get());
+  await testEnv.withSecurityRulesDisabled((ctx) => supportSessionRef(ctx.firestore()).delete());
+
   // Platform admin can publish, update, and delete global_announcements
   const annRef = adminDb.collection("global_announcements").doc("ann_1");
   await assertSucceeds(annRef.set({
