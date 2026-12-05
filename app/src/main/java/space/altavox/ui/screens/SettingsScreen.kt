@@ -224,6 +224,7 @@ fun SettingsScreen(
 
     val posColors = LocalPosColors.current
     val context = LocalContext.current
+    val isSwahili = state.language == "sw"
     val auditExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         if (uri != null) {
             val bounds = parseAuditDateBounds(
@@ -781,8 +782,8 @@ fun SettingsScreen(
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(if (state.language == "sw") "Wafanyakazi na ruhusa" else "People & Access", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Text(
-                            if (state.language == "sw") "${state.members.size} watumiaji • ${state.businessInvitations.count { it.status == "PENDING" }} mialiko • ${state.roleTemplates.size} violezo"
-                            else "${state.members.size} team members • ${state.businessInvitations.count { it.status == "PENDING" }} pending invites • ${state.roleTemplates.size} templates",
+                            if (state.language == "sw") "${state.members.size} watumiaji • ${suiteState.businessInvitations.count { it.status == "PENDING" }} mialiko • ${suiteState.roleTemplates.size} violezo"
+                            else "${state.members.size} team members • ${suiteState.businessInvitations.count { it.status == "PENDING" }} pending invites • ${suiteState.roleTemplates.size} templates",
                             style = MaterialTheme.typography.labelSmall,
                             color = posColors.mutedText
                         )
@@ -889,7 +890,7 @@ fun SettingsScreen(
                     }
 
                     // Staff Email Invitations section
-                    if (state.businessInvitations.isNotEmpty() || canManageStaff) {
+                    if (suiteState.businessInvitations.isNotEmpty() || canManageStaff) {
                         item {
                             Row(
                                 Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -897,14 +898,14 @@ fun SettingsScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    if (state.language == "sw") "Mialiko ya Barua Pepe (${state.businessInvitations.size})"
-                                    else "Staff Email Invitations (${state.businessInvitations.size})",
+                                    if (state.language == "sw") "Mialiko ya Barua Pepe (${suiteState.businessInvitations.size})"
+                                    else "Staff Email Invitations (${suiteState.businessInvitations.size})",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
                         }
-                        items(state.businessInvitations, key = { "inv_${it.id}" }) { inv ->
+                        items(suiteState.businessInvitations, key = { "inv_${it.id}" }) { inv ->
                             val (invFg, invBg) = when (inv.status) {
                                 "ACCEPTED" -> posColors.success to posColors.successContainer
                                 "REVOKED", "DECLINED" -> posColors.danger to posColors.dangerContainer
@@ -954,8 +955,8 @@ fun SettingsScreen(
                         ) {
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    if (state.language == "sw") "Violezo vya Majukumu (${state.roleTemplates.size})"
-                                    else "Custom Role Templates (${state.roleTemplates.size})",
+                                    if (state.language == "sw") "Violezo vya Majukumu (${suiteState.roleTemplates.size})"
+                                    else "Custom Role Templates (${suiteState.roleTemplates.size})",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -977,7 +978,7 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    items(state.roleTemplates, key = { "tpl_${it.id}" }) { tpl ->
+                    items(suiteState.roleTemplates, key = { "tpl_${it.id}" }) { tpl ->
                         Card(
                             shape = RoundedCornerShape(14.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -1826,7 +1827,7 @@ fun SettingsScreen(
             existing = editingStaff,
             ownerId = state.activeBusiness?.ownerId.orEmpty(),
             branches = state.branches,
-            roleTemplates = state.roleTemplates,
+            roleTemplates = suiteState.roleTemplates,
             onLookupEmail = { emailQuery, callback ->
                 viewModel.lookupUserByEmail(emailQuery, callback)
             },
@@ -1842,7 +1843,7 @@ fun SettingsScreen(
         val isOwner = state.activeBusiness?.ownerId == state.userProfile?.userId || state.isPlatformAdmin
         StaffInviteDialog(
             branches = state.branches,
-            roleTemplates = state.roleTemplates,
+            roleTemplates = suiteState.roleTemplates,
             isOwner = isOwner,
             language = state.language,
             onDismiss = { showInviteDialog = false },
@@ -4314,8 +4315,8 @@ private fun SecurityPrinterBackupTab(
         }
 
         RegisteredDevicesCard(
-            devices = state.registeredDevices,
-            currentDeviceSessionId = state.currentDeviceSessionId.ifBlank { prefs.deviceSessionId },
+            devices = suiteState.registeredDevices,
+            currentDeviceSessionId = prefs.deviceSessionId,
             canManageDevices = state.hasPermission(PosPermission.MANAGE_EMPLOYEES) || state.hasPermission(PosPermission.MANAGE_SETTINGS),
             language = state.language,
             onRevokeDevice = { devId, reason -> viewModel.revokeDevice(devId, reason) },

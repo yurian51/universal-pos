@@ -16,7 +16,14 @@ import space.altavox.domain.model.PlatformAdminAccess
 
 internal object PlatformAdminSession {
     @Volatile
-    var isPlatformAdmin: Boolean = false
+    private var resolvedSession: Pair<String, Boolean>? = null
+
+    fun isPlatformAdminFor(uid: String?): Boolean =
+        uid != null && resolvedSession?.let { it.first == uid && it.second } == true
+
+    fun update(uid: String?, isPlatformAdmin: Boolean) {
+        resolvedSession = uid?.let { it to isPlatformAdmin }
+    }
 }
 
 internal suspend fun FirebaseAuth.isVerifiedPlatformAdmin(forceRefresh: Boolean = false): Boolean {
@@ -33,9 +40,15 @@ internal suspend fun FirebaseAuth.isVerifiedPlatformAdmin(forceRefresh: Boolean 
 }
 
 internal suspend fun FirebaseAuth.resolvePlatformAdminSession(forceRefresh: Boolean = false): Boolean {
+    val uid = currentUser?.uid
+    if (uid.isNullOrBlank()) {
+        PlatformAdminSession.update(null, false)
+        return false
+    }
     val isAdmin = isVerifiedPlatformAdmin(forceRefresh)
-    PlatformAdminSession.isPlatformAdmin = isAdmin
-    return isAdmin
+    val sessionStillCurrent = currentUser?.uid == uid
+    PlatformAdminSession.update(uid.takeIf { sessionStillCurrent }, isAdmin && sessionStillCurrent)
+    return isAdmin && sessionStillCurrent
 }
 
 internal fun Throwable.isFirestorePermissionDenied(): Boolean =

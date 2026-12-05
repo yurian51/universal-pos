@@ -123,7 +123,7 @@ object TanzaniaPayrollEngine {
     ): PayrollRunSummary {
         val activeEmployees = employees.filter { it.isActive && it.grossPayMinor > 0L }
         val slips = activeEmployees.map { computeEmployeePayslip(it, currency) }
-        fun safeSlipSum(selector: (PayrollPayslip) -> Long): Long {
+        fun safeSlipSum(selector: (PayslipComputation) -> Long): Long {
             var total = 0L
             for (slip in slips) {
                 total = try {

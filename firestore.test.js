@@ -2919,3 +2919,49 @@ test("Signed-in users can read /platform_releases/android while only verified pl
   }));
   await assertFails(regularDb.collection("platform_releases").doc("android").delete());
 });
+
+test("platform admins can update only tenant entitlements and append audit logs", async () => {
+  await seedBusiness("biz_1", [ALICE_UID]);
+  const adminUid = "entitlement_admin_123";
+  const adminDb = testEnv.authenticatedContext(adminUid, {
+    email_verified: true,
+    platform_admin: true,
+    firebase: { sign_in_provider: "google.com" },
+  }).firestore();
+  const ownerDb = verifiedAuthContext(ALICE_UID).firestore();
+  const businessRef = adminDb.collection("businesses").doc("biz_1");
+
+  await assertSucceeds(businessRef.update({
+    subscriptionTier: "ENTERPRISE",
+    isSuspended: true,
+    enableHrPayroll: true,
+    enableAssets: true,
+    enableFleet: false,
+    enableProjects: true,
+    enableQuality: false,
+    enableManufacturingBom: true,
+    updatedAt: nowTs(),
+  }));
+  await assertFails(businessRef.update({ name: "Changed by platform admin", updatedAt: nowTs() }));
+  await assertFails(ownerDb.collection("businesses").doc("biz_1").update({
+    subscriptionTier: "ENTERPRISE",
+    updatedAt: nowTs(),
+  }));
+
+  await assertSucceeds(
+    businessRef.collection("audit_logs").doc("admin_entitlement_change").set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID],
+      actorUid: adminUid,
+      actorName: "Platform Admin",
+      actorRole: "PLATFORM_SUPER_ADMIN",
+      action: "UPDATE_TENANT_ENTITLEMENTS",
+      entityType: "BUSINESS",
+      entityId: "biz_1",
+      details: "Updated tenant entitlements",
+      branchId: "",
+      createdAt: nowTs(),
+    })
+  );
+});

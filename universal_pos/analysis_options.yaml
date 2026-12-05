@@ -9,6 +9,13 @@ analyzer:
     missing_required_param: error
     missing_return: error
     unused_import: warning
+  exclude:
+    - build/**
+    - android/**
+    - ios/**
+    - web/**
+    - macos/**
+    - linux/**
 
 linter:
   rules:

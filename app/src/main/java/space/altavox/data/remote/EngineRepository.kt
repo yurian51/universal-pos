@@ -51,7 +51,7 @@ class EngineRepository(
         auth.currentUser?.uid ?: throw IllegalStateException("Authentication required.")
 
     private val platformAdminAllowed: Boolean
-        get() = PlatformAdminSession.isPlatformAdmin
+        get() = PlatformAdminSession.isPlatformAdminFor(auth.currentUser?.uid)
 
     private fun newDocId(prefix: String): String =
         "${prefix}_${UUID.randomUUID().toString().replace("-", "").take(16)}"

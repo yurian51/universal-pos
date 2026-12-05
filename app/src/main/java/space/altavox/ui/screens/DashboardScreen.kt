@@ -91,11 +91,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import space.altavox.data.security.PosLocalPreferences
+import space.altavox.domain.engines.BusinessAutopilotEngine
 import space.altavox.domain.engines.BusinessPulseEngine
 import space.altavox.domain.engines.TreasuryAndRunwayEngine
 import space.altavox.domain.finance.MoneyFormatter
+import space.altavox.domain.model.ReplenishmentRecommendation
 import space.altavox.domain.model.Sale
 import space.altavox.ui.DailyChartPoint
+import space.altavox.ui.EngineUiState
 import space.altavox.ui.PosUiState
 import space.altavox.ui.BusinessSuiteUiState
 import space.altavox.ui.components.BusinessLogoBadge
@@ -112,6 +115,7 @@ import kotlin.math.roundToInt
 @Composable
 fun DashboardScreen(
     state: PosUiState,
+    engineState: EngineUiState? = null,
     suiteState: BusinessSuiteUiState = BusinessSuiteUiState(),
     prefs: PosLocalPreferences = PosLocalPreferences(),
     hasInternet: Boolean = false,
@@ -121,13 +125,25 @@ fun DashboardScreen(
     onOpenQrScanner: () -> Unit = {},
     onNavigateRoute: (String) -> Unit = {},
     onRefreshDashboard: () -> Unit = {},
-    onMarkAnnouncementRead: (String) -> Unit = {}
+    onMarkAnnouncementRead: (String) -> Unit = {},
+    onCreatePurchaseOrder: (ReplenishmentRecommendation) -> Unit = {}
 ) {
     val currency = state.activeBusiness?.currency ?: "TZS"
     val metrics = state.dashboard
     val strings = state.strings
     val posColors = LocalPosColors.current
     val isSw = state.language == "sw"
+    val autopilotRecommendations = remember(
+        engineState?.evaluatedRiskAlerts,
+        engineState?.persistedRiskAlerts,
+        engineState?.replenishmentSuggestions
+    ) {
+        BusinessAutopilotEngine.buildRecommendations(
+            riskAlerts = engineState?.persistedRiskAlerts.orEmpty() +
+                engineState?.evaluatedRiskAlerts.orEmpty(),
+            replenishment = engineState?.replenishmentSuggestions.orEmpty()
+        )
+    }
     var showAllKpis by remember { mutableStateOf(false) }
     var showWhatsNew by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
     val pulse = remember(
@@ -370,6 +386,15 @@ fun DashboardScreen(
                     }
                 }
             }
+        }
+
+        item {
+            DashboardAutopilotCard(
+                recommendations = autopilotRecommendations,
+                posState = state,
+                onNavigateRoute = onNavigateRoute,
+                onCreatePurchaseOrder = onCreatePurchaseOrder
+            )
         }
 
         val unreadAnnouncements = state.globalAnnouncements.filter {
@@ -1704,4 +1729,3 @@ private fun TrendMiniKpi(
         }
     }
 }
-

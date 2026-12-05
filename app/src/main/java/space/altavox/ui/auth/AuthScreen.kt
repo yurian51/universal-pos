@@ -276,6 +276,7 @@ fun AuthScreenContent(
                         onGoogleSignIn = onGoogleSignIn,
                         onEmailPasswordAuth = onEmailPasswordAuth,
                         onPasswordReset = onPasswordReset,
+                        onClearError = onClearError,
                         modifier = Modifier
                             .weight(0.88f)
                             .widthIn(max = 470.dp)
@@ -313,6 +314,7 @@ fun AuthScreenContent(
                             onGoogleSignIn = onGoogleSignIn,
                             onEmailPasswordAuth = onEmailPasswordAuth,
                             onPasswordReset = onPasswordReset,
+                            onClearError = onClearError,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -733,6 +735,7 @@ private fun AuthPortalCard(
     onGoogleSignIn: () -> Unit,
     onEmailPasswordAuth: (String, String, String, Boolean) -> Unit,
     onPasswordReset: (String) -> Unit,
+    onClearError: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val posColors = LocalPosColors.current

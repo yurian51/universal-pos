@@ -641,6 +641,7 @@ fun ExpenseTemplateStudioScreen(
                 }
             }
         }
+        }
 
         // STEP 2: Bulk Spreadsheet Upload + Quick Multi-Row Staging Builder
         item {

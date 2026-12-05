@@ -181,6 +181,22 @@ class PosRepository(
         )
     }
 
+    val erpRepo: ErpModulesRepository by lazy {
+        ErpModulesRepository(
+            db = db,
+            auth = auth,
+            onAdminRulesFallback = { _crossTenantRulesPending.value = true }
+        )
+    }
+
+    val staffGovernanceRepo: StaffGovernanceRepository by lazy {
+        StaffGovernanceRepository(
+            db = db,
+            auth = auth,
+            onAdminRulesFallback = { _crossTenantRulesPending.value = true }
+        )
+    }
+
     private fun requireUserId(): String =
         auth.currentUser?.uid
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
@@ -194,10 +210,85 @@ class PosRepository(
         appContext ?: runCatching { db.app.applicationContext }.getOrNull()
 
     private val platformAdminAllowed: Boolean
-        get() = PlatformAdminSession.isPlatformAdmin
+        get() = PlatformAdminSession.isPlatformAdminFor(auth.currentUser?.uid)
 
     suspend fun resolvePlatformAdminUser(forceRefresh: Boolean = false): Boolean =
         auth.resolvePlatformAdminSession(forceRefresh)
+
+    suspend fun updatePlatformTenantEntitlements(
+        businessId: String,
+        subscriptionTier: String,
+        isSuspended: Boolean,
+        enableHrPayroll: Boolean,
+        enableAssets: Boolean,
+        enableFleet: Boolean,
+        enableProjects: Boolean,
+        enableQuality: Boolean,
+        enableManufacturingBom: Boolean
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            if (!resolvePlatformAdminUser(forceRefresh = true)) {
+                return Result.failure(SecurityException("Verified platform administrator access is required."))
+            }
+            val cleanBusinessId = businessId.trim()
+            require(Regex("^[A-Za-z0-9_-]{1,128}$").matches(cleanBusinessId)) {
+                "Workspace ID is invalid."
+            }
+            val cleanTier = subscriptionTier.trim().uppercase(java.util.Locale.ROOT)
+            require(cleanTier in setOf("FREE", "STANDARD", "ENTERPRISE")) {
+                "Subscription tier is invalid."
+            }
+            val businessRef = db.collection("businesses").document(cleanBusinessId)
+            val auditRef = businessRef.collection("audit_logs").document(newDocId("aud"))
+            db.runTransaction { tx ->
+                val businessSnapshot = tx.get(businessRef)
+                require(businessSnapshot.exists()) { "Workspace no longer exists." }
+                val ownerId = businessSnapshot.getString("ownerId").orEmpty()
+                val memberUids = (businessSnapshot.get("memberUids") as? List<*>)
+                    ?.filterIsInstance<String>()
+                    .orEmpty()
+                require(ownerId.isNotBlank() && memberUids.isNotEmpty()) {
+                    "Workspace tenancy metadata is invalid."
+                }
+                val patch = mapOf(
+                    "subscriptionTier" to cleanTier,
+                    "isSuspended" to isSuspended,
+                    "enableHrPayroll" to enableHrPayroll,
+                    "enableAssets" to enableAssets,
+                    "enableFleet" to enableFleet,
+                    "enableProjects" to enableProjects,
+                    "enableQuality" to enableQuality,
+                    "enableManufacturingBom" to enableManufacturingBom,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                tx.update(businessRef, patch)
+                tx.set(
+                    auditRef,
+                    mapOf(
+                        "businessId" to cleanBusinessId,
+                        "ownerId" to ownerId,
+                        "memberUids" to memberUids,
+                        "actorUid" to uid,
+                        "actorName" to auth.currentUser?.displayName.orEmpty().ifBlank { "Platform administrator" },
+                        "actorRole" to PosRole.PLATFORM_SUPER_ADMIN.name,
+                        "action" to "UPDATE_TENANT_ENTITLEMENTS",
+                        "entityType" to "BUSINESS",
+                        "entityId" to cleanBusinessId,
+                        "details" to "Updated tenant entitlements: tier=$cleanTier, suspended=$isSuspended",
+                        "branchId" to "",
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/$businessId")
+            Result.failure(e)
+        }
+    }
 
     private fun sanitizeId(raw: String): String =
         raw.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120).ifBlank { UUID.randomUUID().toString() }
@@ -5337,7 +5428,8 @@ class PosRepository(
         return try {
             val uid = requireUserId()
             require(orderedQty > 0L) { "Order quantity must be positive." }
-            val totalCost = orderedQty * unitCostMinor
+            require(unitCostMinor >= 0L) { "Purchase unit cost cannot be negative." }
+            val totalCost = Math.multiplyExact(orderedQty, unitCostMinor)
             val cappedPaid = paidMinor.coerceIn(0L, totalCost)
             val poId = newDocId("po")
             val poNum = "PO-${System.currentTimeMillis().toString().takeLast(6)}"
@@ -6091,6 +6183,73 @@ class PosRepository(
         }
     }
 
+    suspend fun setStaffMemberActive(
+        business: Business,
+        memberUserId: String,
+        isActive: Boolean
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val cleanStaffUid = sanitizeId(memberUserId)
+            require(cleanStaffUid != business.ownerId) { "Workspace owner cannot be deactivated." }
+            val bizRef = db.collection("businesses").document(business.id)
+            val memberRef = bizRef.collection("members").document(cleanStaffUid)
+            val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
+            val actorRole = if (uid == business.ownerId) PosRole.BUSINESS_OWNER.name else PosRole.ADMIN.name
+            val updatedMemberUids = db.runTransaction { tx ->
+                val businessSnapshot = tx.get(bizRef)
+                val memberSnapshot = tx.get(memberRef)
+                require(businessSnapshot.exists()) { "Workspace no longer exists." }
+                require(memberSnapshot.exists()) { "Staff member no longer exists." }
+                val ownerId = businessSnapshot.getString("ownerId") ?: business.ownerId
+                require(cleanStaffUid != ownerId) { "Workspace owner cannot be deactivated." }
+                val currentMemberUids = (businessSnapshot.get("memberUids") as? List<*>)
+                    ?.filterIsInstance<String>()
+                    .orEmpty()
+                val updatedUids = when {
+                    !isActive -> currentMemberUids.filterNot { it == cleanStaffUid }
+                    cleanStaffUid in currentMemberUids -> currentMemberUids
+                    currentMemberUids.size < 50 -> currentMemberUids + cleanStaffUid
+                    else -> throw IllegalStateException("Workspace staff limit reached.")
+                }
+                tx.update(
+                    memberRef,
+                    mapOf(
+                        "isActive" to isActive,
+                        "memberUids" to updatedUids,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.update(
+                    bizRef,
+                    mapOf(
+                        "memberUids" to updatedUids,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    auditRef,
+                    auditMap(
+                        business, uid, auth.currentUser?.displayName ?: "Owner", actorRole,
+                        "UPDATE_STAFF_STATUS", "MEMBER", cleanStaffUid,
+                        "Set staff active=$isActive",
+                        memberSnapshot.getString("branchId").orEmpty()
+                    )
+                )
+                updatedUids
+            }.await()
+            if (updatedMemberUids != business.memberUids) {
+                propagateMemberUids(bizRef, uid, updatedMemberUids, skipRef = memberRef)
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/members")
+            Result.failure(e)
+        }
+    }
+
     suspend fun deleteStaffMember(
         business: Business,
         memberUserId: String
@@ -6175,6 +6334,40 @@ class PosRepository(
                 )
             }
             propBatch.commit().await()
+        }
+    }
+
+    suspend fun recordBackupExport(
+        business: Business,
+        exportType: String,
+        summary: String
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val cleanType = exportType.trim().take(80)
+            require(cleanType.isNotBlank()) { "Backup export type is required." }
+            val actorRole = if (uid == business.ownerId) PosRole.BUSINESS_OWNER.name else "MEMBER"
+            db.collection("businesses").document(business.id)
+                .collection("audit_logs").document(newDocId("aud"))
+                .set(
+                    auditMap(
+                        business = business,
+                        actorUid = uid,
+                        actorName = auth.currentUser?.displayName ?: "User",
+                        actorRole = actorRole,
+                        action = "EXPORT_WORKSPACE_BACKUP",
+                        entityType = "BACKUP",
+                        entityId = cleanType,
+                        details = summary,
+                        branchId = ""
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/audit_logs")
+            Result.failure(e)
         }
     }
 

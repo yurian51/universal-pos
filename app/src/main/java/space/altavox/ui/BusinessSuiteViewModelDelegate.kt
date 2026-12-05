@@ -4,6 +4,8 @@ import space.altavox.data.remote.PosRepository
 import space.altavox.domain.model.AppNotificationRecord
 import space.altavox.domain.model.BankAccount
 import space.altavox.domain.model.BankTransaction
+import space.altavox.domain.model.BusinessInvitation
+import space.altavox.domain.model.CustomRoleTemplate
 import space.altavox.domain.model.GrnReceiveLineInput
 import space.altavox.domain.model.InventoryStocktake
 import space.altavox.domain.model.InventoryStocktakeLine
@@ -18,6 +20,7 @@ import space.altavox.domain.model.PosRole
 import space.altavox.domain.model.PurchaseLineInput
 import space.altavox.domain.model.PurchaseOrder
 import space.altavox.domain.model.PurchaseReturn
+import space.altavox.domain.model.RegisteredDevice
 import space.altavox.domain.model.SaleDocument
 import space.altavox.domain.model.StockCountLineInput
 import space.altavox.domain.model.StoreOrder
@@ -53,7 +56,10 @@ data class BusinessSuiteUiState(
     val taxRates: List<TaxRate> = emptyList(),
     val taxGroups: List<TaxGroup> = emptyList(),
     val appNotifications: List<AppNotificationRecord> = emptyList(),
-    val inventoryStocktakes: List<InventoryStocktake> = emptyList()
+    val inventoryStocktakes: List<InventoryStocktake> = emptyList(),
+    val businessInvitations: List<BusinessInvitation> = emptyList(),
+    val roleTemplates: List<CustomRoleTemplate> = emptyList(),
+    val registeredDevices: List<RegisteredDevice> = emptyList()
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -65,6 +71,7 @@ class BusinessSuiteViewModelDelegate(
     private val notifyFn: (String) -> Unit
 ) {
     private val suiteRepo = repository.suiteRepo
+    private val staffRepo = repository.staffGovernanceRepo
 
     private fun <T> safeStream(defaultVal: T, factory: () -> Flow<T>): Flow<T> =
         factory().catch { emit(defaultVal) }
@@ -104,7 +111,12 @@ class BusinessSuiteViewModelDelegate(
             ) { groups, notifs, stocktakes ->
                 Triple(groups, notifs, stocktakes)
             }
-            combine(partA, partB, partC, partD) { a, b, c, d ->
+            val staff = combine(
+                safeStream(emptyList()) { staffRepo.observeBusinessInvitations(bizId) },
+                safeStream(emptyList()) { staffRepo.observeRoleTemplates(bizId) },
+                safeStream(emptyList()) { staffRepo.observeRegisteredDevices(bizId) }
+            ) { invitations, templates, devices -> Triple(invitations, templates, devices) }
+            combine(partA, partB, partC, partD, staff) { a, b, c, d, staffData ->
                 @Suppress("UNCHECKED_CAST")
                 BusinessSuiteUiState(
                     saleDocuments = (a[0] as List<SaleDocument>).sortedByDescending { it.createdAt?.seconds ?: 0L },
@@ -121,7 +133,12 @@ class BusinessSuiteViewModelDelegate(
                     taxRates = (c[3] as List<TaxRate>).sortedBy { it.name },
                     taxGroups = d.first.sortedBy { it.name },
                     appNotifications = d.second.sortedByDescending { it.createdAt?.seconds ?: 0L },
-                    inventoryStocktakes = d.third.sortedByDescending { it.scheduledDateIso }
+                    inventoryStocktakes = d.third.sortedByDescending { it.scheduledDateIso },
+                    businessInvitations = staffData.first.sortedByDescending {
+                        it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L
+                    },
+                    roleTemplates = staffData.second.sortedBy { it.name },
+                    registeredDevices = staffData.third.sortedByDescending { it.lastActiveEpochMs }
                 )
             }
         }

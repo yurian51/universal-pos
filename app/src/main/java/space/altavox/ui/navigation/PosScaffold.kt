@@ -286,6 +286,7 @@ fun PosAppScaffold(
     )
 
     val engineState by viewModel.engines.state.collectAsStateWithLifecycle()
+    val erpState by viewModel.erp.state.collectAsStateWithLifecycle()
     val serviceOrders by viewModel.serviceOrders.collectAsStateWithLifecycle()
     val suiteState by viewModel.suite.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -1316,6 +1317,7 @@ fun PosAppScaffold(
                             )
                             PosNavDestination.DASHBOARD -> DashboardScreen(
                                 state = state,
+                                engineState = engineState,
                                 suiteState = suiteState,
                                 prefs = prefs,
                                 hasInternet = hasInternet,
@@ -1325,7 +1327,27 @@ fun PosAppScaffold(
                                 onOpenQrScanner = launchGlobalScanner,
                                 onNavigateRoute = ::navigateByRouteName,
                                 onRefreshDashboard = { viewModel.refreshDashboardFromFirestore() },
-                                onMarkAnnouncementRead = { viewModel.markGlobalAnnouncementRead(it) }
+                                onMarkAnnouncementRead = { viewModel.markGlobalAnnouncementRead(it) },
+                                onCreatePurchaseOrder = { recommendation ->
+                                    val product = state.products.firstOrNull { it.id == recommendation.productId }
+                                    val supplier = state.suppliers.firstOrNull {
+                                        it.id == recommendation.recommendedSupplierId
+                                    }
+                                    if (product != null && supplier != null) {
+                                        viewModel.createPurchaseOrder(
+                                            supplier = supplier,
+                                            product = product,
+                                            qty = recommendation.suggestedOrderQty,
+                                            unitCostMinor = recommendation.estimatedUnitCostMinor,
+                                            paidMinor = 0L,
+                                            invoiceNumber = "AUTO-${recommendation.sku.take(6)}",
+                                            receiveImmediately = false,
+                                            targetBranchId = recommendation.branchId
+                                        )
+                                    } else {
+                                        navigateByRouteName("OPERATIONS_HUB")
+                                    }
+                                }
                             )
                             PosNavDestination.MENU -> MenuHubScreen(
                                 state = state,
@@ -1389,8 +1411,10 @@ fun PosAppScaffold(
                             PosNavDestination.OPERATIONS_HUB -> OperationsHubScreen(
                                 posState = state,
                                 engineState = engineState,
+                                erpState = erpState,
                                 viewModel = viewModel,
-                                engineDelegate = viewModel.engines
+                                engineDelegate = viewModel.engines,
+                                erpDelegate = viewModel.erp
                             )
                             PosNavDestination.QHSE_CENTER -> QhseCenterScreen(
                                 posState = state,

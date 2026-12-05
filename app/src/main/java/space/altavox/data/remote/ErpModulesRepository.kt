@@ -42,7 +42,7 @@ class ErpModulesRepository(
         auth.currentUser?.uid ?: throw IllegalStateException("Authentication required.")
 
     private val platformAdminAllowed: Boolean
-        get() = auth.isVerifiedPlatformAdmin()
+        get() = PlatformAdminSession.isPlatformAdminFor(auth.currentUser?.uid)
 
     private fun newDocId(prefix: String): String =
         "${prefix}_${UUID.randomUUID().toString().replace("-", "").take(16)}"
