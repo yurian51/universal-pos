@@ -115,25 +115,50 @@ fun PlatformAdminScreen(
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var tenantQuery by remember { mutableStateOf("") }
+    var tenantStatusFilter by remember { mutableStateOf("ALL") }
+    var tenantTierFilter by remember { mutableStateOf("ALL") }
+    var tenantCountryFilter by remember { mutableStateOf("ALL") }
     var announcementTitle by remember { mutableStateOf("") }
     var announcementMessage by remember { mutableStateOf("") }
     var selectedSeverity by remember { mutableStateOf("INFO") }
     var selectedRoute by remember { mutableStateOf("DASHBOARD") }
     var managingEntitlementBiz by remember { mutableStateOf<Business?>(null) }
 
-    val filteredBusinesses = remember(state.businesses, tenantQuery) {
+    val countryOptions = remember(state.businesses) {
+        listOf("ALL") + state.businesses
+            .map { it.country.trim() }
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase() }
+            .sortedBy { it.lowercase() }
+    }
+
+    val filteredBusinesses = remember(state.businesses, tenantQuery, tenantStatusFilter, tenantTierFilter, tenantCountryFilter) {
         val q = tenantQuery.trim()
         val sorted = state.businesses.sortedWith(
             compareByDescending<Business> { it.ownerId == currentUid || currentUid in it.memberUids }
                 .thenBy { it.name.lowercase() }
         )
-        if (q.isBlank()) sorted else sorted.filter {
-            it.name.contains(q, ignoreCase = true) ||
-                it.businessType.contains(q, ignoreCase = true) ||
-                it.currency.contains(q, ignoreCase = true) ||
-                it.country.contains(q, ignoreCase = true) ||
-                it.syncShareCode.contains(q, ignoreCase = true) ||
-                it.id.contains(q, ignoreCase = true)
+        sorted.filter { business ->
+            val matchesQuery = q.isBlank() || listOf(
+                business.name,
+                business.businessType,
+                business.currency,
+                business.country,
+                business.syncShareCode,
+                business.id,
+                business.phone,
+                business.email
+            ).any { it.contains(q, ignoreCase = true) }
+            val matchesStatus = when (tenantStatusFilter) {
+                "ACTIVE" -> !business.isSuspended
+                "SUSPENDED" -> business.isSuspended
+                else -> true
+            }
+            val matchesTier = tenantTierFilter == "ALL" ||
+                business.subscriptionTier.ifBlank { "STANDARD" }.equals(tenantTierFilter, ignoreCase = true)
+            val matchesCountry = tenantCountryFilter == "ALL" ||
+                business.country.equals(tenantCountryFilter, ignoreCase = true)
+            matchesQuery && matchesStatus && matchesTier && matchesCountry
         }
     }
 
@@ -332,17 +357,94 @@ fun PlatformAdminScreen(
         when (selectedTab) {
             0 -> {
                 item {
-                    OutlinedTextField(
-                        value = tenantQuery,
-                        onValueChange = { tenantQuery = it },
-                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                        placeholder = {
-                            Text(if (isSw) "Tafuta jina, sarafu, nchi au Sync ID..." else "Search tenant name, currency, country, sync ID...")
-                        },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("admin_tenant_search_input"),
-                        shape = RoundedCornerShape(14.dp)
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = tenantQuery,
+                            onValueChange = { tenantQuery = it },
+                            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                            placeholder = {
+                                Text(if (isSw) "Tafuta biashara, sarafu, nchi, simu, barua au Sync ID..." else "Search tenant, currency, country, phone, email or sync ID...")
+                            },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("admin_tenant_search_input"),
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                        Text(
+                            if (isSw) "Chuja hali" else "Status",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("ALL", "ACTIVE", "SUSPENDED").forEach { status ->
+                                val label = when (status) {
+                                    "ACTIVE" -> if (isSw) "Hai" else "Active"
+                                    "SUSPENDED" -> if (isSw) "Imesimamishwa" else "Suspended"
+                                    else -> if (isSw) "Zote" else "All"
+                                }
+                                FilterChip(
+                                    selected = tenantStatusFilter == status,
+                                    onClick = { tenantStatusFilter = status },
+                                    label = { Text(label) },
+                                    modifier = Modifier.testTag("admin_status_filter_$status")
+                                )
+                            }
+                        }
+                        Text(
+                            if (isSw) "Chuja mpango" else "Subscription",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("ALL", "FREE", "STANDARD", "ENTERPRISE").forEach { tier ->
+                                FilterChip(
+                                    selected = tenantTierFilter == tier,
+                                    onClick = { tenantTierFilter = tier },
+                                    label = { Text(if (tier == "ALL") (if (isSw) "Zote" else "All") else tier) },
+                                    modifier = Modifier.testTag("admin_tier_filter_$tier")
+                                )
+                            }
+                        }
+                        if (countryOptions.size > 1) {
+                            Text(
+                                if (isSw) "Chuja nchi" else "Country",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                countryOptions.take(12).forEach { country ->
+                                    FilterChip(
+                                        selected = tenantCountryFilter == country,
+                                        onClick = { tenantCountryFilter = country },
+                                        label = { Text(if (country == "ALL") (if (isSw) "Zote" else "All") else country) },
+                                        modifier = Modifier.testTag("admin_country_filter_${country.hashCode()}")
+                                    )
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                if (isSw) {
+                                    "${filteredBusinesses.size} kati ya ${state.businesses.size} biashara"
+                                } else {
+                                    "${filteredBusinesses.size} of ${state.businesses.size} tenants"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            TextButton(onClick = {
+                                tenantQuery = ""
+                                tenantStatusFilter = "ALL"
+                                tenantTierFilter = "ALL"
+                                tenantCountryFilter = "ALL"
+                            }) {
+                                Text(if (isSw) "Futa vichujio" else "Clear filters")
+                            }
+                        }
+                    }
                 }
                 if (filteredBusinesses.isEmpty()) {
                     item {
@@ -699,10 +801,10 @@ private fun TenantOversightCard(
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text("Branches: ${diagnostics.branchCount}", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
-                            Text("Staff: ${diagnostics.memberCount}", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                            Text("${if (isSw) "Matawi" else "Branches"}: ${diagnostics.branchCount}", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                            Text("${if (isSw) "Wafanyakazi" else "Staff"}: ${diagnostics.memberCount}", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
                             Text("SKUs: ${diagnostics.productCount}", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
-                            Text("Customers: ${diagnostics.customerCount}", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                            Text("${if (isSw) "Wateja" else "Customers"}: ${diagnostics.customerCount}", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
                             Text(
                                 "Sales (${diagnostics.salesCount}): ${MoneyFormatter.format(diagnostics.totalSalesVolumeMinor, currency)}",
                                 style = MaterialTheme.typography.labelSmall,
