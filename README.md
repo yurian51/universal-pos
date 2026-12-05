@@ -127,3 +127,4 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`SECURITY.md`](SECURITY.md).
 - Detailed behavior and boundaries: [docs/CASH_DRAWER_RECONCILIATION.md](docs/CASH_DRAWER_RECONCILIATION.md).
 - Expense posting now validates and normalizes input, writes the expense and double-entry journal atomically, and appends a cashier-attributed immutable audit event in the same Firestore transaction.
 - Detailed behavior and boundaries: [docs/EXPENSE_POSTING_CONTROLS.md](docs/EXPENSE_POSTING_CONTROLS.md).
+- Receivable reminders can be filtered to overdue customers and include overdue invoice references, due dates, day counts, and balances in bilingual WhatsApp drafts.

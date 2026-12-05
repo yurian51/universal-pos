@@ -841,6 +841,7 @@ fun CrmSupplyScreen(
             businessName = state.activeBusiness?.name ?: "Universal POS",
             currency = currency,
             isSwahili = isSwahili,
+            timezone = tz,
             onDismiss = { showRemindersDialog = false }
         )
     }
@@ -975,4 +976,3 @@ private fun SupplierEditorDialog(existing: Supplier?, currency: String, onDismis
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }
-
