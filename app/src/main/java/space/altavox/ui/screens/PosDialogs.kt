@@ -160,7 +160,7 @@ fun CheckoutDialog(
     hasApplyCreditPermission: Boolean = true,
     defaultDueDateIso: String = "",
     customerSales: List<Sale> = emptyList(),
-    onVerifyManagerPin: ((String) -> Boolean)? = null
+    onVerifyManagerPin: ((String, (Boolean) -> Unit) -> Unit)? = null
 ) {
     val posColors = LocalPosColors.current
     val coroutineScope = rememberCoroutineScope()

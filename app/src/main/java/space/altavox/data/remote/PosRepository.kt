@@ -653,7 +653,32 @@ class PosRepository(
     private fun memberBusinessReferences(snapshot: QuerySnapshot): List<DocumentReference> =
         snapshot.documents.map { db.collection("businesses").document(it.id) }.distinctBy { it.path }
 
-    private suspend fun refreshBusinessDiscovery(uid: String) {
+    suspend fun verifyManagerOverridePin(businessId: String, pin: String): Result<Boolean> = try {
+    val data = FirebaseFunctions.getInstance("us-central1")
+      .getHttpsCallable("verifyManagerOverridePin")
+      .call(mapOf("businessId" to businessId, "pin" to pin))
+      .await()
+      .data as? Map<*, *>
+    Result.success(data?.get("approved") == true)
+  } catch (e: CancellationException) {
+    throw e
+  } catch (e: Exception) {
+    Result.failure(e)
+  }
+
+  suspend fun setManagerOverridePin(businessId: String, pin: String): Result<Unit> = try {
+    FirebaseFunctions.getInstance("us-central1")
+      .getHttpsCallable("setManagerOverridePin")
+      .call(mapOf("businessId" to businessId, "pin" to pin))
+      .await()
+    Result.success(Unit)
+  } catch (e: CancellationException) {
+    throw e
+  } catch (e: Exception) {
+    Result.failure(e)
+  }
+
+  private suspend fun refreshBusinessDiscovery(uid: String) {
         val response = FirebaseFunctions.getInstance("us-central1")
             .getHttpsCallable("listMyBusinessIds").call().await().data as? Map<*, *>
             ?: throw IllegalStateException("Business discovery response is invalid.")
@@ -1369,7 +1394,6 @@ class PosRepository(
                     "requireMobileMoneyRef" to business.requireMobileMoneyRef,
                     "parkedBillStaleHours" to business.parkedBillStaleHours.coerceIn(1L, 72L),
                     "reserveStockForParkedBills" to business.reserveStockForParkedBills,
-                    "managerOverridePin" to business.managerOverridePin.ifBlank { "1234" }.take(12),
                     "cashierMaxDiscountPct" to business.cashierMaxDiscountPct.coerceIn(0L, 100L),
                     "managerMaxDiscountPct" to business.managerMaxDiscountPct.coerceIn(0L, 100L),
                     "offlineConflictPolicy" to (business.offlineConflictPolicy.takeIf { it in setOf("RECONCILE", "ACCEPT_NEGATIVE") } ?: "RECONCILE"),

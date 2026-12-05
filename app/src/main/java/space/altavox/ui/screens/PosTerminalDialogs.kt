@@ -73,7 +73,7 @@ internal fun PosDiscountDialog(
     baseSubtotalMinor: Long,
     initialDiscountMinor: Long,
     initialDiscountPercent: Int,
-    onVerifyManagerPin: (String) -> Boolean,
+    onVerifyManagerPin: (String, (Boolean) -> Unit) -> Unit,
     onApply: (discountMinor: Long, discountPercent: Int, pinOverrideAuthorized: Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {

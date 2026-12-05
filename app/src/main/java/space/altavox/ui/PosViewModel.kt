@@ -1090,9 +1090,17 @@ class PosViewModel @AssistedInject constructor(
     // -------------------------------------------------------------------------
     // Cart & POS Actions
     // -------------------------------------------------------------------------
-    fun verifyManagerPin(pin: String): Boolean {
-        val expected = uiState.value.activeBusiness?.managerOverridePin?.ifBlank { "1234" } ?: "1234"
-        return pin.trim() == expected
+    fun verifyManagerPin(pin: String, onResult: (Boolean) -> Unit) {
+        val businessId = uiState.value.activeBusiness?.id
+        if (businessId.isNullOrBlank()) {
+            onResult(false)
+            return
+        }
+        viewModelScope.launch {
+            val result = repository.verifyManagerOverridePin(businessId, pin.trim())
+            result.onFailure { notify(it.message ?: "Manager PIN check failed") }
+            onResult(result.getOrDefault(false))
+        }
     }
 
     fun clearZeroPriceEditPrompt() {
@@ -3351,6 +3359,17 @@ class PosViewModel @AssistedInject constructor(
             return
         }
         viewModelScope.launch {
+            val newPin = business.managerOverridePin.trim()
+            val currentPin = uiState.value.activeBusiness?.managerOverridePin?.trim()
+            if (newPin.isNotEmpty() && newPin != currentPin) {
+                val pinResult = repository.setManagerOverridePin(business.id, newPin)
+                if (pinResult.isFailure) {
+                    val failure = pinResult.exceptionOrNull() ?: IllegalStateException("Manager PIN update failed")
+                    notify(failure.message ?: "Manager PIN update failed")
+                    onResult(Result.failure(failure))
+                    return@launch
+                }
+            }
             val result = repository.updateBusinessSettings(business)
             result.onSuccess { notify("Business settings updated") }
                 .onFailure { notify(it.message ?: "Update failed") }
