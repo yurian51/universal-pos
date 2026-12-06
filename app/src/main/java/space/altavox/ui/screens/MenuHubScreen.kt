@@ -88,8 +88,7 @@ fun MenuHubScreen(
     state: PosUiState,
     unreadNotifications: Int,
     onNavigateRoute: (String) -> Unit,
-    onOpenNotifications: () -> Unit,
-    onOpenWhatsNew: () -> Unit
+    onOpenNotifications: () -> Unit
 ) {
     val posColors = LocalPosColors.current
     val biz = state.activeBusiness
@@ -171,6 +170,13 @@ fun MenuHubScreen(
 
             add(MenuModuleEntry("Cash, Bank & Loans", "Reconciliation, cheques & EMIs", "FINANCE", Icons.Filled.AccountBalance, "Cash, Bank & Reports"))
             add(MenuModuleEntry(
+                if (state.language == "sw") "M-Pesa Biashara, QR & Kibubu" else "Lipa Namba, Vault & M-Pesa Hub",
+                if (state.language == "sw") "Lipa QR, hakiki SMS, kibubu cha kodi & Wakala float" else "Lipa Namba QR, SMS verify, PesaLock vaults & float contra",
+                "MPESA_HUB",
+                Icons.Filled.QrCode2,
+                "Cash, Bank & Reports"
+            ))
+            add(MenuModuleEntry(
                 if (state.language == "sw") "Hazina, Runway 30d & Kodi" else "Treasury Runway & Tax Audit",
                 if (state.language == "sw") "Utabiri wa fedha, mtaji stoo, madeni & Double-Entry" else "30d cashflow forecast, dead stock, VAT & Tally proof",
                 "TREASURY",
@@ -198,7 +204,6 @@ fun MenuHubScreen(
             add(MenuModuleEntry("Team Command Chat", "Branch staff collaboration", "COMMAND_CENTER", Icons.Filled.Forum, "Intelligence & Team"))
             add(MenuModuleEntry("Health & Extensions", "Store health & utility plugins", "HEALTH_MARKET", Icons.Filled.Favorite, "Intelligence & Team"))
             add(MenuModuleEntry("Notifications Center", "$unreadNotifications unread alert(s)", "__NOTIFICATIONS__", Icons.Filled.Notifications, "Support & Updates"))
-            add(MenuModuleEntry("What's New", "Release highlights & capabilities", "__WHATS_NEW__", Icons.Filled.NewReleases, "Support & Updates"))
             add(MenuModuleEntry("About Universal POS", "Build, license & printer info", "ABOUT", Icons.Filled.Info, "Support & Updates"))
         }
     }
@@ -290,7 +295,6 @@ fun MenuHubScreen(
                                     onClick = {
                                         when (entry.route) {
                                             "__NOTIFICATIONS__" -> onOpenNotifications()
-                                            "__WHATS_NEW__" -> onOpenWhatsNew()
                                             else -> onNavigateRoute(entry.route)
                                         }
                                     },

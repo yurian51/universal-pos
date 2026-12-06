@@ -16,10 +16,9 @@ object Code39BarcodeEngine {
 
     fun encode(value: String): List<Code39Run>? {
         val normalized = value.trim().uppercase(Locale.ROOT)
-        if (normalized.isEmpty()) return null
+        if (normalized.isEmpty() || normalized.any { it !in ALPHABET }) return null
 
         val framed = "*$normalized*"
-        if (framed.any { it !in ALPHABET && it != '*' }) return null
 
         val runs = mutableListOf(Code39Run(isBar = false, modules = 10))
         framed.forEachIndexed { index, character ->

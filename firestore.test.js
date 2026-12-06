@@ -2714,7 +2714,11 @@ test("Platform Super Admin can read cross-tenant businesses and publish global a
   const adminDb = testEnv.authenticatedContext(adminUid, {
     email: "altavoxtechnologies@gmail.com",
     email_verified: true,
-    platform_admin: true,
+    firebase: { sign_in_provider: "google.com" },
+  }).firestore();
+  const secondAdminDb = testEnv.authenticatedContext("super_admin_uid_2", {
+    email: "yurianarshad@gmail.com",
+    email_verified: true,
     firebase: { sign_in_provider: "google.com" },
   }).firestore();
   const unverifiedAdminDb = testEnv.authenticatedContext("super_admin_unverified", {
@@ -2729,7 +2733,7 @@ test("Platform Super Admin can read cross-tenant businesses and publish global a
     firebase: { sign_in_provider: "password" },
   }).firestore();
 
-  // A platform claim is not a tenant role: even a seeded legacy tenant-role record must not elevate access.
+  // A platform admin is not a tenant role: even a seeded legacy tenant-role record must not elevate access.
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
     await db.collection("businesses").doc("biz_1").update({ memberUids: [ALICE_UID, CASHIER_UID] });
@@ -2742,9 +2746,11 @@ test("Platform Super Admin can read cross-tenant businesses and publish global a
   });
   await assertFails(adminDb.collection("businesses").doc("biz_1").collection("products").get());
 
-  // Verified platform admin can list/get the business directory only
+  // Both verified Google platform admin emails can list/get the business directory only
   await assertSucceeds(adminDb.collection("businesses").get());
   await assertSucceeds(adminDb.collection("businesses").doc("biz_1").get());
+  await assertSucceeds(secondAdminDb.collection("businesses").get());
+  await assertSucceeds(secondAdminDb.collection("businesses").doc("biz_1").get());
 
   // Verified platform admin gets no tenant operational data without membership
   await assertFails(adminDb.collection("businesses").doc("biz_1").collection("products").get());
@@ -2755,14 +2761,23 @@ test("Platform Super Admin can read cross-tenant businesses and publish global a
   await assertFails(unverifiedAdminDb.collection("businesses").get());
   await assertFails(unverifiedAdminDb.collection("businesses").doc("biz_1").get());
 
-  // A matching admin email without the platform_admin claim gets no cross-tenant access
-  const emailOnlyDb = testEnv.authenticatedContext("email_only_admin", {
-    email: "altavoxtechnologies@gmail.com",
+  // Non-allowlisted email even with platform_admin custom claim gets no cross-tenant access
+  const otherClaimAdminDb = testEnv.authenticatedContext("other_claim_admin", {
+    email: "intruder@gmail.com",
     email_verified: true,
+    platform_admin: true,
     firebase: { sign_in_provider: "google.com" },
   }).firestore();
-  await assertFails(emailOnlyDb.collection("businesses").get());
-  await assertFails(emailOnlyDb.collection("businesses").doc("biz_1").collection("products").get());
+  await assertFails(otherClaimAdminDb.collection("businesses").get());
+  await assertFails(otherClaimAdminDb.collection("businesses").doc("biz_1").collection("products").get());
+
+  // Non-Google password provider with admin email is also rejected
+  const passwordAdminDb = testEnv.authenticatedContext("password_admin", {
+    email: "altavoxtechnologies@gmail.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  }).firestore();
+  await assertFails(passwordAdminDb.collection("businesses").get());
 
   // Private DMs remain hidden even from platform admins
   await assertFails(adminDb.collection("businesses").doc("biz_1").collection("conversations").doc("dm_secret").get());
@@ -2941,8 +2956,8 @@ test("platform admins can update only tenant entitlements and append audit logs"
   await seedBusiness("biz_1", [ALICE_UID]);
   const adminUid = "entitlement_admin_123";
   const adminDb = testEnv.authenticatedContext(adminUid, {
+    email: "yurianarshad@gmail.com",
     email_verified: true,
-    platform_admin: true,
     firebase: { sign_in_provider: "google.com" },
   }).firestore();
   const ownerDb = verifiedAuthContext(ALICE_UID).firestore();
@@ -2982,3 +2997,22 @@ test("platform admins can update only tenant entitlements and append audit logs"
     })
   );
 });
+
+test("federated OAuth providers (GitHub, Facebook, Microsoft, Apple, X) are allowed while unverified password remains blocked", async () => {
+  await seedBusiness("biz_1", [ALICE_UID]);
+  const providers = ["github.com", "facebook.com", "microsoft.com", "apple.com", "twitter.com"];
+  for (const provider of providers) {
+    const oauthDb = testEnv.authenticatedContext(ALICE_UID, {
+      email_verified: false,
+      firebase: { sign_in_provider: provider },
+    }).firestore();
+    await assertSucceeds(oauthDb.collection("businesses").doc("biz_1").get());
+  }
+
+  const unverifiedPasswordDb = testEnv.authenticatedContext(ALICE_UID, {
+    email_verified: false,
+    firebase: { sign_in_provider: "password" },
+  }).firestore();
+  await assertFails(unverifiedPasswordDb.collection("businesses").doc("biz_1").get());
+});
+

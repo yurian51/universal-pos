@@ -9,7 +9,6 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
-import space.altavox.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -185,6 +184,145 @@ fun reauthenticateWithGoogle(
         } catch (e: Exception) {
             Log.e(AUTH_TAG, "Secondary Google re-authentication failed", e)
             onReauthError(e.localizedMessage ?: "Secondary verification failed")
+        }
+    }
+}
+
+fun reauthenticateWithOAuthProvider(
+    context: Context,
+    provider: FederatedAuthProvider,
+    scope: CoroutineScope,
+    onReauthSuccess: () -> Unit,
+    onReauthError: (String) -> Unit
+) {
+    val user = Firebase.auth.currentUser
+    if (user == null) {
+        onReauthError("No active authenticated session found.")
+        return
+    }
+    val activity = context.findActivity()
+    if (activity == null) {
+        onReauthError("Activity context required for ${provider.displayName} verification.")
+        return
+    }
+
+    scope.launch {
+        try {
+            user.startActivityForReauthenticateWithProvider(
+                activity,
+                buildFirebaseOAuthProvider(provider)
+            ).await()
+            onReauthSuccess()
+        } catch (e: Exception) {
+            Log.e(AUTH_TAG, "Secondary ${provider.displayName} re-authentication failed", e)
+            onReauthError(resolveFirebaseAuthErrorMessage(e, provider.displayName))
+        }
+    }
+}
+
+fun linkGoogleProvider(
+    context: Context,
+    credentialManager: CredentialManager,
+    scope: CoroutineScope,
+    onLinkSuccess: () -> Unit,
+    onLinkError: (String) -> Unit
+) {
+    val user = Firebase.auth.currentUser
+    if (user == null) {
+        onLinkError("No active authenticated session found.")
+        return
+    }
+    val clientId = resolveDefaultWebClientId(context) ?: run {
+        onLinkError("Google Sign-In configuration missing: default_web_client_id not found")
+        return
+    }
+    val activity = context.findActivity()
+    if (activity == null) {
+        onLinkError("Activity context required to link Google Sign-In.")
+        return
+    }
+
+    val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
+    val request = GetCredentialRequest.Builder()
+        .addCredentialOption(signInOption)
+        .build()
+
+    scope.launch {
+        try {
+            val result = credentialManager.getCredential(activity, request)
+            val credential = result.credential
+            if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                val googleIdToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
+                val authCredential = GoogleAuthProvider.getCredential(googleIdToken, null)
+                user.linkWithCredential(authCredential).await()
+                onLinkSuccess()
+            } else {
+                onLinkError("Unexpected credential type received while linking Google.")
+            }
+        } catch (e: GetCredentialCancellationException) {
+            onLinkError("Google account linking was cancelled.")
+        } catch (e: Exception) {
+            Log.e(AUTH_TAG, "Google account linking failed", e)
+            onLinkError(resolveFirebaseAuthErrorMessage(e, "Google"))
+        }
+    }
+}
+
+fun linkOAuthProvider(
+    context: Context,
+    provider: FederatedAuthProvider,
+    scope: CoroutineScope,
+    onLinkSuccess: () -> Unit,
+    onLinkError: (String) -> Unit
+) {
+    val user = Firebase.auth.currentUser
+    if (user == null) {
+        onLinkError("No active authenticated session found.")
+        return
+    }
+    val activity = context.findActivity()
+    if (activity == null) {
+        onLinkError("Activity context required to link ${provider.displayName}.")
+        return
+    }
+
+    scope.launch {
+        try {
+            user.startActivityForLinkWithProvider(
+                activity,
+                buildFirebaseOAuthProvider(provider)
+            ).await()
+            onLinkSuccess()
+        } catch (e: Exception) {
+            Log.e(AUTH_TAG, "${provider.displayName} account linking failed", e)
+            onLinkError(resolveFirebaseAuthErrorMessage(e, provider.displayName))
+        }
+    }
+}
+
+fun unlinkAuthProvider(
+    providerId: String,
+    scope: CoroutineScope,
+    onUnlinkSuccess: () -> Unit,
+    onUnlinkError: (String) -> Unit
+) {
+    val user = Firebase.auth.currentUser
+    if (user == null) {
+        onUnlinkError("No active authenticated session found.")
+        return
+    }
+    val linkedNonFirebaseCount = user.providerData.count { it.providerId != "firebase" }
+    if (linkedNonFirebaseCount <= 1) {
+        onUnlinkError("Keep at least one linked sign-in method so you do not lose access to your workspace.")
+        return
+    }
+    scope.launch {
+        try {
+            user.unlink(providerId).await()
+            onUnlinkSuccess()
+        } catch (e: Exception) {
+            Log.e(AUTH_TAG, "Failed to unlink provider $providerId", e)
+            onUnlinkError(e.localizedMessage ?: "Could not unlink sign-in provider.")
         }
     }
 }

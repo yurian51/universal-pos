@@ -775,21 +775,22 @@ object UniversalReportBuilder {
             }
 
             BusinessReportType.STOCK_VALUATION -> {
-                val totalUnits = scopedProducts.sumOf { it.stockQty.coerceAtLeast(0L) }
-                val totalCostVal = scopedProducts.sumOf { it.stockQty.coerceAtLeast(0L) * it.purchasePriceMinor }
-                val totalRetailVal = scopedProducts.sumOf { it.stockQty.coerceAtLeast(0L) * it.sellingPriceMinor }
-                val flaggedCostCount = scopedProducts.count {
+                val stockScoped = scopedProducts.filter { !it.isService }
+                val totalUnits = stockScoped.sumOf { it.stockQty.coerceAtLeast(0L) }
+                val totalCostVal = stockScoped.sumOf { it.stockQty.coerceAtLeast(0L) * it.purchasePriceMinor }
+                val totalRetailVal = stockScoped.sumOf { it.stockQty.coerceAtLeast(0L) * it.sellingPriceMinor }
+                val flaggedCostCount = stockScoped.count {
                     PurchaseCostCalculator.isSuspiciousBatchTotalCost(it.purchasePriceMinor, it.sellingPriceMinor, it.stockQty.coerceAtLeast(0L))
                 }
-                val rows = scopedProducts.map { p ->
+                val rows = stockScoped.map { p ->
                     val safeQty = p.stockQty.coerceAtLeast(0L)
                     val cv = safeQty * p.purchasePriceMinor
                     val rv = safeQty * p.sellingPriceMinor
                     listOf(p.name, p.sku, "${p.stockQty} ${p.unit}", fmt(p.purchasePriceMinor), fmt(cv), fmt(rv))
                 }
-                val totals = listOf("TOTAL", "${scopedProducts.size} SKUs", "$totalUnits Units", "", fmt(totalCostVal), fmt(totalRetailVal))
+                val totals = listOf("TOTAL", "${stockScoped.size} SKUs", "$totalUnits Units", "", fmt(totalCostVal), fmt(totalRetailVal))
                 val subtitleText = buildString {
-                    append("${scopedProducts.size} active SKUs")
+                    append("${stockScoped.size} active SKUs")
                     if (flaggedCostCount > 0) {
                         append(" • Check Unit Buy Cost on $flaggedCostCount item(s) where unit cost > sell price")
                     }
@@ -839,7 +840,7 @@ object UniversalReportBuilder {
             }
 
             BusinessReportType.LOW_STOCK -> {
-                val low = scopedProducts.filter { it.stockQty <= it.minStockLevel }.sortedBy { it.stockQty }
+                val low = scopedProducts.filter { it.isActive && !it.isService && it.stockQty <= it.minStockLevel }.sortedBy { it.stockQty }
                 val rows = low.map { p ->
                     val status = if (p.stockQty <= 0L) "OUT OF STOCK" else "LOW"
                     val estReorder = ((p.minStockLevel * 2 - p.stockQty).coerceAtLeast(1L)) * p.purchasePriceMinor
@@ -862,7 +863,7 @@ object UniversalReportBuilder {
 
             BusinessReportType.BATCH_EXPIRY -> {
                 val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-                val batched = scopedProducts.filter { it.batchNumber.isNotBlank() || it.expiryDateIso.isNotBlank() }
+                val batched = scopedProducts.filter { !it.isService && (it.batchNumber.isNotBlank() || it.expiryDateIso.isNotBlank()) }
                     .sortedBy { it.expiryDateIso.ifBlank { "9999-12-31" } }
                 val expiredCount = batched.count { it.expiryDateIso.isNotBlank() && it.expiryDateIso <= todayStr }
                 val rows = batched.map { p ->

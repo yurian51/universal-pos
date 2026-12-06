@@ -55,8 +55,9 @@ object BusinessIntelligenceEngine {
             (customerSalesCounts.values.count { it >= 2 } * 100.0) / customerSalesCounts.size
         } else 0.0
 
-        val invCost = products.sumOf { (it.stockQty.coerceAtLeast(0L) * it.purchasePriceMinor) }
-        val invRetail = products.sumOf { (it.stockQty.coerceAtLeast(0L) * it.sellingPriceMinor) }
+        val stockProducts = products.filter { !it.isService }
+        val invCost = stockProducts.sumOf { (it.stockQty.coerceAtLeast(0L) * it.purchasePriceMinor) }
+        val invRetail = stockProducts.sumOf { (it.stockQty.coerceAtLeast(0L) * it.sellingPriceMinor) }
         val arMinor = customers.sumOf { it.outstandingBalanceMinor.coerceAtLeast(0L) }
         val apMinor = suppliers.sumOf { it.outstandingBalanceMinor.coerceAtLeast(0L) }
         val workingCapital = invCost + arMinor - apMinor
@@ -111,11 +112,12 @@ object BusinessIntelligenceEngine {
             )
         }
 
+        val serviceIds = products.asSequence().filter { it.isService }.map { it.id }.toSet()
         val topProducts = productMetrics
             .sortedByDescending { it.grossProfitMinor }
             .take(8)
         val slowMovers = productMetrics
-            .filter { it.currentStock > 0L && (it.unitsSold == 0L || it.daysSinceMovement >= 21) }
+            .filter { it.productId !in serviceIds && it.currentStock > 0L && (it.unitsSold == 0L || it.daysSinceMovement >= 21) }
             .sortedByDescending { it.currentStock }
             .take(8)
 
@@ -126,7 +128,7 @@ object BusinessIntelligenceEngine {
                 val branchSales = completedSales.filter { it.branchId == bid }
                 val bRev = branchSales.sumOf { (it.totalMinor - it.refundedMinor).coerceAtLeast(0L) }
                 val bCogs = branchSales.sumOf { it.costOfGoodsMinor }
-                val bStockVal = products.filter { it.branchId == bid }.sumOf { it.stockQty * it.purchasePriceMinor }
+                val bStockVal = stockProducts.filter { it.branchId == bid }.sumOf { it.stockQty * it.purchasePriceMinor }
                 BranchMetricSummary(
                     branchId = bid,
                     branchName = branchMap[bid]?.name ?: "Branch ${bid.take(6)}",

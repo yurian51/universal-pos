@@ -463,7 +463,7 @@ $sheetDefs
                 p.requiresPrescription, p.manufacturer, p.registrationRef, p.isQuarantined
             )
         }
-        val lowRows = products.filter { it.isActive && it.stockQty <= it.minStockLevel }.map { p ->
+        val lowRows = products.filter { it.isActive && !it.isService && it.stockQty <= it.minStockLevel }.map { p ->
             val deficit = max(1L, (p.minStockLevel - p.stockQty) + p.minStockLevel)
             listOf(
                 p.name, p.sku, p.stockQty, p.minStockLevel, deficit,
@@ -471,7 +471,7 @@ $sheetDefs
                 MoneyFormatter.format(deficit * p.purchasePriceMinor, currency)
             )
         }
-        val valRows = products.groupBy { it.category.ifBlank { "General" } }.map { (cat, list) ->
+        val valRows = products.filterNot { it.isService }.groupBy { it.category.ifBlank { "General" } }.map { (cat, list) ->
             val costVal = list.sumOf { max(0L, it.stockQty) * it.purchasePriceMinor }
             val retailVal = list.sumOf { max(0L, it.stockQty) * it.sellingPriceMinor }
             listOf(cat, list.size, list.sumOf { it.stockQty }, costVal, retailVal, retailVal - costVal)
@@ -786,7 +786,7 @@ $sheetDefs
             numericColumns = setOf(1, 2, 3, 4)
         )
 
-        val reorderRows = products.filter { it.isActive && it.stockQty <= it.minStockLevel }.map { p ->
+        val reorderRows = products.filter { it.isActive && !it.isService && it.stockQty <= it.minStockLevel }.map { p ->
             val deficit = max(1L, p.minStockLevel - p.stockQty + p.minStockLevel)
             listOf(p.name, p.sku, p.stockQty, p.minStockLevel, deficit, deficit * p.purchasePriceMinor)
         }

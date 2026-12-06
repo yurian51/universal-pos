@@ -57,8 +57,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -147,12 +146,19 @@ fun WorkspaceLoadingScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .scale(pulse),
+                .padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            Box(modifier = Modifier.size(112.dp), contentAlignment = Alignment.Center) {
+            Box(
+                modifier = Modifier
+                    .size(112.dp)
+                    .graphicsLayer {
+                        scaleX = pulse
+                        scaleY = pulse
+                    },
+                contentAlignment = Alignment.Center
+            ) {
                 Surface(
                     modifier = Modifier.size(104.dp),
                     shape = CircleShape,
@@ -160,7 +166,9 @@ fun WorkspaceLoadingScreen(
                     border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.18f))
                 ) {}
                 Box(
-                    modifier = Modifier.size(104.dp).rotate(orbitRotation),
+                    modifier = Modifier
+                        .size(104.dp)
+                        .graphicsLayer { rotationZ = orbitRotation },
                     contentAlignment = Alignment.TopCenter
                 ) {
                     Surface(

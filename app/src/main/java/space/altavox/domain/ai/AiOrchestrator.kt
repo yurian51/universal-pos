@@ -19,7 +19,9 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
+import space.altavox.ui.auth.AppCheckCoordinator
 
 private const val TAG = "AiOrchestrator"
 private const val PRIMARY_MODEL = "gemini-4-hydrogen"
@@ -87,6 +89,7 @@ class FirebaseAiAdapter : AiModelAdapter {
         fallback: GenerativeModel,
         block: suspend (GenerativeModel) -> T
     ): T {
+        runCatching { withTimeoutOrNull(2_500L) { AppCheckCoordinator.awaitAppCheckReady() } }
         try {
             return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
         } catch (e: TimeoutCancellationException) {
@@ -143,6 +146,59 @@ class FirebaseAiAdapter : AiModelAdapter {
 class AiOrchestrator(
     private val adapter: AiModelAdapter = FirebaseAiAdapter()
 ) {
+    companion object {
+        fun toFriendlyUserNotice(error: Throwable?, language: String): String {
+            val isSw = language == "sw"
+            val raw = error?.message.orEmpty().lowercase()
+            return when {
+                "free tier" in raw ||
+                    "billing" in raw ||
+                    "project-unavailable" in raw ||
+                    "upgrade to the paid tier" in raw -> {
+                    if (isSw) {
+                        "Huduma ya wingu ya Gemini AI haijawashwa kwenye mpango wa mradi huu; tunaonyesha uchambuzi sahihi wa hesabu za ndani."
+                    } else {
+                        "Cloud Gemini AI requires billing/Blaze on this Firebase project; showing accurate local deterministic analytics."
+                    }
+                }
+                "app check" in raw || "403" in raw || "permission_denied" in raw -> {
+                    if (isSw) {
+                        "Uthibitisho wa App Check haujakamilika kwenye kifaa hiki; tunaonyesha uchambuzi wa ndani."
+                    } else {
+                        "Firebase App Check attestation is unavailable on this build; showing local deterministic analytics."
+                    }
+                }
+                "timeout" in raw || "timed out" in raw || "deadline" in raw -> {
+                    if (isSw) {
+                        "Gemini AI imechukua muda mrefu kujibu; tunaonyesha uchambuzi wa hesabu za ndani."
+                    } else {
+                        "Cloud Gemini request timed out; showing local deterministic analytics."
+                    }
+                }
+                "429" in raw || "quota" in raw || "rate limit" in raw || "resource_exhausted" in raw -> {
+                    if (isSw) {
+                        "Kiwango cha maombi ya Gemini AI kimejaa kwa sasa; tunaonyesha uchambuzi wa ndani."
+                    } else {
+                        "Cloud AI quota is temporarily busy; showing local deterministic analytics."
+                    }
+                }
+                "network" in raw || "unable to resolve host" in raw || "unavailable" in raw -> {
+                    if (isSw) {
+                        "Mtandao haupatikani au huduma ya AI imelemewa; tunaonyesha uchambuzi wa ndani."
+                    } else {
+                        "Network or cloud AI service is currently unavailable; showing local deterministic analytics."
+                    }
+                }
+                else -> {
+                    if (isSw) {
+                        "Gemini AI haikupatikana kwa sasa; tunaonyesha uchambuzi wa hesabu za ndani."
+                    } else {
+                        "Cloud Gemini AI is currently unavailable; showing local deterministic analytics."
+                    }
+                }
+            }
+        }
+    }
     private fun sanitizePromptText(value: String, maxCharacters: Int): String = value
         .replace('\u0000', ' ')
         .replace(Regex("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F]"), " ")

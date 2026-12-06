@@ -168,6 +168,12 @@ data class Business(
     val profitAlertMaxDiscountPct: Long = 20L,
     val profitAlertMinMarginPct: Long = 10L,
     val profitAlertCashVarianceMinor: Long = 500000L,
+    val lipaNumber: String = "",
+    val lipaNetwork: String = "MPESA", // MPESA, AIRTEL_MONEY, MIXX_BY_YAS, HALOPESA
+    val lipaAccountName: String = "",
+    val paybillNumber: String = "",
+    val paybillAccount: String = "",
+    val mobileMoneyFloatTargetMinor: Long = 0L,
     val ownerId: String = "",
     val memberUids: List<String> = emptyList(),
     val initialSetupComplete: Boolean = true,

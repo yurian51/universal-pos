@@ -6,6 +6,10 @@ const { initializeApp } = require("firebase-admin/app");
 const { getAuth } = require("firebase-admin/auth");
 
 const CLAIM_NAME = "platform_admin";
+const ALLOWED_ADMIN_EMAILS = new Set([
+  "altavoxtechnologies@gmail.com",
+  "yurianarshad@gmail.com",
+]);
 const COMMANDS = new Set(["grant", "revoke"]);
 
 function claimsFor(command, existingClaims) {
@@ -25,9 +29,14 @@ async function main() {
     process.exit(1);
   }
 
+  const normalizedEmail = rawEmail.trim().toLowerCase();
+  if (command === "grant" && !ALLOWED_ADMIN_EMAILS.has(normalizedEmail)) {
+    throw new Error(`${rawEmail} is not in the authorized platform admin allowlist.`);
+  }
+
   initializeApp();
   const auth = getAuth();
-  const user = await auth.getUserByEmail(rawEmail.trim().toLowerCase());
+  const user = await auth.getUserByEmail(normalizedEmail);
 
   if (command === "grant" && !user.emailVerified) {
     throw new Error(`${rawEmail} has not verified its email address; refusing to grant platform admin.`);

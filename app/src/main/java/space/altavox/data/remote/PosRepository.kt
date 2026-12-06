@@ -15,6 +15,8 @@ import space.altavox.data.local.OfflineSyncStates
 import space.altavox.data.local.OutboxEventEntity
 import space.altavox.data.local.ParkedCartEntity
 import space.altavox.data.local.ServiceOrderEntity
+import space.altavox.data.backup.BackupEntityModule
+import space.altavox.data.backup.WorkspaceBackupPreview
 import space.altavox.data.local.PosDatabase
 import space.altavox.domain.automation.AutomationEventTypes
 import space.altavox.domain.automation.PosDomainEvent
@@ -1475,6 +1477,12 @@ class PosRepository(
                     "cashierMaxDiscountPct" to business.cashierMaxDiscountPct.coerceIn(0L, 100L),
                     "managerMaxDiscountPct" to business.managerMaxDiscountPct.coerceIn(0L, 100L),
                     "offlineConflictPolicy" to (business.offlineConflictPolicy.takeIf { it in setOf("RECONCILE", "ACCEPT_NEGATIVE") } ?: "RECONCILE"),
+                    "lipaNumber" to business.lipaNumber.trim().take(40),
+                    "lipaNetwork" to (business.lipaNetwork.trim().uppercase().takeIf { it in setOf("MPESA", "AIRTEL_MONEY", "MIXX_BY_YAS", "HALOPESA") } ?: "MPESA"),
+                    "lipaAccountName" to business.lipaAccountName.trim().take(100),
+                    "paybillNumber" to business.paybillNumber.trim().take(40),
+                    "paybillAccount" to business.paybillAccount.trim().take(60),
+                    "mobileMoneyFloatTargetMinor" to business.mobileMoneyFloatTargetMinor.coerceAtLeast(0L),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -6882,6 +6890,189 @@ class PosRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.LIST, "businesses/$businessId/diagnostics")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateTenantEntitlements(
+        businessId: String,
+        subscriptionTier: String,
+        isSuspended: Boolean,
+        enableHrPayroll: Boolean,
+        enableAssets: Boolean,
+        enableFleet: Boolean,
+        enableProjects: Boolean,
+        enableQuality: Boolean,
+        enableManufacturingBom: Boolean
+    ): Result<Unit> {
+        if (!platformAdminAllowed) {
+            return Result.failure(SecurityException("Platform super-admin privileges required."))
+        }
+        return try {
+            requireUserId()
+            val cleanBizId = sanitizeId(businessId)
+            val cleanTier = subscriptionTier.trim().uppercase()
+                .takeIf { it in setOf("FREE", "STANDARD", "ENTERPRISE") } ?: "STANDARD"
+            db.collection("businesses").document(cleanBizId).update(
+                mapOf(
+                    "subscriptionTier" to cleanTier,
+                    "isSuspended" to isSuspended,
+                    "enableHrPayroll" to enableHrPayroll,
+                    "enableAssets" to enableAssets,
+                    "enableFleet" to enableFleet,
+                    "enableProjects" to enableProjects,
+                    "enableQuality" to enableQuality,
+                    "enableManufacturingBom" to enableManufacturingBom,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/$businessId/entitlements")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun logBackupExport(
+        business: Business,
+        exportType: String,
+        summary: String,
+        actorName: String,
+        actorRole: String
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val bizRef = db.collection("businesses").document(business.id)
+            bizRef.collection("audit_logs").document(newDocId("aud")).set(
+                auditMap(
+                    business = business,
+                    actorUid = uid,
+                    actorName = actorName,
+                    actorRole = actorRole,
+                    action = "EXPORT_BACKUP",
+                    entityType = "BACKUP",
+                    entityId = exportType.take(64),
+                    details = summary.take(500),
+                    branchId = ""
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "businesses/${business.id}/audit_logs")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun restoreWorkspaceBackup(
+        business: Business,
+        preview: WorkspaceBackupPreview,
+        selectedModules: Set<BackupEntityModule>,
+        actorName: String,
+        actorRole: String
+    ): Result<String> {
+        return try {
+            val uid = requireUserId()
+            val bizRef = db.collection("businesses").document(business.id)
+            val snapshot = preview.parsedSnapshot
+            val counts = mutableListOf<String>()
+
+            if (BackupEntityModule.PRODUCTS in selectedModules && snapshot.products.isNotEmpty()) {
+                val existingIds = bizRef.collection("products").get().await().documents.map { it.id }.toSet()
+                var restored = 0
+                for (prod in snapshot.products) {
+                    val target = if (prod.id.isNotBlank() && prod.id in existingIds) prod else prod.copy(id = "")
+                    saveProduct(business, target, actorName, actorRole).onSuccess { restored++ }
+                }
+                counts.add("$restored product(s)")
+            }
+
+            if (BackupEntityModule.CUSTOMERS in selectedModules && snapshot.customers.isNotEmpty()) {
+                val existingIds = bizRef.collection("customers").get().await().documents.map { it.id }.toSet()
+                var restored = 0
+                for (cust in snapshot.customers) {
+                    val isNew = cust.id.isBlank() || cust.id !in existingIds
+                    saveCustomer(business, cust, forceCreate = isNew).onSuccess { restored++ }
+                }
+                counts.add("$restored customer(s)")
+            }
+
+            if (BackupEntityModule.SUPPLIERS in selectedModules && snapshot.suppliers.isNotEmpty()) {
+                val existingIds = bizRef.collection("suppliers").get().await().documents.map { it.id }.toSet()
+                var restored = 0
+                for (sup in snapshot.suppliers) {
+                    val target = if (sup.id.isNotBlank() && sup.id in existingIds) sup else sup.copy(id = "")
+                    saveSupplier(business, target).onSuccess { restored++ }
+                }
+                counts.add("$restored supplier(s)")
+            }
+
+            if (BackupEntityModule.EXPENSES in selectedModules && snapshot.expenses.isNotEmpty()) {
+                val existingIds = bizRef.collection("expenses").get().await().documents.map { it.id }.toSet()
+                var restored = 0
+                for (exp in snapshot.expenses) {
+                    if (exp.id.isBlank() || exp.id !in existingIds) {
+                        recordExpense(
+                            business = business,
+                            branchId = exp.branchId,
+                            title = exp.title,
+                            category = exp.category,
+                            amountMinor = exp.amountMinor,
+                            paymentMethod = exp.paymentMethod,
+                            notes = exp.notes,
+                            actorName = actorName,
+                            actorRole = actorRole
+                        ).onSuccess { restored++ }
+                    }
+                }
+                counts.add("$restored expense(s)")
+            }
+
+            if (BackupEntityModule.BANK_ACCOUNTS in selectedModules && snapshot.bankAccounts.isNotEmpty()) {
+                val existingIds = bizRef.collection("bank_accounts").get().await().documents.map { it.id }.toSet()
+                var restored = 0
+                for (bank in snapshot.bankAccounts) {
+                    val target = if (bank.id.isNotBlank() && bank.id in existingIds) bank else bank.copy(id = "")
+                    suiteRepo.saveBankAccount(business, target).onSuccess { restored++ }
+                }
+                counts.add("$restored bank account(s)")
+            }
+
+            if (BackupEntityModule.SETTINGS in selectedModules && snapshot.settings != null) {
+                val s = snapshot.settings
+                updateBusinessSettings(
+                    business.copy(
+                        taxRateBps = s.taxRateBps,
+                        receiptFooter = s.receiptFooter,
+                        allowNegativeStock = s.allowNegativeStock,
+                        requireMobileMoneyRef = s.requireMobileMoneyRef
+                    )
+                ).getOrThrow()
+                counts.add("settings")
+            }
+
+            val summary = if (counts.isEmpty()) "No matching records restored" else "Restored ${counts.joinToString(", ")}"
+            bizRef.collection("audit_logs").document(newDocId("aud")).set(
+                auditMap(
+                    business = business,
+                    actorUid = uid,
+                    actorName = actorName,
+                    actorRole = actorRole,
+                    action = "RESTORE_BACKUP",
+                    entityType = "BACKUP",
+                    entityId = preview.sha256Checksum.take(16),
+                    details = "$summary from ${preview.businessName}".take(500),
+                    branchId = ""
+                )
+            ).await()
+            Result.success(summary)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/restore")
             Result.failure(e)
         }
     }

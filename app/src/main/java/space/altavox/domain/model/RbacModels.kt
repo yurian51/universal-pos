@@ -70,7 +70,36 @@ data class RegisteredDevice(
 object PlatformAdminAccess {
     const val CLAIM_NAME = "platform_admin"
 
-    fun isPlatformAdminClaim(claims: Map<String, Any?>): Boolean = claims[CLAIM_NAME] == true
+    val ALLOWED_ADMIN_EMAILS: Set<String> = setOf(
+        "altavoxtechnologies@gmail.com",
+        "yurianarshad@gmail.com"
+    )
+
+    fun isAllowedAdminEmail(email: String?): Boolean {
+        val normalized = email?.trim()?.lowercase(java.util.Locale.ROOT).orEmpty()
+        return normalized in ALLOWED_ADMIN_EMAILS
+    }
+
+    fun isVerifiedPlatformAdminUser(
+        email: String?,
+        isEmailVerified: Boolean,
+        signInProvider: String? = "google.com"
+    ): Boolean {
+        if (!isEmailVerified) return false
+        if (signInProvider != null && signInProvider != "google.com") return false
+        return isAllowedAdminEmail(email)
+    }
+
+    fun isPlatformAdminClaim(claims: Map<String, Any?>): Boolean {
+        val email = claims["email"] as? String
+        val emailVerified = claims["email_verified"] == true
+        val provider = ((claims["firebase"] as? Map<*, *>)?.get("sign_in_provider") as? String)
+        return isVerifiedPlatformAdminUser(
+            email = email,
+            isEmailVerified = emailVerified,
+            signInProvider = provider
+        )
+    }
 }
 
 enum class PosRole(val label: String) {

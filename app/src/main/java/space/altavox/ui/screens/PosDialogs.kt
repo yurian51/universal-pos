@@ -4,12 +4,16 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -62,9 +66,13 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import coil.compose.AsyncImagePainter
+import coil.compose.rememberAsyncImagePainter
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -95,6 +103,7 @@ import space.altavox.ui.components.PosNumericKeypad
 import space.altavox.data.security.PosPreferencesStore
 import space.altavox.ui.export.NumberToWordsConverter
 import space.altavox.ui.export.ReceiptAndExportHelper
+import space.altavox.ui.export.UniversalInvoiceTemplateEngine
 import space.altavox.ui.export.UniversalInvoiceTemplateStyle
 import space.altavox.ui.hardware.ReceiptPrinterStatusPill
 import space.altavox.ui.hardware.ReceiptPrinterUtilityDialog
@@ -1242,7 +1251,8 @@ fun ReceiptPreviewDialog(
                 }
 
                 if (showFullReceipt) {
-                    if (biz.showLogoOnReceipt || biz.receiptHeaderNote.isNotBlank()) {
+                    val typeCategoryLabel = UniversalInvoiceTemplateEngine.buildBusinessTypeCategoryLabel(biz)
+                    if (biz.showLogoOnReceipt || biz.receiptHeaderNote.isNotBlank() || typeCategoryLabel.isNotBlank()) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.Center,
@@ -1261,6 +1271,9 @@ fun ReceiptPreviewDialog(
                             }
                             Column {
                                 Text(biz.name.ifBlank { "Universal POS" }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                if (typeCategoryLabel.isNotBlank()) {
+                                    Text(typeCategoryLabel, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                }
                                 if (biz.receiptHeaderNote.isNotBlank()) {
                                     Text(biz.receiptHeaderNote, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                                 }
@@ -1304,6 +1317,60 @@ fun ReceiptPreviewDialog(
                                     Text("UPI: $upiCode", fontFamily = JetBrainsMonoFamily, style = MaterialTheme.typography.labelSmall)
                                     Text("Ref: ${sale.idempotencyKey.take(14)}", fontFamily = JetBrainsMonoFamily, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText, maxLines = 1)
                                 }
+                            }
+                        }
+                    }
+                    val sigBitmap = remember(biz.signatureBase64) {
+                        BusinessLogoUtils.decodeSignatureBitmap(biz.signatureBase64, autoTrimWhitespace = true)
+                    }
+                    val trustedSigUrl = remember(biz.signatureUrl) {
+                        BusinessLogoUtils.trustedStorageImageUrl(biz.signatureUrl)
+                    }
+                    val remoteSigPainter = rememberAsyncImagePainter(model = trustedSigUrl)
+                    val remoteSigReady = sigBitmap == null &&
+                        trustedSigUrl.isNotBlank() &&
+                        remoteSigPainter.state is AsyncImagePainter.State.Success
+                    if (biz.showSignatureOnInvoice && (sigBitmap != null || remoteSigReady)) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color.White,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                            modifier = Modifier.fillMaxWidth().testTag("receipt_signature_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(56.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (sigBitmap != null) {
+                                        Image(
+                                            bitmap = sigBitmap,
+                                            contentDescription = "Authorized business signature",
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        Image(
+                                            painter = remoteSigPainter,
+                                            contentDescription = "Authorized business signature",
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                }
+                                HorizontalDivider(color = Color(0xFFCBD5E1))
+                                Text(
+                                    text = "${biz.invoiceSignatureLabel.ifBlank { "Authorized Signatory" }} • ${biz.name.ifBlank { "Universal POS" }}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF334155),
+                                    textAlign = TextAlign.Center
+                                )
                             }
                         }
                     }

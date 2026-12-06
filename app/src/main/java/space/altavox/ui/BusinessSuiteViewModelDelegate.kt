@@ -5,6 +5,7 @@ import space.altavox.domain.model.AppNotificationRecord
 import space.altavox.domain.model.BankAccount
 import space.altavox.domain.model.BankTransaction
 import space.altavox.domain.model.BusinessInvitation
+import space.altavox.domain.model.BusinessVaultGoal
 import space.altavox.domain.model.CustomRoleTemplate
 import space.altavox.domain.model.GrnReceiveLineInput
 import space.altavox.domain.model.InventoryStocktake
@@ -59,7 +60,8 @@ data class BusinessSuiteUiState(
     val inventoryStocktakes: List<InventoryStocktake> = emptyList(),
     val businessInvitations: List<BusinessInvitation> = emptyList(),
     val roleTemplates: List<CustomRoleTemplate> = emptyList(),
-    val registeredDevices: List<RegisteredDevice> = emptyList()
+    val registeredDevices: List<RegisteredDevice> = emptyList(),
+    val vaultGoals: List<BusinessVaultGoal> = emptyList()
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -107,9 +109,10 @@ class BusinessSuiteViewModelDelegate(
             val partD = combine(
                 safeStream(emptyList()) { suiteRepo.observeTaxGroups(bizId) },
                 safeStream(emptyList()) { suiteRepo.observeAppNotifications(bizId) },
-                safeStream(emptyList()) { suiteRepo.observeInventoryStocktakes(bizId) }
-            ) { groups, notifs, stocktakes ->
-                Triple(groups, notifs, stocktakes)
+                safeStream(emptyList()) { suiteRepo.observeInventoryStocktakes(bizId) },
+                safeStream(emptyList()) { suiteRepo.observeVaultGoals(bizId) }
+            ) { groups, notifs, stocktakes, vaults ->
+                listOf<Any>(groups, notifs, stocktakes, vaults)
             }
             val staff = combine(
                 safeStream(emptyList()) { staffRepo.observeBusinessInvitations(bizId) },
@@ -131,9 +134,12 @@ class BusinessSuiteViewModelDelegate(
                     partyItemRates = (c[1] as List<PartyItemRate>).sortedBy { it.productName },
                     partyTransfers = (c[2] as List<PartyTransfer>).sortedByDescending { it.createdAt?.seconds ?: 0L },
                     taxRates = (c[3] as List<TaxRate>).sortedBy { it.name },
-                    taxGroups = d.first.sortedBy { it.name },
-                    appNotifications = d.second.sortedByDescending { it.createdAt?.seconds ?: 0L },
-                    inventoryStocktakes = d.third.sortedByDescending { it.scheduledDateIso },
+                    taxGroups = (d[0] as List<TaxGroup>).sortedBy { it.name },
+                    appNotifications = (d[1] as List<AppNotificationRecord>).sortedByDescending { it.createdAt?.seconds ?: 0L },
+                    inventoryStocktakes = (d[2] as List<InventoryStocktake>).sortedByDescending { it.scheduledDateIso },
+                    vaultGoals = (d[3] as List<BusinessVaultGoal>).sortedByDescending {
+                        it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L
+                    },
                     businessInvitations = staffData.first.sortedByDescending {
                         it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L
                     },
@@ -783,6 +789,78 @@ class BusinessSuiteViewModelDelegate(
         val biz = base.activeBusiness ?: return
         scope.launch {
             suiteRepo.markNotificationRead(biz.id, notificationId)
+        }
+    }
+
+    fun saveVaultGoal(goal: BusinessVaultGoal) {
+        val base = baseStateFlow.value
+        val biz = base.activeBusiness ?: return
+        if (!base.hasPermission(PosPermission.ACCESS_FINANCIALS) &&
+            !base.hasPermission(PosPermission.MANAGE_ACCOUNTING) &&
+            !base.hasPermission(PosPermission.MANAGE_SETTINGS)
+        ) {
+            notifyFn("Permission denied: ACCESS_FINANCIALS or MANAGE_SETTINGS required")
+            return
+        }
+        scope.launch {
+            suiteRepo.saveVaultGoal(biz, goal)
+                .onSuccess { notifyFn("Vault goal '${goal.title}' saved") }
+                .onFailure { notifyFn(it.message ?: "Failed to save vault goal") }
+        }
+    }
+
+    fun depositToVaultGoal(goalId: String, amountMinor: Long, method: String = "MPESA") {
+        val base = baseStateFlow.value
+        val biz = base.activeBusiness ?: return
+        if (!base.hasPermission(PosPermission.ACCESS_FINANCIALS) &&
+            !base.hasPermission(PosPermission.MANAGE_ACCOUNTING)
+        ) {
+            notifyFn("Permission denied: ACCESS_FINANCIALS required")
+            return
+        }
+        val (actorName, actorRole) = actorInfo()
+        scope.launch {
+            suiteRepo.adjustVaultGoalBalanceAtomic(
+                business = biz,
+                goalId = goalId,
+                amountMinor = amountMinor,
+                isWithdraw = false,
+                method = method,
+                forceUnlock = false,
+                actorName = actorName,
+                actorRole = actorRole
+            ).onSuccess { notifyFn("Vault deposit recorded") }
+                .onFailure { notifyFn(it.message ?: "Vault deposit failed") }
+        }
+    }
+
+    fun withdrawFromVaultGoal(
+        goalId: String,
+        amountMinor: Long,
+        method: String = "MPESA",
+        forceUnlock: Boolean = false
+    ) {
+        val base = baseStateFlow.value
+        val biz = base.activeBusiness ?: return
+        if (!base.hasPermission(PosPermission.ACCESS_FINANCIALS) &&
+            !base.hasPermission(PosPermission.MANAGE_ACCOUNTING)
+        ) {
+            notifyFn("Permission denied: ACCESS_FINANCIALS required")
+            return
+        }
+        val (actorName, actorRole) = actorInfo()
+        scope.launch {
+            suiteRepo.adjustVaultGoalBalanceAtomic(
+                business = biz,
+                goalId = goalId,
+                amountMinor = amountMinor,
+                isWithdraw = true,
+                method = method,
+                forceUnlock = forceUnlock,
+                actorName = actorName,
+                actorRole = actorRole
+            ).onSuccess { notifyFn("Vault withdrawal recorded") }
+                .onFailure { notifyFn(it.message ?: "Vault withdrawal failed") }
         }
     }
 }

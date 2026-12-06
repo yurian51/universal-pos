@@ -399,6 +399,14 @@ object ReceiptAndExportHelper {
         } else {
             "border-top: 3px solid $accent; border-bottom: 3px solid $accent; padding-top: 8px; padding-bottom: 8px;"
         }
+        val typeCategoryLabel = UniversalInvoiceTemplateEngine.buildBusinessTypeCategoryLabel(business)
+        val signatureImgHtml = UniversalInvoiceTemplateEngine.buildSafeSignatureImgHtml(
+            business = business,
+            inlineStyle = "max-width:150px;max-height:46px;object-fit:contain;display:block;margin:0 auto 4px;background:#FFFFFF;padding:2px;border-radius:3px;"
+        )
+        val sigBlockHtml = if (business.showSignatureOnInvoice) {
+            """<div style="text-align:center;margin:8px 0 4px;">$signatureImgHtml<div style="font-size:9.5px;color:#334155;border-top:1px dashed #94A3B8;display:inline-block;padding:3px 12px 0;margin-top:2px;">${escapeHtml(business.invoiceSignatureLabel.ifBlank { "Authorized Signatory" })}</div></div>"""
+        } else ""
         return """
             <html><head><style>
             body { font-family: monospace; max-width: $maxWidth; margin: 0 auto; padding: 12px; color: #0F172A; }
@@ -416,6 +424,7 @@ object ReceiptAndExportHelper {
             </style></head><body><div class="receipt-frame">
             $logoHtml
             <h2>${escapeHtml(business.name)}</h2>
+            ${if (typeCategoryLabel.isNotBlank()) """<p style="font-size:10px;color:#475569;">${escapeHtml(typeCategoryLabel)}</p>""" else ""}
             $headerNoteHtml
             <p>${escapeHtml(branch?.name ?: "")} | ${escapeHtml(business.address)}</p>
             <p>Tel: ${escapeHtml(business.phone)} | TIN: ${escapeHtml(business.tinNumber)} | VAT: ${escapeHtml(business.vatNumber)}</p>
@@ -440,6 +449,7 @@ object ReceiptAndExportHelper {
             </div>
             <hr style="border:none;border-top:1px dashed ${accent}88;"/>
             $qrSectionHtml
+            $sigBlockHtml
             <p>${escapeHtml(business.receiptFooter)}</p>
             </div></body></html>
         """.trimIndent()
@@ -1060,6 +1070,7 @@ object ReceiptAndExportHelper {
             val brandColor = UniversalInvoiceTemplateEngine.resolveAccentColorInt(business, templateStyle)
             val kpiTintColor = UniversalInvoiceTemplateEngine.tintColorInt(brandColor, 0.10f)
             val logoBmp = if (business?.showLogoOnReceipt != false) UniversalInvoiceTemplateEngine.decodeLogoBitmap(business) else null
+            val sigBmp = UniversalInvoiceTemplateEngine.decodeSignatureBitmap(business)
 
             val pdfBytesResult = runCatching {
                 val doc = PdfDocument()
@@ -1279,6 +1290,28 @@ object ReceiptAndExportHelper {
                         canvas.drawLine(margin, y, margin + tableW, y, totalRulePaint)
                         canvas.drawLine(margin, y + totalH, margin + tableW, y + totalH, totalRulePaint)
                         canvas.drawLine(margin, y + totalH + 2f, margin + tableW, y + totalH + 2f, totalRulePaint)
+                        y += totalH + 6f
+                    }
+
+                    if (sigBmp != null && y + 58f <= pageH - 22f) {
+                        val sigBoxW = 140f
+                        val sigRight = margin + tableW - 4f
+                        val sigLeft = sigRight - sigBoxW
+                        val scale = minOf((sigBoxW - 8f) / sigBmp.width.coerceAtLeast(1), 30f / sigBmp.height.coerceAtLeast(1))
+                        val drawW = sigBmp.width * scale
+                        val drawH = sigBmp.height * scale
+                        val sigTop = y + 6f
+                        val dst = android.graphics.RectF(
+                            sigLeft + (sigBoxW - drawW) / 2f,
+                            sigTop,
+                            sigLeft + (sigBoxW + drawW) / 2f,
+                            sigTop + drawH
+                        )
+                        canvas.drawBitmap(sigBmp, null, dst, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+                        val lineY = sigTop + drawH + 3f
+                        canvas.drawLine(sigLeft, lineY, sigRight, lineY, borderPaint)
+                        val sigLabel = business?.invoiceSignatureLabel?.takeIf { it.isNotBlank() } ?: "Authorized Signatory"
+                        canvas.drawText(clipTextToWidth(sigLabel, footerPaint, sigBoxW), sigLeft + 6f, lineY + 10f, footerPaint)
                     }
 
                     drawFooter(canvas, pageNum)
@@ -1288,6 +1321,8 @@ object ReceiptAndExportHelper {
                     doc.writeTo(baos)
                     baos.toByteArray()
                 } finally {
+                    sigBmp?.recycle()
+                    logoBmp?.recycle()
                     runCatching { doc.close() }
                 }
             }
@@ -1351,6 +1386,13 @@ object ReceiptAndExportHelper {
             else -> "border: 1px solid #CBD5E1; border-radius: 8px; padding: 14px; background: #FFFFFF;"
         }
         val sigLabel = business?.invoiceSignatureLabel?.takeIf { it.isNotBlank() } ?: "Authorized Signatory"
+        val sigImgHtml = business?.let {
+            UniversalInvoiceTemplateEngine.buildSafeSignatureImgHtml(
+                business = it,
+                inlineStyle = "max-width:140px;max-height:42px;object-fit:contain;display:block;margin:0 auto 4px;background:#FFFFFF;padding:2px;"
+            )
+        }.orEmpty()
+        val typeCatLabel = UniversalInvoiceTemplateEngine.buildBusinessTypeCategoryLabel(business)
         val footerNote = business?.receiptFooter?.takeIf { it.isNotBlank() }.orEmpty()
 
         val kpiCards = kpis.joinToString("") { (k, v) ->
@@ -1393,12 +1435,14 @@ object ReceiptAndExportHelper {
               tbody tr:nth-child(even){background:#f8fafc;}
               tfoot td{background:#e2e8f0;font-weight:700;border-top:2px solid $accent;border-bottom:3px double $accent;}
               .foot-row{margin-top:14px;padding-top:10px;border-top:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:flex-end;font-size:9.5px;color:#64748b;}
-              .sig{text-align:center;min-width:140px;padding-top:20px;border-top:1px solid #475569;color:#334155;font-weight:600;}
+              .sig{text-align:center;min-width:140px;color:#334155;font-weight:600;}
+              .sig-line{border-top:1px solid #475569;padding-top:4px;margin-top:4px;}
             </style></head><body><div class='frame'>
               <div class='hdr'>
                 $logoHtml
                 <div>
                   <h2>${escapeHtml(businessName)} — ${escapeHtml(title)}</h2>
+                  ${if (typeCatLabel.isNotBlank()) "<p>${escapeHtml(typeCatLabel)}</p>" else ""}
                   <p>${escapeHtml(businessMeta)} | ${escapeHtml(subtitle)}</p>
                 </div>
               </div>
@@ -1410,7 +1454,7 @@ object ReceiptAndExportHelper {
               </table>
               <div class='foot-row'>
                 <div>${if (footerNote.isNotBlank()) "<div>${escapeHtml(footerNote)}</div>" else ""}<div>${escapeHtml(AppBrand.APP_NAME)}</div></div>
-                <div class='sig'>For ${escapeHtml(businessName)}<br/>${escapeHtml(sigLabel)}</div>
+                ${if (business?.showSignatureOnInvoice != false || sigImgHtml.isBlank()) """<div class='sig'>${if (sigImgHtml.isNotBlank()) sigImgHtml else "<div style='height:18px;'></div>"}<div class='sig-line'>For ${escapeHtml(businessName)}<br/>${escapeHtml(sigLabel)}</div></div>""" else ""}
               </div>
             </div></body></html>
         """.trimIndent()

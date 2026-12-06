@@ -24,6 +24,6 @@ class LocationAccuracyEngineTest {
         val arusha = LocationAccuracyEngine.Coordinates(-3.3869, 36.6830)
 
         assertEquals(0.0, LocationAccuracyEngine.distanceMeters(dar, same), 0.001)
-        assertTrue(LocationAccuracyEngine.distanceMeters(dar, arusha) in 480_000.0..600_000.0)
+        assertTrue(LocationAccuracyEngine.distanceMeters(dar, arusha) in 460_000.0..490_000.0)
     }
 }

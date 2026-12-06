@@ -14,7 +14,7 @@ class BusinessCategoryCatalogTest {
 
     @Test
     fun all68BusinessCategoriesHaveSpecificServiceUnits() {
-        assertEquals(68, BusinessCategoryCatalog.choices.count { it.value != "Other" })
+        assertEquals(68, BusinessCategoryCatalog.choices.size)
         BusinessCategoryCatalog.choices.filter { it.value != "Other" }.forEach { category ->
             val units = BusinessCategoryCatalog.supportedUnits(category.value)
             assertTrue("${category.value} must have service units", units.isNotEmpty())
