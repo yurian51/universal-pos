@@ -242,6 +242,12 @@
       "languageVersion": "3.5"
     },
     {
+      "name": "material_ui",
+      "rootUri": "file:///C:/Users/Mahij/AppData/Local/Pub/Cache/hosted/pub.dev/material_ui-0.0.1",
+      "packageUri": "lib/",
+      "languageVersion": "3.9"
+    },
+    {
       "name": "meta",
       "rootUri": "file:///C:/Users/Mahij/AppData/Local/Pub/Cache/hosted/pub.dev/meta-1.19.0",
       "packageUri": "lib/",

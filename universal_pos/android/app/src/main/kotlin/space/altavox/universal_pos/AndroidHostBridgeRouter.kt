@@ -68,6 +68,76 @@ object AndroidHostBridgeRouter {
                     errorMap(opId, "NOT_CONFIGURED", "Bind paired USB/Bluetooth printer in Kotlin engine")
                 }
             }
+            "dev.flutter.pigeon.universal_pos.ScannerBridge.parseScannedCode" -> {
+                val rawPayload = (args["rawPayload"] as? String).orEmpty().trim()
+                if (rawPayload.isEmpty()) {
+                    return@withContext errorMap(opId, "INVALID_ARGUMENT", "Scanned value is empty")
+                }
+                val parts = rawPayload.split('|')
+                val isProductQr = parts.size >= 8 &&
+                    parts[0].equals("UPOS", ignoreCase = true) &&
+                    parts[1].equals("PRD", ignoreCase = true)
+                val lookupCode = if (isProductQr) parts[3].trim() else rawPayload
+                val kind = when {
+                    isProductQr -> "PRODUCT_QR"
+                    lookupCode.all(Char::isDigit) -> "BARCODE"
+                    else -> "SKU"
+                }
+                mapOf(
+                    "operationId" to opId,
+                    "kind" to kind,
+                    "primaryLookupCode" to lookupCode,
+                    "barcode" to if (kind == "BARCODE") lookupCode else "",
+                    "sku" to if (kind == "SKU" || isProductQr) lookupCode else "",
+                    "productName" to "",
+                    "receiptNumber" to "",
+                    "summaryLabel" to "$kind: $lookupCode"
+                )
+            }
+            "dev.flutter.pigeon.universal_pos.PaymentTerminalBridge.getTerminalStatus" -> {
+                val methodCode = (args["paymentMethodCode"] as? String).orEmpty().uppercase()
+                val isCash = methodCode == "CASH"
+                mapOf(
+                    "operationId" to opId,
+                    "idempotencyKey" to "",
+                    "confirmed" to isCash,
+                    "status" to if (isCash) "LOCAL_MANUAL" else "NOT_CONFIGURED",
+                    "gatewayConfigured" to isCash,
+                    "message" to if (isCash) {
+                        "Manual cash settlement is available on this device."
+                    } else {
+                        "$methodCode provider is not configured on this Android device."
+                    }
+                )
+            }
+            "dev.flutter.pigeon.universal_pos.PaymentTerminalBridge.initiateCharge" -> {
+                val methodCode = (args["paymentMethodCode"] as? String).orEmpty().uppercase()
+                val idempotencyKey = (args["idempotencyKey"] as? String).orEmpty().trim()
+                val amountMinor = (args["amountMinor"] as? Number)?.toLong() ?: 0L
+                val hasRawCardData = sequenceOf("rawCardNumber", "rawCvv")
+                    .map { args[it] as? String }
+                    .any { !it.isNullOrBlank() }
+                if (hasRawCardData) {
+                    return@withContext errorMap(opId, "SECURITY_VIOLATION", "Raw card data must never be sent to the Android host")
+                }
+                if (idempotencyKey.isEmpty() || amountMinor <= 0L) {
+                    return@withContext errorMap(opId, "INVALID_ARGUMENT", "A payment key and positive amount are required")
+                }
+                val isCash = methodCode == "CASH"
+                mapOf(
+                    "operationId" to opId,
+                    "idempotencyKey" to idempotencyKey,
+                    "confirmed" to isCash,
+                    "status" to if (isCash) "CONFIRMED" else "NOT_CONFIGURED",
+                    "gatewayConfigured" to isCash,
+                    "externalReference" to if (isCash) "CASH-$idempotencyKey" else "",
+                    "message" to if (isCash) {
+                        "Cash settlement recorded locally; verify the amount received."
+                    } else {
+                        "$methodCode provider is not configured; settlement remains pending verification."
+                    }
+                )
+            }
             "dev.flutter.pigeon.universal_pos.NFCBridge.getCapabilities" -> {
                 val adapter = NfcAdapter.getDefaultAdapter(context)
                 mapOf(
@@ -84,6 +154,8 @@ object AndroidHostBridgeRouter {
     private fun errorMap(opId: String, code: String, msg: String): Map<String, Any?> = mapOf(
         "operationId" to opId,
         "confirmed" to false,
+        "status" to code,
+        "gatewayConfigured" to false,
         "error" to mapOf("code" to code, "message" to msg, "retryable" to true)
     )
 }
