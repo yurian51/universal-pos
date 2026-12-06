@@ -115,6 +115,7 @@ fun CsvAnalystWorkspace(
     var analystServiceUrl by remember(savedAnalystServiceUrl) { mutableStateOf(savedAnalystServiceUrl) }
     var showCloudConsent by remember { mutableStateOf(false) }
     var showRemoteBox by remember { mutableStateOf(false) }
+    var showExternalAnalystBox by remember(savedAnalystServiceUrl) { mutableStateOf(savedAnalystServiceUrl.isNotBlank()) }
     var showProfileDetails by remember { mutableStateOf(false) }
     var showActivityLog by remember { mutableStateOf(false) }
     var questionInput by remember { mutableStateOf("") }
@@ -403,38 +404,56 @@ fun CsvAnalystWorkspace(
                         }
                     }
                     HorizontalDivider()
-                    Text(
-                        if (isSw) "Uchambuzi wa kina kupitia huduma ya AI" else "Deep analysis with the AI Data Analyst service",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    OutlinedTextField(
-                        value = analystServiceUrl,
-                        onValueChange = { analystServiceUrl = it },
-                        label = { Text("AI Data Analyst HTTPS URL") },
-                        placeholder = { Text("https://your-analyst-service.example") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("analyst_service_url_input")
-                    )
-                    Text(
-                        if (isSw) "CSV na data ya POS vitatumwa kwenye seva hii. HTTPS pekee inakubaliwa."
-                        else "Selected CSV and POS data will be sent to this server. HTTPS is required.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = posColors.mutedText
-                    )
-                    OutlinedButton(
-                        onClick = { showCloudConsent = true },
-                        enabled = !engineState.isAnalystBusy && engineState.analystTables.isNotEmpty() && analystServiceUrl.isNotBlank() && questionInput.isNotBlank(),
-                        modifier = Modifier.fillMaxWidth().testTag("analyst_cloud_run_button")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (engineState.isAnalystBusy) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                            Spacer(Modifier.width(8.dp))
-                        } else {
-                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (isSw) "Huduma ya Nje ya AI Analyst (Hiari)" else "External AI Analyst Service (Optional)",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = { showExternalAnalystBox = !showExternalAnalystBox }) {
+                            Text(
+                                if (showExternalAnalystBox) {
+                                    if (isSw) "Ficha" else "Hide"
+                                } else {
+                                    if (isSw) "Weka URL" else "Configure"
+                                }
+                            )
                         }
-                        Text(if (isSw) "Tuma swali na uchambue mtandaoni" else "Send question for cloud analysis")
+                    }
+                    if (showExternalAnalystBox) {
+                        OutlinedTextField(
+                            value = analystServiceUrl,
+                            onValueChange = { analystServiceUrl = it },
+                            label = { Text("AI Data Analyst HTTPS URL") },
+                            placeholder = { Text("https://your-analyst-service.example") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("analyst_service_url_input")
+                        )
+                        Text(
+                            if (isSw) "CSV na data ya POS vitatumwa kwenye seva hii. HTTPS pekee inakubaliwa."
+                            else "Selected CSV and POS data will be sent to this server. HTTPS is required.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = posColors.mutedText
+                        )
+                        OutlinedButton(
+                            onClick = { showCloudConsent = true },
+                            enabled = !engineState.isAnalystBusy && engineState.analystTables.isNotEmpty() && analystServiceUrl.isNotBlank() && questionInput.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth().testTag("analyst_cloud_run_button")
+                        ) {
+                            if (engineState.isAnalystBusy) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(8.dp))
+                            } else {
+                                Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Text(if (isSw) "Tuma swali na uchambue mtandaoni" else "Send question for cloud analysis")
+                        }
                     }
                 }
             }

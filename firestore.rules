@@ -14,18 +14,35 @@ service cloud.firestore {
     // Global Security Primitives
     // -------------------------------------------------------------------------
     function isSignedIn() {
-      // Email/password identities must verify their email before tenant data access; Google identities are verified by Firebase.
+      // Email/password identities must verify their email before tenant data access; trusted OAuth providers are verified by Firebase Auth.
       return request.auth != null && (
         request.auth.token.get('email_verified', false) == true ||
-        request.auth.token.get('firebase', {}).get('sign_in_provider', '') == 'google.com'
+        request.auth.token.get('firebase', {}).get('sign_in_provider', '') in [
+          'google.com',
+          'github.com',
+          'facebook.com',
+          'microsoft.com',
+          'apple.com',
+          'twitter.com'
+        ]
       );
     }
 
-    // Platform admins are granted by the platform_admin custom claim (see functions/scripts/platform-admin.js),
-    // never by email string. The claim only unlocks the business directory and global announcements;
-    // tenant subcollections require active membership, so admins get no merchant data by default.
+    // Platform admins are strictly limited to verified Google Sign-In accounts for the two authorized
+    // platform admin emails. This unlocks only the business directory, entitlements, and global announcements;
+    // tenant subcollections still require active membership, so admins get no merchant operational data by default.
+    function isAllowedPlatformAdminEmail() {
+      return request.auth.token.get('email', '').lower() in [
+        'altavoxtechnologies@gmail.com',
+        'yurianarshad@gmail.com'
+      ];
+    }
+
     function isPlatformAdmin() {
-      return isSignedIn() && request.auth.token.get('platform_admin', false) == true;
+      return isSignedIn() &&
+        request.auth.token.get('email_verified', false) == true &&
+        request.auth.token.get('firebase', {}).get('sign_in_provider', '') == 'google.com' &&
+        isAllowedPlatformAdminEmail();
     }
 
     function incoming() {

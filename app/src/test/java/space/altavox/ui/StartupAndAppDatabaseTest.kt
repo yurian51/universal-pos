@@ -14,6 +14,8 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
 import space.altavox.data.local.AppDatabase
 import space.altavox.data.local.CachedProductEntity
 import space.altavox.data.local.OfflineSaleQueueEntity
@@ -24,14 +26,21 @@ import space.altavox.data.local.ServiceOrderEntity
 import space.altavox.domain.model.Branch
 import space.altavox.domain.model.Business
 import space.altavox.domain.model.Sale
+import space.altavox.ui.auth.AppCheckCoordinator
 import space.altavox.ui.auth.AuthScreenContent
 import space.altavox.ui.auth.AuthUiState
 import space.altavox.ui.auth.AuthUiStatus
+import space.altavox.ui.auth.FIREBASE_AUTH_HANDLER_URL
+import space.altavox.ui.auth.FederatedAuthProvider
+import space.altavox.ui.auth.buildFirebaseOAuthProvider
+import space.altavox.ui.auth.resolveFirebaseAuthErrorMessage
 import space.altavox.ui.screens.DashboardScreen
+import space.altavox.ui.screens.WorkspaceLoadingScreen
 import space.altavox.ui.theme.UniversalPosTheme
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -320,5 +329,90 @@ class StartupAndAppDatabaseTest {
             .performScrollToNode(hasTestTag("dashboard_core_overview_grid"))
         composeRule.onNodeWithTag("dashboard_core_overview_grid").assertIsDisplayed()
         composeRule.onNodeWithTag("dashboard_kpi_daily_sales").assertIsDisplayed()
+    }
+
+    @Test
+    fun authScreenContent_rendersFederatedProvidersAndOAuthHandlerUrl() {
+        var clickedProvider: FederatedAuthProvider? = null
+        composeRule.setContent {
+            UniversalPosTheme {
+                AuthScreenContent(
+                    authState = AuthUiState(
+                        status = AuthUiStatus.Unauthenticated,
+                        isLoading = false
+                    ),
+                    onGoogleSignIn = {},
+                    onProviderSignIn = { clickedProvider = it }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        FederatedAuthProvider.entries.forEach { provider ->
+            composeRule.onNodeWithTag("provider_sign_in_${provider.name.lowercase()}")
+                .performScrollTo()
+                .assertIsDisplayed()
+        }
+
+        composeRule.onNodeWithTag("provider_sign_in_github")
+            .performScrollTo()
+            .performClick()
+        assertEquals(FederatedAuthProvider.GITHUB, clickedProvider)
+
+        composeRule.onNodeWithTag("oauth_handler_toggle")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("oauth_handler_card")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText(FIREBASE_AUTH_HANDLER_URL).assertIsDisplayed()
+        composeRule.onNodeWithTag("oauth_handler_copy_button").assertIsDisplayed()
+    }
+
+    @Test
+    fun federatedAuthProviders_resolveIdsBuildOAuthAndMapErrors() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        if (FirebaseApp.getApps(context).isEmpty()) {
+            FirebaseApp.initializeApp(
+                context,
+                FirebaseOptions.Builder()
+                    .setApplicationId("1:754456491575:android:test")
+                    .setApiKey("AIzaSyTestKeyForUnitTestsOnly")
+                    .setProjectId("space-altavox-universalp-c28ef")
+                    .build()
+            )
+        }
+        assertEquals(FederatedAuthProvider.GITHUB, FederatedAuthProvider.fromProviderId("github.com"))
+        assertEquals(FederatedAuthProvider.FACEBOOK, FederatedAuthProvider.fromProviderId("FACEBOOK.COM"))
+        assertEquals(FederatedAuthProvider.MICROSOFT, FederatedAuthProvider.fromProviderId("microsoft.com"))
+        assertEquals(FederatedAuthProvider.APPLE, FederatedAuthProvider.fromProviderId("apple.com"))
+        assertEquals(FederatedAuthProvider.TWITTER, FederatedAuthProvider.fromProviderId("twitter.com"))
+        assertNull(FederatedAuthProvider.fromProviderId("unknown.com"))
+
+        val githubProvider = buildFirebaseOAuthProvider(FederatedAuthProvider.GITHUB)
+        assertEquals("github.com", githubProvider.providerId)
+
+        val disabledMsg = resolveFirebaseAuthErrorMessage(
+            IllegalStateException("ERROR_OPERATION_NOT_ALLOWED"),
+            "GitHub"
+        )
+        assertTrue(disabledMsg.contains(FIREBASE_AUTH_HANDLER_URL))
+    }
+
+    @Test
+    fun workspaceLoadingScreen_andAppCheckCoordinator_renderAndCompleteCleanly() {
+        runBlocking {
+            AppCheckCoordinator.awaitAppCheckReady()
+        }
+        composeRule.setContent {
+            UniversalPosTheme {
+                WorkspaceLoadingScreen(isSwahili = false, isSavingSetup = false)
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("workspace_loading_screen").assertIsDisplayed()
     }
 }

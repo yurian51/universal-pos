@@ -25,6 +25,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
@@ -316,6 +318,66 @@ fun HomeTransactionsScreen(
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 92.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    if (state.incomingInvitations.isNotEmpty()) {
+                        item(key = "incoming_staff_invitations_card") {
+                            val sw = state.language == "sw"
+                            Card(
+                                modifier = Modifier.fillMaxWidth().testTag("home_incoming_invitations_card"),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                            ) {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = if (sw) {
+                                            "Mialiko ya Biashara (${state.incomingInvitations.size})"
+                                        } else {
+                                            "Pending Workspace Invitations (${state.incomingInvitations.size})"
+                                        },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    state.incomingInvitations.forEach { inv ->
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.surface,
+                                            border = BorderStroke(1.dp, posColors.border),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Text(inv.businessName.ifBlank { inv.businessId }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                                    Text(
+                                                        if (sw) "Nafasi: ${inv.role} · Kutoka kwa ${inv.invitedByName}" else "Role: ${inv.role} · Invited by ${inv.invitedByName}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = posColors.mutedText
+                                                    )
+                                                }
+                                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    OutlinedButton(
+                                                        onClick = { viewModel.declineIncomingInvitation(inv) },
+                                                        modifier = Modifier.testTag("decline_invite_${inv.id}")
+                                                    ) {
+                                                        Text(if (sw) "Kataa" else "Decline")
+                                                    }
+                                                    Button(
+                                                        onClick = { viewModel.acceptIncomingInvitation(inv) },
+                                                        modifier = Modifier.testTag("accept_invite_${inv.id}")
+                                                    ) {
+                                                        Text(if (sw) "Kubali" else "Accept")
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if (filteredRows.isEmpty()) {
                         item {
                             Card(

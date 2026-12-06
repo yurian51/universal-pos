@@ -29,14 +29,21 @@ internal object PlatformAdminSession {
 internal suspend fun FirebaseAuth.isVerifiedPlatformAdmin(forceRefresh: Boolean = false): Boolean {
     val user = currentUser ?: return false
     if (!user.isEmailVerified) return false
-    val claims = try {
-        user.getIdToken(forceRefresh).await().claims
+    val tokenResult = try {
+        user.getIdToken(forceRefresh).await()
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         return false
     }
-    return PlatformAdminAccess.isPlatformAdminClaim(claims)
+    val claims = tokenResult.claims
+    val provider = tokenResult.signInProvider
+        ?: ((claims["firebase"] as? Map<*, *>)?.get("sign_in_provider") as? String)
+    return PlatformAdminAccess.isVerifiedPlatformAdminUser(
+        email = user.email ?: (claims["email"] as? String),
+        isEmailVerified = user.isEmailVerified || (claims["email_verified"] == true),
+        signInProvider = provider
+    )
 }
 
 internal suspend fun FirebaseAuth.resolvePlatformAdminSession(forceRefresh: Boolean = false): Boolean {

@@ -393,7 +393,7 @@ class EngineViewModelDelegate(
                 },
                 onFailure = { err ->
                     localEngineState.update {
-                        it.copy(lastBiError = err.localizedMessage ?: "AI unreachable; showing deterministic metrics.")
+                        it.copy(lastBiError = AiOrchestrator.toFriendlyUserNotice(err, pos.language))
                     }
                     BusinessIntelligenceEngine.answerDeterministically(
                         question = clean,
@@ -443,7 +443,7 @@ class EngineViewModelDelegate(
                 },
                 onFailure = { err ->
                     localEngineState.update {
-                        it.copy(lastBiError = err.localizedMessage ?: "AI unreachable; showing deterministic executive brief.")
+                        it.copy(lastBiError = AiOrchestrator.toFriendlyUserNotice(err, pos.language))
                     }
                     BusinessIntelligenceEngine.answerDeterministically(
                         question = "profit margin revenue",
@@ -1204,7 +1204,7 @@ class EngineViewModelDelegate(
                 onFailure = { err ->
                     bundle.fallbackReport.copy(
                         isAiGenerated = false,
-                        fallbackNotice = "Deterministic statistical report shown (${err.message ?: "AI model unavailable"})."
+                        fallbackNotice = AiOrchestrator.toFriendlyUserNotice(err, pos.language)
                     )
                 }
             )
@@ -1215,11 +1215,11 @@ class EngineViewModelDelegate(
                     analystReport = finalReport,
                     analystHistory = (listOf(finalReport) + st.analystHistory).take(12),
                     analystActivityLog = (st.analystActivityLog + AnalystActivityEntry("complete", "${if (finalReport.isAiGenerated) "AI" else "Deterministic"} report ready: ${finalReport.title}")).takeLast(80),
-                    analystError = aiRes.exceptionOrNull()?.message,
+                    analystError = null,
                     analystStatusMessage = if (finalReport.isAiGenerated) {
-                        "Gemini AI synthesized grounded report."
+                        if (pos.language == "sw") "Ripoti ya Gemini AI iko tayari." else "Gemini AI synthesized grounded report."
                     } else {
-                        "Deterministic statistical report ready."
+                        if (pos.language == "sw") "Ripoti ya hesabu za ndani iko tayari." else "Deterministic statistical report ready."
                     }
                 )
             }

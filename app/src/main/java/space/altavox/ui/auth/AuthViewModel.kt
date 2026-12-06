@@ -19,6 +19,7 @@ import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import dagger.Lazy
@@ -27,6 +28,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,6 +43,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 
 private const val AUTH_VM_TAG = "AuthViewModel"
@@ -70,21 +74,44 @@ class AuthViewModel @Inject constructor(
 ) : ViewModel() {
 
     private var autoSignInJob: Job? = null
+    private var authActionJob: Job? = null
     private val authFlow = MutableStateFlow<FirebaseAuth?>(null)
 
     private val localState = MutableStateFlow(AuthUiState(status = AuthUiStatus.CheckingSession))
 
     init {
         viewModelScope.launch {
+            withTimeoutOrNull(4_000L) {
+                AppCheckCoordinator.awaitAppCheckReady()
+            }
             val resolvedAuth = withContext(Dispatchers.IO) {
                 authLazy.get().also { it.currentUser }
+            }
+            try {
+                withTimeoutOrNull(8_000L) {
+                    resolvedAuth.pendingAuthResult?.await()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(AUTH_VM_TAG, "Pending OAuth sign-in failed", e)
+                localState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = resolveFirebaseAuthErrorMessage(e, "OAuth")
+                    )
+                }
             }
             authFlow.value = resolvedAuth
         }
     }
 
-    private suspend fun getAuth(): FirebaseAuth =
-        authFlow.value ?: withContext(Dispatchers.IO) { authLazy.get() }.also { authFlow.value = it }
+    private suspend fun getAuth(): FirebaseAuth {
+        withTimeoutOrNull(4_000L) {
+            AppCheckCoordinator.awaitAppCheckReady()
+        }
+        return authFlow.value ?: withContext(Dispatchers.IO) { authLazy.get() }.also { authFlow.value = it }
+    }
 
     private val firebaseUserFlow: Flow<FirebaseUser?> = authFlow
         .filterNotNull()
@@ -194,6 +221,7 @@ class AuthViewModel @Inject constructor(
 
         autoSignInJob?.cancel()
         autoSignInJob = null
+        authActionJob?.cancel()
 
         val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
         val request = GetCredentialRequest.Builder()
@@ -203,10 +231,11 @@ class AuthViewModel @Inject constructor(
         localState.update {
             it.copy(
                 isLoading = true,
-                errorMessage = null
+                errorMessage = null,
+                noticeMessage = null
             )
         }
-        viewModelScope.launch {
+        authActionJob = viewModelScope.launch {
             try {
                 val firebaseAuth = getAuth()
                 val result = credentialManager.getCredential(activity, request)
@@ -214,7 +243,9 @@ class AuthViewModel @Inject constructor(
                 if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                     val googleIdToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
                     val authCredential = GoogleAuthProvider.getCredential(googleIdToken, null)
-                    firebaseAuth.signInWithCredential(authCredential).await()
+                    withTimeout(25_000L) {
+                        firebaseAuth.signInWithCredential(authCredential).await()
+                    }
                     localState.update {
                         it.copy(
                             status = firebaseAuth.currentUser?.let { user -> AuthUiStatus.Authenticated(user) }
@@ -257,14 +288,89 @@ class AuthViewModel @Inject constructor(
                             ?: "Google Sign-In failed (${e.type})"
                     )
                 }
+            } catch (e: TimeoutCancellationException) {
+                Log.w(AUTH_VM_TAG, "Google Sign-In timed out contacting Firebase Auth", e)
+                localState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = "Google Sign-In timed out while contacting Firebase. Check your internet connection and retry."
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(AUTH_VM_TAG, "Google Sign-In failed", e)
+                val message = if (e is FirebaseAuthException) {
+                    resolveFirebaseAuthErrorMessage(e, "Google")
+                } else {
+                    e.localizedMessage ?: "Sign in failed"
+                }
                 localState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = e.localizedMessage ?: "Sign in failed"
+                        errorMessage = message
+                    )
+                }
+            }
+        }
+    }
+
+    fun signInWithFederatedProvider(context: Context, provider: FederatedAuthProvider) {
+        val activity = context.findActivity()
+        if (activity == null) {
+            updateAuthFeedback("Activity context required for ${provider.displayName} sign-in.")
+            return
+        }
+
+        autoSignInJob?.cancel()
+        autoSignInJob = null
+        authActionJob?.cancel()
+        localState.update {
+            it.copy(
+                isLoading = true,
+                errorMessage = null,
+                noticeMessage = null
+            )
+        }
+
+        authActionJob = viewModelScope.launch {
+            try {
+                val firebaseAuth = getAuth()
+                val pendingResult = firebaseAuth.pendingAuthResult
+                if (pendingResult != null) {
+                    withTimeout(25_000L) { pendingResult.await() }
+                } else {
+                    firebaseAuth.startActivityForSignInWithProvider(
+                        activity,
+                        buildFirebaseOAuthProvider(provider)
+                    ).await()
+                }
+                localState.update {
+                    it.copy(
+                        status = firebaseAuth.currentUser?.let { user -> AuthUiStatus.Authenticated(user) }
+                            ?: it.status,
+                        isLoading = false,
+                        errorMessage = null
+                    )
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.w(AUTH_VM_TAG, "${provider.displayName} OAuth sign-in timed out", e)
+                localState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = "${provider.displayName} sign-in timed out. Check your internet connection and try again.",
+                        noticeMessage = null
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(AUTH_VM_TAG, "${provider.displayName} OAuth sign-in failed", e)
+                localState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = resolveFirebaseAuthErrorMessage(e, provider.displayName),
+                        noticeMessage = null
                     )
                 }
             }
@@ -297,16 +403,19 @@ class AuthViewModel @Inject constructor(
 
         autoSignInJob?.cancel()
         autoSignInJob = null
+        authActionJob?.cancel()
         localState.update { it.copy(isLoading = true, errorMessage = null, noticeMessage = null) }
-        viewModelScope.launch {
+        authActionJob = viewModelScope.launch {
             try {
                 val firebaseAuth = getAuth()
                 if (isSignUp) {
-                    firebaseAuth.createUserWithEmailAndPassword(normalizedEmail, password).await()
+                    withTimeout(25_000L) {
+                        firebaseAuth.createUserWithEmailAndPassword(normalizedEmail, password).await()
+                    }
                     val newUser = firebaseAuth.currentUser
                         ?: error("Firebase created an account but did not return the signed-in user.")
                     try {
-                        newUser.sendEmailVerification().await()
+                        withTimeout(15_000L) { newUser.sendEmailVerification().await() }
                     } finally {
                         firebaseAuth.signOut()
                     }
@@ -318,12 +427,14 @@ class AuthViewModel @Inject constructor(
                         )
                     }
                 } else {
-                    val result = firebaseAuth.signInWithEmailAndPassword(normalizedEmail, password).await()
+                    val result = withTimeout(25_000L) {
+                        firebaseAuth.signInWithEmailAndPassword(normalizedEmail, password).await()
+                    }
                     val user = result.user
                         ?: error("Firebase sign-in completed without returning a user.")
                     if (!user.isEmailVerified) {
                         try {
-                            user.sendEmailVerification().await()
+                            withTimeout(15_000L) { user.sendEmailVerification().await() }
                         } finally {
                             firebaseAuth.signOut()
                         }
@@ -340,14 +451,28 @@ class AuthViewModel @Inject constructor(
                         }
                     }
                 }
+            } catch (e: TimeoutCancellationException) {
+                Log.w(AUTH_VM_TAG, "Email/password authentication timed out", e)
+                localState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = "Authentication timed out contacting Firebase. Check your internet connection and try again.",
+                        noticeMessage = null
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(AUTH_VM_TAG, "Email/password authentication failed", e)
+                val message = if (e is FirebaseAuthException) {
+                    resolveFirebaseAuthErrorMessage(e, "Email")
+                } else {
+                    e.localizedMessage ?: "Email and password authentication failed."
+                }
                 localState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = e.localizedMessage ?: "Email and password authentication failed.",
+                        errorMessage = message,
                         noticeMessage = null
                     )
                 }
@@ -361,10 +486,13 @@ class AuthViewModel @Inject constructor(
             updateAuthFeedback(error = "Enter a valid email address first.")
             return
         }
+        authActionJob?.cancel()
         localState.update { it.copy(isLoading = true, errorMessage = null, noticeMessage = null) }
-        viewModelScope.launch {
+        authActionJob = viewModelScope.launch {
             try {
-                getAuth().sendPasswordResetEmail(normalizedEmail).await()
+                withTimeout(25_000L) {
+                    getAuth().sendPasswordResetEmail(normalizedEmail).await()
+                }
                 localState.update {
                     it.copy(
                         isLoading = false,
@@ -372,14 +500,28 @@ class AuthViewModel @Inject constructor(
                         noticeMessage = "Password reset link sent. Check your email."
                     )
                 }
+            } catch (e: TimeoutCancellationException) {
+                Log.w(AUTH_VM_TAG, "Password reset email timed out", e)
+                localState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = "Password reset timed out. Check your internet connection and try again.",
+                        noticeMessage = null
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(AUTH_VM_TAG, "Password reset email failed", e)
+                val message = if (e is FirebaseAuthException) {
+                    resolveFirebaseAuthErrorMessage(e, "Email")
+                } else {
+                    e.localizedMessage ?: "Could not send the password reset email."
+                }
                 localState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = e.localizedMessage ?: "Could not send the password reset email.",
+                        errorMessage = message,
                         noticeMessage = null
                     )
                 }
@@ -392,7 +534,11 @@ class AuthViewModel @Inject constructor(
     }
 
     private fun FirebaseUser.isEligibleForWorkspace(): Boolean =
-        isEmailVerified || providerData.any { it.providerId == "google.com" }
+        isEmailVerified || providerData.any {
+            it.providerId == "google.com" ||
+                it.providerId.startsWith("oidc.") ||
+                FederatedAuthProvider.fromProviderId(it.providerId) != null
+        }
 
     fun signOut(credentialManager: CredentialManager, onSignOutComplete: () -> Unit = {}) {
         viewModelScope.launch {

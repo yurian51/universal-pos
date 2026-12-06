@@ -72,12 +72,12 @@ object BusinessHealthEngine {
             )
         )
 
-        // 3. Inventory Health (15%)
-        val activeProducts = products.filter { it.isActive }
-        val invScore = if (activeProducts.isEmpty()) null else {
-            val lowOrOut = activeProducts.count { it.stockQty <= it.minStockLevel }
-            val quarantinedOrDamaged = activeProducts.count { it.isQuarantined || it.damagedQty > 0L || it.expiredQty > 0L }
-            val healthyRatio = 1.0 - ((lowOrOut + quarantinedOrDamaged * 0.5) / activeProducts.size.coerceAtLeast(1))
+        // 3. Inventory Health (15%) — evaluate stock-tracked products only (exclude SERVICE items)
+        val activeStockProducts = products.filter { it.isActive && !it.isService }
+        val lowOrOut = activeStockProducts.count { it.stockQty <= it.minStockLevel }
+        val invScore = if (activeStockProducts.isEmpty()) null else {
+            val quarantinedOrDamaged = activeStockProducts.count { it.isQuarantined || it.damagedQty > 0L || it.expiredQty > 0L }
+            val healthyRatio = 1.0 - ((lowOrOut + quarantinedOrDamaged * 0.5) / activeStockProducts.size.coerceAtLeast(1))
             (healthyRatio * 100.0).roundToInt().coerceIn(20, 98)
         }
         dims.add(
@@ -86,8 +86,8 @@ object BusinessHealthEngine {
                 title = "Inventory Health",
                 score = invScore,
                 weight = 15,
-                formula = "Healthy SKU Ratio excluding stockouts, low stock, damaged & quarantined items",
-                evidence = "${activeProducts.size} active SKUs (${activeProducts.count { it.stockQty <= it.minStockLevel }} low/out)",
+                formula = "Healthy SKU Ratio excluding stockouts, low stock, damaged & quarantined items (services excluded)",
+                evidence = if (activeStockProducts.isEmpty()) "0 stock-tracked SKUs" else "${activeStockProducts.size} active stock SKUs ($lowOrOut low/out)",
                 action = if ((invScore ?: 100) < 70) "Review Autonomous Replenishment recommendations." else "Stock levels align cleanly with safety thresholds."
             )
         )
@@ -179,10 +179,13 @@ object BusinessHealthEngine {
             )
         )
 
-        // 9. Data Quality (5%)
-        val dqScore = if (activeProducts.isEmpty()) null else {
-            val completeSkus = activeProducts.count { it.sku.isNotBlank() && it.purchasePriceMinor > 0L && it.sellingPriceMinor > 0L }
-            ((completeSkus * 100.0) / activeProducts.size).roundToInt().coerceIn(20, 100)
+        // 9. Data Quality (5%) — services require SKU + selling price; physical products also require purchase cost
+        val activeCatalog = products.filter { it.isActive }
+        val completeSkus = activeCatalog.count {
+            it.sku.isNotBlank() && it.sellingPriceMinor > 0L && (it.isService || it.purchasePriceMinor > 0L)
+        }
+        val dqScore = if (activeCatalog.isEmpty()) null else {
+            ((completeSkus * 100.0) / activeCatalog.size).roundToInt().coerceIn(20, 100)
         }
         dims.add(
             dimension(
@@ -190,9 +193,9 @@ object BusinessHealthEngine {
                 title = "Catalog & Data Quality",
                 score = dqScore,
                 weight = 5,
-                formula = "SKUs with complete SKU code, cost basis & selling price",
-                evidence = "${activeProducts.count { it.sku.isNotBlank() && it.purchasePriceMinor > 0L }} / ${activeProducts.size} complete SKUs",
-                action = "Fill missing purchase costs so margin and COGS analytics remain exact."
+                formula = "SKUs with complete code, selling price & cost basis (products only)",
+                evidence = "$completeSkus / ${activeCatalog.size} complete SKUs",
+                action = "Fill missing purchase costs on stock products so margin and COGS analytics remain exact."
             )
         )
 

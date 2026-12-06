@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -52,6 +53,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -61,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import space.altavox.domain.engines.CreativeCertificateRecord
 import space.altavox.domain.engines.UniversalCreativeStudioEngine
 import space.altavox.ui.PosUiState
+import space.altavox.ui.components.BusinessLogoUtils
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -104,6 +107,13 @@ fun CertificateStudioScreen(state: PosUiState) {
         expiryDate = prefs.getString("expiry_date", "") ?: ""
         verificationPayload = ""
         saved = false
+    }
+    val biz = state.activeBusiness
+    val showSignature = biz?.showSignatureOnInvoice == true
+    val signatureLabel = biz?.invoiceSignatureLabel?.takeIf { it.isNotBlank() } ?: "Authorized Signatory"
+    val signatureBitmap = remember(biz?.signatureBase64, showSignature) {
+        if (!showSignature) null
+        else BusinessLogoUtils.decodeAndroidSignatureBitmap(biz?.signatureBase64.orEmpty(), autoTrimWhitespace = true)
     }
     val qrBitmap = remember(verificationPayload) {
         if (verificationPayload.isBlank()) null else runCatching {
@@ -153,7 +163,42 @@ fun CertificateStudioScreen(state: PosUiState) {
                         Text(certificateTitle, color = theme.ink, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                         Text(tr("Tarehe ya kutolewa: ", "Issued: ") + issuedDate, color = theme.ink.copy(alpha = 0.8f), style = MaterialTheme.typography.labelSmall)
                         if (certificateId.isNotBlank()) Text("ID: $certificateId", color = theme.accent, style = MaterialTheme.typography.labelSmall)
-                        if (qrBitmap != null) Image(qrBitmap.asImageBitmap(), contentDescription = "Certificate verification QR", modifier = Modifier.size(76.dp).background(Color.White, RoundedCornerShape(6.dp)).padding(4.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (qrBitmap != null) {
+                                Image(
+                                    qrBitmap.asImageBitmap(),
+                                    contentDescription = "Certificate verification QR",
+                                    modifier = Modifier.size(76.dp).background(Color.White, RoundedCornerShape(6.dp)).padding(4.dp)
+                                )
+                            }
+                            if (showSignature) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    if (signatureBitmap != null) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = Color.White,
+                                            modifier = Modifier.width(126.dp).height(44.dp)
+                                        ) {
+                                            Image(
+                                                bitmap = signatureBitmap.asImageBitmap(),
+                                                contentDescription = "Authorized certificate signature",
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier.fillMaxSize().padding(4.dp)
+                                            )
+                                        }
+                                    }
+                                    HorizontalDivider(modifier = Modifier.width(120.dp), color = theme.accent.copy(alpha = 0.7f))
+                                    Text(signatureLabel, color = theme.ink, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
+                                }
+                            }
+                        }
                         Text(tr("Thibitisha uhalali kwa kutumia QR", "Scan to verify this certificate"), color = theme.accent, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
                     }
                 }
@@ -247,7 +292,35 @@ fun CertificateStudioScreen(state: PosUiState) {
                             centered("Certificate ID: $certificateId", 414f, 12f, theme.accent.toArgb(), true)
                             if (qrBitmap != null) {
                                 val qrPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-                                canvas.drawBitmap(qrBitmap, null, android.graphics.Rect(370, 430, 472, 532), qrPaint)
+                                val qrLeft = if (showSignature) 210 else 370
+                                canvas.drawBitmap(qrBitmap, null, android.graphics.Rect(qrLeft, 430, qrLeft + 102, 532), qrPaint)
+                            }
+                            if (showSignature) {
+                                val sigCenterX = if (qrBitmap != null) 620f else 421f
+                                if (signatureBitmap != null) {
+                                    val maxW = 148f
+                                    val maxH = 44f
+                                    val scale = minOf(maxW / signatureBitmap.width.coerceAtLeast(1), maxH / signatureBitmap.height.coerceAtLeast(1))
+                                    val drawW = signatureBitmap.width * scale
+                                    val drawH = signatureBitmap.height * scale
+                                    val cardRect = android.graphics.RectF(sigCenterX - 80f, 438f, sigCenterX + 80f, 492f)
+                                    val whiteBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE }
+                                    canvas.drawRoundRect(cardRect, 8f, 8f, whiteBg)
+                                    val dstRect = android.graphics.RectF(
+                                        sigCenterX - drawW / 2f,
+                                        465f - drawH / 2f,
+                                        sigCenterX + drawW / 2f,
+                                        465f + drawH / 2f
+                                    )
+                                    canvas.drawBitmap(signatureBitmap, null, dstRect, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+                                }
+                                canvas.drawLine(sigCenterX - 84f, 502f, sigCenterX + 84f, 502f, rule)
+                                val sigPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                    color = theme.ink.toArgb()
+                                    textSize = 11f
+                                    textAlign = Paint.Align.CENTER
+                                }
+                                canvas.drawText(signatureLabel.take(32), sigCenterX, 518f, sigPaint)
                             }
                             centered("Scan to verify • Reference: $verificationPayload", 548f, 8f, theme.ink.toArgb())
                             document.finishPage(page)

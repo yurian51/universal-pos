@@ -273,7 +273,6 @@ fun PosAppScaffold(
     var showHeaderMoreMenu by remember { mutableStateOf(false) }
     var showSyncQueueDialog by remember { mutableStateOf(false) }
     var showNotificationsDialog by remember { mutableStateOf(false) }
-    var showWhatsNewDialog by remember { mutableStateOf(false) }
     var showVoiceDialog by remember { mutableStateOf(false) }
     var showSearchDialog by remember { mutableStateOf(false) }
     var showGlobalScanner by remember { mutableStateOf(false) }
@@ -972,15 +971,6 @@ fun PosAppScaffold(
                                     },
                                     modifier = Modifier.testTag("theme_toggle_button")
                                 )
-                                DropdownMenuItem(
-                                    text = { Text("What's New") },
-                                    leadingIcon = { Icon(Icons.Filled.NewReleases, contentDescription = null) },
-                                    onClick = {
-                                        showHeaderMoreMenu = false
-                                        showWhatsNewDialog = true
-                                    },
-                                    modifier = Modifier.testTag("whats_new_menu_button")
-                                )
                                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                                 DropdownMenuItem(
                                     text = {
@@ -1362,8 +1352,7 @@ fun PosAppScaffold(
                                 state = state,
                                 unreadNotifications = state.notifications.size + suiteState.appNotifications.count { !it.isRead },
                                 onNavigateRoute = ::navigateByRouteName,
-                                onOpenNotifications = { showNotificationsDialog = true },
-                                onOpenWhatsNew = { showWhatsNewDialog = true }
+                                onOpenNotifications = { showNotificationsDialog = true }
                             )
                             PosNavDestination.DESKTOP_APP -> DesktopAppScreen(
                                 state = state,
@@ -1785,27 +1774,6 @@ fun PosAppScaffold(
             },
             confirmButton = {
                 TextButton(onClick = { showNotificationsDialog = false }) { Text("Close") }
-            }
-        )
-    }
-
-    if (showWhatsNewDialog) {
-        AlertDialog(
-            onDismissRequest = { showWhatsNewDialog = false },
-            title = { Text("What's New in Universal POS") },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("• Home Transactions Feed with Sale, Purchase, Expense & Overdue badges", style = MaterialTheme.typography.bodySmall)
-                    Text("• Dashboard with You'll Get / You'll Give cards, MoM growth & Expense breakdown", style = MaterialTheme.typography.bodySmall)
-                    Text("• Per-transaction Tax toggle, Additional Charges, Round-Off & Save & New", style = MaterialTheme.typography.bodySmall)
-                    Text("• Primary + Secondary item units, Service items & Custom item fields", style = MaterialTheme.typography.bodySmall)
-                    Text("• Party-wise item rates, Party Statements, Invites & Party-to-Party transfers", style = MaterialTheme.typography.bodySmall)
-                    Text("• Bank Reconciliation, Loan EMI schedules & Multi-Invoice Payment allocation", style = MaterialTheme.typography.bodySmall)
-                    Text("• 4 Core RBAC Presets + 14 Granular Roles & Workspace Sync ID pairing", style = MaterialTheme.typography.bodySmall)
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showWhatsNewDialog = false }) { Text("Got It") }
             }
         )
     }

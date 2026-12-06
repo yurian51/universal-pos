@@ -336,6 +336,7 @@ data class PosUiState(
     val appliedPromoCode: String = "",
     val discountSource: String = "NONE",
     val managerPinOverrideAuthorized: Boolean = false,
+    val incomingInvitations: List<BusinessInvitation> = emptyList(),
     val dashboard: DashboardMetrics = DashboardMetrics()
 ) {
     fun hasPermission(permission: PosPermission): Boolean {
@@ -377,7 +378,8 @@ private data class PlatformUiData(
     val announcements: List<GlobalAnnouncement> = emptyList(),
     val readAnnouncementIds: Set<String> = emptySet(),
     val crossTenantRulesPending: Boolean = false,
-    val androidRelease: AppReleaseInfo? = null
+    val androidRelease: AppReleaseInfo? = null,
+    val incomingInvitations: List<BusinessInvitation> = emptyList()
 )
 
 private data class LedgerBusinessData(
@@ -432,20 +434,26 @@ class PosViewModel @AssistedInject constructor(
 
     private val localState = MutableStateFlow(PosLocalState())
     private val activeBizIdFlow = MutableStateFlow("")
-    private val platformUiDataFlow = combine(
-        safeRepoFlow(emptyList(), reportToGlobalError = true) { repository.observeBusinesses() },
+    private val platformAnnouncementsAndInvitesFlow = combine(
         safeRepoFlow(emptyList()) { repository.observeGlobalAnnouncements() },
         safeRepoFlow(emptyList()) { repository.observeGlobalAnnouncementReadIds() },
         repository.crossTenantRulesPending,
-        safeRepoFlow<AppReleaseInfo?>(null) { repository.observeAndroidReleaseManifest() }
-    ) { businesses, announcements, readIds, rulesPending, androidRelease ->
+        safeRepoFlow<AppReleaseInfo?>(null) { repository.observeAndroidReleaseManifest() },
+        safeRepoFlow(emptyList()) { repository.staffGovernanceRepo.observeIncomingInvitations(userEmail) }
+    ) { announcements, readIds, rulesPending, androidRelease, incomingInvites ->
         PlatformUiData(
-            businesses = businesses,
             announcements = announcements,
             readAnnouncementIds = readIds.toSet(),
             crossTenantRulesPending = rulesPending,
-            androidRelease = androidRelease
+            androidRelease = androidRelease,
+            incomingInvitations = incomingInvites.filter { it.status == "PENDING" }
         )
+    }
+    private val platformUiDataFlow = combine(
+        safeRepoFlow(emptyList(), reportToGlobalError = true) { repository.observeBusinesses() },
+        platformAnnouncementsAndInvitesFlow
+    ) { businesses, rest ->
+        rest.copy(businesses = businesses)
     }
     val serviceOrders: StateFlow<List<ServiceOrderEntity>> = activeBizIdFlow
         .flatMapLatest { businessId ->
@@ -888,6 +896,7 @@ class PosViewModel @AssistedInject constructor(
             globalAnnouncements = platform.announcements,
             globalAnnouncementReadIds = platform.readAnnouncementIds,
             androidRelease = platform.androidRelease,
+            incomingInvitations = platform.incomingInvitations,
             businesses = platform.businesses,
             activeBusiness = activeBiz,
             branches = core.branches,
@@ -3766,6 +3775,37 @@ class PosViewModel @AssistedInject constructor(
         }
     }
 
+    fun acceptIncomingInvitation(invitation: BusinessInvitation) {
+        viewModelScope.launch {
+            val resolvedName = uiState.value.userProfile?.displayName.orEmpty().ifBlank { userDisplayName }
+            val resolvedEmail = uiState.value.userProfile?.email.orEmpty().ifBlank { userEmail }
+            repository.staffGovernanceRepo.acceptInvitation(
+                invite = invitation,
+                displayName = resolvedName,
+                userEmail = resolvedEmail
+            ).onSuccess {
+                activeBizIdFlow.value = invitation.businessId
+                localState.update {
+                    it.copy(
+                        activeBusinessId = invitation.businessId,
+                        activeBranchId = invitation.branchId.ifBlank { it.activeBranchId }
+                    )
+                }
+                notify("Joined ${invitation.businessName.ifBlank { "workspace" }}")
+            }.onFailure { error ->
+                notify(error.message ?: "Failed to accept invitation")
+            }
+        }
+    }
+
+    fun declineIncomingInvitation(invitation: BusinessInvitation) {
+        viewModelScope.launch {
+            repository.staffGovernanceRepo.declineInvitation(invitation)
+                .onSuccess { notify("Invitation declined") }
+                .onFailure { error -> notify(error.message ?: "Failed to decline invitation") }
+        }
+    }
+
     fun saveRoleTemplate(
         templateId: String,
         name: String,
@@ -3834,7 +3874,7 @@ class PosViewModel @AssistedInject constructor(
                     it.copy(isAdminCopilotBusy = false, adminCopilotResponse = response)
                 }
             }.onFailure { error ->
-                val message = error.message ?: "Platform Copilot request failed"
+                val message = space.altavox.domain.ai.AiOrchestrator.toFriendlyUserNotice(error, state.language)
                 localState.update { it.copy(isAdminCopilotBusy = false, adminCopilotError = message) }
                 notify(message)
             }

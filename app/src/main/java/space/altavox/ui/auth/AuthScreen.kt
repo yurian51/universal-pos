@@ -35,6 +35,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.PointOfSale
@@ -48,11 +51,14 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -64,7 +70,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -73,17 +78,18 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import android.graphics.BitmapFactory
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -115,13 +121,9 @@ fun AuthScreen(
 
     LaunchedEffect(Unit) {
         withFrameNanos { }
-        withFrameNanos { }
-        delay(1200L)
-        val manager = withContext(Dispatchers.IO) {
+        credentialManager = withContext(Dispatchers.IO) {
             runCatching { CredentialManager.create(context) }.getOrNull()
         }
-        credentialManager = manager
-        manager?.let { authViewModel.attemptAutoSignIn(context, it) }
     }
 
     LaunchedEffect(authState.currentUser?.uid) {
@@ -141,6 +143,9 @@ fun AuthScreen(
                 credentialManager = manager
                 authViewModel.signInWithGoogle(context, manager)
             }
+        },
+        onProviderSignIn = { provider ->
+            authViewModel.signInWithFederatedProvider(context, provider)
         },
         onEmailPasswordAuth = { email, password, confirmPassword, isSignUp ->
             authViewModel.authenticateWithEmailPassword(email, password, confirmPassword, isSignUp)
@@ -195,6 +200,7 @@ private val AUTH_PILLARS = listOf(
 fun AuthScreenContent(
     authState: AuthUiState,
     onGoogleSignIn: () -> Unit,
+    onProviderSignIn: (FederatedAuthProvider) -> Unit = {},
     onEmailPasswordAuth: (String, String, String, Boolean) -> Unit = { _, _, _, _ -> },
     onPasswordReset: (String) -> Unit = {},
     onClearError: () -> Unit = {}
@@ -212,32 +218,11 @@ fun AuthScreenContent(
         modifier = Modifier
             .fillMaxSize()
             .background(
-                Brush.linearGradient(
+                Brush.verticalGradient(
                     colors = listOf(brandNavyDeep, brandNavyMid, AzureContainerDark)
                 )
             )
     ) {
-        Spacer(
-            modifier = Modifier
-                .fillMaxSize()
-                .drawWithCache {
-                    val glowCenter = Offset(size.width * 0.18f, size.height * 0.16f)
-                    val glowRadius = size.maxDimension * 0.48f
-                    val glowBrush = Brush.radialGradient(
-                        colors = listOf(AzurePrimary500.copy(alpha = 0.16f), Color.Transparent),
-                        center = glowCenter,
-                        radius = glowRadius
-                    )
-                    onDrawBehind {
-                        drawCircle(
-                            brush = glowBrush,
-                            radius = glowRadius,
-                            center = glowCenter
-                        )
-                    }
-                }
-        )
-
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
@@ -274,6 +259,7 @@ fun AuthScreenContent(
                             onClearError()
                         },
                         onGoogleSignIn = onGoogleSignIn,
+                        onProviderSignIn = onProviderSignIn,
                         onEmailPasswordAuth = onEmailPasswordAuth,
                         onPasswordReset = onPasswordReset,
                         onClearError = onClearError,
@@ -312,6 +298,7 @@ fun AuthScreenContent(
                                 onClearError()
                             },
                             onGoogleSignIn = onGoogleSignIn,
+                            onProviderSignIn = onProviderSignIn,
                             onEmailPasswordAuth = onEmailPasswordAuth,
                             onPasswordReset = onPasswordReset,
                             onClearError = onClearError,
@@ -622,9 +609,10 @@ private fun FramedShowcaseArtwork(
     ) {
         val context = LocalContext.current
         val showcaseBitmap by produceState<ImageBitmap?>(initialValue = null, context) {
+            withFrameNanos { }
             value = withContext(Dispatchers.IO) {
                 runCatching {
-                    val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+                    val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
                     BitmapFactory.decodeResource(
                         context.resources,
                         R.drawable.auth_showcase_1795337224172,
@@ -733,31 +721,26 @@ private fun AuthPortalCard(
     isSwahili: Boolean,
     onSelectTab: (Int) -> Unit,
     onGoogleSignIn: () -> Unit,
+    onProviderSignIn: (FederatedAuthProvider) -> Unit,
     onEmailPasswordAuth: (String, String, String, Boolean) -> Unit,
     onPasswordReset: (String) -> Unit,
     onClearError: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val posColors = LocalPosColors.current
+    val clipboard = LocalClipboardManager.current
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
+    var showOAuthHandlerCard by remember { mutableStateOf(false) }
+    var copiedHandlerUrl by remember { mutableStateOf(false) }
 
     Card(
         modifier = modifier,
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(
-            1.dp,
-            Brush.linearGradient(
-                listOf(
-                    AzurePrimary500.copy(alpha = 0.65f),
-                    Emerald500.copy(alpha = 0.48f),
-                    MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
-                )
-            )
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 12.dp)
+        border = BorderStroke(1.dp, AzurePrimary500.copy(alpha = 0.35f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(
             modifier = Modifier.padding(22.dp),
@@ -1060,6 +1043,113 @@ private fun AuthPortalCard(
                     text = if (selectedAuthTab == 0) "Sign in with Google" else "Sign up with Google",
                     fontWeight = FontWeight.SemiBold
                 )
+            }
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FederatedAuthProvider.entries.forEach { provider ->
+                    OutlinedButton(
+                        onClick = { onProviderSignIn(provider) },
+                        enabled = !authState.isLoading,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("provider_sign_in_${provider.name.lowercase()}")
+                    ) {
+                        Text(
+                            text = if (isSwahili) provider.swahiliLabel else provider.displayName,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                TextButton(
+                    onClick = { showOAuthHandlerCard = !showOAuthHandlerCard },
+                    modifier = Modifier
+                        .align(Alignment.Start)
+                        .testTag("oauth_handler_toggle")
+                ) {
+                    Text(
+                        text = if (isSwahili) "Anwani ya OAuth Callback" else "OAuth Callback Handler URL",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        imageVector = if (showOAuthHandlerCard) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        contentDescription = if (showOAuthHandlerCard) "Collapse OAuth handler" else "Expand OAuth handler",
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                AnimatedVisibility(visible = showOAuthHandlerCard) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        border = BorderStroke(1.dp, posColors.border),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("oauth_handler_card")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = if (isSwahili) {
+                                        "Tumia URL hii kwenye GitHub, Facebook, Microsoft, Apple & X:"
+                                    } else {
+                                        "Authorized Firebase OAuth redirect URI:"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = posColors.mutedText
+                                )
+                                Text(
+                                    text = FIREBASE_AUTH_HANDLER_URL,
+                                    fontFamily = JetBrainsMonoFamily,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                if (copiedHandlerUrl) {
+                                    Text(
+                                        text = if (isSwahili) "Imenakiliwa" else "Copied to clipboard",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = posColors.success
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(FIREBASE_AUTH_HANDLER_URL))
+                                    copiedHandlerUrl = true
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("oauth_handler_copy_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.ContentCopy,
+                                    contentDescription = if (isSwahili) "Nakili anwani ya OAuth" else "Copy OAuth handler URL",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             // Compact enterprise readiness strip

@@ -1,7 +1,12 @@
 package space.altavox.ui.export
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import android.net.Uri
+import android.util.Base64
 import androidx.test.core.app.ApplicationProvider
 import space.altavox.domain.finance.AccountingEngine
 import space.altavox.domain.finance.AgingBuckets
@@ -672,5 +677,118 @@ class ExcelAndTemplateEngineTest {
         assertEquals(12500L, jrn.totalCreditMinor)
         assertTrue(jrn.lines.any { it["accountCode"] == "1020" && it["debitMinor"] == 12500L })
         assertTrue(jrn.lines.any { it["accountCode"] == "4100" && it["creditMinor"] == 12500L })
+    }
+
+    @Test
+    fun invoiceReceiptAndReportHtml_renderDigitalSignatureAndBusinessTypeCategoryOnlyWhenEnabled() {
+        val bmp = Bitmap.createBitmap(160, 80, Bitmap.Config.ARGB_8888)
+        val sigBase64 = try {
+            val canvas = Canvas(bmp)
+            canvas.drawColor(Color.WHITE)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.BLACK
+                strokeWidth = 4f
+            }
+            canvas.drawLine(20f, 40f, 140f, 40f, paint)
+            val baos = java.io.ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, baos)
+            Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+        } finally {
+            bmp.recycle()
+        }
+
+        val business = Business(
+            id = "biz_sig_html",
+            name = "Altavox Stationery",
+            businessType = "Stationery & Services",
+            businessCategory = "Printing & Binding",
+            signatureBase64 = sigBase64,
+            invoiceSignatureLabel = "Managing Director",
+            showSignatureOnInvoice = true,
+            showBusinessTypeOnInvoice = true,
+            showBusinessCategoryOnInvoice = true
+        )
+        val payload = UniversalInvoiceRenderPayload(
+            docTitle = "TAX INVOICE",
+            docNumber = "INV-77",
+            status = "PAID",
+            dateText = "2026-12-06",
+            validUntilText = "",
+            deliveryAddress = "",
+            vehicleNumber = "",
+            cashierOrActor = "",
+            customerName = "Juma K",
+            customerPhone = "",
+            customerOutstandingMinor = null,
+            paymentSummary = "CASH",
+            subtotalMinor = 30000L,
+            discountMinor = 0L,
+            taxMinor = 0L,
+            taxEnabled = false,
+            totalMinor = 30000L,
+            paidMinor = 30000L,
+            balanceMinor = 0L,
+            items = listOf(mapOf("name" to "A4 Paper Ream", "qty" to 2L, "unitPriceMinor" to 15000L, "netLineMinor" to 30000L)),
+            notes = "",
+            qrPayload = "UPOS|INV-77",
+            upiCode = "altavox@upos",
+            idempotencyRef = "ref-77"
+        )
+
+        val invoiceHtmlOn = UniversalInvoiceTemplateEngine.buildStyledHtml(
+            business = business,
+            branch = null,
+            payload = payload,
+            overrideStyle = UniversalInvoiceTemplateStyle.CORPORATE_CLASSIC
+        )
+        assertTrue(invoiceHtmlOn.contains("alt=\"Authorized Signature\""))
+        assertTrue(invoiceHtmlOn.contains("Managing Director"))
+        assertTrue(invoiceHtmlOn.contains("Stationery &amp; Services • Printing &amp; Binding"))
+
+        val sale = Sale(
+            id = "sale_77",
+            businessId = business.id,
+            receiptNumber = "RCP-77",
+            totalMinor = 30000L,
+            paidMinor = 30000L,
+            subtotalMinor = 30000L,
+            customerName = "Juma K",
+            items = listOf(mapOf("name" to "A4 Paper Ream", "qty" to 2L, "unitPriceMinor" to 15000L, "netLineMinor" to 30000L))
+        )
+        val receiptHtmlOn = ReceiptAndExportHelper.buildReceiptHtml(
+            business = business,
+            branch = null,
+            sale = sale,
+            isA4Invoice = true
+        )
+        assertTrue(receiptHtmlOn.contains("alt=\"Authorized Signature\""))
+        assertTrue(receiptHtmlOn.contains("Stationery &amp; Services • Printing &amp; Binding"))
+
+        val reportHtmlOn = ReceiptAndExportHelper.buildTabularReportHtml(
+            businessName = business.name,
+            businessMeta = "Stationery & Services",
+            title = "Daily Sales Report",
+            subtitle = "Branch HQ",
+            kpis = listOf("Total" to "TZS 30,000"),
+            headers = listOf("Item", "Total"),
+            rows = listOf(listOf("A4 Paper", "30,000")),
+            business = business
+        )
+        assertTrue(reportHtmlOn.contains("alt=\"Authorized Signature\""))
+        assertTrue(reportHtmlOn.contains("Managing Director"))
+
+        val disabledBiz = business.copy(
+            showSignatureOnInvoice = false,
+            showBusinessTypeOnInvoice = false,
+            showBusinessCategoryOnInvoice = false
+        )
+        val invoiceHtmlOff = UniversalInvoiceTemplateEngine.buildStyledHtml(
+            business = disabledBiz,
+            branch = null,
+            payload = payload,
+            overrideStyle = UniversalInvoiceTemplateStyle.CORPORATE_CLASSIC
+        )
+        assertFalse(invoiceHtmlOff.contains("alt=\"Authorized Signature\""))
+        assertFalse(invoiceHtmlOff.contains("Printing &amp; Binding"))
     }
 }

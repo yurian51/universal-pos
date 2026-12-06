@@ -18,21 +18,25 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Brush
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
@@ -46,6 +50,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -65,11 +70,14 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
 import space.altavox.domain.engines.BusinessDnaEngine
@@ -171,11 +179,12 @@ fun BusinessProfileScreen(
         if (uri != null) {
             scope.launch {
                 val res = withContext(Dispatchers.IO) {
-                    BusinessLogoUtils.processPickedLogoBase64(context, uri)
+                    BusinessLogoUtils.processPickedSignatureBase64(context, uri)
                 }
                 res.onSuccess {
                     signatureBase64 = it
-                    statusMessage = "Signature uploaded — tap Save Profile to apply."
+                    signatureUrl = ""
+                    statusMessage = "Signature cropped & fitted — tap Save Profile to apply."
                 }.onFailure {
                     statusMessage = it.message ?: "Failed to read signature image"
                 }
@@ -325,7 +334,9 @@ fun BusinessProfileScreen(
             Card(shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, posColors.border), modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Digital Signature & Invoice Visibility", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    val sigBitmap = remember(signatureBase64) { BusinessLogoUtils.decodeImageBitmap(signatureBase64) }
+                    val sigBitmap = remember(signatureBase64) {
+                        BusinessLogoUtils.decodeSignatureBitmap(signatureBase64, autoTrimWhitespace = true)
+                    }
                     val trustedSignatureUrl = remember(signatureUrl) {
                         BusinessLogoUtils.trustedStorageImageUrl(signatureUrl)
                     }
@@ -336,13 +347,13 @@ fun BusinessProfileScreen(
                         shape = RoundedCornerShape(10.dp),
                         color = Color.White,
                         border = BorderStroke(1.dp, posColors.border),
-                        modifier = Modifier.fillMaxWidth().height(92.dp)
+                        modifier = Modifier.fillMaxWidth().height(128.dp).testTag("profile_signature_preview")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             if (sigBitmap != null) {
-                                Image(bitmap = sigBitmap, contentDescription = "Digital signature", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(8.dp))
+                                Image(bitmap = sigBitmap, contentDescription = "Digital signature", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(6.dp))
                             } else if (remoteSignatureReady) {
-                                Image(painter = signaturePainter, contentDescription = "Digital signature", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(8.dp))
+                                Image(painter = signaturePainter, contentDescription = "Digital signature", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(6.dp))
                             } else {
                                 Text(
                                     if (signatureBase64.isBlank() && signatureUrl.isBlank()) "No digital signature configured" else "Signature image unavailable",
@@ -433,6 +444,7 @@ fun BusinessProfileScreen(
             onDismiss = { showDrawSignaturePad = false },
             onSaveSignatureBase64 = { encoded ->
                 signatureBase64 = encoded
+                signatureUrl = ""
                 showDrawSignaturePad = false
                 statusMessage = "Signature drawn — tap Save Profile to apply."
             }
@@ -447,96 +459,206 @@ private fun DrawSignaturePadDialog(
 ) {
     val strokes = remember { mutableStateListOf<List<Offset>>() }
     var currentStroke by remember { mutableStateOf<List<Offset>>(emptyList()) }
-    var canvasSize by remember { mutableStateOf(IntSize(600, 220)) }
+    var canvasSize by remember { mutableStateOf(IntSize(900, 520)) }
+    val density = LocalDensity.current
+    val strokePx = remember(density) { with(density) { 3.2.dp.toPx().coerceIn(5f, 12f) } }
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        title = { Text("Draw Authorized Signature") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Sign inside the white box below:", style = MaterialTheme.typography.bodySmall)
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = Color.White,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier.fillMaxWidth().height(170.dp)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .testTag("signature_pad_fullscreen"),
+            color = MaterialTheme.colorScheme.background
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Canvas(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.White)
-                            .onSizeChanged { canvasSize = it }
-                            .pointerInput(Unit) {
-                                detectDragGestures(
-                                    onDragStart = { start -> currentStroke = listOf(start) },
-                                    onDrag = { change, _ ->
-                                        change.consume()
-                                        currentStroke = currentStroke + change.position
-                                    },
-                                    onDragEnd = {
-                                        if (currentStroke.size >= 2) strokes.add(currentStroke)
-                                        currentStroke = emptyList()
-                                    }
-                                )
-                            }
-                    ) {
-                        val allStrokes = if (currentStroke.isEmpty()) strokes.toList() else strokes + listOf(currentStroke)
-                        allStrokes.forEach { pts ->
-                            if (pts.size >= 2) {
-                                val p = Path().apply {
-                                    moveTo(pts.first().x, pts.first().y)
-                                    pts.drop(1).forEach { lineTo(it.x, it.y) }
-                                }
-                                drawPath(
-                                    path = p,
-                                    color = Color(0xFF0F172A),
-                                    style = Stroke(width = 5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                                )
-                            }
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("signature_pad_close_button")
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = "Close signature pad")
+                        }
+                        Column {
+                            Text(
+                                "Draw Authorized Signature",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                "Draw freely across the canvas — margins fit automatically.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(
+                            enabled = strokes.isNotEmpty(),
+                            onClick = {
+                                if (strokes.isNotEmpty()) strokes.removeAt(strokes.lastIndex)
+                            },
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("signature_pad_undo_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo last stroke")
+                            Spacer(Modifier.width(4.dp))
+                            Text("Undo")
+                        }
+                        TextButton(
+                            enabled = strokes.isNotEmpty() || currentStroke.isNotEmpty(),
+                            onClick = {
+                                strokes.clear()
+                                currentStroke = emptyList()
+                            },
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("signature_pad_clear_button")
+                        ) {
+                            Text("Clear")
                         }
                     }
                 }
-            }
-        },
-        confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = {
-                    strokes.clear()
-                    currentStroke = emptyList()
-                }) { Text("Clear") }
-                Button(
-                    enabled = strokes.isNotEmpty(),
-                    onClick = {
-                        val w = canvasSize.width.coerceAtLeast(160)
-                        val h = canvasSize.height.coerceAtLeast(80)
-                        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                        val c = android.graphics.Canvas(bmp)
-                        c.drawColor(android.graphics.Color.WHITE)
-                        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            color = android.graphics.Color.rgb(15, 23, 42)
-                            style = Paint.Style.STROKE
-                            strokeWidth = 6f
-                            strokeCap = Paint.Cap.ROUND
-                            strokeJoin = Paint.Join.ROUND
-                        }
-                        strokes.forEach { pts ->
-                            if (pts.size >= 2) {
-                                val ap = AndroidPath().apply {
-                                    moveTo(pts.first().x, pts.first().y)
-                                    pts.drop(1).forEach { lineTo(it.x, it.y) }
+
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color.White,
+                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        Canvas(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.White)
+                                .testTag("signature_pad_canvas")
+                                .onSizeChanged { canvasSize = it }
+                                .pointerInput(Unit) {
+                                    detectDragGestures(
+                                        onDragStart = { start -> currentStroke = listOf(start) },
+                                        onDrag = { change, _ ->
+                                            change.consume()
+                                            currentStroke = currentStroke + change.position
+                                        },
+                                        onDragEnd = {
+                                            if (currentStroke.size >= 2) strokes.add(currentStroke)
+                                            currentStroke = emptyList()
+                                        },
+                                        onDragCancel = {
+                                            if (currentStroke.size >= 2) strokes.add(currentStroke)
+                                            currentStroke = emptyList()
+                                        }
+                                    )
                                 }
-                                c.drawPath(ap, paint)
+                        ) {
+                            val guideY = size.height * 0.72f
+                            drawLine(
+                                color = Color(0xFFE2E8F0),
+                                start = Offset(size.width * 0.06f, guideY),
+                                end = Offset(size.width * 0.94f, guideY),
+                                strokeWidth = 2f
+                            )
+                            val allStrokes = if (currentStroke.isEmpty()) strokes.toList() else strokes + listOf(currentStroke)
+                            allStrokes.forEach { pts ->
+                                if (pts.size >= 2) {
+                                    val p = Path().apply {
+                                        moveTo(pts.first().x, pts.first().y)
+                                        for (i in 1 until pts.size - 1) {
+                                            val midX = (pts[i].x + pts[i + 1].x) / 2f
+                                            val midY = (pts[i].y + pts[i + 1].y) / 2f
+                                            quadraticTo(pts[i].x, pts[i].y, midX, midY)
+                                        }
+                                        lineTo(pts.last().x, pts.last().y)
+                                    }
+                                    drawPath(
+                                        path = p,
+                                        color = Color(0xFF0F172A),
+                                        style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                                    )
+                                }
                             }
                         }
-                        val b64 = BusinessLogoUtils.encodeScaledBitmap(bmp)
-                        bmp.recycle()
-                        onSaveSignatureBase64(b64)
+                        if (strokes.isEmpty() && currentStroke.isEmpty()) {
+                            Text(
+                                text = "Sign here (draw across the white area)",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color(0xFF94A3B8),
+                                modifier = Modifier.align(Alignment.Center)
+                            )
+                        }
                     }
-                ) { Text("Use Signature") }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("signature_pad_cancel_button")
+                    ) {
+                        Text("Cancel")
+                    }
+                    Button(
+                        enabled = strokes.isNotEmpty(),
+                        onClick = {
+                            val w = canvasSize.width.coerceAtLeast(320)
+                            val h = canvasSize.height.coerceAtLeast(180)
+                            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                            val c = android.graphics.Canvas(bmp)
+                            c.drawColor(android.graphics.Color.WHITE)
+                            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                color = android.graphics.Color.rgb(15, 23, 42)
+                                style = Paint.Style.STROKE
+                                strokeWidth = strokePx.coerceAtLeast(6f)
+                                strokeCap = Paint.Cap.ROUND
+                                strokeJoin = Paint.Join.ROUND
+                            }
+                            strokes.forEach { pts ->
+                                if (pts.size >= 2) {
+                                    val ap = AndroidPath().apply {
+                                        moveTo(pts.first().x, pts.first().y)
+                                        for (i in 1 until pts.size - 1) {
+                                            val midX = (pts[i].x + pts[i + 1].x) / 2f
+                                            val midY = (pts[i].y + pts[i + 1].y) / 2f
+                                            quadTo(pts[i].x, pts[i].y, midX, midY)
+                                        }
+                                        lineTo(pts.last().x, pts.last().y)
+                                    }
+                                    c.drawPath(ap, paint)
+                                }
+                            }
+                            val b64 = BusinessLogoUtils.encodeSignatureBitmap(bmp)
+                            bmp.recycle()
+                            onSaveSignatureBase64(b64)
+                        },
+                        modifier = Modifier
+                            .weight(1.4f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("signature_pad_save_button")
+                    ) {
+                        Text("Use Signature")
+                    }
+                }
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
         }
-    )
+    }
 }

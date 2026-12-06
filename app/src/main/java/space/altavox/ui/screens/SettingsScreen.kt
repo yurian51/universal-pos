@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -151,9 +152,14 @@ import space.altavox.domain.settings.resolveIntegrationStatusAfterEdit
 import space.altavox.ui.BusinessSuiteUiState
 import space.altavox.ui.PosUiState
 import space.altavox.ui.PosViewModel
+import space.altavox.ui.auth.FederatedAuthProvider
+import space.altavox.ui.auth.linkGoogleProvider
+import space.altavox.ui.auth.linkOAuthProvider
 import space.altavox.ui.auth.reauthenticateWithGoogle
+import space.altavox.ui.auth.reauthenticateWithOAuthProvider
 import space.altavox.ui.auth.reauthenticateWithPassword
 import space.altavox.ui.auth.signOutUser
+import space.altavox.ui.auth.unlinkAuthProvider
 import space.altavox.domain.model.UserDirectoryEntry
 import space.altavox.ui.components.BusinessLogoBadge
 import space.altavox.ui.components.BusinessLogoUtils
@@ -172,6 +178,7 @@ import space.altavox.ui.theme.JetBrainsMonoFamily
 import space.altavox.ui.theme.LocalPosColors
 import com.google.firebase.Firebase
 import com.google.firebase.auth.EmailAuthProvider
+import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -222,9 +229,9 @@ fun SettingsScreen(
     var editingRoleTemplate by remember { mutableStateOf<CustomRoleTemplate?>(null) }
     var roleTemplateToDelete by remember { mutableStateOf<CustomRoleTemplate?>(null) }
 
+    val isSwahili = state.language == "sw"
     val posColors = LocalPosColors.current
     val context = LocalContext.current
-    val isSwahili = state.language == "sw"
     val auditExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         if (uri != null) {
             val bounds = parseAuditDateBounds(
@@ -667,35 +674,51 @@ fun SettingsScreen(
             }
             2 -> {
                 val canManageSettings = state.hasPermission(PosPermission.MANAGE_SETTINGS)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(if (state.language == "sw") "Matawi na maghala" else "Branches & Warehouses", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Text(if (state.language == "sw") "${state.branches.size} matawi • ${state.warehouses.size} maghala" else "${state.branches.size} branches • ${state.warehouses.size} warehouses", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
-                    }
-                    if (!canManageSettings) {
-                        Text(if (state.language == "sw") "Kutazama pekee" else "View only", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(if (state.language == "sw") "Matawi na maghala" else "Branches & Warehouses", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(if (state.language == "sw") "${state.branches.size} matawi • ${state.warehouses.size} maghala" else "${state.branches.size} branches • ${state.warehouses.size} warehouses", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                        }
+                        if (!canManageSettings) {
+                            Text(if (state.language == "sw") "Kutazama pekee" else "View only", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                        }
                     }
                     if (canManageSettings) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutlinedButton(onClick = { editingWarehouse = null; showWarehouseDialog = true }, modifier = Modifier.testTag("add_warehouse_button")) {
-                                Icon(Icons.Filled.Add, contentDescription = null)
-                                Text(if (state.language == "sw") "Ghala" else "Warehouse")
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { editingWarehouse = null; showWarehouseDialog = true },
+                                modifier = Modifier.weight(1f).testTag("add_warehouse_button")
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (state.language == "sw") "Ongeza Ghala" else "Add Warehouse")
                             }
-                            Button(onClick = { showAddBranch = true }, modifier = Modifier.testTag("add_branch_button")) {
-                                Icon(Icons.Filled.Add, contentDescription = null)
-                                Text(if (state.language == "sw") "Tawi" else "Branch")
+                            Button(
+                                onClick = { showAddBranch = true },
+                                modifier = Modifier.weight(1f).testTag("add_branch_button")
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (state.language == "sw") "Ongeza Tawi" else "Add Branch")
                             }
                         }
                     }
-                }
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item {
-                        if (state.branches.isEmpty()) SettingsEmptyState(
-                            title = if (state.language == "sw") "Hakuna tawi bado" else "No branches yet",
-                            description = if (state.language == "sw") "Ongeza tawi la kwanza ili kupanga shughuli za biashara kwa maeneo." else "Create your first branch to organize business operations by location."
-                        )
-                    }
-                    item { Text(if (state.language == "sw") "MTANDAO WA MATAWI" else "BRANCH NETWORK", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold) }
+                    LazyColumn(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        contentPadding = PaddingValues(bottom = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        item {
+                            if (state.branches.isEmpty()) SettingsEmptyState(
+                                title = if (state.language == "sw") "Hakuna tawi bado" else "No branches yet",
+                                description = if (state.language == "sw") "Ongeza tawi la kwanza ili kupanga shughuli za biashara kwa maeneo." else "Create your first branch to organize business operations by location."
+                            )
+                        }
+                        item { Text(if (state.language == "sw") "MTANDAO WA MATAWI" else "BRANCH NETWORK", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold) }
                     items(state.branches, key = { it.id }) { br ->
                         Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                             Row(
@@ -773,46 +796,55 @@ fun SettingsScreen(
                         }
                     }
                 }
+                }
             }
             3 -> {
                 val canManageStaff = state.hasPermission(PosPermission.MANAGE_EMPLOYEES)
                 val ownerId = state.activeBusiness?.ownerId.orEmpty()
                 val currentUid = state.userProfile?.userId.orEmpty()
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(if (state.language == "sw") "Wafanyakazi na ruhusa" else "People & Access", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            if (state.language == "sw") "${state.members.size} watumiaji • ${suiteState.businessInvitations.count { it.status == "PENDING" }} mialiko • ${suiteState.roleTemplates.size} violezo"
-                            else "${state.members.size} team members • ${suiteState.businessInvitations.count { it.status == "PENDING" }} pending invites • ${suiteState.roleTemplates.size} templates",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = posColors.mutedText
-                        )
-                    }
-                    if (!canManageStaff) {
-                        Text(if (state.language == "sw") "Kutazama pekee" else "View only", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
-                    }
-                }
-                if (canManageStaff) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = { showInviteDialog = true },
-                            modifier = Modifier.weight(1f).testTag("invite_staff_button")
-                        ) {
-                            Icon(Icons.Filled.MailOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (state.language == "sw") "Alika kwa Email" else "Send Invite")
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(if (state.language == "sw") "Wafanyakazi na ruhusa" else "People & Access", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                if (state.language == "sw") "${state.members.size} watumiaji • ${suiteState.businessInvitations.count { it.status == "PENDING" }} mialiko • ${suiteState.roleTemplates.size} violezo"
+                                else "${state.members.size} team members • ${suiteState.businessInvitations.count { it.status == "PENDING" }} pending invites • ${suiteState.roleTemplates.size} templates",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = posColors.mutedText
+                            )
                         }
-                        OutlinedButton(
-                            onClick = { editingStaff = null; showStaffDialog = true },
-                            modifier = Modifier.weight(1f).testTag("add_staff_button")
-                        ) {
-                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(if (state.language == "sw") "Weka Jukumu" else "Assign Role")
+                        if (!canManageStaff) {
+                            Text(if (state.language == "sw") "Kutazama pekee" else "View only", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                         }
                     }
-                }
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (canManageStaff) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { showInviteDialog = true },
+                                modifier = Modifier.weight(1f).testTag("invite_staff_button")
+                            ) {
+                                Icon(Icons.Filled.MailOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (state.language == "sw") "Alika kwa Email" else "Send Invite")
+                            }
+                            OutlinedButton(
+                                onClick = { editingStaff = null; showStaffDialog = true },
+                                modifier = Modifier.weight(1f).testTag("add_staff_button")
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (state.language == "sw") "Weka Jukumu" else "Assign Role")
+                            }
+                        }
+                    }
+                    LazyColumn(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        contentPadding = PaddingValues(bottom = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                     if (state.members.isEmpty()) {
                         item {
                             SettingsEmptyState(
@@ -1026,6 +1058,7 @@ fun SettingsScreen(
                     }
                 }
             }
+            }
             4 -> {
                 val parsedAuditBounds = remember(auditFromDate, auditToDate, state.activeBusiness?.timezone) {
                     parseAuditDateBounds(
@@ -1054,7 +1087,7 @@ fun SettingsScreen(
                         )
                     }
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(if (state.language == "sw") "Rekodi za ukaguzi" else "Audit activity", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(if (state.language == "sw") "Tafuta na chuja matukio ya watumiaji, mabadiliko na shughuli za mfumo." else "Search and filter user actions, changes and system activity.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
                     OutlinedTextField(
@@ -1132,7 +1165,11 @@ fun SettingsScreen(
                             description = if (state.language == "sw") "Badilisha vichujio au futa utafutaji ili kuona rekodi nyingine." else "Adjust the filters or clear the search to see other activity."
                         )
                     } else {
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            contentPadding = PaddingValues(bottom = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             items(auditRecords, key = { it.id }) { log ->
                                 Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -3993,13 +4030,142 @@ private fun SecurityPrinterBackupTab(
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(profileDisplayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Text(
-                            if (state.language == "sw") "Picha binafsi hutoka kwenye akaunti yako ya Google. Picha ya biashara huwekwa chini ya Nembo ya Biashara." else "Your personal photo comes from your Google account. Business photo is set under Business Logo.",
+                            if (state.language == "sw") "Picha binafsi hutoka kwenye akaunti yako iliyoingia (Google au OAuth). Picha ya biashara huwekwa chini ya Nembo ya Biashara." else "Your personal photo syncs from your active sign-in provider. Business photo is set under Business Logo.",
                             style = MaterialTheme.typography.bodySmall,
                             color = posColors.mutedText
                         )
                     }
                 }
                 // Existing photoPath data and Storage files are intentionally retained; cleanup requires a separate migration.
+            }
+        }
+
+        val currentFirebaseUser = Firebase.auth.currentUser
+        var providerRefreshTick by remember { mutableIntStateOf(0) }
+        var linkingProviderId by remember { mutableStateOf<String?>(null) }
+        val linkedProviderIds = remember(currentFirebaseUser?.uid, providerRefreshTick) {
+            currentFirebaseUser?.providerData
+                ?.map { it.providerId }
+                ?.filter { it != "firebase" }
+                ?.toSet()
+                .orEmpty()
+        }
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = cardBorder,
+            modifier = Modifier.testTag("connected_providers_card")
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = posColors.accentBlue)
+                    Text(
+                        if (state.language == "sw") "Watoa Huduma wa Kuingia (OAuth)" else "Connected Sign-In Providers",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Text(
+                    if (state.language == "sw") {
+                        "Unganisha Google, GitHub, Facebook, Microsoft, Apple au X kwenye akaunti yako moja ya biashara."
+                    } else {
+                        "Link Google, GitHub, Facebook, Microsoft, Apple, or X to this account to sign in with multiple providers."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = posColors.mutedText
+                )
+                val providerEntries = remember {
+                    listOf(GoogleAuthProvider.PROVIDER_ID to "Google") +
+                        FederatedAuthProvider.entries.map { it.providerId to it.displayName }
+                }
+                providerEntries.forEach { (providerId, label) ->
+                    val isLinked = providerId in linkedProviderIds
+                    val isBusy = linkingProviderId == providerId
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = if (isLinked) {
+                                    if (state.language == "sw") "Imeunganishwa" else "Linked"
+                                } else {
+                                    if (state.language == "sw") "Haijaunganishwa" else "Not linked"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isLinked) posColors.success else posColors.mutedText
+                            )
+                        }
+                        if (isLinked) {
+                            OutlinedButton(
+                                enabled = !isBusy && linkedProviderIds.size > 1,
+                                onClick = {
+                                    linkingProviderId = providerId
+                                    unlinkAuthProvider(
+                                        providerId = providerId,
+                                        scope = scope,
+                                        onUnlinkSuccess = {
+                                            linkingProviderId = null
+                                            providerRefreshTick++
+                                            statusText = "$label unlinked from your account."
+                                        },
+                                        onUnlinkError = { msg ->
+                                            linkingProviderId = null
+                                            statusText = msg
+                                        }
+                                    )
+                                },
+                                modifier = Modifier.testTag("unlink_provider_$providerId")
+                            ) {
+                                Text(if (isBusy) "..." else if (state.language == "sw") "Tenganisha" else "Unlink")
+                            }
+                        } else {
+                            FilledTonalButton(
+                                enabled = !isBusy && linkingProviderId == null,
+                                onClick = {
+                                    linkingProviderId = providerId
+                                    val federated = FederatedAuthProvider.fromProviderId(providerId)
+                                    if (federated != null) {
+                                        linkOAuthProvider(
+                                            context = context,
+                                            provider = federated,
+                                            scope = scope,
+                                            onLinkSuccess = {
+                                                linkingProviderId = null
+                                                providerRefreshTick++
+                                                statusText = "$label linked to your account."
+                                            },
+                                            onLinkError = { msg ->
+                                                linkingProviderId = null
+                                                statusText = msg
+                                            }
+                                        )
+                                    } else {
+                                        linkGoogleProvider(
+                                            context = context,
+                                            credentialManager = credentialManager,
+                                            scope = scope,
+                                            onLinkSuccess = {
+                                                linkingProviderId = null
+                                                providerRefreshTick++
+                                                statusText = "Google Sign-In linked to your account."
+                                            },
+                                            onLinkError = { msg ->
+                                                linkingProviderId = null
+                                                statusText = msg
+                                            }
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.testTag("link_provider_$providerId")
+                            ) {
+                                Text(if (isBusy) "..." else if (state.language == "sw") "Unganisha" else "Link")
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -4494,6 +4660,16 @@ private fun DeleteAccountSecurityDialog(
     val hasPasswordProvider = remember(user) {
         user?.providerData?.any { it.providerId == EmailAuthProvider.PROVIDER_ID } == true
     }
+    val hasGoogleProvider = remember(user) {
+        val ids = user?.providerData?.map { it.providerId }.orEmpty()
+        GoogleAuthProvider.PROVIDER_ID in ids || ids.none { FederatedAuthProvider.fromProviderId(it) != null }
+    }
+    val linkedFederatedProviders = remember(user) {
+        user?.providerData
+            ?.mapNotNull { FederatedAuthProvider.fromProviderId(it.providerId) }
+            ?.distinct()
+            .orEmpty()
+    }
 
     var secondaryVerified by remember { mutableStateOf(false) }
     var deviceLockVerified by remember { mutableStateOf(false) }
@@ -4595,30 +4771,61 @@ private fun DeleteAccountSecurityDialog(
                             Text("Verify Password")
                         }
                     }
-                    OutlinedButton(
-                        enabled = !isProcessing,
-                        onClick = {
-                            isProcessing = true
-                            authError = null
-                            reauthenticateWithGoogle(
-                                context = context,
-                                credentialManager = credentialManager,
-                                scope = scope,
-                                onReauthSuccess = {
-                                    isProcessing = false
-                                    secondaryVerified = true
-                                },
-                                onReauthError = { msg ->
-                                    isProcessing = false
-                                    authError = msg
-                                }
-                            )
-                        },
-                        modifier = Modifier.fillMaxWidth().testTag("verify_google_reauth_button")
-                    ) {
-                        Icon(Icons.Filled.Security, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Re-Verify with Google Sign-In")
+                    if (hasGoogleProvider) {
+                        OutlinedButton(
+                            enabled = !isProcessing,
+                            onClick = {
+                                isProcessing = true
+                                authError = null
+                                reauthenticateWithGoogle(
+                                    context = context,
+                                    credentialManager = credentialManager,
+                                    scope = scope,
+                                    onReauthSuccess = {
+                                        isProcessing = false
+                                        secondaryVerified = true
+                                    },
+                                    onReauthError = { msg ->
+                                        isProcessing = false
+                                        authError = msg
+                                    }
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth().testTag("verify_google_reauth_button")
+                        ) {
+                            Icon(Icons.Filled.Security, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Re-Verify with Google Sign-In")
+                        }
+                    }
+                    linkedFederatedProviders.forEach { provider ->
+                        OutlinedButton(
+                            enabled = !isProcessing,
+                            onClick = {
+                                isProcessing = true
+                                authError = null
+                                reauthenticateWithOAuthProvider(
+                                    context = context,
+                                    provider = provider,
+                                    scope = scope,
+                                    onReauthSuccess = {
+                                        isProcessing = false
+                                        secondaryVerified = true
+                                    },
+                                    onReauthError = { msg ->
+                                        isProcessing = false
+                                        authError = msg
+                                    }
+                                )
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("verify_oauth_reauth_${provider.name.lowercase()}")
+                        ) {
+                            Icon(Icons.Filled.Security, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Re-Verify with ${provider.displayName}")
+                        }
                     }
                 }
 
