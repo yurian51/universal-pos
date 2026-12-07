@@ -10,6 +10,7 @@ object OfflineSyncStates {
     const val UPLOADING = "UPLOADING"
     const val ACCEPTED = "ACCEPTED"
     const val VERIFIED = "VERIFIED"
+    const val RECONCILIATION_REQUIRED = "RECONCILIATION_REQUIRED"
     const val FAILED_RETRYABLE = "FAILED_RETRYABLE"
     const val FAILED_PERMANENT = "FAILED_PERMANENT"
     const val CONFLICT_REQUIRES_REVIEW = "CONFLICT_REQUIRES_REVIEW"
@@ -17,6 +18,12 @@ object OfflineSyncStates {
     const val PENDING = "PENDING"
     const val SYNCHRONIZED = "SYNCHRONIZED"
     const val FAILED = "FAILED"
+
+    fun canManuallyRetrySale(status: String): Boolean =
+        status in setOf(QUEUED, PENDING, FAILED, FAILED_RETRYABLE)
+
+    fun canDismissSale(status: String): Boolean =
+        status in setOf(SYNCHRONIZED, VERIFIED, FAILED)
 }
 
 @Entity(

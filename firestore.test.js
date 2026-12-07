@@ -663,7 +663,7 @@ test("Completed sale cannot be deleted or edited arbitrarily, and refund require
     businessId: "biz_1", ownerId: ALICE_UID, memberUids: [ALICE_UID, CASHIER_UID],
     saleId: "sale_001", receiptNumber: "RCP-2026-0001", branchId: "branch_main",
     processedByUid: ALICE_UID, reason: "Customer return", amountMinor: 11800,
-    isExchange: false, createdAt: nowTs(),
+    isExchange: false, cumulativeReturnedItems: [], createdAt: nowTs(),
   };
   await assertFails(refundRef.set(refund));
   await assertFails(ownerSaleRef.update({ status: "REFUNDED", refundedMinor: 11800, lastRefundId: "refund_001", updatedAt: nowTs() }));
@@ -671,6 +671,10 @@ test("Completed sale cannot be deleted or edited arbitrarily, and refund require
   badBatch.set(refundRef, { ...refund, amountMinor: 11799 });
   badBatch.update(ownerSaleRef, { status: "REFUNDED", refundedMinor: 11800, lastRefundId: "refund_001", updatedAt: nowTs() });
   await assertFails(badBatch.commit());
+  const invalidReturnHistoryBatch = aliceDb.batch();
+  invalidReturnHistoryBatch.set(refundRef, { ...refund, cumulativeReturnedItems: "invalid" });
+  invalidReturnHistoryBatch.update(ownerSaleRef, { status: "REFUNDED", refundedMinor: 11800, lastRefundId: "refund_001", updatedAt: nowTs() });
+  await assertFails(invalidReturnHistoryBatch.commit());
   const batch = aliceDb.batch();
   batch.set(refundRef, refund);
   batch.update(ownerSaleRef, { status: "REFUNDED", refundedMinor: 11800, lastRefundId: "refund_001", updatedAt: nowTs() });

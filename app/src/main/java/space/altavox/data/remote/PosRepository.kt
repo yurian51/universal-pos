@@ -139,6 +139,52 @@ data class TenantDiagnosticsSummary(
     val fetchedAtEpochMs: Long = System.currentTimeMillis()
 )
 
+private data class SaleReturnQuantityKey(
+    val productId: String,
+    val unitPriceMinor: Long,
+    val unitCostMinor: Long
+)
+
+private fun readCumulativeReturnedItems(
+    refund: DocumentSnapshot
+): Map<SaleReturnQuantityKey, Long>? {
+    if (!refund.contains("cumulativeReturnedItems")) return null
+    val entries = refund.get("cumulativeReturnedItems") as? List<*>
+        ?: throw IllegalStateException("Stored refund return-quantity history is invalid.")
+    val result = mutableMapOf<SaleReturnQuantityKey, Long>()
+    entries.forEach { entry ->
+        val fields = entry as? Map<*, *>
+            ?: throw IllegalStateException("Stored refund return-quantity history is invalid.")
+        val productId = fields["productId"] as? String
+            ?: throw IllegalStateException("Stored refund return-quantity history is invalid.")
+        val unitPriceMinor = (fields["unitPriceMinor"] as? Number)?.toLong()
+            ?: throw IllegalStateException("Stored refund return-quantity history is invalid.")
+        val unitCostMinor = (fields["unitCostMinor"] as? Number)?.toLong()
+            ?: throw IllegalStateException("Stored refund return-quantity history is invalid.")
+        val returnedQty = (fields["returnedQty"] as? Number)?.toLong()
+            ?: throw IllegalStateException("Stored refund return-quantity history is invalid.")
+        if (productId.isBlank() || unitPriceMinor < 0L || unitCostMinor < 0L || returnedQty <= 0L) {
+            throw IllegalStateException("Stored refund return-quantity history is invalid.")
+        }
+        val key = SaleReturnQuantityKey(productId, unitPriceMinor, unitCostMinor)
+        result[key] = Math.addExact(result[key] ?: 0L, returnedQty)
+    }
+    return result
+}
+
+private fun writeCumulativeReturnedItems(
+    quantities: Map<SaleReturnQuantityKey, Long>
+): List<Map<String, Any>> = quantities.entries
+    .filter { it.value > 0L }
+    .map { (key, returnedQty) ->
+        mapOf(
+            "productId" to key.productId,
+            "unitPriceMinor" to key.unitPriceMinor,
+            "unitCostMinor" to key.unitCostMinor,
+            "returnedQty" to returnedQty
+        )
+    }
+
 class PosRepository(
     private val db: FirebaseFirestore,
     private val localDb: PosDatabase? = null,
@@ -3198,6 +3244,10 @@ class PosRepository(
             return Result.failure(IllegalArgumentException("Cart is empty."))
         }
 
+        if (cartItems.any { it.effectiveStockUnitsForDeduction <= 0L }) {
+            return Result.failure(IllegalArgumentException("Sale quantities must be greater than zero."))
+        }
+
         if (cartItems.any { it.unitPriceMinor <= 0L }) {
             return Result.failure(IllegalArgumentException("Set selling price first for all items before completing a sale."))
         }
@@ -3453,12 +3503,17 @@ class PosRepository(
                 // 1. Read & verify all cloud product stocks (local Room items are decremented locally)
                 val productSnaps = cartItems
                     .filterNot { it.productId.startsWith("local_room_") }
-                    .map { item ->
+                    .groupBy { it.productId }
+                    .map { (_, items) ->
+                        val item = items.first()
+                        val neededUnits = items.fold(0L) { total, line ->
+                            Math.addExact(total, line.effectiveStockUnitsForDeduction)
+                        }
                         val ref = bizRef.collection("products").document(item.productId)
-                        item to (ref to tx.get(ref))
+                        Triple(item, neededUnits, ref to tx.get(ref))
                     }
                 val allowNeg = business.allowNegativeStock || acceptNegativeConflict
-                for ((item, pair) in productSnaps) {
+                for ((item, neededUnits, pair) in productSnaps) {
                     val snap = pair.second
                     if (!snap.exists()) {
                         throw IllegalStateException("Product ${item.name} no longer exists.")
@@ -3468,7 +3523,6 @@ class PosRepository(
                     }
                     if (snap.getString("itemType")?.equals("SERVICE", ignoreCase = true) == true) continue
                     val currentStock = snap.getLong("stockQty") ?: 0L
-                    val neededUnits = item.effectiveStockUnitsForDeduction
                     if (!allowNeg && currentStock < neededUnits) {
                         throw IllegalStateException("Insufficient stock for ${item.name} (available: $currentStock, requested: $neededUnits).")
                     }
@@ -3552,12 +3606,11 @@ class PosRepository(
                 }
 
                 // 4. Write stock deductions & movements
-                for ((item, pair) in productSnaps) {
+                for ((item, deductedUnits, pair) in productSnaps) {
                     val (ref, snap) = pair
                     if (snap.getString("itemType")?.equals("SERVICE", ignoreCase = true) == true) continue
                     val prevQty = snap.getLong("stockQty") ?: 0L
-                    val deductedUnits = item.effectiveStockUnitsForDeduction
-                    val newQty = prevQty - deductedUnits
+                    val newQty = Math.subtractExact(prevQty, deductedUnits)
                     tx.update(
                         ref,
                         mapOf(
@@ -3672,7 +3725,7 @@ class PosRepository(
                 val resolvedDiscountAuthor = discountAppliedBy.ifBlank {
                     if (totals.totalDiscountMinor > 0L) cashierName else ""
                 }
-                val serviceProductIds = productSnaps.mapNotNull { (item, pair) ->
+                val serviceProductIds = productSnaps.mapNotNull { (item, _, pair) ->
                     item.productId.takeIf {
                         pair.second.getString("itemType")?.equals("SERVICE", ignoreCase = true) == true
                     }
@@ -4327,21 +4380,24 @@ class PosRepository(
         return SyncRunSummary(synced, failed, reconciliation)
     }
 
-    suspend fun requeueOfflineSale(localId: String): Result<Unit> = runCatching {
+    suspend fun requeueOfflineSale(localId: String, businessId: String): Result<Unit> = runCatching {
         val queueDao = localDb?.offlineSaleQueueDao()
             ?: throw IllegalStateException("Local offline database is not initialized.")
-        queueDao.updateSyncState(
-            localId = localId,
-            status = OfflineSyncStates.QUEUED,
-            retryCount = 0,
-            error = "Queued manually for retry"
-        )
+        require(businessId.isNotBlank()) { "An active business is required to retry an offline sale." }
+        val updated = queueDao.requeueForRetry(localId, businessId)
+        check(updated == 1) {
+            "This sale is not eligible for retry in the active business. Reconcile uncertain payments or stock conflicts first."
+        }
     }
 
-    suspend fun dismissOfflineQueueItem(localId: String): Result<Unit> = runCatching {
+    suspend fun dismissOfflineQueueItem(localId: String, businessId: String): Result<Unit> = runCatching {
         val queueDao = localDb?.offlineSaleQueueDao()
             ?: throw IllegalStateException("Local offline database is not initialized.")
-        queueDao.deleteById(localId)
+        require(businessId.isNotBlank()) { "An active business is required to clear an offline sale." }
+        val deleted = queueDao.dismissResolvedItem(localId, businessId)
+        check(deleted == 1) {
+            "This sale is unresolved or does not belong to the active business, so it was retained."
+        }
     }
 
     suspend fun parkCartLocally(
@@ -4665,7 +4721,23 @@ class PosRepository(
             val refundId = "ref_${sanitizeId(idempotencyKey)}"
             val refundRef = bizRef.collection("refunds").document(refundId)
             val normalizedReason = reason.ifBlank { "Customer return" }.take(240)
+            require(returnedItems.none { it.returnedQty < 0L }) {
+                "Returned quantities cannot be negative."
+            }
             val activeReturnLines = returnedItems.filter { it.returnedQty > 0L }
+            val effectiveRestoreInventory = restoreInventory ||
+                activeReturnLines.any { it.disposition == "SELLABLE" }
+            require(
+                activeReturnLines.all {
+                    it.soldQty > 0L &&
+                        it.returnedQty <= it.soldQty &&
+                        it.unitPriceMinor >= 0L &&
+                        it.unitCostMinor >= 0L &&
+                        it.disposition in setOf("SELLABLE", "DAMAGED", "EXPIRED", "NO_RESTOCK")
+                }
+            ) {
+                "Returned item details are invalid."
+            }
 
             val refundCreated = db.runTransaction { tx ->
                 val snap = tx.get(saleRef)
@@ -4676,13 +4748,16 @@ class PosRepository(
                 // A repeated request with the same key must not apply stock, cash or ledger effects twice.
                 val existingRefund = tx.get(refundRef)
                 if (existingRefund.exists()) {
+                    val storedReturnItems = existingRefund.get("returnedItems") as? List<*>
+                        ?: emptyList<Any>()
                     val sameRequest =
                         existingRefund.getString("businessId") == business.id &&
                             existingRefund.getString("saleId") == sale.id &&
                             existingRefund.getLong("amountMinor") == refundAmountMinor &&
                             existingRefund.getBoolean("isExchange") == isExchange &&
-                            existingRefund.getBoolean("restoreInventory") == restoreInventory &&
-                            existingRefund.getString("reason") == normalizedReason
+                            existingRefund.getBoolean("restoreInventory") == effectiveRestoreInventory &&
+                            existingRefund.getString("reason") == normalizedReason &&
+                            storedReturnItems == activeReturnLines.map { it.toMap() }
                     if (!sameRequest) {
                         throw IllegalStateException("Refund idempotency key was reused for a different request.")
                     }
@@ -4724,15 +4799,95 @@ class PosRepository(
                 @Suppress("UNCHECKED_CAST")
                 val authItems = (snap.get("items") as? List<Map<String, Any>>) ?: sale.items
 
+                val soldReturnQuantities = mutableMapOf<SaleReturnQuantityKey, Long>()
+                for (itemMap in authItems) {
+                    val productId = itemMap["productId"] as? String ?: continue
+                    if (productId.isBlank()) continue
+                    val quantity = (itemMap["qty"] as? Number)?.toLong() ?: 0L
+                    val unitPriceMinor = (itemMap["unitPriceMinor"] as? Number)?.toLong() ?: 0L
+                    val unitCostMinor = (itemMap["unitCostMinor"] as? Number)?.toLong() ?: 0L
+                    if (quantity < 0L || unitPriceMinor < 0L || unitCostMinor < 0L) {
+                        throw IllegalStateException("Stored sale item quantities or values are invalid.")
+                    }
+                    if (quantity > 0L) {
+                        val key = SaleReturnQuantityKey(productId, unitPriceMinor, unitCostMinor)
+                        soldReturnQuantities[key] = Math.addExact(soldReturnQuantities[key] ?: 0L, quantity)
+                    }
+                }
+
+                val previousRefundId = snap.getString("lastRefundId").orEmpty()
+                val previousCumulativeReturns = when {
+                    previousRefundId.isNotBlank() -> {
+                        val previousRefund = tx.get(bizRef.collection("refunds").document(previousRefundId))
+                        if (!previousRefund.exists() || previousRefund.getString("saleId") != sale.id) {
+                            throw IllegalStateException("Refund history is incomplete. Reconcile this sale before processing another refund.")
+                        }
+                        readCumulativeReturnedItems(previousRefund)
+                    }
+                    alreadyRefunded == 0L -> emptyMap()
+                    else -> null
+                }
+                val hasReturnInventoryChanges = activeReturnLines.isNotEmpty() || restoreInventory
+                if (hasReturnInventoryChanges && previousCumulativeReturns == null) {
+                    throw IllegalStateException(
+                        "A previous refund does not contain return-quantity history. Reconcile this sale before restoring inventory."
+                    )
+                }
+
+                previousCumulativeReturns?.forEach { (key, returnedQty) ->
+                    val soldQty = soldReturnQuantities[key]
+                        ?: throw IllegalStateException("Stored refund history references an item not present in the sale.")
+                    if (returnedQty > soldQty) {
+                        throw IllegalStateException("Stored refund history exceeds the quantity sold.")
+                    }
+                }
+
+                val returnQuantitiesToAdd = mutableMapOf<SaleReturnQuantityKey, Long>()
+                if (activeReturnLines.isNotEmpty()) {
+                    for (line in activeReturnLines) {
+                        val key = SaleReturnQuantityKey(line.productId, line.unitPriceMinor, line.unitCostMinor)
+                        if (soldReturnQuantities[key] == null) {
+                            throw IllegalArgumentException("${line.name} was not included in this sale.")
+                        }
+                        returnQuantitiesToAdd[key] = Math.addExact(
+                            returnQuantitiesToAdd[key] ?: 0L,
+                            line.returnedQty
+                        )
+                    }
+                } else if (restoreInventory) {
+                    returnQuantitiesToAdd.putAll(soldReturnQuantities)
+                }
+
+                returnQuantitiesToAdd.forEach { (key, returnedQty) ->
+                    val soldQty = soldReturnQuantities[key]
+                        ?: throw IllegalArgumentException("Returned item was not included in this sale.")
+                    val previouslyReturned = previousCumulativeReturns?.get(key) ?: 0L
+                    if (Math.addExact(previouslyReturned, returnedQty) > soldQty) {
+                        throw IllegalArgumentException("Returned quantity exceeds the remaining quantity sold.")
+                    }
+                }
+
+                val nextCumulativeReturns = previousCumulativeReturns?.toMutableMap()?.apply {
+                    returnQuantitiesToAdd.forEach { (key, returnedQty) ->
+                        this[key] = Math.addExact(this[key] ?: 0L, returnedQty)
+                    }
+                }
+
                 val newRefunded = alreadyRefunded + refundAmountMinor
                 val newStatus = if (newRefunded >= totalMinor) "REFUNDED" else "PARTIALLY_REFUNDED"
 
                 // Read products first before any writes
                 val itemLevelReads = if (activeReturnLines.isNotEmpty()) {
-                    activeReturnLines.map { line ->
-                        val pRef = bizRef.collection("products").document(line.productId)
-                        line to (pRef to tx.get(pRef))
-                    }
+                    activeReturnLines
+                        .groupBy { it.productId to it.disposition }
+                        .map { (_, lines) ->
+                            val line = lines.first()
+                            val returnedQty = lines.fold(0L) { total, returnedLine ->
+                                Math.addExact(total, returnedLine.returnedQty)
+                            }
+                            val pRef = bizRef.collection("products").document(line.productId)
+                            Triple(line, returnedQty, pRef to tx.get(pRef))
+                        }
                 } else emptyList()
 
                 val fullBasketReads = if (activeReturnLines.isEmpty() && restoreInventory) {
@@ -4741,6 +4896,12 @@ class PosRepository(
                         val pid = itemMap["productId"] as? String ?: return@mapNotNull null
                         val qty = (itemMap["qty"] as? Number)?.toLong() ?: 0L
                         val name = itemMap["name"] as? String ?: "Item"
+                        Triple(pid, qty, name)
+                    }.groupBy { it.first }.map { (pid, lines) ->
+                        val qty = lines.fold(0L) { total, line ->
+                            Math.addExact(total, line.second)
+                        }
+                        val name = lines.first().third
                         val pRef = bizRef.collection("products").document(pid)
                         Triple(pRef, qty, name) to tx.get(pRef)
                     }
@@ -4765,37 +4926,38 @@ class PosRepository(
                     )
                 )
 
-                tx.set(
-                    refundRef,
-                    mapOf(
-                        "businessId" to business.id,
-                        "ownerId" to business.ownerId,
-                        "memberUids" to business.memberUids,
-                        "saleId" to sale.id,
-                        "receiptNumber" to authReceiptNumber,
-                        "branchId" to authBranchId,
-                        "processedByUid" to uid,
-                        "reason" to normalizedReason,
-                        "amountMinor" to refundAmountMinor,
-                        "isExchange" to isExchange,
-                        "restoreInventory" to (restoreInventory || activeReturnLines.any { it.disposition == "SELLABLE" }),
-                        "idempotencyKey" to idempotencyKey,
-                        "returnedItems" to activeReturnLines.map { it.toMap() },
-                        "createdAt" to FieldValue.serverTimestamp()
-                    )
+                val refundData = mutableMapOf<String, Any>(
+                    "businessId" to business.id,
+                    "ownerId" to business.ownerId,
+                    "memberUids" to business.memberUids,
+                    "saleId" to sale.id,
+                    "receiptNumber" to authReceiptNumber,
+                    "branchId" to authBranchId,
+                    "processedByUid" to uid,
+                    "reason" to normalizedReason,
+                    "amountMinor" to refundAmountMinor,
+                    "isExchange" to isExchange,
+                    "restoreInventory" to effectiveRestoreInventory,
+                    "idempotencyKey" to idempotencyKey,
+                    "returnedItems" to activeReturnLines.map { it.toMap() },
+                    "createdAt" to FieldValue.serverTimestamp()
                 )
+                nextCumulativeReturns?.let {
+                    refundData["cumulativeReturnedItems"] = writeCumulativeReturnedItems(it)
+                }
+                tx.set(refundRef, refundData)
 
                 if (activeReturnLines.isNotEmpty()) {
-                    for ((line, pair) in itemLevelReads) {
+                    for ((line, returnedQty, pair) in itemLevelReads) {
                         val (pRef, prodSnap) = pair
-                        if (!prodSnap.exists() || line.returnedQty <= 0L) continue
+                        if (!prodSnap.exists() || returnedQty <= 0L) continue
                         if (prodSnap.getString("itemType")?.equals("SERVICE", ignoreCase = true) == true) continue
                         val prevStock = prodSnap.getLong("stockQty") ?: 0L
                         val prevDamaged = prodSnap.getLong("damagedQty") ?: 0L
                         val prevExpired = prodSnap.getLong("expiredQty") ?: 0L
                         when (line.disposition) {
                             "SELLABLE" -> {
-                                val nextStock = prevStock + line.returnedQty
+                                val nextStock = Math.addExact(prevStock, returnedQty)
                                 tx.update(pRef, mapOf("stockQty" to nextStock, "updatedAt" to FieldValue.serverTimestamp()))
                                 tx.set(
                                     bizRef.collection("stock_movements").document(newDocId("mov")),
@@ -4809,7 +4971,7 @@ class PosRepository(
                                         "warehouseId" to (prodSnap.getString("warehouseId") ?: ""),
                                         "targetBranchId" to "",
                                         "type" to "REFUND",
-                                        "quantityDelta" to line.returnedQty,
+                                        "quantityDelta" to returnedQty,
                                         "previousQty" to prevStock,
                                         "newQty" to nextStock,
                                         "reason" to "Credit Note $authReceiptNumber (Sellable): $normalizedReason".take(240),
@@ -4822,7 +4984,7 @@ class PosRepository(
                                 )
                             }
                             "DAMAGED" -> {
-                                val nextDamaged = prevDamaged + line.returnedQty
+                                val nextDamaged = Math.addExact(prevDamaged, returnedQty)
                                 tx.update(pRef, mapOf("damagedQty" to nextDamaged, "updatedAt" to FieldValue.serverTimestamp()))
                                 tx.set(
                                     bizRef.collection("stock_movements").document(newDocId("mov")),
@@ -4836,7 +4998,7 @@ class PosRepository(
                                         "warehouseId" to (prodSnap.getString("warehouseId") ?: ""),
                                         "targetBranchId" to "",
                                         "type" to "DAMAGED",
-                                        "quantityDelta" to line.returnedQty,
+                                        "quantityDelta" to returnedQty,
                                         "previousQty" to prevDamaged,
                                         "newQty" to nextDamaged,
                                         "reason" to "Credit Note $authReceiptNumber (Damaged): $normalizedReason".take(240),
@@ -4849,7 +5011,7 @@ class PosRepository(
                                 )
                             }
                             "EXPIRED" -> {
-                                val nextExpired = prevExpired + line.returnedQty
+                                val nextExpired = Math.addExact(prevExpired, returnedQty)
                                 tx.update(pRef, mapOf("expiredQty" to nextExpired, "updatedAt" to FieldValue.serverTimestamp()))
                                 tx.set(
                                     bizRef.collection("stock_movements").document(newDocId("mov")),
@@ -4863,7 +5025,7 @@ class PosRepository(
                                         "warehouseId" to (prodSnap.getString("warehouseId") ?: ""),
                                         "targetBranchId" to "",
                                         "type" to "EXPIRED",
-                                        "quantityDelta" to line.returnedQty,
+                                        "quantityDelta" to returnedQty,
                                         "previousQty" to prevExpired,
                                         "newQty" to nextExpired,
                                         "reason" to "Credit Note $authReceiptNumber (Expired): $normalizedReason".take(240),
@@ -4883,7 +5045,7 @@ class PosRepository(
                         val isService = prodSnap.getString("itemType")?.equals("SERVICE", ignoreCase = true) == true
                         if (prodSnap.exists() && !isService && qty > 0L) {
                             val prevQty = prodSnap.getLong("stockQty") ?: 0L
-                            val nextQty = prevQty + qty
+                            val nextQty = Math.addExact(prevQty, qty)
                             tx.update(pRef, mapOf("stockQty" to nextQty, "updatedAt" to FieldValue.serverTimestamp()))
                             tx.set(
                                 bizRef.collection("stock_movements").document(newDocId("mov")),
@@ -4927,11 +5089,15 @@ class PosRepository(
                     )
                 }
 
-                val cogsRestore = if (activeReturnLines.isNotEmpty()) {
-                    activeReturnLines.sumOf { it.lineCogsRestoreMinor }
-                } else if (restoreInventory && totalMinor > 0L) {
-                    ((cogsMinor.toDouble() * refundAmountMinor.toDouble()) / totalMinor.toDouble()).toLong().coerceAtLeast(0L)
-                } else 0L
+                val cogsRestore = when {
+                    activeReturnLines.isNotEmpty() -> activeReturnLines
+                        .filter { it.disposition == "SELLABLE" }
+                        .fold(0L) { total, line ->
+                            Math.addExact(total, Math.multiplyExact(line.unitCostMinor, line.returnedQty))
+                        }
+                    restoreInventory && totalMinor > 0L -> cogsMinor
+                    else -> 0L
+                }
                 val (creditCode, creditName) = when {
                     isCashRefund -> "1010" to "Cash on Hand & Drawer"
                     isCreditRefund -> "1200" to "Accounts Receivable"

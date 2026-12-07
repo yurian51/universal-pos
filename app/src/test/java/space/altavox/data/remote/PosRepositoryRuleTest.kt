@@ -7,6 +7,7 @@ import space.altavox.domain.finance.PosCalculator
 import space.altavox.domain.finance.SplitPaymentEntry
 import space.altavox.domain.model.Customer
 import space.altavox.domain.model.Product
+import space.altavox.domain.model.ReturnLineItem
 import space.altavox.domain.model.Sale
 import space.altavox.domain.model.PaymentRecord
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -80,7 +81,11 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
             unitPriceMinor = savedProduct.sellingPriceMinor,
             taxRateBps = savedProduct.taxRateBps
         )
-        val totals = PosCalculator.calculateSaleTotals(listOf(cartItem))
+        val duplicateProductLines = listOf(
+            cartItem.copy(qty = 1L, lineId = "${prodId}_first"),
+            cartItem.copy(qty = 2L, lineId = "${prodId}_second")
+        )
+        val totals = PosCalculator.calculateSaleTotals(duplicateProductLines)
 
         // Unverified mobile-money initiation must not complete a sale or deduct stock.
         val pendingPaymentResult = withTimeout(TIMEOUT_MS) {
@@ -90,7 +95,7 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
                 cashierName = "Alice Mushi",
                 cashierRole = "BUSINESS_OWNER",
                 customer = null,
-                cartItems = listOf(cartItem),
+                cartItems = duplicateProductLines,
                 cartDiscountMinor = 0L,
                 cartDiscountPercent = 0,
                 payments = listOf(SplitPaymentEntry(PaymentMethod.MPESA, totals.totalMinor)),
@@ -119,7 +124,7 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
                 cashierName = "Alice Mushi",
                 cashierRole = "BUSINESS_OWNER",
                 customer = null,
-                cartItems = listOf(cartItem),
+                cartItems = duplicateProductLines,
                 cartDiscountMinor = 0L,
                 cartDiscountPercent = 0,
                 payments = listOf(SplitPaymentEntry(PaymentMethod.CASH, totals.totalMinor)),
@@ -137,7 +142,7 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
                 cashierName = "Alice Mushi",
                 cashierRole = "BUSINESS_OWNER",
                 customer = null,
-                cartItems = listOf(cartItem),
+                cartItems = duplicateProductLines,
                 cartDiscountMinor = 0L,
                 cartDiscountPercent = 0,
                 payments = listOf(SplitPaymentEntry(PaymentMethod.CASH, totals.totalMinor)),
@@ -206,6 +211,47 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
             }
         }
         assertEquals(17L, stockAfterRejectedPartialRefund.first { it.id == prodId }.stockQty)
+
+        val overReturnResult = repo.processRefundAtomic(
+            business = business,
+            sale = completedSale,
+            refundAmountMinor = 1L,
+            reason = "Invalid item quantity",
+            isExchange = false,
+            restoreInventory = false,
+            actorName = "Alice Mushi",
+            actorRole = "BUSINESS_OWNER",
+            idempotencyKey = "over_return_${UUID.randomUUID()}",
+            returnedItems = listOf(
+                ReturnLineItem(
+                    productId = prodId,
+                    name = savedProduct.name,
+                    soldQty = 4L,
+                    returnedQty = 4L,
+                    unitPriceMinor = savedProduct.sellingPriceMinor,
+                    unitCostMinor = savedProduct.purchasePriceMinor
+                )
+            )
+        )
+        assertTrue(overReturnResult.isFailure)
+        assertTrue(
+            overReturnResult.exceptionOrNull()?.message.orEmpty()
+                .contains("exceeds the remaining quantity sold", ignoreCase = true)
+        )
+        assertEquals(17L, firestore.collection("businesses")
+            .document(business.id)
+            .collection("sales")
+            .document(completedSale.id)
+            .get()
+            .await()
+            .getLong("refundedMinor"))
+        assertEquals(17L, firestore.collection("businesses")
+            .document(business.id)
+            .collection("products")
+            .document(prodId)
+            .get()
+            .await()
+            .getLong("stockQty"))
 
         val refundRequestKey = "refund_${UUID.randomUUID()}"
         withTimeout(TIMEOUT_MS) {
@@ -283,6 +329,164 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
             }
         }
         assertEquals(20L, restoredProducts.first { it.id == prodId }.stockQty)
+
+        val itemLevelSaleKey = "item_level_${UUID.randomUUID()}"
+        val itemLevelSale = withTimeout(TIMEOUT_MS) {
+            repo.completeSaleAtomic(
+                business = business,
+                branchId = profile.activeBranchId,
+                cashierName = "Alice Mushi",
+                cashierRole = "BUSINESS_OWNER",
+                customer = null,
+                cartItems = duplicateProductLines,
+                cartDiscountMinor = 0L,
+                cartDiscountPercent = 0,
+                payments = listOf(SplitPaymentEntry(PaymentMethod.CASH, totals.totalMinor)),
+                activeCashSessionId = null,
+                idempotencyKey = itemLevelSaleKey
+            ).getOrThrow()
+        }
+        val itemLevelCompletedSale = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeSales(business.id).first { list ->
+                list.any { it.idempotencyKey == itemLevelSaleKey }
+            }
+        }.first { it.idempotencyKey == itemLevelSaleKey }
+        assertTrue(itemLevelSale is SaleSubmissionResult.Synchronized)
+
+        val firstItemReturnKey = "item_return_${UUID.randomUUID()}"
+        val firstItemReturnLines = listOf(
+            ReturnLineItem(
+                productId = prodId,
+                name = savedProduct.name,
+                soldQty = 1L,
+                returnedQty = 1L,
+                unitPriceMinor = savedProduct.sellingPriceMinor,
+                unitCostMinor = savedProduct.purchasePriceMinor
+            ),
+            ReturnLineItem(
+                productId = prodId,
+                name = savedProduct.name,
+                soldQty = 2L,
+                returnedQty = 1L,
+                unitPriceMinor = savedProduct.sellingPriceMinor,
+                unitCostMinor = savedProduct.purchasePriceMinor
+            )
+        )
+        withTimeout(TIMEOUT_MS) {
+            repo.processRefundAtomic(
+                business = business,
+                sale = itemLevelCompletedSale,
+                refundAmountMinor = 6_000L,
+                reason = "Item-level return",
+                isExchange = false,
+                restoreInventory = false,
+                actorName = "Alice Mushi",
+                actorRole = "BUSINESS_OWNER",
+                idempotencyKey = firstItemReturnKey,
+                returnedItems = firstItemReturnLines
+            ).getOrThrow()
+        }
+        withTimeout(TIMEOUT_MS) {
+            repo.processRefundAtomic(
+                business = business,
+                sale = itemLevelCompletedSale,
+                refundAmountMinor = 6_000L,
+                reason = "Item-level return",
+                isExchange = false,
+                restoreInventory = false,
+                actorName = "Alice Mushi",
+                actorRole = "BUSINESS_OWNER",
+                idempotencyKey = firstItemReturnKey,
+                returnedItems = firstItemReturnLines
+            ).getOrThrow()
+        }
+        val changedItemReturnReplay = repo.processRefundAtomic(
+            business = business,
+            sale = itemLevelCompletedSale,
+            refundAmountMinor = 6_000L,
+            reason = "Item-level return",
+            isExchange = false,
+            restoreInventory = false,
+            actorName = "Alice Mushi",
+            actorRole = "BUSINESS_OWNER",
+            idempotencyKey = firstItemReturnKey,
+            returnedItems = firstItemReturnLines.mapIndexed { index, line ->
+                if (index == 1) line.copy(returnedQty = 2L) else line
+            }
+        )
+        assertTrue(changedItemReturnReplay.isFailure)
+        assertTrue(
+            changedItemReturnReplay.exceptionOrNull()?.message.orEmpty()
+                .contains("reused for a different request", ignoreCase = true)
+        )
+        val stockAfterFirstItemReturn = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeProducts(business.id).first { list ->
+                list.firstOrNull { it.id == prodId }?.stockQty == 19L
+            }
+        }
+        assertEquals(19L, stockAfterFirstItemReturn.first { it.id == prodId }.stockQty)
+
+        val duplicateItemReturn = repo.processRefundAtomic(
+            business = business,
+            sale = itemLevelCompletedSale,
+            refundAmountMinor = 3_000L,
+            reason = "Duplicate item-level return",
+            isExchange = false,
+            restoreInventory = false,
+            actorName = "Alice Mushi",
+            actorRole = "BUSINESS_OWNER",
+            returnedItems = listOf(
+                ReturnLineItem(
+                    productId = prodId,
+                    name = savedProduct.name,
+                    soldQty = 2L,
+                    returnedQty = 2L,
+                    unitPriceMinor = savedProduct.sellingPriceMinor,
+                    unitCostMinor = savedProduct.purchasePriceMinor
+                )
+            )
+        )
+        assertTrue(duplicateItemReturn.isFailure)
+        assertTrue(
+            duplicateItemReturn.exceptionOrNull()?.message.orEmpty()
+                .contains("exceeds the remaining quantity sold", ignoreCase = true)
+        )
+        assertEquals(19L, firestore.collection("businesses")
+            .document(business.id)
+            .collection("products")
+            .document(prodId)
+            .get()
+            .await()
+            .getLong("stockQty"))
+
+        withTimeout(TIMEOUT_MS) {
+            repo.processRefundAtomic(
+                business = business,
+                sale = itemLevelCompletedSale,
+                refundAmountMinor = 3_000L,
+                reason = "Final item-level return",
+                isExchange = false,
+                restoreInventory = false,
+                actorName = "Alice Mushi",
+                actorRole = "BUSINESS_OWNER",
+                returnedItems = listOf(
+                    ReturnLineItem(
+                        productId = prodId,
+                        name = savedProduct.name,
+                        soldQty = 2L,
+                        returnedQty = 1L,
+                        unitPriceMinor = savedProduct.sellingPriceMinor,
+                        unitCostMinor = savedProduct.purchasePriceMinor
+                    )
+                )
+            ).getOrThrow()
+        }
+        val restoredItemLevelProducts = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeProducts(business.id).first { list ->
+                list.firstOrNull { it.id == prodId }?.stockQty == 20L
+            }
+        }
+        assertEquals(20L, restoredItemLevelProducts.first { it.id == prodId }.stockQty)
 
         val journals = withTimeout(FLOW_TIMEOUT_MS) {
             repo.observeJournalEntries(business.id).first { list ->

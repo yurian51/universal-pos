@@ -2646,8 +2646,13 @@ class PosViewModel @AssistedInject constructor(
     }
 
     fun requeueOfflineSale(localId: String) {
+        val businessId = uiState.value.activeBusiness?.id.orEmpty()
+        if (businessId.isBlank()) {
+            notify("Select an active business before retrying an offline sale.")
+            return
+        }
         viewModelScope.launch {
-            repository.requeueOfflineSale(localId)
+            repository.requeueOfflineSale(localId, businessId)
                 .onSuccess {
                     notify("Transaction re-queued for sync")
                     if (!uiState.value.isOfflineMode) syncOfflineQueueNow()
@@ -2657,8 +2662,13 @@ class PosViewModel @AssistedInject constructor(
     }
 
     fun dismissOfflineQueueItem(localId: String) {
+        val businessId = uiState.value.activeBusiness?.id.orEmpty()
+        if (businessId.isBlank()) {
+            notify("Select an active business before clearing an offline sale.")
+            return
+        }
         viewModelScope.launch {
-            repository.dismissOfflineQueueItem(localId)
+            repository.dismissOfflineQueueItem(localId, businessId)
                 .onSuccess { notify("Offline queue entry cleared") }
                 .onFailure { notify(it.message ?: "Failed to clear offline entry") }
         }

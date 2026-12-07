@@ -657,6 +657,8 @@ service cloud.firestore {
              data.reason is string && data.reason.size() >= 2 && data.reason.size() <= 240 &&
              data.amountMinor is int && data.amountMinor > 0 &&
              data.isExchange is bool &&
+             (!data.keys().hasAny(['cumulativeReturnedItems']) ||
+              (data.cumulativeReturnedItems is list && data.cumulativeReturnedItems.size() <= 100)) &&
              isValidTimestamp(data.createdAt);
     }
 

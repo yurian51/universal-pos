@@ -2012,6 +2012,7 @@ private fun SyncAndOutboxDialog(
     onDismiss: () -> Unit
 ) {
     var syncTab by remember { mutableIntStateOf(0) }
+    var failedQueueItemToClear by remember { mutableStateOf<String?>(null) }
     val posColors = LocalPosColors.current
     val currency = state.activeBusiness?.currency ?: "TZS"
 
@@ -2053,8 +2054,15 @@ private fun SyncAndOutboxDialog(
                                     if (q.lastError.isNotBlank()) {
                                         Text(q.lastError, style = MaterialTheme.typography.labelSmall, color = posColors.warning)
                                     }
+                                    if (q.syncStatus == space.altavox.data.local.OfflineSyncStates.RECONCILIATION_REQUIRED) {
+                                        Text(
+                                            "Reconciliation required. Verify transaction, payment, stock, and server records before taking further action. This item is retained.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = posColors.warning
+                                        )
+                                    }
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        if (q.syncStatus != "SYNCHRONIZED") {
+                                        if (space.altavox.data.local.OfflineSyncStates.canManuallyRetrySale(q.syncStatus)) {
                                             TextButton(
                                                 onClick = { onRetryQueueItem(q.localId) },
                                                 modifier = Modifier.testTag("retry_offline_${q.localId}")
@@ -2062,12 +2070,18 @@ private fun SyncAndOutboxDialog(
                                                 Text("Retry")
                                             }
                                         }
-                                        if (q.syncStatus == "SYNCHRONIZED" || q.syncStatus == "RECONCILIATION_REQUIRED" || q.syncStatus == "FAILED") {
+                                        if (space.altavox.data.local.OfflineSyncStates.canDismissSale(q.syncStatus)) {
                                             TextButton(
-                                                onClick = { onDismissQueueItem(q.localId) },
+                                                onClick = {
+                                                    if (q.syncStatus == "FAILED") {
+                                                        failedQueueItemToClear = q.localId
+                                                    } else {
+                                                        onDismissQueueItem(q.localId)
+                                                    }
+                                                },
                                                 modifier = Modifier.testTag("dismiss_offline_${q.localId}")
                                             ) {
-                                                Text(if (q.syncStatus == "SYNCHRONIZED") "Clear" else "Acknowledge")
+                                                Text(if (q.syncStatus == "FAILED") "Remove" else "Clear")
                                             }
                                         }
                                     }
@@ -2102,4 +2116,29 @@ private fun SyncAndOutboxDialog(
             TextButton(onClick = onDismiss) { Text("Close") }
         }
     )
+
+    failedQueueItemToClear?.let { localId ->
+        AlertDialog(
+            onDismissRequest = { failedQueueItemToClear = null },
+            title = { Text("Remove failed offline sale?") },
+            text = {
+                Text("This permanently removes the failed sale from this device's recovery queue. It cannot be removed while reconciliation is required.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDismissQueueItem(localId)
+                        failedQueueItemToClear = null
+                    }
+                ) {
+                    Text("Remove")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { failedQueueItemToClear = null }) {
+                    Text("Keep")
+                }
+            }
+        )
+    }
 }

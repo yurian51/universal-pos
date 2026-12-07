@@ -83,8 +83,18 @@ interface OfflineSaleQueueDao {
     @Query("UPDATE offline_sale_queue SET syncStatus = 'SYNCHRONIZED', receiptNumber = :serverReceiptNumber, retryCount = :retryCount, lastError = '' WHERE localId = :localId")
     suspend fun markSynchronized(localId: String, serverReceiptNumber: String, retryCount: Int)
 
-    @Query("DELETE FROM offline_sale_queue WHERE localId = :localId")
-    suspend fun deleteById(localId: String)
+    @Query(
+        "UPDATE offline_sale_queue SET syncStatus = 'QUEUED', retryCount = 0, lastError = 'Queued manually for retry' " +
+            "WHERE localId = :localId AND businessId = :businessId " +
+            "AND syncStatus IN ('QUEUED', 'PENDING', 'FAILED', 'FAILED_RETRYABLE')"
+    )
+    suspend fun requeueForRetry(localId: String, businessId: String): Int
+
+    @Query(
+        "DELETE FROM offline_sale_queue WHERE localId = :localId AND businessId = :businessId " +
+            "AND syncStatus IN ('SYNCHRONIZED', 'VERIFIED', 'FAILED')"
+    )
+    suspend fun dismissResolvedItem(localId: String, businessId: String): Int
 }
 
 @Dao
