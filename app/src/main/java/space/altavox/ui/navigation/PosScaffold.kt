@@ -97,6 +97,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -193,15 +194,17 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class NavGroup(val title: String) {
-    ADMIN("SUPER ADMIN"),
-    WORKSPACE("WORKSPACE"),
-    COMMERCE("COMMERCE"),
-    OPERATIONS("OPERATIONS"),
-    FINANCE("FINANCE"),
-    INTELLIGENCE("INTELLIGENCE"),
-    COMMUNICATION("COMMUNICATION"),
-    PLATFORM("PLATFORM")
+enum class NavGroup(val titleEn: String, val titleSw: String) {
+    ADMIN("SUPER ADMIN", "ADMIN MKUU"),
+    WORKSPACE("WORKSPACE", "BIASHARA"),
+    COMMERCE("COMMERCE", "BIASHARA NA MAUZO"),
+    OPERATIONS("OPERATIONS", "SHUGHULI"),
+    FINANCE("FINANCE", "FEDHA"),
+    INTELLIGENCE("INTELLIGENCE", "UCHAMBUZI"),
+    COMMUNICATION("COMMUNICATION", "MAWASILIANO"),
+    PLATFORM("PLATFORM", "JUKWAA");
+
+    fun localizedTitle(language: String): String = if (language == "sw") titleSw else titleEn
 }
 
 enum class PosNavDestination(
@@ -607,6 +610,11 @@ fun PosAppScaffold(
                     activeDest = activeDest,
                     isPlatformAdmin = state.isPlatformAdmin,
                     labelFor = ::labelFor,
+                    language = state.language,
+                    workspaceName = state.activeBusiness?.name ?: "Universal POS",
+                    branchName = state.activeBranch?.name.orEmpty(),
+                    workspaceLogoBase64 = state.activeBusiness?.logoBase64.orEmpty(),
+                    workspaceLogoUrl = state.activeBusiness?.logoUrl.orEmpty(),
                     onSelect = { dest ->
                         activeDest = dest
                         scope.launch { drawerState.close() }
@@ -1287,6 +1295,11 @@ fun PosAppScaffold(
                             activeDest = activeDest,
                             isPlatformAdmin = state.isPlatformAdmin,
                             labelFor = ::labelFor,
+                            language = state.language,
+                            workspaceName = state.activeBusiness?.name ?: "Universal POS",
+                            branchName = state.activeBranch?.name.orEmpty(),
+                            workspaceLogoBase64 = state.activeBusiness?.logoBase64.orEmpty(),
+                            workspaceLogoUrl = state.activeBusiness?.logoUrl.orEmpty(),
                             onSelect = { activeDest = it },
                             modifier = Modifier.width(224.dp).fillMaxHeight()
                         )
@@ -1788,10 +1801,17 @@ private fun GroupedNavigationSidebar(
     activeDest: PosNavDestination,
     isPlatformAdmin: Boolean,
     labelFor: (PosNavDestination) -> String,
+    language: String,
+    workspaceName: String,
+    branchName: String,
+    workspaceLogoBase64: String,
+    workspaceLogoUrl: String,
     onSelect: (PosNavDestination) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val posColors = LocalPosColors.current
+    var navigationSearch by remember { mutableStateOf("") }
+    val normalizedSearch = navigationSearch.trim()
     var expandedGroups by remember(activeDest.group, isPlatformAdmin) {
         mutableStateOf(
             NavGroup.entries.associateWith { group ->
@@ -1799,6 +1819,17 @@ private fun GroupedNavigationSidebar(
             }
         )
     }
+    val visibleGroups = NavGroup.entries
+        .filter { it != NavGroup.ADMIN || isPlatformAdmin }
+        .mapNotNull { group ->
+            val items = PosNavDestination.entries.filter { destination ->
+                destination.group == group &&
+                    (normalizedSearch.isBlank() ||
+                        labelFor(destination).contains(normalizedSearch, ignoreCase = true) ||
+                        destination.shortTitle.contains(normalizedSearch, ignoreCase = true))
+            }
+            group.takeIf { items.isNotEmpty() }?.let { it to items }
+        }
     Column(
         modifier = modifier
             .background(MaterialTheme.colorScheme.surface)
@@ -1816,6 +1847,43 @@ private fun GroupedNavigationSidebar(
                 fontWeight = FontWeight.ExtraBold,
                 color = MaterialTheme.colorScheme.onSurface
             )
+            Surface(
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant
+            ) {
+                Row(
+                    modifier = Modifier.padding(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    BusinessLogoBadge(
+                        logoBase64 = workspaceLogoBase64,
+                        logoUrl = workspaceLogoUrl,
+                        businessName = workspaceName,
+                        sizeDp = 38.dp
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            workspaceName,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            branchName.ifBlank { if (language == "sw") "Hakuna tawi" else "No branch selected" },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
             if (isPlatformAdmin) {
                 Surface(
                     shape = RoundedCornerShape(8.dp),
@@ -1830,31 +1898,50 @@ private fun GroupedNavigationSidebar(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
-            } else {
-                Text(
-                    text = "BUSINESS WORKSPACE",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = posColors.mutedText
-                )
             }
         }
         HorizontalDivider(color = posColors.border, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
-        NavGroup.entries.filter { it != NavGroup.ADMIN || isPlatformAdmin }.forEach { group ->
-            val items = PosNavDestination.entries.filter { it.group == group }
-            if (items.isNotEmpty()) {
-                val isExpanded = expandedGroups[group] ?: true
+        OutlinedTextField(
+            value = navigationSearch,
+            onValueChange = { navigationSearch = it },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp).testTag("navigation_drawer_search"),
+            singleLine = true,
+            label = { Text(if (language == "sw") "Tafuta sehemu" else "Search navigation") },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            trailingIcon = {
+                if (navigationSearch.isNotBlank()) {
+                    IconButton(onClick = { navigationSearch = "" }) {
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = if (language == "sw") "Futa utafutaji" else "Clear search"
+                        )
+                    }
+                }
+            }
+        )
+        if (normalizedSearch.isNotBlank() && visibleGroups.isEmpty()) {
+            Text(
+                if (language == "sw") "Hakuna sehemu iliyopatikana." else "No matching destinations.",
+                style = MaterialTheme.typography.bodySmall,
+                color = posColors.mutedText,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp).testTag("navigation_drawer_empty")
+            )
+        }
+        visibleGroups.forEach { (group, items) ->
+                val isExpanded = normalizedSearch.isNotBlank() || (expandedGroups[group] ?: true)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
-                        .clickable { expandedGroups = expandedGroups + (group to !isExpanded) }
+                        .clickable(enabled = normalizedSearch.isBlank(), role = Role.Button) {
+                            expandedGroups = expandedGroups + (group to !isExpanded)
+                        }
                         .testTag("nav_group_${group.name.lowercase()}"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = group.title,
+                        text = group.localizedTitle(language),
                         style = MaterialTheme.typography.labelSmall,
                         color = if (items.any { it == activeDest }) MaterialTheme.colorScheme.primary else posColors.mutedText,
                         fontWeight = FontWeight.Bold,
@@ -1862,7 +1949,11 @@ private fun GroupedNavigationSidebar(
                     )
                     Icon(
                         imageVector = if (isExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                        contentDescription = if (isExpanded) "Collapse ${group.title}" else "Expand ${group.title}",
+                        contentDescription = if (language == "sw") {
+                            if (isExpanded) "Funga ${group.localizedTitle(language)}" else "Panua ${group.localizedTitle(language)}"
+                        } else {
+                            if (isExpanded) "Collapse ${group.localizedTitle(language)}" else "Expand ${group.localizedTitle(language)}"
+                        },
                         tint = posColors.mutedText,
                         modifier = Modifier.padding(end = 6.dp).size(18.dp)
                     )
@@ -1875,14 +1966,22 @@ private fun GroupedNavigationSidebar(
                         border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)) else null,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onSelect(dest) }
+                            .selectable(selected = selected, onClick = { onSelect(dest) }, role = Role.Button)
+                            .heightIn(min = 48.dp)
                             .testTag("nav_dest_${dest.name}")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .height(24.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
+                            )
                             Icon(
                                 imageVector = dest.icon,
                                 contentDescription = labelFor(dest),
@@ -1898,7 +1997,6 @@ private fun GroupedNavigationSidebar(
                         }
                     }
                 }
-            }
         }
     }
 }
