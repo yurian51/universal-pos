@@ -1528,7 +1528,10 @@ fun PosAppScaffold(
                                 prefs = prefs,
                                 prefsStore = prefsStore,
                                 onOpenAbout = { activeDest = PosNavDestination.ABOUT },
-                                onOpenInvoiceTemplates = { activeDest = PosNavDestination.INVOICE_TEMPLATES }
+                                onOpenInvoiceTemplates = { activeDest = PosNavDestination.INVOICE_TEMPLATES },
+                                onOpenCreativeStudio = { activeDest = PosNavDestination.CREATIVE_STUDIO },
+                                onOpenCertificateStudio = { activeDest = PosNavDestination.CERTIFICATE_STUDIO },
+                                onOpenBusinessProfile = { activeDest = PosNavDestination.BUSINESS_PROFILE }
                             )
                             PosNavDestination.INVOICE_TEMPLATES -> InvoiceTemplateSelectionScreen(
                                 state = state,
