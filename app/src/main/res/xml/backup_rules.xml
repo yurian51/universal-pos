@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Local POS data can contain unsynchronized financial records and is not backed up. -->
+<!-- Automatic OS backups exclude local POS data; encrypted portable archives are user-exported separately. -->
 <full-backup-content>
     <exclude domain="root" path="." />
     <exclude domain="file" path="." />

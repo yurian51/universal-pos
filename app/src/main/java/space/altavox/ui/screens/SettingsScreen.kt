@@ -4290,7 +4290,12 @@ private fun SecurityPrinterBackupTab(
                             portableBackupPassword = ""
                             showPortableBackupDialog = true
                         }
-                    ) { Text("Portable Export") }
+                    ) {
+                        Text(
+                            if (state.language == "sw") "Backup salama kwenda Google Drive"
+                            else "Encrypted Backup to Google Drive"
+                        )
+                    }
                     OutlinedButton(
                         onClick = {
                             portableBackupMode = "RESTORE"
@@ -4512,10 +4517,34 @@ private fun SecurityPrinterBackupTab(
                 showPortableBackupDialog = false
                 portableBackupPassword = ""
             },
-            title = { Text(if (portableBackupMode == "EXPORT") "Create Portable Backup" else "Restore Portable Backup") },
+            title = {
+                Text(
+                    if (portableBackupMode == "EXPORT") {
+                        if (state.language == "sw") "Tengeneza Backup Salama"
+                        else "Create Encrypted Backup"
+                    } else {
+                        if (state.language == "sw") "Rejesha Portable Backup"
+                        else "Restore Portable Backup"
+                    }
+                )
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Use a password with at least 12 characters. The password is never stored and cannot be recovered if lost.")
+                    Text(
+                        if (portableBackupMode == "EXPORT") {
+                            if (state.language == "sw") {
+                                "Hii huunda nakala iliyosimbwa ya database ya biashara. Tumia password yenye angalau herufi 12; haijahifadhiwa na haiwezi kurejeshwa ukisahau. Baada ya kuendelea, chagua Google Drive kwenye file picker. Hii ni backup ya mkono, si sync ya moja kwa moja."
+                            } else {
+                                "This creates an encrypted snapshot of the business database. Use a password with at least 12 characters; it is never stored and cannot be recovered if lost. Choose Google Drive in the next file picker to save it. This is a manual backup, not automatic sync."
+                            }
+                        } else {
+                            if (state.language == "sw") {
+                                "Chagua archive ya .upos kutoka Google Drive au eneo lingine, kisha tumia password ileile uliyoweka wakati wa kuitengeneza."
+                            } else {
+                                "Choose the .upos archive from Google Drive or another location, then enter the same password used to create it."
+                            }
+                        }
+                    )
                     OutlinedTextField(
                         value = portableBackupPassword,
                         onValueChange = { portableBackupPassword = it.take(128) },
@@ -4538,7 +4567,17 @@ private fun SecurityPrinterBackupTab(
                             portableRestoreLauncher.launch(arrayOf("application/octet-stream", "application/x-universal-pos-backup", "*/*"))
                         }
                     }
-                ) { Text(if (portableBackupMode == "EXPORT") "Create Archive" else "Choose Archive") }
+                ) {
+                    Text(
+                        if (portableBackupMode == "EXPORT") {
+                            if (state.language == "sw") "Chagua eneo la kuhifadhi"
+                            else "Choose Save Location"
+                        } else {
+                            if (state.language == "sw") "Chagua Archive"
+                            else "Choose Archive"
+                        }
+                    )
+                }
             },
             dismissButton = {
                 TextButton(onClick = {

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Keep local POS data out of both cloud backups and device transfers. -->
+<!-- Keep automatic cloud backups and device transfers from copying local POS data. -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="root" path="." />
