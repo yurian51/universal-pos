@@ -10,6 +10,7 @@ import space.altavox.R
 import space.altavox.data.local.CachedCustomerEntity
 import space.altavox.data.local.CachedProductEntity
 import space.altavox.data.local.OfflineExpenseQueueEntity
+import space.altavox.data.local.OfflineExpenseQueueDao
 import space.altavox.data.local.OfflineSaleQueueEntity
 import space.altavox.data.local.OfflineSyncStates
 import space.altavox.data.local.OutboxEventEntity
@@ -83,6 +84,8 @@ import com.google.firebase.functions.FirebaseFunctionsException
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
@@ -126,6 +129,11 @@ data class SyncRunSummary(
     val syncedCount: Int,
     val failedCount: Int,
     val reconciliationCount: Int
+)
+
+data class OfflineExpenseSyncSummary(
+    val syncedCount: Int,
+    val failedCount: Int
 )
 
 data class TenantDiagnosticsSummary(
@@ -192,6 +200,8 @@ class PosRepository(
     private val appContext: Context? = null,
     private val localEventBus: space.altavox.data.automation.LocalEventBus? = null
 ) {
+    private val offlineExpenseSyncMutex = Mutex()
+
     private fun validateLocationCoordinates(latitude: Double?, longitude: Double?, accuracyMeters: Double?) {
         require((latitude == null) == (longitude == null)) { "Latitude and longitude must be provided together." }
         require(latitude == null || latitude.isFinite() && latitude in -90.0..90.0) { "Latitude must be between -90 and 90." }
@@ -6023,56 +6033,127 @@ class PosRepository(
         business: Business,
         actorName: String,
         actorRole: String
-    ): Int {
-        val dao = localDb?.offlineExpenseQueueDao() ?: return 0
-        val pending = dao.getPendingExpenses(business.id)
-        var synced = 0
-        for (entry in pending) {
-            val itemsList = runCatching {
-                val arr = JSONArray(entry.billedItemsJson)
-                (0 until arr.length()).map { i ->
-                    val obj = arr.getJSONObject(i)
-                    mapOf<String, Any>(
-                        "name" to obj.optString("name", ""),
-                        "qty" to obj.optLong("qty", 1L),
-                        "rateMinor" to obj.optLong("rateMinor", 0L),
-                        "amountMinor" to obj.optLong("amountMinor", 0L)
-                    )
+    ): OfflineExpenseSyncSummary {
+        return offlineExpenseSyncMutex.withLock {
+            val dao = localDb?.offlineExpenseQueueDao()
+                ?: throw IllegalStateException("Local offline expense database is not initialized.")
+            dao.recoverInterruptedUploads(business.id)
+            val pending = dao.getPendingExpenses(business.id)
+            var synced = 0
+            var failed = 0
+            for (entry in pending) {
+                if (dao.markSyncing(entry.localId, business.id) != 1) continue
+                val result = syncOfflineExpenseEntry(business, entry, actorName, actorRole, dao)
+                if (result.isSuccess) {
+                    synced++
+                } else {
+                    failed++
                 }
-            }.getOrDefault(emptyList())
-            val res = recordExpense(
-                business = business,
-                branchId = entry.branchId,
-                title = entry.title,
-                category = entry.category,
-                amountMinor = entry.amountMinor,
-                paymentMethod = entry.paymentMethod,
-                notes = entry.notes,
-                actorName = actorName,
-                actorRole = actorRole,
-                idempotencyKey = entry.localId,
-                expenseNumber = entry.expenseNumber,
-                expenseDateIso = entry.expenseDateIso,
-                expenseTimeLabel = entry.expenseTimeLabel,
-                firmName = entry.firmName,
-                taxEnabled = entry.taxEnabled,
-                taxMinor = entry.taxMinor,
-                billedItems = itemsList,
-                isOfflineMode = false
-            )
-            if (res.isSuccess) {
-                dao.updateSyncState(entry.localId, OfflineSyncStates.SYNCHRONIZED, entry.retryCount + 1, "")
-                synced++
-            } else {
-                dao.updateSyncState(
-                    entry.localId,
-                    OfflineSyncStates.FAILED_RETRYABLE,
-                    entry.retryCount + 1,
-                    res.exceptionOrNull()?.message ?: "Sync failed"
+            }
+            OfflineExpenseSyncSummary(syncedCount = synced, failedCount = failed)
+        }
+    }
+
+    suspend fun retryOfflineExpense(
+        business: Business,
+        localId: String,
+        actorName: String,
+        actorRole: String
+    ): Result<Unit> {
+        return try {
+            offlineExpenseSyncMutex.withLock {
+                val dao = localDb?.offlineExpenseQueueDao()
+                    ?: throw IllegalStateException("Local offline expense database is not initialized.")
+                dao.recoverInterruptedUploads(business.id)
+                val entry = dao.findForBusiness(localId, business.id)
+                    ?: throw IllegalArgumentException("Offline expense was not found for the active business.")
+                check(OfflineSyncStates.canManuallyRetryExpense(entry.syncStatus)) {
+                    "Expense is not eligible for retry in state ${entry.syncStatus}."
+                }
+                check(dao.markSyncing(localId, business.id) == 1) {
+                    "Expense is already syncing or no longer eligible for retry."
+                }
+                syncOfflineExpenseEntry(business, entry, actorName, actorRole, dao)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    private suspend fun syncOfflineExpenseEntry(
+        business: Business,
+        entry: OfflineExpenseQueueEntity,
+        actorName: String,
+        actorRole: String,
+        dao: OfflineExpenseQueueDao
+    ): Result<Unit> {
+        val billedItems = try {
+            val arr = JSONArray(entry.billedItemsJson)
+            (0 until arr.length()).map { index ->
+                val obj = arr.getJSONObject(index)
+                mapOf<String, Any>(
+                    "name" to obj.optString("name", ""),
+                    "qty" to obj.optLong("qty", 1L),
+                    "rateMinor" to obj.optLong("rateMinor", 0L),
+                    "amountMinor" to obj.optLong("amountMinor", 0L)
                 )
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            val message = "Offline expense details are invalid and require review: ${error.message ?: "invalid item data"}"
+            dao.updateSyncState(
+                entry.localId,
+                business.id,
+                OfflineSyncStates.FAILED_PERMANENT,
+                entry.retryCount,
+                message
+            )
+            return Result.failure(IllegalArgumentException(message, error))
         }
-        return synced
+
+        val result = recordExpense(
+            business = business,
+            branchId = entry.branchId,
+            title = entry.title,
+            category = entry.category,
+            amountMinor = entry.amountMinor,
+            paymentMethod = entry.paymentMethod,
+            notes = entry.notes,
+            actorName = actorName,
+            actorRole = actorRole,
+            idempotencyKey = entry.localId,
+            expenseNumber = entry.expenseNumber,
+            expenseDateIso = entry.expenseDateIso,
+            expenseTimeLabel = entry.expenseTimeLabel,
+            firmName = entry.firmName,
+            taxEnabled = entry.taxEnabled,
+            taxMinor = entry.taxMinor,
+            billedItems = billedItems,
+            isOfflineMode = false
+        )
+        return if (result.isSuccess) {
+            dao.updateSyncState(
+                entry.localId,
+                business.id,
+                OfflineSyncStates.SYNCHRONIZED,
+                entry.retryCount + 1,
+                ""
+            )
+            Result.success(Unit)
+        } else {
+            val error = result.exceptionOrNull() ?: IllegalStateException("Expense synchronization failed.")
+            dao.updateSyncState(
+                entry.localId,
+                business.id,
+                OfflineSyncStates.FAILED_RETRYABLE,
+                entry.retryCount + 1,
+                error.message ?: "Expense synchronization failed."
+            )
+            Result.failure(error)
+        }
     }
 
     suspend fun openCashSession(

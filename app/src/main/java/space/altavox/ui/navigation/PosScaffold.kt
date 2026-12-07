@@ -134,15 +134,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import space.altavox.data.local.OfflineSyncStates
 import space.altavox.data.security.PosLocalPreferences
 import space.altavox.data.security.PosPreferencesStore
 import space.altavox.domain.engines.ScannedCodeKind
 import space.altavox.domain.engines.ScannedCodeParser
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.model.NotificationSeverity
+import space.altavox.domain.model.PosPermission
+import space.altavox.domain.model.RolePermissionMatrix
 import space.altavox.ui.PosUiState
 import space.altavox.ui.PosViewModel
+import space.altavox.ui.automation.AutomationViewModel
 import space.altavox.ui.components.BusinessLogoBadge
 import space.altavox.ui.components.SyncStatusBar
 import space.altavox.ui.components.SyncStatusKind
@@ -1677,6 +1682,7 @@ fun PosAppScaffold(
             outboxEvents = engineState.outboxEvents,
             onToggleOffline = { viewModel.toggleOfflineMode(it) },
             onSyncNow = { viewModel.syncOfflineQueueNow() },
+            onRetryExpense = { viewModel.retryOfflineExpense(it) },
             onRetryQueueItem = { viewModel.requeueOfflineSale(it) },
             onDismissQueueItem = { viewModel.dismissOfflineQueueItem(it) },
             onDismiss = { showSyncQueueDialog = false }
@@ -2007,14 +2013,43 @@ private fun SyncAndOutboxDialog(
     outboxEvents: List<space.altavox.data.local.OutboxEventEntity>,
     onToggleOffline: (Boolean) -> Unit,
     onSyncNow: () -> Unit,
+    onRetryExpense: (String) -> Unit,
     onRetryQueueItem: (String) -> Unit,
     onDismissQueueItem: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     var syncTab by remember { mutableIntStateOf(0) }
     var failedQueueItemToClear by remember { mutableStateOf<String?>(null) }
+    var outboxEventToReplay by remember { mutableStateOf<space.altavox.data.local.OutboxEventEntity?>(null) }
+    val automationViewModel: AutomationViewModel = hiltViewModel()
     val posColors = LocalPosColors.current
     val currency = state.activeBusiness?.currency ?: "TZS"
+    val canManageAutomation = RolePermissionMatrix.hasPermission(
+        state.activeMember,
+        PosPermission.MANAGE_MARKETPLACE
+    )
+    val pendingOutboxEvents = remember(outboxEvents) {
+        outboxEvents.filter { it.status != "ACKED" }
+    }
+    val offlineExpensesByPriority = remember(state.offlineExpenses) {
+        state.offlineExpenses.sortedBy {
+            it.syncStatus == space.altavox.data.local.OfflineSyncStates.SYNCHRONIZED ||
+                it.syncStatus == space.altavox.data.local.OfflineSyncStates.VERIFIED
+        }
+    }
+    val offlineSalesByPriority = remember(state.offlineQueue) {
+        state.offlineQueue.sortedBy {
+            it.syncStatus == space.altavox.data.local.OfflineSyncStates.SYNCHRONIZED ||
+                it.syncStatus == space.altavox.data.local.OfflineSyncStates.VERIFIED
+        }
+    }
+    LaunchedEffect(state.activeBusiness?.id, state.activeBranch?.id, outboxEvents) {
+        automationViewModel.bindTenant(
+            state.activeBusiness?.id.orEmpty(),
+            state.activeBranch?.id.orEmpty(),
+            outboxEvents
+        )
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -2030,23 +2065,52 @@ private fun SyncAndOutboxDialog(
                     Switch(checked = state.isOfflineMode, onCheckedChange = onToggleOffline)
                 }
                 TabRow(selectedTabIndex = syncTab) {
-                    val queueCount = state.offlineQueue.size + state.offlineExpenses.size
+                    val queueCount = offlineSalesByPriority.count {
+                        it.syncStatus != OfflineSyncStates.SYNCHRONIZED && it.syncStatus != OfflineSyncStates.VERIFIED
+                    } + if (state.hasPermission(PosPermission.ACCESS_FINANCIALS)) {
+                        offlineExpensesByPriority.count {
+                            it.syncStatus != OfflineSyncStates.SYNCHRONIZED && it.syncStatus != OfflineSyncStates.VERIFIED
+                        }
+                    } else 0
                     Tab(selected = syncTab == 0, onClick = { syncTab = 0 }, text = { Text("Queue ($queueCount)") })
-                    Tab(selected = syncTab == 1, onClick = { syncTab = 1 }, text = { Text("Outbox (${outboxEvents.size})") })
+                    Tab(
+                        selected = syncTab == 1,
+                        onClick = { syncTab = 1 },
+                        text = { Text("Outbox (${if (canManageAutomation) pendingOutboxEvents.size else 0})") }
+                    )
                 }
                 if (syncTab == 0) {
                     if (state.offlineQueue.isEmpty() && state.offlineExpenses.isEmpty()) {
                         Text("All offline sales & expenses are synchronized.", style = MaterialTheme.typography.bodySmall)
                     } else {
-                        state.offlineExpenses.take(6).forEach { exp ->
-                            Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text("${exp.expenseNumber} • Expense: ${exp.title}", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
-                                    Text("${MoneyFormatter.format(exp.amountMinor, currency)} • State: ${exp.syncStatus}", style = MaterialTheme.typography.labelSmall)
+                        if (state.hasPermission(PosPermission.ACCESS_FINANCIALS)) {
+                            offlineExpensesByPriority.take(6).forEach { exp ->
+                                Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
+                                    Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text("${exp.expenseNumber} • Expense: ${exp.title}", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+                                        Text("${MoneyFormatter.format(exp.amountMinor, currency)} • State: ${exp.syncStatus}", style = MaterialTheme.typography.labelSmall)
+                                        if (exp.lastError.isNotBlank()) {
+                                            Text(exp.lastError, style = MaterialTheme.typography.labelSmall, color = posColors.warning)
+                                        }
+                                        if (space.altavox.data.local.OfflineSyncStates.canManuallyRetryExpense(exp.syncStatus)) {
+                                            TextButton(
+                                                onClick = { onRetryExpense(exp.localId) },
+                                                enabled = !state.isOfflineMode && !state.isSyncingQueue,
+                                                modifier = Modifier.testTag("retry_offline_expense_${exp.localId}")
+                                            ) {
+                                                Text("Retry expense")
+                                            }
+                                        }
+                                    }
                                 }
                             }
+                        } else if (state.offlineExpenses.isNotEmpty()) {
+                            Text(
+                                "Expense recovery requires the ACCESS_FINANCIALS permission.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
                         }
-                        state.offlineQueue.take(12).forEach { q ->
+                        offlineSalesByPriority.take(12).forEach { q ->
                             Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text("${q.receiptNumber} • ${MoneyFormatter.format(q.totalMinor, currency)}", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
@@ -2090,14 +2154,30 @@ private fun SyncAndOutboxDialog(
                         }
                     }
                 } else {
-                    if (outboxEvents.isEmpty()) {
-                        Text("No local outbox events logged.", style = MaterialTheme.typography.bodySmall)
+                    if (!canManageAutomation) {
+                        Text(
+                            "Automation recovery requires the MANAGE_MARKETPLACE permission.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    } else if (pendingOutboxEvents.isEmpty()) {
+                        Text("No pending or failed automation events.", style = MaterialTheme.typography.bodySmall)
                     } else {
-                        outboxEvents.take(10).forEach { ev ->
+                        pendingOutboxEvents.take(12).forEach { ev ->
                             Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(8.dp)) {
                                     Text("${ev.eventType} • ${ev.status}", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
                                     Text("Corr: ${ev.correlationId} • v${ev.payloadVersion} • Retries: ${ev.retryCount}", style = MaterialTheme.typography.labelSmall)
+                                    if (ev.lastError.isNotBlank()) {
+                                        Text(ev.lastError, style = MaterialTheme.typography.labelSmall, color = posColors.warning)
+                                    }
+                                    if (OfflineSyncStates.canReplayOutbox(ev.status)) {
+                                        TextButton(
+                                            onClick = { outboxEventToReplay = ev },
+                                            modifier = Modifier.testTag("replay_outbox_${ev.id}")
+                                        ) {
+                                            Text("Review & replay")
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -2106,10 +2186,15 @@ private fun SyncAndOutboxDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onSyncNow) {
+            TextButton(
+                onClick = {
+                    if (syncTab == 0) onSyncNow() else automationViewModel.flushOutbox(state.activeMember, state.isOfflineMode)
+                },
+                enabled = syncTab == 0 || canManageAutomation
+            ) {
                 Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("Sync Now")
+                Text(if (syncTab == 0) "Sync Now" else "Flush Outbox")
             }
         },
         dismissButton = {
@@ -2137,6 +2222,34 @@ private fun SyncAndOutboxDialog(
             dismissButton = {
                 TextButton(onClick = { failedQueueItemToClear = null }) {
                     Text("Keep")
+                }
+            }
+        )
+    }
+
+    outboxEventToReplay?.let { event ->
+        AlertDialog(
+            onDismissRequest = { outboxEventToReplay = null },
+            title = { Text("Replay failed business event?") },
+            text = {
+                Text(
+                    "${event.eventType} (${event.status}) will be sent again to the configured automation endpoint. " +
+                        "Confirm that the downstream workflow can safely process correlation ${event.correlationId}."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        automationViewModel.replayDeadLetter(state.activeMember, event.id)
+                        outboxEventToReplay = null
+                    }
+                ) {
+                    Text("Replay")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { outboxEventToReplay = null }) {
+                    Text("Cancel")
                 }
             }
         )

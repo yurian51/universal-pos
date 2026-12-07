@@ -71,7 +71,11 @@ interface EventDao {
         nextAttemptEpochMs: Long
     )
 
-    @Query("UPDATE outbox_events SET status = 'QUEUED', retryCount = 0, lastError = '', nextAttemptEpochMs = 0 WHERE id = :eventId AND businessId = :businessId")
+    @Query(
+        "UPDATE outbox_events SET status = 'QUEUED', retryCount = 0, lastError = '', nextAttemptEpochMs = 0 " +
+            "WHERE id = :eventId AND businessId = :businessId " +
+            "AND status IN ('DEAD_LETTER', 'FAILED_PERMANENT')"
+    )
     suspend fun requeueForReplay(eventId: String, businessId: String): Int
 
     @Query("DELETE FROM outbox_events WHERE businessId = :businessId AND status = 'ACKED' AND createdEpochMs < :beforeEpochMs")

@@ -64,10 +64,32 @@ class AppDatabaseV9MigrationTest {
             syncStatus = OfflineSyncStates.QUEUED
         )
         dao.upsert(entry)
+        val otherTenantEntry = entry.copy(localId = "exp_loc_other", businessId = "biz_2")
+        dao.upsert(otherTenantEntry)
         assertEquals(1, dao.observeExpenses("biz_1").first().size)
         assertEquals(1, dao.getPendingExpenses("biz_1").size)
+        assertEquals(entry, dao.findForBusiness("exp_loc_1", "biz_1"))
+        assertEquals(null, dao.findForBusiness("exp_loc_1", "other_biz"))
+        assertEquals(1, dao.markSyncing("exp_loc_other", "biz_2"))
 
-        dao.updateSyncState("exp_loc_1", OfflineSyncStates.VERIFIED, 0, "")
+        assertEquals(1, dao.markSyncing("exp_loc_1", "biz_1"))
+        assertEquals(0, dao.markSyncing("exp_loc_1", "biz_1"))
+        assertTrue(dao.getPendingExpenses("biz_1").isEmpty())
+        assertEquals(1, dao.recoverInterruptedUploads("biz_1"))
+        assertEquals(
+            OfflineSyncStates.UPLOADING,
+            dao.findForBusiness("exp_loc_other", "biz_2")?.syncStatus
+        )
+        assertEquals(OfflineSyncStates.FAILED_RETRYABLE, dao.getPendingExpenses("biz_1").single().syncStatus)
+        assertEquals(
+            0,
+            dao.updateSyncState("exp_loc_1", "biz_2", OfflineSyncStates.SYNCHRONIZED, 1, "")
+        )
+        assertEquals(1, dao.markSyncing("exp_loc_1", "biz_1"))
+        assertEquals(
+            1,
+            dao.updateSyncState("exp_loc_1", "biz_1", OfflineSyncStates.SYNCHRONIZED, 1, "")
+        )
         assertTrue(dao.getPendingExpenses("biz_1").isEmpty())
 
         dao.deleteById("exp_loc_1")

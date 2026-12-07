@@ -13,6 +13,7 @@ object OfflineSyncStates {
     const val RECONCILIATION_REQUIRED = "RECONCILIATION_REQUIRED"
     const val FAILED_RETRYABLE = "FAILED_RETRYABLE"
     const val FAILED_PERMANENT = "FAILED_PERMANENT"
+    const val DEAD_LETTER = "DEAD_LETTER"
     const val CONFLICT_REQUIRES_REVIEW = "CONFLICT_REQUIRES_REVIEW"
     // Legacy compatibility labels preserved
     const val PENDING = "PENDING"
@@ -24,6 +25,12 @@ object OfflineSyncStates {
 
     fun canDismissSale(status: String): Boolean =
         status in setOf(SYNCHRONIZED, VERIFIED, FAILED)
+
+    fun canReplayOutbox(status: String): Boolean =
+        status in setOf(FAILED_PERMANENT, DEAD_LETTER)
+
+    fun canManuallyRetryExpense(status: String): Boolean =
+        status in setOf(QUEUED, PENDING, FAILED, FAILED_RETRYABLE)
 }
 
 @Entity(

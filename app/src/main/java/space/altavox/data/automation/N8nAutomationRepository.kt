@@ -426,18 +426,39 @@ class N8nAutomationRepository(
      * quarantines exhausted items to DEAD_LETTER, and records workflow.failed alerts.
      */
     suspend fun flushOutbox(
+        actor: BusinessMember?,
         orgId: String,
         isOffline: Boolean = false
-    ): OutboxFlushResult {
+    ): Result<OutboxFlushResult> {
+        requirePermission(actor, PosPermission.MANAGE_MARKETPLACE, orgId, "FLUSH_OUTBOX")
+            .onFailure { return Result.failure(it) }
         if (isOffline) {
             val pending = outboxEventDao.getPendingEvents(orgId)
-            return OutboxFlushResult(0, 0, 0, pending.size)
+            recordAudit(
+                orgId,
+                actor?.userId ?: "",
+                "FLUSH_OUTBOX",
+                "OUTBOX",
+                orgId,
+                "SKIPPED_OFFLINE",
+                "No events dispatched while offline"
+            )
+            return Result.success(OutboxFlushResult(0, 0, 0, pending.size))
         }
         val config = getConnectionConfig(orgId)
         val webhookSecret = loadSecret(orgId, "n8n_webhook_secret")
         if (config.baseUrl.isBlank()) {
             val pending = outboxEventDao.getPendingEvents(orgId)
-            return OutboxFlushResult(0, 0, 0, pending.size)
+            recordAudit(
+                orgId,
+                actor?.userId ?: "",
+                "FLUSH_OUTBOX",
+                "OUTBOX",
+                orgId,
+                "SKIPPED_UNCONFIGURED",
+                "No automation endpoint configured"
+            )
+            return Result.success(OutboxFlushResult(0, 0, 0, pending.size))
         }
 
         val pending = outboxEventDao.getPendingEvents(orgId)
@@ -486,7 +507,16 @@ class N8nAutomationRepository(
             }
         }
         bump()
-        return OutboxFlushResult(delivered, retried, deadLettered, skipped)
+        recordAudit(
+            orgId,
+            actor?.userId ?: "",
+            "FLUSH_OUTBOX",
+            "OUTBOX",
+            orgId,
+            if (deadLettered == 0) "SUCCESS" else "PARTIAL",
+            "delivered=$delivered retried=$retried deadLettered=$deadLettered skipped=$skipped"
+        )
+        return Result.success(OutboxFlushResult(delivered, retried, deadLettered, skipped))
     }
 
     suspend fun replayDeadLetterEvent(actor: BusinessMember?, orgId: String, eventId: String): Result<Unit> {
@@ -494,7 +524,7 @@ class N8nAutomationRepository(
             .onFailure { return Result.failure(it) }
         val updatedRows = outboxEventDao.replayForTenant(eventId, orgId)
         if (updatedRows <= 0) {
-            return Result.failure(SecurityException("Event $eventId not found for tenant $orgId"))
+            return Result.failure(SecurityException("Event $eventId is not eligible for replay in tenant $orgId"))
         }
         recordAudit(orgId, actor?.userId ?: "", "REPLAY_DEAD_LETTER", "EVENT", eventId, "REQUEUED", "Manual dead-letter replay")
         bump()

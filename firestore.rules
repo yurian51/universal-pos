@@ -1352,6 +1352,11 @@ service cloud.firestore {
                              hasPermission(businessId, 'MANAGE_EMPLOYEES') &&
                              incoming().userId != incoming().ownerId &&
                              !isPrivilegedMemberRole(incoming().role) &&
+                             incoming().permissions.size() > 0 &&
+                             (
+                               memberData(businessId).role == 'ADMIN' ||
+                               incoming().permissions.hasOnly(memberData(businessId).permissions)
+                             ) &&
                              !incoming().permissions.hasAny(['MANAGE_EMPLOYEES', 'MANAGE_SETTINGS'])
                            )
                          );
@@ -1370,10 +1375,26 @@ service cloud.firestore {
                                 incoming().branchId == existing().branchId &&
                                 incoming().memberUids == existing().memberUids))) ||
                            (
+                             existing().userId == request.auth.uid &&
+                             isActiveMember(businessId) &&
+                             incoming().role == existing().role &&
+                             incoming().isActive == existing().isActive &&
+                             incoming().permissions == existing().permissions &&
+                             incoming().branchId == existing().branchId &&
+                             incoming().memberUids == existing().memberUids
+                           ) ||
+                           (
                              hasPermission(businessId, 'MANAGE_EMPLOYEES') &&
                              existing().userId != existing().ownerId &&
+                             existing().userId != request.auth.uid &&
                              !isPrivilegedMemberRole(existing().role) &&
                              !isPrivilegedMemberRole(incoming().role) &&
+                             incoming().permissions.size() > 0 &&
+                             (
+                               memberData(businessId).role == 'ADMIN' ||
+                               incoming().permissions.removeAll(existing().permissions)
+                                 .hasOnly(memberData(businessId).permissions)
+                             ) &&
                              !incoming().permissions.hasAny(['MANAGE_EMPLOYEES', 'MANAGE_SETTINGS']) &&
                              incoming().memberUids == existing().memberUids
                            )

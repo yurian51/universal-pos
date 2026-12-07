@@ -2616,21 +2616,28 @@ class PosViewModel @AssistedInject constructor(
                     cashierName = actorName,
                     cashierRole = actorRole
                 )
-                val syncedExpenses = repository.syncPendingOfflineExpenses(
+                val expenseSync = repository.syncPendingOfflineExpenses(
                     business = biz,
                     actorName = actorName,
                     actorRole = actorRole
                 )
-                val hasPartialIssues = summary.failedCount > 0 || summary.reconciliationCount > 0
+                val hasPartialIssues =
+                    summary.failedCount > 0 ||
+                        summary.reconciliationCount > 0 ||
+                        expenseSync.failedCount > 0
                 localState.update {
                     it.copy(
                         isSyncingQueue = false,
                         lastSyncSuccessEpochMs = System.currentTimeMillis(),
                         syncErrorMessage = if (hasPartialIssues) {
-                            "${summary.failedCount} failed, ${summary.reconciliationCount} need review"
+                            "${summary.failedCount} sales failed, ${summary.reconciliationCount} need review, " +
+                                "${expenseSync.failedCount} expenses failed"
                         } else null,
-                        snackbarMessage = "Sync complete: ${summary.syncedCount} sales, $syncedExpenses expenses synced" +
-                            if (hasPartialIssues) " (${summary.reconciliationCount} review, ${summary.failedCount} failed)" else ""
+                        snackbarMessage = "Sync complete: ${summary.syncedCount} sales, ${expenseSync.syncedCount} expenses synced" +
+                            if (hasPartialIssues) {
+                                " (${summary.failedCount} sales failed, ${summary.reconciliationCount} review, " +
+                                    "${expenseSync.failedCount} expenses failed)"
+                            } else ""
                     )
                 }
             } catch (err: Exception) {
@@ -2671,6 +2678,30 @@ class PosViewModel @AssistedInject constructor(
             repository.dismissOfflineQueueItem(localId, businessId)
                 .onSuccess { notify("Offline queue entry cleared") }
                 .onFailure { notify(it.message ?: "Failed to clear offline entry") }
+        }
+    }
+
+    fun retryOfflineExpense(localId: String) {
+        val state = uiState.value
+        val business = state.activeBusiness
+        if (business == null) {
+            notify("Select an active business before retrying an expense.")
+            return
+        }
+        if (!state.hasPermission(PosPermission.ACCESS_FINANCIALS)) {
+            notify("Permission denied: ACCESS_FINANCIALS required to retry expenses.")
+            return
+        }
+        if (state.isOfflineMode) {
+            notify("Connect and switch to Online Mode before retrying an expense.")
+            return
+        }
+        val actorName = state.activeMember?.displayName ?: userDisplayName
+        val actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+        viewModelScope.launch {
+            repository.retryOfflineExpense(business, localId, actorName, actorRole)
+                .onSuccess { notify("Offline expense synchronized") }
+                .onFailure { notify(it.message ?: "Failed to retry offline expense") }
         }
     }
 

@@ -13,6 +13,8 @@ const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
 const ALICE_UID = "alice_owner_123";
 const BOB_UID = "bob_rival_456";
 const CASHIER_UID = "carol_cashier_789";
+const STAFF_MANAGER_UID = "dave_staff_manager_321";
+const STAFF_TARGET_UID = "erin_staff_654";
 const DM_MANAGER_UID = "dm_manager_321";
 const NO_CHAT_UID = "no_chat_staff_654";
 
@@ -586,6 +588,122 @@ test("Non-owner staff cannot self-assign or escalate role in members collection"
         createdAt: nowTs(),
         updatedAt: nowTs(),
       })
+  );
+});
+
+test("Employee managers cannot self-escalate or grant permissions they do not hold", async () => {
+  const memberUids = [ALICE_UID, STAFF_MANAGER_UID, STAFF_TARGET_UID];
+  await seedBusiness("biz_1", memberUids);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const members = ctx.firestore().collection("businesses").doc("biz_1").collection("members");
+    const timestamps = { createdAt: nowTs(), updatedAt: nowTs() };
+    await members.doc(STAFF_MANAGER_UID).set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids,
+      userId: STAFF_MANAGER_UID,
+      displayName: "Dave Manager",
+      email: "dave@karibu.co.tz",
+      role: "MANAGER",
+      branchId: "br_1",
+      permissions: ["MANAGE_EMPLOYEES", "VIEW_SALES"],
+      isActive: true,
+      ...timestamps,
+    });
+    await members.doc(STAFF_TARGET_UID).set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids,
+      userId: STAFF_TARGET_UID,
+      displayName: "Erin Staff",
+      email: "erin@karibu.co.tz",
+      role: "CASHIER",
+      branchId: "br_1",
+      permissions: ["VIEW_SALES"],
+      isActive: true,
+      ...timestamps,
+    });
+  });
+
+  const managerDb = verifiedAuthContext(STAFF_MANAGER_UID).firestore();
+  const members = managerDb.collection("businesses").doc("biz_1").collection("members");
+  await assertFails(
+    members.doc(STAFF_MANAGER_UID).update({
+      permissions: ["MANAGE_EMPLOYEES", "ACCESS_FINANCIALS", "PROCESS_REFUNDS"],
+      updatedAt: nowTs(),
+    })
+  );
+  await assertSucceeds(
+    members.doc(STAFF_MANAGER_UID).update({
+      displayName: "Dave Updated",
+      updatedAt: nowTs(),
+    })
+  );
+  await assertFails(
+    members.doc(STAFF_MANAGER_UID).update({
+      role: "FINANCE_MANAGER",
+      updatedAt: nowTs(),
+    })
+  );
+  await assertFails(
+    members.doc(STAFF_TARGET_UID).update({
+      permissions: ["VIEW_SALES", "ACCESS_FINANCIALS"],
+      updatedAt: nowTs(),
+    })
+  );
+  await assertSucceeds(
+    members.doc(STAFF_TARGET_UID).update({
+      displayName: "Erin Updated",
+      updatedAt: nowTs(),
+    })
+  );
+  await assertSucceeds(
+    members.doc("allowed_new_staff").set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [...memberUids, "allowed_new_staff"],
+      userId: "allowed_new_staff",
+      displayName: "New Cashier",
+      email: "new@karibu.co.tz",
+      role: "CASHIER",
+      branchId: "br_1",
+      permissions: ["VIEW_SALES"],
+      isActive: true,
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    })
+  );
+  await assertFails(
+    members.doc("unauthorized_finance_staff").set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [...memberUids, "unauthorized_finance_staff"],
+      userId: "unauthorized_finance_staff",
+      displayName: "Finance Staff",
+      email: "finance@karibu.co.tz",
+      role: "CASHIER",
+      branchId: "br_1",
+      permissions: ["ACCESS_FINANCIALS"],
+      isActive: true,
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    })
+  );
+  await assertFails(
+    members.doc("empty_default_role").set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [...memberUids, "empty_default_role"],
+      userId: "empty_default_role",
+      displayName: "Empty Role",
+      email: "empty@karibu.co.tz",
+      role: "MANAGER",
+      branchId: "br_1",
+      permissions: [],
+      isActive: true,
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    })
   );
 });
 
