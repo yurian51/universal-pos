@@ -449,8 +449,16 @@ class PigeonBridgeContractsTest {
                 )
             }
         }
-        override suspend fun deleteById(localId: String) {
-            items.removeAll { it.localId == localId }
+        override suspend fun requeueForRetry(localId: String, businessId: String): Int {
+            val idx = items.indexOfFirst { it.localId == localId && it.businessId == businessId }
+            if (idx < 0) return 0
+            items[idx] = items[idx].copy(syncStatus = "QUEUED", retryCount = 0, lastError = "Queued manually for retry")
+            return 1
+        }
+        override suspend fun dismissResolvedItem(localId: String, businessId: String): Int {
+            val before = items.size
+            items.removeAll { it.localId == localId && it.businessId == businessId }
+            return before - items.size
         }
     }
 }

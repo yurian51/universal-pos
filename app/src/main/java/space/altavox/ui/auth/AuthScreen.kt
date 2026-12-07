@@ -32,14 +32,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.CloudDone
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Security
@@ -51,19 +52,18 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -74,24 +74,19 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
-import android.graphics.BitmapFactory
-import androidx.compose.runtime.produceState
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -99,6 +94,8 @@ import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import space.altavox.R
 import space.altavox.domain.model.AppBrand
 import space.altavox.ui.theme.AzureContainerDark
@@ -144,12 +141,17 @@ fun AuthScreen(
                 authViewModel.signInWithGoogle(context, manager)
             }
         },
-        onProviderSignIn = { provider ->
-            authViewModel.signInWithFederatedProvider(context, provider)
-        },
         onEmailPasswordAuth = { email, password, confirmPassword, isSignUp ->
             authViewModel.authenticateWithEmailPassword(email, password, confirmPassword, isSignUp)
         },
+        onSendPhoneCode = { phone ->
+            authViewModel.sendPhoneVerificationCode(context, phone, isResend = false)
+        },
+        onResendPhoneCode = { phone ->
+            authViewModel.sendPhoneVerificationCode(context, phone, isResend = true)
+        },
+        onVerifyPhoneCode = authViewModel::verifyPhoneOtpCode,
+        onResetPhoneVerification = authViewModel::resetPhoneVerification,
         onPasswordReset = authViewModel::sendPasswordResetEmail,
         onClearError = { authViewModel.clearError() }
     )
@@ -200,16 +202,18 @@ private val AUTH_PILLARS = listOf(
 fun AuthScreenContent(
     authState: AuthUiState,
     onGoogleSignIn: () -> Unit,
-    onProviderSignIn: (FederatedAuthProvider) -> Unit = {},
     onEmailPasswordAuth: (String, String, String, Boolean) -> Unit = { _, _, _, _ -> },
+    onSendPhoneCode: (String) -> Unit = {},
+    onResendPhoneCode: (String) -> Unit = {},
+    onVerifyPhoneCode: (String) -> Unit = {},
+    onResetPhoneVerification: () -> Unit = {},
     onPasswordReset: (String) -> Unit = {},
     onClearError: () -> Unit = {}
 ) {
     var selectedAuthTab by remember { mutableIntStateOf(0) }
+    var selectedAuthMethod by remember { mutableIntStateOf(0) }
     var selectedPillar by remember { mutableIntStateOf(0) }
     var isSwahili by remember { mutableStateOf(false) }
-
-    val posColors = LocalPosColors.current
 
     val brandNavyDeep = SlateNavy900
     val brandNavyMid = Color(0xFF1B3548)
@@ -253,14 +257,22 @@ fun AuthScreenContent(
                     AuthPortalCard(
                         authState = authState,
                         selectedAuthTab = selectedAuthTab,
+                        selectedAuthMethod = selectedAuthMethod,
                         isSwahili = isSwahili,
                         onSelectTab = {
                             selectedAuthTab = it
                             onClearError()
                         },
+                        onSelectMethod = {
+                            selectedAuthMethod = it
+                            onClearError()
+                        },
                         onGoogleSignIn = onGoogleSignIn,
-                        onProviderSignIn = onProviderSignIn,
                         onEmailPasswordAuth = onEmailPasswordAuth,
+                        onSendPhoneCode = onSendPhoneCode,
+                        onResendPhoneCode = onResendPhoneCode,
+                        onVerifyPhoneCode = onVerifyPhoneCode,
+                        onResetPhoneVerification = onResetPhoneVerification,
                         onPasswordReset = onPasswordReset,
                         onClearError = onClearError,
                         modifier = Modifier
@@ -292,14 +304,22 @@ fun AuthScreenContent(
                         AuthPortalCard(
                             authState = authState,
                             selectedAuthTab = selectedAuthTab,
+                            selectedAuthMethod = selectedAuthMethod,
                             isSwahili = isSwahili,
                             onSelectTab = {
                                 selectedAuthTab = it
                                 onClearError()
                             },
+                            onSelectMethod = {
+                                selectedAuthMethod = it
+                                onClearError()
+                            },
                             onGoogleSignIn = onGoogleSignIn,
-                            onProviderSignIn = onProviderSignIn,
                             onEmailPasswordAuth = onEmailPasswordAuth,
+                            onSendPhoneCode = onSendPhoneCode,
+                            onResendPhoneCode = onResendPhoneCode,
+                            onVerifyPhoneCode = onVerifyPhoneCode,
+                            onResetPhoneVerification = onResetPhoneVerification,
                             onPasswordReset = onPasswordReset,
                             onClearError = onClearError,
                             modifier = Modifier.fillMaxWidth()
@@ -718,22 +738,27 @@ private fun FramedShowcaseArtwork(
 private fun AuthPortalCard(
     authState: AuthUiState,
     selectedAuthTab: Int,
+    selectedAuthMethod: Int,
     isSwahili: Boolean,
     onSelectTab: (Int) -> Unit,
+    onSelectMethod: (Int) -> Unit,
     onGoogleSignIn: () -> Unit,
-    onProviderSignIn: (FederatedAuthProvider) -> Unit,
     onEmailPasswordAuth: (String, String, String, Boolean) -> Unit,
+    onSendPhoneCode: (String) -> Unit,
+    onResendPhoneCode: (String) -> Unit,
+    onVerifyPhoneCode: (String) -> Unit,
+    onResetPhoneVerification: () -> Unit,
     onPasswordReset: (String) -> Unit,
     onClearError: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val posColors = LocalPosColors.current
-    val clipboard = LocalClipboardManager.current
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
-    var showOAuthHandlerCard by remember { mutableStateOf(false) }
-    var copiedHandlerUrl by remember { mutableStateOf(false) }
+    var phoneNumber by remember { mutableStateOf("") }
+    var otpCode by remember { mutableStateOf("") }
+    val isOtpSent = !authState.phoneVerificationId.isNullOrBlank()
 
     Card(
         modifier = modifier,
@@ -796,9 +821,9 @@ private fun AuthPortalCard(
                     }
                     Text(
                         text = if (isSwahili) {
-                            if (selectedAuthTab == 0) "Karibu Tena" else "Fungua Biashara"
+                            if (selectedAuthMethod == 1 || selectedAuthTab == 0) "Karibu Tena" else "Fungua Biashara"
                         } else {
-                            if (selectedAuthTab == 0) "Workspace Access" else "Create Business"
+                            if (selectedAuthMethod == 1 || selectedAuthTab == 0) "Workspace Access" else "Create Business"
                         },
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.ExtraBold,
@@ -806,9 +831,9 @@ private fun AuthPortalCard(
                     )
                     Text(
                         text = if (isSwahili) {
-                            "Ingia kwa akaunti yako"
+                            "Ingia kwa barua pepe, namba ya simu, au Google"
                         } else {
-                            "Sign in to your account"
+                            "Sign in with Email, Phone Number, or Google"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = posColors.mutedText
@@ -838,7 +863,7 @@ private fun AuthPortalCard(
                 }
             }
 
-            // Custom segmented pill switcher
+            // Primary method switcher: Email vs Phone Number (plus Google below)
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant,
@@ -851,70 +876,178 @@ private fun AuthPortalCard(
                         .padding(4.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    AuthModePill(
-                        label = if (isSwahili) "Ingia" else "Sign In",
-                        selected = selectedAuthTab == 0,
-                        onClick = { onSelectTab(0) },
+                    AuthMethodPill(
+                        icon = Icons.Filled.Email,
+                        label = if (isSwahili) "Barua pepe" else "Email",
+                        selected = selectedAuthMethod == 0,
+                        onClick = { onSelectMethod(0) },
                         modifier = Modifier
                             .weight(1f)
-                            .testTag("auth_tab_sign_in")
+                            .testTag("auth_method_email")
                     )
-                    AuthModePill(
-                        label = if (isSwahili) "Jisajili" else "Sign Up",
-                        selected = selectedAuthTab == 1,
-                        onClick = { onSelectTab(1) },
+                    AuthMethodPill(
+                        icon = Icons.Filled.Phone,
+                        label = if (isSwahili) "Simu" else "Phone",
+                        selected = selectedAuthMethod == 1,
+                        onClick = { onSelectMethod(1) },
                         modifier = Modifier
                             .weight(1f)
-                            .testTag("auth_tab_sign_up")
+                            .testTag("auth_method_phone")
                     )
                 }
             }
 
-            Text(
-                text = if (selectedAuthTab == 0) {
-                    if (isSwahili) {
-                        "Ingia kwa barua pepe na nenosiri, au endelea na Google."
-                    } else {
-                        "Sign in with your email and password, or continue with Google."
+            if (selectedAuthMethod == 0) {
+                // Email Sign In / Sign Up segmented switcher
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, posColors.border),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        AuthModePill(
+                            label = if (isSwahili) "Ingia" else "Sign In",
+                            selected = selectedAuthTab == 0,
+                            onClick = { onSelectTab(0) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("auth_tab_sign_in")
+                        )
+                        AuthModePill(
+                            label = if (isSwahili) "Jisajili" else "Sign Up",
+                            selected = selectedAuthTab == 1,
+                            onClick = { onSelectTab(1) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("auth_tab_sign_up")
+                        )
                     }
-                } else {
-                    if (isSwahili) {
-                        "Tengeneza akaunti kwa barua pepe na nenosiri, au jisajili kwa Google."
-                    } else {
-                        "Create an account with email and password, or sign up with Google."
-                    }
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+                }
 
-            OutlinedTextField(
-                value = email,
-                onValueChange = { email = it; onClearError() },
-                enabled = !authState.isLoading,
-                label = { Text(if (isSwahili) "Barua pepe" else "Email") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().testTag("auth_email_input")
-            )
-            OutlinedTextField(
-                value = password,
-                onValueChange = { password = it; onClearError() },
-                enabled = !authState.isLoading,
-                label = { Text(if (isSwahili) "Nenosiri" else "Password") },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth().testTag("auth_password_input")
-            )
-            if (selectedAuthTab == 1) {
+                Text(
+                    text = if (selectedAuthTab == 0) {
+                        if (isSwahili) {
+                            "Ingia kwa barua pepe na nenosiri, au endelea na Google."
+                        } else {
+                            "Sign in with your email and password, or continue with Google."
+                        }
+                    } else {
+                        if (isSwahili) {
+                            "Tengeneza akaunti kwa barua pepe na nenosiri, au jisajili kwa Google."
+                        } else {
+                            "Create an account with email and password, or sign up with Google."
+                        }
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
                 OutlinedTextField(
-                    value = confirmPassword,
-                    onValueChange = { confirmPassword = it; onClearError() },
+                    value = email,
+                    onValueChange = { email = it; onClearError() },
                     enabled = !authState.isLoading,
-                    label = { Text(if (isSwahili) "Rudia nenosiri" else "Confirm password") },
+                    label = { Text(if (isSwahili) "Barua pepe" else "Email") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("auth_email_input")
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it; onClearError() },
+                    enabled = !authState.isLoading,
+                    label = { Text(if (isSwahili) "Nenosiri" else "Password") },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth().testTag("auth_confirm_password_input")
+                    modifier = Modifier.fillMaxWidth().testTag("auth_password_input")
                 )
+                if (selectedAuthTab == 1) {
+                    OutlinedTextField(
+                        value = confirmPassword,
+                        onValueChange = { confirmPassword = it; onClearError() },
+                        enabled = !authState.isLoading,
+                        label = { Text(if (isSwahili) "Rudia nenosiri" else "Confirm password") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth().testTag("auth_confirm_password_input")
+                    )
+                }
+            } else {
+                Text(
+                    text = if (isOtpSent) {
+                        if (isSwahili) {
+                            "Ingiza msimbo wa SMS uliotumwa kwenda ${authState.pendingPhoneNumber}."
+                        } else {
+                            "Enter the SMS verification code sent to ${authState.pendingPhoneNumber}."
+                        }
+                    } else {
+                        if (isSwahili) {
+                            "Ingiza namba yako ya simu pamoja na msimbo wa nchi (mfano +255712345678)."
+                        } else {
+                            "Enter your mobile number with country code (e.g. +255712345678) to verify via SMS."
+                        }
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (!isOtpSent) {
+                    OutlinedTextField(
+                        value = phoneNumber,
+                        onValueChange = { phoneNumber = it; onClearError() },
+                        enabled = !authState.isLoading,
+                        label = { Text(if (isSwahili) "Namba ya simu" else "Phone number") },
+                        placeholder = { Text("+255712345678") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("auth_phone_input")
+                    )
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, posColors.border)
+                        ) {
+                            Text(
+                                text = authState.pendingPhoneNumber,
+                                fontFamily = JetBrainsMonoFamily,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                        TextButton(
+                            enabled = !authState.isLoading,
+                            onClick = {
+                                otpCode = ""
+                                onResetPhoneVerification()
+                            },
+                            modifier = Modifier.testTag("auth_phone_change_button")
+                        ) {
+                            Text(if (isSwahili) "Badili namba" else "Change number")
+                        }
+                    }
+                    OutlinedTextField(
+                        value = otpCode,
+                        onValueChange = { next -> otpCode = next.filter { it.isDigit() }.take(8); onClearError() },
+                        enabled = !authState.isLoading,
+                        label = { Text(if (isSwahili) "Msimbo wa SMS (OTP)" else "SMS verification code") },
+                        placeholder = { Text("123456") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("auth_phone_otp_input")
+                    )
+                }
             }
 
             AnimatedVisibility(visible = !authState.errorMessage.isNullOrBlank()) {
@@ -957,51 +1090,117 @@ private fun AuthPortalCard(
                 }
             }
 
-            Button(
-                onClick = {
-                    onEmailPasswordAuth(email, password, confirmPassword, selectedAuthTab == 1)
-                },
-                enabled = !authState.isLoading,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .testTag("email_password_auth_button"),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = AzurePrimary600)
-            ) {
-                if (authState.isLoading) {
-                    AuthProgressIndicator(
-                        modifier = Modifier
-                            .size(20.dp)
-                            .testTag("email_auth_progress_indicator"),
-                        tint = Color.White,
-                        contentDescription = if (isSwahili) "Inathibitisha akaunti" else "Verifying account"
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Text(if (isSwahili) "Inachakata..." else "Please wait...")
-                } else {
+            if (selectedAuthMethod == 0) {
+                Button(
+                    onClick = {
+                        onEmailPasswordAuth(email, password, confirmPassword, selectedAuthTab == 1)
+                    },
+                    enabled = !authState.isLoading,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(56.dp)
+                        .testTag("email_password_auth_button"),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = AzurePrimary600)
+                ) {
+                    if (authState.isLoading) {
+                        AuthProgressIndicator(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .testTag("email_auth_progress_indicator"),
+                            tint = Color.White,
+                            contentDescription = if (isSwahili) "Inathibitisha akaunti" else "Verifying account"
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text(if (isSwahili) "Inachakata..." else "Please wait...")
+                    } else {
+                        Text(
+                            text = if (selectedAuthTab == 0) {
+                                if (isSwahili) "Ingia" else "Sign in"
+                            } else {
+                                if (isSwahili) "Tengeneza akaunti" else "Create account"
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                if (selectedAuthTab == 0) {
                     Text(
-                        text = if (selectedAuthTab == 0) {
-                            if (isSwahili) "Ingia" else "Sign in"
-                        } else {
-                            if (isSwahili) "Tengeneza akaunti" else "Create account"
-                        },
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                        text = if (isSwahili) "Umesahau nenosiri?" else "Forgot password?",
+                        color = AzurePrimary600,
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier
+                            .align(Alignment.End)
+                            .clickable(enabled = !authState.isLoading) { onPasswordReset(email) }
+                            .testTag("auth_forgot_password")
                     )
                 }
-            }
-            if (selectedAuthTab == 0) {
-                Text(
-                    text = if (isSwahili) "Umesahau nenosiri?" else "Forgot password?",
-                    color = AzurePrimary600,
-                    style = MaterialTheme.typography.labelLarge,
+            } else if (!isOtpSent) {
+                Button(
+                    onClick = { onSendPhoneCode(phoneNumber) },
+                    enabled = !authState.isLoading,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(56.dp)
+                        .testTag("auth_phone_send_code_button"),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = AzurePrimary600)
+                ) {
+                    if (authState.isLoading) {
+                        AuthProgressIndicator(
+                            modifier = Modifier.size(20.dp).testTag("phone_auth_progress_indicator"),
+                            tint = Color.White,
+                            contentDescription = if (isSwahili) "Inatuma msimbo" else "Sending SMS code"
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text(if (isSwahili) "Inachakata..." else "Please wait...")
+                    } else {
+                        Text(
+                            text = if (isSwahili) "Tuma Msimbo wa SMS" else "Send SMS Code",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            } else {
+                Button(
+                    onClick = { onVerifyPhoneCode(otpCode) },
+                    enabled = !authState.isLoading,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(56.dp)
+                        .testTag("auth_phone_verify_button"),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = AzurePrimary600)
+                ) {
+                    if (authState.isLoading) {
+                        AuthProgressIndicator(
+                            modifier = Modifier.size(20.dp).testTag("phone_auth_progress_indicator"),
+                            tint = Color.White,
+                            contentDescription = if (isSwahili) "Inathibitisha msimbo" else "Verifying SMS code"
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text(if (isSwahili) "Inachakata..." else "Please wait...")
+                    } else {
+                        Text(
+                            text = if (isSwahili) "Thibitisha & Ingia" else "Verify & Sign In",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                TextButton(
+                    enabled = !authState.isLoading,
+                    onClick = { onResendPhoneCode(authState.pendingPhoneNumber.ifBlank { phoneNumber }) },
                     modifier = Modifier
                         .align(Alignment.End)
-                        .clickable(enabled = !authState.isLoading) { onPasswordReset(email) }
-                        .testTag("auth_forgot_password")
-                )
+                        .testTag("auth_phone_resend_button")
+                ) {
+                    Text(if (isSwahili) "Tuma msimbo tena" else "Resend SMS code")
+                }
             }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1045,113 +1244,6 @@ private fun AuthPortalCard(
                 )
             }
 
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FederatedAuthProvider.entries.forEach { provider ->
-                    OutlinedButton(
-                        onClick = { onProviderSignIn(provider) },
-                        enabled = !authState.isLoading,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("provider_sign_in_${provider.name.lowercase()}")
-                    ) {
-                        Text(
-                            text = if (isSwahili) provider.swahiliLabel else provider.displayName,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                }
-            }
-
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                TextButton(
-                    onClick = { showOAuthHandlerCard = !showOAuthHandlerCard },
-                    modifier = Modifier
-                        .align(Alignment.Start)
-                        .testTag("oauth_handler_toggle")
-                ) {
-                    Text(
-                        text = if (isSwahili) "Anwani ya OAuth Callback" else "OAuth Callback Handler URL",
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Icon(
-                        imageVector = if (showOAuthHandlerCard) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                        contentDescription = if (showOAuthHandlerCard) "Collapse OAuth handler" else "Expand OAuth handler",
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-                AnimatedVisibility(visible = showOAuthHandlerCard) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                        border = BorderStroke(1.dp, posColors.border),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("oauth_handler_card")
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Text(
-                                    text = if (isSwahili) {
-                                        "Tumia URL hii kwenye GitHub, Facebook, Microsoft, Apple & X:"
-                                    } else {
-                                        "Authorized Firebase OAuth redirect URI:"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = posColors.mutedText
-                                )
-                                Text(
-                                    text = FIREBASE_AUTH_HANDLER_URL,
-                                    fontFamily = JetBrainsMonoFamily,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                if (copiedHandlerUrl) {
-                                    Text(
-                                        text = if (isSwahili) "Imenakiliwa" else "Copied to clipboard",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = posColors.success
-                                    )
-                                }
-                            }
-                            IconButton(
-                                onClick = {
-                                    clipboard.setText(AnnotatedString(FIREBASE_AUTH_HANDLER_URL))
-                                    copiedHandlerUrl = true
-                                },
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("oauth_handler_copy_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.ContentCopy,
-                                    contentDescription = if (isSwahili) "Nakili anwani ya OAuth" else "Copy OAuth handler URL",
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
             // Compact enterprise readiness strip
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
@@ -1183,6 +1275,43 @@ private fun AuthPortalCard(
                 )
             }
 
+        }
+    }
+}
+
+@Composable
+private fun AuthMethodPill(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(9.dp),
+        color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
+        shadowElevation = if (selected) 2.dp else 0.dp,
+        modifier = modifier.heightIn(min = 48.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) AzurePrimary600 else LocalPosColors.current.mutedText,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) AzurePrimary600 else LocalPosColors.current.mutedText
+            )
         }
     }
 }

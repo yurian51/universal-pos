@@ -188,37 +188,6 @@ fun reauthenticateWithGoogle(
     }
 }
 
-fun reauthenticateWithOAuthProvider(
-    context: Context,
-    provider: FederatedAuthProvider,
-    scope: CoroutineScope,
-    onReauthSuccess: () -> Unit,
-    onReauthError: (String) -> Unit
-) {
-    val user = Firebase.auth.currentUser
-    if (user == null) {
-        onReauthError("No active authenticated session found.")
-        return
-    }
-    val activity = context.findActivity()
-    if (activity == null) {
-        onReauthError("Activity context required for ${provider.displayName} verification.")
-        return
-    }
-
-    scope.launch {
-        try {
-            user.startActivityForReauthenticateWithProvider(
-                activity,
-                buildFirebaseOAuthProvider(provider)
-            ).await()
-            onReauthSuccess()
-        } catch (e: Exception) {
-            Log.e(AUTH_TAG, "Secondary ${provider.displayName} re-authentication failed", e)
-            onReauthError(resolveFirebaseAuthErrorMessage(e, provider.displayName))
-        }
-    }
-}
 
 fun linkGoogleProvider(
     context: Context,
@@ -268,37 +237,6 @@ fun linkGoogleProvider(
     }
 }
 
-fun linkOAuthProvider(
-    context: Context,
-    provider: FederatedAuthProvider,
-    scope: CoroutineScope,
-    onLinkSuccess: () -> Unit,
-    onLinkError: (String) -> Unit
-) {
-    val user = Firebase.auth.currentUser
-    if (user == null) {
-        onLinkError("No active authenticated session found.")
-        return
-    }
-    val activity = context.findActivity()
-    if (activity == null) {
-        onLinkError("Activity context required to link ${provider.displayName}.")
-        return
-    }
-
-    scope.launch {
-        try {
-            user.startActivityForLinkWithProvider(
-                activity,
-                buildFirebaseOAuthProvider(provider)
-            ).await()
-            onLinkSuccess()
-        } catch (e: Exception) {
-            Log.e(AUTH_TAG, "${provider.displayName} account linking failed", e)
-            onLinkError(resolveFirebaseAuthErrorMessage(e, provider.displayName))
-        }
-    }
-}
 
 fun unlinkAuthProvider(
     providerId: String,

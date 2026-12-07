@@ -14,8 +14,6 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
-import com.google.firebase.FirebaseApp
-import com.google.firebase.FirebaseOptions
 import space.altavox.data.local.AppDatabase
 import space.altavox.data.local.CachedProductEntity
 import space.altavox.data.local.OfflineSaleQueueEntity
@@ -30,9 +28,6 @@ import space.altavox.ui.auth.AppCheckCoordinator
 import space.altavox.ui.auth.AuthScreenContent
 import space.altavox.ui.auth.AuthUiState
 import space.altavox.ui.auth.AuthUiStatus
-import space.altavox.ui.auth.FIREBASE_AUTH_HANDLER_URL
-import space.altavox.ui.auth.FederatedAuthProvider
-import space.altavox.ui.auth.buildFirebaseOAuthProvider
 import space.altavox.ui.auth.resolveFirebaseAuthErrorMessage
 import space.altavox.ui.screens.DashboardScreen
 import space.altavox.ui.screens.WorkspaceLoadingScreen
@@ -40,7 +35,6 @@ import space.altavox.ui.theme.UniversalPosTheme
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -332,8 +326,9 @@ class StartupAndAppDatabaseTest {
     }
 
     @Test
-    fun authScreenContent_rendersFederatedProvidersAndOAuthHandlerUrl() {
-        var clickedProvider: FederatedAuthProvider? = null
+    fun authScreenContent_allowsOnlyEmailPhoneAndGoogleSignIn() {
+        var sentPhone = ""
+        var verifiedOtp = ""
         composeRule.setContent {
             UniversalPosTheme {
                 AuthScreenContent(
@@ -342,64 +337,84 @@ class StartupAndAppDatabaseTest {
                         isLoading = false
                     ),
                     onGoogleSignIn = {},
-                    onProviderSignIn = { clickedProvider = it }
+                    onSendPhoneCode = { sentPhone = it }
                 )
             }
         }
         composeRule.waitForIdle()
 
-        FederatedAuthProvider.entries.forEach { provider ->
-            composeRule.onNodeWithTag("provider_sign_in_${provider.name.lowercase()}")
-                .performScrollTo()
-                .assertIsDisplayed()
+        composeRule.onNodeWithTag("auth_method_email").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("auth_method_phone").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("google_sign_in_button").performScrollTo().assertIsDisplayed()
+
+        listOf(
+            "provider_sign_in_github",
+            "provider_sign_in_facebook",
+            "provider_sign_in_microsoft",
+            "provider_sign_in_apple",
+            "provider_sign_in_twitter",
+            "oauth_handler_toggle"
+        ).forEach { removedTag ->
+            composeRule.onAllNodes(hasTestTag(removedTag)).assertCountEquals(0)
         }
 
-        composeRule.onNodeWithTag("provider_sign_in_github")
-            .performScrollTo()
-            .performClick()
-        assertEquals(FederatedAuthProvider.GITHUB, clickedProvider)
-
-        composeRule.onNodeWithTag("oauth_handler_toggle")
-            .performScrollTo()
-            .assertIsDisplayed()
-            .performClick()
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("oauth_handler_card")
-            .performScrollTo()
-            .assertIsDisplayed()
-        composeRule.onNodeWithText(FIREBASE_AUTH_HANDLER_URL).assertIsDisplayed()
-        composeRule.onNodeWithTag("oauth_handler_copy_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("auth_method_phone").performScrollTo().performClick()
+        composeRule.onNodeWithTag("auth_phone_input").performScrollTo().performTextInput("+255712345678")
+        composeRule.onNodeWithTag("auth_phone_send_code_button").performScrollTo().performClick()
+        assertEquals("+255712345678", sentPhone)
     }
 
     @Test
-    fun federatedAuthProviders_resolveIdsBuildOAuthAndMapErrors() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        if (FirebaseApp.getApps(context).isEmpty()) {
-            FirebaseApp.initializeApp(
-                context,
-                FirebaseOptions.Builder()
-                    .setApplicationId("1:754456491575:android:test")
-                    .setApiKey("AIzaSyTestKeyForUnitTestsOnly")
-                    .setProjectId("space-altavox-universalp-c28ef")
-                    .build()
-            )
+    fun authScreenContent_submitsPhoneOtpCodeWhenVerificationIdPresent() {
+        var verifiedOtp = ""
+        composeRule.setContent {
+            UniversalPosTheme {
+                AuthScreenContent(
+                    authState = AuthUiState(
+                        status = AuthUiStatus.Unauthenticated,
+                        isLoading = false,
+                        phoneVerificationId = "verif_id_123",
+                        pendingPhoneNumber = "+255712345678"
+                    ),
+                    onGoogleSignIn = {},
+                    onVerifyPhoneCode = { verifiedOtp = it }
+                )
+            }
         }
-        assertEquals(FederatedAuthProvider.GITHUB, FederatedAuthProvider.fromProviderId("github.com"))
-        assertEquals(FederatedAuthProvider.FACEBOOK, FederatedAuthProvider.fromProviderId("FACEBOOK.COM"))
-        assertEquals(FederatedAuthProvider.MICROSOFT, FederatedAuthProvider.fromProviderId("microsoft.com"))
-        assertEquals(FederatedAuthProvider.APPLE, FederatedAuthProvider.fromProviderId("apple.com"))
-        assertEquals(FederatedAuthProvider.TWITTER, FederatedAuthProvider.fromProviderId("twitter.com"))
-        assertNull(FederatedAuthProvider.fromProviderId("unknown.com"))
+        composeRule.waitForIdle()
 
-        val githubProvider = buildFirebaseOAuthProvider(FederatedAuthProvider.GITHUB)
-        assertEquals("github.com", githubProvider.providerId)
+        composeRule.onNodeWithTag("auth_method_phone").performScrollTo().performClick()
+        composeRule.onNodeWithTag("auth_phone_otp_input").performScrollTo().performTextInput("654321")
+        composeRule.onNodeWithTag("auth_phone_verify_button").performScrollTo().performClick()
+        assertEquals("654321", verifiedOtp)
+    }
+
+    @Test
+    fun authErrors_mapPhoneAndEmailCodesWithoutOAuthHandlerUrl() {
+        val invalidPhoneMsg = resolveFirebaseAuthErrorMessage(
+            IllegalStateException("ERROR_INVALID_PHONE_NUMBER"),
+            "Phone"
+        )
+        assertTrue(invalidPhoneMsg.contains("+255712345678"))
+
+        val invalidOtpMsg = resolveFirebaseAuthErrorMessage(
+            IllegalStateException("ERROR_INVALID_VERIFICATION_CODE"),
+            "Phone"
+        )
+        assertTrue(invalidOtpMsg.contains("SMS"))
+
+        val expiredOtpMsg = resolveFirebaseAuthErrorMessage(
+            IllegalStateException("ERROR_SESSION_EXPIRED"),
+            "Phone"
+        )
+        assertTrue(expiredOtpMsg.contains("Resend Code"))
 
         val disabledMsg = resolveFirebaseAuthErrorMessage(
             IllegalStateException("ERROR_OPERATION_NOT_ALLOWED"),
-            "GitHub"
+            "Phone"
         )
-        assertTrue(disabledMsg.contains(FIREBASE_AUTH_HANDLER_URL))
+        assertTrue(disabledMsg.contains("Sign-in method"))
+        assertTrue(!disabledMsg.contains("firebaseapp.com/__/auth/handler"))
     }
 
     @Test

@@ -56,15 +56,38 @@ class ErpViewModelDelegate(
     private fun <T> safeStream(defaultVal: T, factory: () -> Flow<T>): Flow<T> =
         factory().catch { emit(defaultVal) }
 
+    private val canViewPayrollFlow: Flow<Boolean> = baseStateFlow
+        .let { stateFlow ->
+            kotlinx.coroutines.flow.flow {
+                var last: Boolean? = null
+                stateFlow.collect { s ->
+                    val allowed = s.hasPermission(PosPermission.MANAGE_EMPLOYEES) ||
+                        s.hasPermission(PosPermission.MANAGE_ACCOUNTING) ||
+                        s.hasPermission(PosPermission.ACCESS_FINANCIALS)
+                    if (last != allowed) {
+                        last = allowed
+                        emit(allowed)
+                    }
+                }
+            }
+        }
+
     val state: StateFlow<ErpUiState> = activeBizIdFlow.flatMapLatest { bizId ->
         if (bizId.isBlank()) {
             flowOf(ErpUiState())
         } else {
+            val payrollFlow = canViewPayrollFlow.flatMapLatest { allowed ->
+                if (allowed) {
+                    safeStream(emptyList()) { erpRepo.observePayrollRuns(bizId) }
+                } else {
+                    flowOf(emptyList())
+                }
+            }
             val hrFlow = combine(
                 safeStream(emptyList()) { erpRepo.observeEmployees(bizId) },
                 safeStream(emptyList()) { erpRepo.observeAttendanceLogs(bizId) },
                 safeStream(emptyList()) { erpRepo.observeLeaveRequests(bizId) },
-                safeStream(emptyList()) { erpRepo.observePayrollRuns(bizId) }
+                payrollFlow
             ) { emps, att, leave, pay -> listOf(emps, att, leave, pay) }
 
             val assetFleetFlow = combine(

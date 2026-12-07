@@ -154,11 +154,8 @@ import space.altavox.domain.settings.resolveIntegrationStatusAfterEdit
 import space.altavox.ui.BusinessSuiteUiState
 import space.altavox.ui.PosUiState
 import space.altavox.ui.PosViewModel
-import space.altavox.ui.auth.FederatedAuthProvider
 import space.altavox.ui.auth.linkGoogleProvider
-import space.altavox.ui.auth.linkOAuthProvider
 import space.altavox.ui.auth.reauthenticateWithGoogle
-import space.altavox.ui.auth.reauthenticateWithOAuthProvider
 import space.altavox.ui.auth.reauthenticateWithPassword
 import space.altavox.ui.auth.signOutUser
 import space.altavox.ui.auth.unlinkAuthProvider
@@ -181,6 +178,7 @@ import space.altavox.ui.theme.LocalPosColors
 import com.google.firebase.Firebase
 import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.PhoneAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -4021,109 +4019,134 @@ private fun SecurityPrinterBackupTab(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = posColors.accentBlue)
                     Text(
-                        if (state.language == "sw") "Watoa Huduma wa Kuingia (OAuth)" else "Connected Sign-In Providers",
+                        if (state.language == "sw") "Njia za Kuingia" else "Connected Sign-In Methods",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
                 }
                 Text(
                     if (state.language == "sw") {
-                        "Unganisha Google, GitHub, Facebook, Microsoft, Apple au X kwenye akaunti yako moja ya biashara."
+                        "Akaunti yako inatumia Barua pepe, Namba ya Simu, au Google. Unaweza kuunganisha Google hapa chini."
                     } else {
-                        "Link Google, GitHub, Facebook, Microsoft, Apple, or X to this account to sign in with multiple providers."
+                        "Workspace sign-in is restricted to Email, Phone Number, and Google. Link or unlink Google below."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = posColors.mutedText
                 )
-                val providerEntries = remember {
-                    listOf(GoogleAuthProvider.PROVIDER_ID to "Google") +
-                        FederatedAuthProvider.entries.map { it.providerId to it.displayName }
+                val emailLinked = EmailAuthProvider.PROVIDER_ID in linkedProviderIds
+                val phoneLinked = PhoneAuthProvider.PROVIDER_ID in linkedProviderIds
+                val googleLinked = GoogleAuthProvider.PROVIDER_ID in linkedProviderIds
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            if (state.language == "sw") "Barua pepe na Nenosiri" else "Email & Password",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (emailLinked) {
+                                currentFirebaseUser?.email?.takeIf { it.isNotBlank() }
+                                    ?: if (state.language == "sw") "Imeunganishwa" else "Linked"
+                            } else {
+                                if (state.language == "sw") "Haijaunganishwa" else "Not linked"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (emailLinked) posColors.success else posColors.mutedText
+                        )
+                    }
                 }
-                providerEntries.forEach { (providerId, label) ->
-                    val isLinked = providerId in linkedProviderIds
-                    val isBusy = linkingProviderId == providerId
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                text = if (isLinked) {
-                                    if (state.language == "sw") "Imeunganishwa" else "Linked"
-                                } else {
-                                    if (state.language == "sw") "Haijaunganishwa" else "Not linked"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (isLinked) posColors.success else posColors.mutedText
-                            )
-                        }
-                        if (isLinked) {
-                            OutlinedButton(
-                                enabled = !isBusy && linkedProviderIds.size > 1,
-                                onClick = {
-                                    linkingProviderId = providerId
-                                    unlinkAuthProvider(
-                                        providerId = providerId,
-                                        scope = scope,
-                                        onUnlinkSuccess = {
-                                            linkingProviderId = null
-                                            providerRefreshTick++
-                                            statusText = "$label unlinked from your account."
-                                        },
-                                        onUnlinkError = { msg ->
-                                            linkingProviderId = null
-                                            statusText = msg
-                                        }
-                                    )
-                                },
-                                modifier = Modifier.testTag("unlink_provider_$providerId")
-                            ) {
-                                Text(if (isBusy) "..." else if (state.language == "sw") "Tenganisha" else "Unlink")
-                            }
-                        } else {
-                            FilledTonalButton(
-                                enabled = !isBusy && linkingProviderId == null,
-                                onClick = {
-                                    linkingProviderId = providerId
-                                    val federated = FederatedAuthProvider.fromProviderId(providerId)
-                                    if (federated != null) {
-                                        linkOAuthProvider(
-                                            context = context,
-                                            provider = federated,
-                                            scope = scope,
-                                            onLinkSuccess = {
-                                                linkingProviderId = null
-                                                providerRefreshTick++
-                                                statusText = "$label linked to your account."
-                                            },
-                                            onLinkError = { msg ->
-                                                linkingProviderId = null
-                                                statusText = msg
-                                            }
-                                        )
-                                    } else {
-                                        linkGoogleProvider(
-                                            context = context,
-                                            credentialManager = credentialManager,
-                                            scope = scope,
-                                            onLinkSuccess = {
-                                                linkingProviderId = null
-                                                providerRefreshTick++
-                                                statusText = "Google Sign-In linked to your account."
-                                            },
-                                            onLinkError = { msg ->
-                                                linkingProviderId = null
-                                                statusText = msg
-                                            }
-                                        )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            if (state.language == "sw") "Namba ya Simu (SMS)" else "Phone Number (SMS)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (phoneLinked) {
+                                currentFirebaseUser?.phoneNumber?.takeIf { it.isNotBlank() }
+                                    ?: if (state.language == "sw") "Imeunganishwa" else "Linked"
+                            } else {
+                                if (state.language == "sw") "Haijaunganishwa" else "Not linked"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (phoneLinked) posColors.success else posColors.mutedText
+                        )
+                    }
+                }
+                val isGoogleBusy = linkingProviderId == GoogleAuthProvider.PROVIDER_ID
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Google", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = if (googleLinked) {
+                                if (state.language == "sw") "Imeunganishwa" else "Linked"
+                            } else {
+                                if (state.language == "sw") "Haijaunganishwa" else "Not linked"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (googleLinked) posColors.success else posColors.mutedText
+                        )
+                    }
+                    if (googleLinked) {
+                        OutlinedButton(
+                            enabled = !isGoogleBusy && linkedProviderIds.size > 1,
+                            onClick = {
+                                linkingProviderId = GoogleAuthProvider.PROVIDER_ID
+                                unlinkAuthProvider(
+                                    providerId = GoogleAuthProvider.PROVIDER_ID,
+                                    scope = scope,
+                                    onUnlinkSuccess = {
+                                        linkingProviderId = null
+                                        providerRefreshTick++
+                                        statusText = "Google unlinked from your account."
+                                    },
+                                    onUnlinkError = { msg ->
+                                        linkingProviderId = null
+                                        statusText = msg
                                     }
-                                },
-                                modifier = Modifier.testTag("link_provider_$providerId")
-                            ) {
-                                Text(if (isBusy) "..." else if (state.language == "sw") "Unganisha" else "Link")
-                            }
+                                )
+                            },
+                            modifier = Modifier.testTag("unlink_provider_${GoogleAuthProvider.PROVIDER_ID}")
+                        ) {
+                            Text(if (isGoogleBusy) "..." else if (state.language == "sw") "Tenganisha" else "Unlink")
+                        }
+                    } else {
+                        FilledTonalButton(
+                            enabled = !isGoogleBusy && linkingProviderId == null,
+                            onClick = {
+                                linkingProviderId = GoogleAuthProvider.PROVIDER_ID
+                                linkGoogleProvider(
+                                    context = context,
+                                    credentialManager = credentialManager,
+                                    scope = scope,
+                                    onLinkSuccess = {
+                                        linkingProviderId = null
+                                        providerRefreshTick++
+                                        statusText = "Google Sign-In linked to your account."
+                                    },
+                                    onLinkError = { msg ->
+                                        linkingProviderId = null
+                                        statusText = msg
+                                    }
+                                )
+                            },
+                            modifier = Modifier.testTag("link_provider_${GoogleAuthProvider.PROVIDER_ID}")
+                        ) {
+                            Text(if (isGoogleBusy) "..." else if (state.language == "sw") "Unganisha" else "Link")
                         }
                     }
                 }
@@ -4661,17 +4684,14 @@ private fun DeleteAccountSecurityDialog(
         user?.providerData?.any { it.providerId == EmailAuthProvider.PROVIDER_ID } == true
     }
     val hasGoogleProvider = remember(user) {
-        val ids = user?.providerData?.map { it.providerId }.orEmpty()
-        GoogleAuthProvider.PROVIDER_ID in ids || ids.none { FederatedAuthProvider.fromProviderId(it) != null }
+        user?.providerData?.any { it.providerId == GoogleAuthProvider.PROVIDER_ID } == true
     }
-    val linkedFederatedProviders = remember(user) {
-        user?.providerData
-            ?.mapNotNull { FederatedAuthProvider.fromProviderId(it.providerId) }
-            ?.distinct()
-            .orEmpty()
+    val hasPhoneOnlyProvider = remember(hasPasswordProvider, hasGoogleProvider, user) {
+        !hasPasswordProvider && !hasGoogleProvider &&
+            user?.providerData?.any { it.providerId == PhoneAuthProvider.PROVIDER_ID } == true
     }
 
-    var secondaryVerified by remember { mutableStateOf(false) }
+    var secondaryVerified by remember(hasPhoneOnlyProvider) { mutableStateOf(hasPhoneOnlyProvider) }
     var deviceLockVerified by remember { mutableStateOf(false) }
     var passwordInput by remember { mutableStateOf("") }
     var impactChecked by remember { mutableStateOf(false) }
@@ -4796,35 +4816,6 @@ private fun DeleteAccountSecurityDialog(
                             Icon(Icons.Filled.Security, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Re-Verify with Google Sign-In")
-                        }
-                    }
-                    linkedFederatedProviders.forEach { provider ->
-                        OutlinedButton(
-                            enabled = !isProcessing,
-                            onClick = {
-                                isProcessing = true
-                                authError = null
-                                reauthenticateWithOAuthProvider(
-                                    context = context,
-                                    provider = provider,
-                                    scope = scope,
-                                    onReauthSuccess = {
-                                        isProcessing = false
-                                        secondaryVerified = true
-                                    },
-                                    onReauthError = { msg ->
-                                        isProcessing = false
-                                        authError = msg
-                                    }
-                                )
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("verify_oauth_reauth_${provider.name.lowercase()}")
-                        ) {
-                            Icon(Icons.Filled.Security, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Re-Verify with ${provider.displayName}")
                         }
                     }
                 }

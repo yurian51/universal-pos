@@ -18,10 +18,15 @@ import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+import com.google.firebase.FirebaseException
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.PhoneAuthCredential
+import com.google.firebase.auth.PhoneAuthOptions
+import com.google.firebase.auth.PhoneAuthProvider
+import java.util.concurrent.TimeUnit
 import dagger.Lazy
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -61,7 +66,9 @@ data class AuthUiState(
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
     val noticeMessage: String? = null,
-    val hasAttemptedAutoSignIn: Boolean = false
+    val hasAttemptedAutoSignIn: Boolean = false,
+    val phoneVerificationId: String? = null,
+    val pendingPhoneNumber: String = ""
 ) {
     val currentUser: FirebaseUser?
         get() = (status as? AuthUiStatus.Authenticated)?.user
@@ -75,6 +82,7 @@ class AuthViewModel @Inject constructor(
 
     private var autoSignInJob: Job? = null
     private var authActionJob: Job? = null
+    private var phoneResendToken: PhoneAuthProvider.ForceResendingToken? = null
     private val authFlow = MutableStateFlow<FirebaseAuth?>(null)
 
     private val localState = MutableStateFlow(AuthUiState(status = AuthUiStatus.CheckingSession))
@@ -86,21 +94,6 @@ class AuthViewModel @Inject constructor(
             }
             val resolvedAuth = withContext(Dispatchers.IO) {
                 authLazy.get().also { it.currentUser }
-            }
-            try {
-                withTimeoutOrNull(8_000L) {
-                    resolvedAuth.pendingAuthResult?.await()
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e(AUTH_VM_TAG, "Pending OAuth sign-in failed", e)
-                localState.update {
-                    it.copy(
-                        isLoading = false,
-                        errorMessage = resolveFirebaseAuthErrorMessage(e, "OAuth")
-                    )
-                }
             }
             authFlow.value = resolvedAuth
         }
@@ -315,10 +308,26 @@ class AuthViewModel @Inject constructor(
         }
     }
 
-    fun signInWithFederatedProvider(context: Context, provider: FederatedAuthProvider) {
+    fun sendPhoneVerificationCode(
+        context: Context,
+        phoneInput: String,
+        isResend: Boolean = false
+    ) {
+        val rawNumber = if (isResend && localState.value.pendingPhoneNumber.isNotBlank()) {
+            localState.value.pendingPhoneNumber
+        } else {
+            phoneInput
+        }
+        val normalizedPhone = normalizeE164PhoneNumber(rawNumber)
+        if (normalizedPhone == null) {
+            updateAuthFeedback(
+                error = "Enter a valid phone number with country code, e.g. +255712345678."
+            )
+            return
+        }
         val activity = context.findActivity()
         if (activity == null) {
-            updateAuthFeedback("Activity context required for ${provider.displayName} sign-in.")
+            updateAuthFeedback(error = "Activity context required for phone verification.")
             return
         }
 
@@ -336,45 +345,150 @@ class AuthViewModel @Inject constructor(
         authActionJob = viewModelScope.launch {
             try {
                 val firebaseAuth = getAuth()
-                val pendingResult = firebaseAuth.pendingAuthResult
-                if (pendingResult != null) {
-                    withTimeout(25_000L) { pendingResult.await() }
-                } else {
-                    firebaseAuth.startActivityForSignInWithProvider(
-                        activity,
-                        buildFirebaseOAuthProvider(provider)
-                    ).await()
+                val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
+                    override fun onVerificationCompleted(credential: PhoneAuthCredential) {
+                        viewModelScope.launch {
+                            signInWithPhoneCredential(credential)
+                        }
+                    }
+
+                    override fun onVerificationFailed(e: FirebaseException) {
+                        Log.e(AUTH_VM_TAG, "Phone verification failed", e)
+                        localState.update {
+                            it.copy(
+                                isLoading = false,
+                                errorMessage = resolveFirebaseAuthErrorMessage(e, "Phone"),
+                                noticeMessage = null
+                            )
+                        }
+                    }
+
+                    override fun onCodeSent(
+                        verificationId: String,
+                        token: PhoneAuthProvider.ForceResendingToken
+                    ) {
+                        phoneResendToken = token
+                        localState.update {
+                            it.copy(
+                                isLoading = false,
+                                phoneVerificationId = verificationId,
+                                pendingPhoneNumber = normalizedPhone,
+                                errorMessage = null,
+                                noticeMessage = "SMS verification code sent to $normalizedPhone."
+                            )
+                        }
+                    }
                 }
-                localState.update {
-                    it.copy(
-                        status = firebaseAuth.currentUser?.let { user -> AuthUiStatus.Authenticated(user) }
-                            ?: it.status,
-                        isLoading = false,
-                        errorMessage = null
-                    )
+
+                val builder = PhoneAuthOptions.newBuilder(firebaseAuth)
+                    .setPhoneNumber(normalizedPhone)
+                    .setTimeout(60L, TimeUnit.SECONDS)
+                    .setActivity(activity)
+                    .setCallbacks(callbacks)
+                if (isResend) {
+                    phoneResendToken?.let { builder.setForceResendingToken(it) }
                 }
-            } catch (e: TimeoutCancellationException) {
-                Log.w(AUTH_VM_TAG, "${provider.displayName} OAuth sign-in timed out", e)
-                localState.update {
-                    it.copy(
-                        isLoading = false,
-                        errorMessage = "${provider.displayName} sign-in timed out. Check your internet connection and try again.",
-                        noticeMessage = null
-                    )
-                }
+                PhoneAuthProvider.verifyPhoneNumber(builder.build())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(AUTH_VM_TAG, "${provider.displayName} OAuth sign-in failed", e)
+                Log.e(AUTH_VM_TAG, "Failed to initiate phone verification", e)
                 localState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = resolveFirebaseAuthErrorMessage(e, provider.displayName),
+                        errorMessage = resolveFirebaseAuthErrorMessage(e, "Phone"),
                         noticeMessage = null
                     )
                 }
             }
         }
+    }
+
+    fun verifyPhoneOtpCode(otpCode: String) {
+        val cleanOtp = otpCode.filter { it.isDigit() }
+        val verificationId = localState.value.phoneVerificationId
+        if (verificationId.isNullOrBlank()) {
+            updateAuthFeedback(error = "Request an SMS verification code first.")
+            return
+        }
+        if (cleanOtp.length !in 4..8) {
+            updateAuthFeedback(error = "Enter the 6-digit SMS verification code.")
+            return
+        }
+
+        autoSignInJob?.cancel()
+        autoSignInJob = null
+        authActionJob?.cancel()
+        localState.update {
+            it.copy(
+                isLoading = true,
+                errorMessage = null,
+                noticeMessage = null
+            )
+        }
+        authActionJob = viewModelScope.launch {
+            val credential = PhoneAuthProvider.getCredential(verificationId, cleanOtp)
+            signInWithPhoneCredential(credential)
+        }
+    }
+
+    fun resetPhoneVerification() {
+        phoneResendToken = null
+        localState.update {
+            it.copy(
+                isLoading = false,
+                phoneVerificationId = null,
+                pendingPhoneNumber = "",
+                errorMessage = null,
+                noticeMessage = null
+            )
+        }
+    }
+
+    private suspend fun signInWithPhoneCredential(credential: PhoneAuthCredential) {
+        try {
+            val firebaseAuth = getAuth()
+            withTimeout(25_000L) {
+                firebaseAuth.signInWithCredential(credential).await()
+            }
+            phoneResendToken = null
+            localState.update {
+                it.copy(
+                    status = firebaseAuth.currentUser?.let { user -> AuthUiStatus.Authenticated(user) }
+                        ?: it.status,
+                    isLoading = false,
+                    phoneVerificationId = null,
+                    pendingPhoneNumber = "",
+                    errorMessage = null,
+                    noticeMessage = null
+                )
+            }
+        } catch (e: TimeoutCancellationException) {
+            Log.w(AUTH_VM_TAG, "Phone sign-in timed out", e)
+            localState.update {
+                it.copy(
+                    isLoading = false,
+                    errorMessage = "Phone verification timed out. Check your internet connection and retry.",
+                    noticeMessage = null
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(AUTH_VM_TAG, "Phone sign-in failed", e)
+            localState.update {
+                it.copy(
+                    isLoading = false,
+                    errorMessage = resolveFirebaseAuthErrorMessage(e, "Phone"),
+                    noticeMessage = null
+                )
+            }
+        }
+    }
+
+    private fun normalizeE164PhoneNumber(raw: String): String? {
+        val compact = raw.trim().replace(Regex("[\\s\\-().]"), "")
+        return if (Regex("^\\+[1-9]\\d{7,14}$").matches(compact)) compact else null
     }
 
     fun authenticateWithEmailPassword(
@@ -535,9 +649,8 @@ class AuthViewModel @Inject constructor(
 
     private fun FirebaseUser.isEligibleForWorkspace(): Boolean =
         isEmailVerified || providerData.any {
-            it.providerId == "google.com" ||
-                it.providerId.startsWith("oidc.") ||
-                FederatedAuthProvider.fromProviderId(it.providerId) != null
+            it.providerId == GoogleAuthProvider.PROVIDER_ID ||
+                it.providerId == PhoneAuthProvider.PROVIDER_ID
         }
 
     fun signOut(credentialManager: CredentialManager, onSignOutComplete: () -> Unit = {}) {

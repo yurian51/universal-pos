@@ -209,6 +209,7 @@ fun AppNavigation(
             } else {
                 val resolvedName = signedInUser.displayName?.takeIf { it.isNotBlank() }
                     ?: signedInUser.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
+                    ?: signedInUser.phoneNumber?.takeIf { it.isNotBlank() }
                     ?: "Store Manager"
                 val viewModel = hiltViewModel<PosViewModel, PosViewModel.Factory>(
                     key = signedInUser.uid
