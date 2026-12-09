@@ -47,6 +47,7 @@ hilt = "2.59.2"
 hiltNavigationCompose = "1.2.0"
 workRuntime = "2.10.0"
 playAppUpdate = "2.1.0"
+coreSplashscreen = "1.2.0"
 
 
 [libraries]
@@ -113,6 +114,7 @@ androidx-work-runtime-ktx = { group = "androidx.work", name = "work-runtime-ktx"
 androidx-work-testing = { group = "androidx.work", name = "work-testing", version.ref = "workRuntime" }
 play-app-update = { group = "com.google.android.play", name = "app-update", version.ref = "playAppUpdate" }
 play-app-update-ktx = { group = "com.google.android.play", name = "app-update-ktx", version.ref = "playAppUpdate" }
+androidx-core-splashscreen = { group = "androidx.core", name = "core-splashscreen", version.ref = "coreSplashscreen" }
 
 
 [plugins]
