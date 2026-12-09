@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -1200,7 +1202,78 @@ private fun CatalogPane(
                         border = BorderStroke(1.dp, if (isZeroPrice) posColors.warning else posColors.border),
                         modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_product_card_${prod.sku}")
                     ) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(112.dp)
+                                    .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    .testTag("pos_catalog_image_${prod.sku}")
+                            ) {
+                                if (prod.imageUrl.isNotBlank()) {
+                                    AsyncImage(
+                                        model = prod.imageUrl,
+                                        contentDescription = if (prod.isService) "${prod.name} service image" else "${prod.name} product image",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = if (prod.isService) Icons.Filled.AutoAwesome else Icons.Filled.Storefront,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                            modifier = Modifier.size(42.dp)
+                                        )
+                                    }
+                                }
+                                Box(
+                                    Modifier.fillMaxSize().background(
+                                        Brush.verticalGradient(
+                                            listOf(Color.Black.copy(alpha = 0.03f), Color.Black.copy(alpha = 0.72f))
+                                        )
+                                    )
+                                )
+                                Surface(
+                                    modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
+                                    shape = RoundedCornerShape(7.dp),
+                                    color = if (prod.isService) posColors.successContainer.copy(alpha = 0.96f)
+                                    else MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
+                                ) {
+                                    Text(
+                                        text = if (prod.isService) "SERVICE" else "PRODUCT",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (prod.isService) posColors.success else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        prod.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        MoneyFormatter.format(price, currency),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontFamily = JetBrainsMonoFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1316,6 +1389,7 @@ private fun CatalogPane(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                            }
                             }
                         }
                     }
