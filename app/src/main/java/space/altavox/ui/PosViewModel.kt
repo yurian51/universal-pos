@@ -597,6 +597,24 @@ class PosViewModel @AssistedInject constructor(
         bootstrapWorkspace()
     }
 
+    private suspend fun resolvePlatformAdminBounded(): Boolean {
+        val timeoutMs = 5_000L
+        val resolved = try {
+            withTimeoutOrNull(timeoutMs) {
+                repository.resolvePlatformAdminUser(forceRefresh = true)
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Log.w(TAG, "Platform admin check failed; continuing as non-admin", error)
+            null
+        }
+        if (resolved == null) {
+            Log.w(TAG, "Platform admin check did not finish within ${timeoutMs}ms; continuing as non-admin")
+        }
+        return resolved ?: false
+    }
+
     private fun bootstrapWorkspace() {
         viewModelScope.launch {
             val res = withTimeoutOrNull(15_000L) {
@@ -605,7 +623,7 @@ class PosViewModel @AssistedInject constructor(
                 }
             } ?: Result.failure(IllegalStateException("Workspace initialization timed out. Check your internet connection and retry."))
             res.onSuccess { profile ->
-                val isPlatformAdmin = repository.resolvePlatformAdminUser(forceRefresh = true)
+                val isPlatformAdmin = resolvePlatformAdminBounded()
                 val initialBusinessId = profile.activeBusinessId
                 activeBizIdFlow.value = initialBusinessId
                 val deviceLanguage = runCatching {
