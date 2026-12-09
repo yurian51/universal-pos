@@ -616,11 +616,10 @@ class PosViewModel @AssistedInject constructor(
         return resolved ?: false
     }
 
-    private var bootstrapJob: Job? = null
+    private val bootstrapJobs = ReplaceableCoroutineJob(viewModelScope)
 
     private fun bootstrapWorkspace() {
-        bootstrapJob?.cancel()
-        bootstrapJob = viewModelScope.launch {
+        bootstrapJobs.launch {
             val res = withTimeoutOrNull(15_000L) {
                 withContext(Dispatchers.IO) {
                     repository.ensureWorkspaceBootstrapped(userDisplayName, userEmail)
