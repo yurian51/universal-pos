@@ -3061,6 +3061,11 @@ private fun ProductEditorDialog(
                                     ?: throw IllegalStateException("Sign in again before uploading a catalog image.")
                                 require(businessId.isNotBlank()) { "Select an active business before uploading an image." }
                                 val mimeType = context.contentResolver.getType(imageUri)?.lowercase()
+                                val selectedSizeBytes = context.contentResolver
+                                    .openAssetFileDescriptor(imageUri, "r")?.use { it.length } ?: -1L
+                                require(selectedSizeBytes <= 2_097_152L || selectedSizeBytes < 0L) {
+                                    "Image is larger than 2 MB. Choose a smaller/compressed JPEG or PNG."
+                                }
                                 require(mimeType == "image/jpeg" || mimeType == "image/png") {
                                     "Please choose a JPEG or PNG image. Other image formats are not accepted yet."
                                 }
