@@ -215,7 +215,7 @@ class SettingsEventBusAndReceiptRobolectricTest {
             minimalPayload = mapOf("receiptNumber" to "RCP-RECOVERY-1")
         )
         assertTrue(bus.publish(event, webhookSlug = "upos-sale-completed", triggerWorkManager = false).isSuccess)
-        db.eventDao().markUploading(event.eventId)
+        db.eventDao().markUploading(event.eventId, "org_recovery")
         assertEquals("UPLOADING", db.eventDao().findById(event.eventId, "org_recovery")?.status)
 
         val result = bus.drainPendingToN8n(
