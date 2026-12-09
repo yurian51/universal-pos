@@ -306,6 +306,8 @@ data class Product(
     val manufacturer: String = "",
     val registrationRef: String = "",
     val isQuarantined: Boolean = false,
+    /** Public or Firebase Storage download URL used for product/service catalog artwork. */
+    val imageUrl: String = "",
     val isActive: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
