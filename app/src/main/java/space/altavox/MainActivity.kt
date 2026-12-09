@@ -50,6 +50,8 @@ import space.altavox.data.security.PosLocalPreferences
 import space.altavox.data.security.PosPreferencesStore
 import space.altavox.domain.model.AppBrand
 import space.altavox.ui.PosViewModel
+import space.altavox.ui.WorkspaceStartupPhase
+import space.altavox.ui.resolveWorkspaceStartupPhase
 import space.altavox.ui.auth.AuthScreen
 import space.altavox.ui.auth.AuthViewModel
 import space.altavox.ui.auth.configureAppCheck
@@ -194,21 +196,24 @@ fun AppNavigation(
                 val uiState by viewModel.uiState.collectAsStateWithLifecycle()
                 val activeBusiness = uiState.activeBusiness
                 val hasActiveBusinessId = !uiState.userProfile?.activeBusinessId.isNullOrBlank()
+                val startupPhase = resolveWorkspaceStartupPhase(
+                    isBootstrapping = uiState.isBootstrapping,
+                    hasActiveBusiness = activeBusiness != null,
+                    hasActiveBusinessId = hasActiveBusinessId,
+                    errorMessage = uiState.errorMessage,
+                )
                 when {
-                    uiState.isBootstrapping -> {
+                    startupPhase is WorkspaceStartupPhase.Loading || activeBusiness == null -> {
                         WorkspaceLoadingScreen(isSwahili = uiState.language == "sw")
                     }
-                    activeBusiness == null && (uiState.errorMessage != null || !hasActiveBusinessId) -> {
+                    startupPhase is WorkspaceStartupPhase.Recovery -> {
                         BootstrapRecoveryScreen(
-                            errorMessage = uiState.errorMessage ?: "Workspace setup did not finish. Check internet access and retry.",
+                            errorMessage = startupPhase.errorMessage ?: "Workspace setup did not finish. Check internet access and retry.",
                             onRetry = { viewModel.retryWorkspaceBootstrap() },
                             onSignOut = {
                                 authViewModel.signOut(credentialManager = CredentialManager.create(context))
                             }
                         )
-                    }
-                    activeBusiness == null -> {
-                        WorkspaceLoadingScreen(isSwahili = uiState.language == "sw")
                     }
                     !activeBusiness.initialSetupComplete -> {
                         BusinessSetupScreen(
