@@ -652,6 +652,7 @@ class PosViewModel @AssistedInject constructor(
                         errorMessage = null
                     )
                 }
+                awaitActiveBusinessOrReportTimeout()
             }.onFailure { err ->
                 Log.e(TAG, "Bootstrap failed", err)
                 localState.update {
@@ -660,6 +661,19 @@ class PosViewModel @AssistedInject constructor(
                         errorMessage = err.localizedMessage ?: "Failed to initialize POS workspace"
                     )
                 }
+            }
+        }
+    }
+
+    private suspend fun awaitActiveBusinessOrReportTimeout() {
+        val businessLoadTimeoutMs = 10_000L
+        val loaded = withTimeoutOrNull(businessLoadTimeoutMs) {
+            uiState.first { it.activeBusiness != null }
+        }
+        if (loaded == null) {
+            Log.w(TAG, "Active business did not load within ${businessLoadTimeoutMs}ms")
+            localState.update {
+                it.copy(errorMessage = "Business data did not load. Check internet access and retry.")
             }
         }
     }
