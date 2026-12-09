@@ -1314,14 +1314,6 @@ private fun CatalogPane(
                                     )
                                 }
                             }
-                            Text(
-                                if (prod.isService) "SERVICE • ${prod.unit}" else "SKU: ${prod.sku}",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = JetBrainsMonoFamily,
-                                color = if (prod.isService) posColors.success else posColors.mutedText,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
                             if (!prod.isService) {
                                 val warehouseName = warehouseNames[prod.warehouseId]
                                     ?: if (prod.warehouseId.isBlank()) defaultWarehouseName else null
