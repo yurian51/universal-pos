@@ -98,7 +98,7 @@ class LocalEventBus @Inject constructor(
             var deadLettered = 0
 
             for (item in pending) {
-                eventDao.markUploading(item.id)
+                if (eventDao.markUploading(item.id, orgId) != 1) continue
                 val parsed = runCatching { JSONObject(item.payloadJson) }.getOrNull()
                 val slug = parsed?.optString("webhookSlug").orEmpty().ifBlank { "upos-sale-completed" }
                 val envObj = parsed?.optJSONObject("envelope")
@@ -134,17 +134,18 @@ class LocalEventBus @Inject constructor(
                     Result.failure(error)
                 }
                 if (res.isSuccess) {
-                    eventDao.markAcked(item.id)
+                    eventDao.markAcked(item.id, orgId)
                     delivered++
                 } else {
                     val nextRetries = item.retryCount + 1
                     val err = res.exceptionOrNull()?.message ?: "n8n delivery failed"
                     if (nextRetries >= config.maxRetries) {
-                        eventDao.recordAttemptFailure(item.id, "DEAD_LETTER", nextRetries, err, 0L)
+                        eventDao.recordAttemptFailure(item.id, orgId, "DEAD_LETTER", nextRetries, err, 0L)
                         deadLettered++
                     } else {
                         eventDao.recordAttemptFailure(
                             item.id,
+                            orgId,
                             OfflineSyncStates.FAILED_RETRYABLE,
                             nextRetries,
                             err,
