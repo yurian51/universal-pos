@@ -80,8 +80,14 @@ interface OfflineSaleQueueDao {
     @Query("UPDATE offline_sale_queue SET syncStatus = :status, retryCount = :retryCount, lastError = :error WHERE localId = :localId")
     suspend fun updateSyncState(localId: String, status: String, retryCount: Int, error: String)
 
+    @Query("UPDATE offline_sale_queue SET syncStatus = :status, retryCount = :retryCount, lastError = :error WHERE localId = :localId AND businessId = :businessId")
+    suspend fun updateSyncState(localId: String, businessId: String, status: String, retryCount: Int, error: String)
+
     @Query("UPDATE offline_sale_queue SET syncStatus = 'SYNCHRONIZED', receiptNumber = :serverReceiptNumber, retryCount = :retryCount, lastError = '' WHERE localId = :localId")
     suspend fun markSynchronized(localId: String, serverReceiptNumber: String, retryCount: Int)
+
+    @Query("UPDATE offline_sale_queue SET syncStatus = 'SYNCHRONIZED', receiptNumber = :serverReceiptNumber, retryCount = :retryCount, lastError = '' WHERE localId = :localId AND businessId = :businessId")
+    suspend fun markSynchronized(localId: String, businessId: String, serverReceiptNumber: String, retryCount: Int)
 
     @Query(
         "UPDATE offline_sale_queue SET syncStatus = 'QUEUED', retryCount = 0, lastError = 'Queued manually for retry' " +
@@ -132,8 +138,8 @@ interface OutboxEventDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(event: OutboxEventEntity)
 
-    @Query("UPDATE outbox_events SET status = :status, retryCount = :retryCount, lastError = :error WHERE id = :id")
-    suspend fun updateStatus(id: String, status: String, retryCount: Int, error: String)
+    @Query("UPDATE outbox_events SET status = :status, retryCount = :retryCount, lastError = :error WHERE id = :id AND businessId = :businessId")
+    suspend fun updateStatus(id: String, businessId: String, status: String, retryCount: Int, error: String)
 
     @Query(
         "UPDATE outbox_events SET status = 'QUEUED', retryCount = 0, lastError = '', nextAttemptEpochMs = 0 " +
@@ -239,4 +245,13 @@ interface ServiceOrderDao {
 
     @Query("DELETE FROM service_orders WHERE id = :id AND businessId = :businessId")
     suspend fun delete(id: String, businessId: String): Int
+}
+
+@Dao
+interface ProcessedPaymentCallbackDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(entity: ProcessedPaymentCallbackEntity): Long
+
+    @Query("SELECT * FROM processed_payment_callbacks WHERE dedupKey = :dedupKey LIMIT 1")
+    suspend fun findByDedupKey(dedupKey: String): ProcessedPaymentCallbackEntity?
 }

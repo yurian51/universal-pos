@@ -438,8 +438,20 @@ class PigeonBridgeContractsTest {
             items.add(item)
         }
         override suspend fun updateSyncState(localId: String, status: String, retryCount: Int, error: String) {}
+        override suspend fun updateSyncState(localId: String, businessId: String, status: String, retryCount: Int, error: String) {}
         override suspend fun markSynchronized(localId: String, serverReceiptNumber: String, retryCount: Int) {
             val idx = items.indexOfFirst { it.localId == localId }
+            if (idx >= 0) {
+                items[idx] = items[idx].copy(
+                    syncStatus = "SYNCHRONIZED",
+                    receiptNumber = serverReceiptNumber,
+                    retryCount = retryCount,
+                    lastError = ""
+                )
+            }
+        }
+        override suspend fun markSynchronized(localId: String, businessId: String, serverReceiptNumber: String, retryCount: Int) {
+            val idx = items.indexOfFirst { it.localId == localId && it.businessId == businessId }
             if (idx >= 0) {
                 items[idx] = items[idx].copy(
                     syncStatus = "SYNCHRONIZED",

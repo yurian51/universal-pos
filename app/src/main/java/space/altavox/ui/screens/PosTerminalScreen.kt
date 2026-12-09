@@ -76,11 +76,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -107,6 +109,7 @@ import space.altavox.domain.engines.BasketSuggestion
 import space.altavox.domain.engines.ScannedCodeParser
 import space.altavox.domain.finance.CartItem
 import space.altavox.domain.finance.MoneyFormatter
+import space.altavox.domain.inventory.CatalogSearchIndex
 import space.altavox.domain.model.PosPermission
 import space.altavox.domain.model.Product
 import space.altavox.domain.model.RolePermissionMatrix
@@ -206,15 +209,20 @@ fun PosTerminalScreen(
     val categories = remember(branchProducts) {
         listOf("All") + branchProducts.map { it.category }.distinct().sorted()
     }
-    val filteredProducts = remember(branchProducts, searchQuery, selectedCategory) {
-        branchProducts.filter { p ->
-            val catMatch = selectedCategory == "All" || p.category == selectedCategory
-            val qMatch = searchQuery.isBlank() ||
-                p.name.contains(searchQuery, true) ||
-                p.sku.contains(searchQuery, true) ||
-                p.barcode.contains(searchQuery, true)
-            catMatch && qMatch
+    var debouncedSearchQuery by remember { mutableStateOf("") }
+    LaunchedEffect(searchQuery) {
+        if (searchQuery.isEmpty()) {
+            debouncedSearchQuery = ""
+        } else {
+            delay(75L)
+            debouncedSearchQuery = searchQuery
         }
+    }
+    val catalogSearchIndex = remember(branchProducts) {
+        CatalogSearchIndex.fromProducts(branchProducts)
+    }
+    val filteredProducts = remember(catalogSearchIndex, debouncedSearchQuery, selectedCategory) {
+        catalogSearchIndex.filter(debouncedSearchQuery, selectedCategory)
     }
     val isSw = state.language == "sw"
     val basketSuggestions = remember(state.cartItems, branchProducts, state.sales) {

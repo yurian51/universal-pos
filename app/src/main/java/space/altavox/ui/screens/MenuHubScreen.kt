@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.BusinessCenter
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Factory
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
@@ -126,6 +128,16 @@ fun MenuHubScreen(
             add(MenuModuleEntry("POS Billing Terminal", "Fast cart, discounts, split pay", "POS", Icons.Filled.PointOfSale, "Sales & Billing"))
             add(MenuModuleEntry("Scan & Sell Checkout", "Camera & USB barcode checkout", "SCAN_CHECKOUT", Icons.Filled.QrCodeScanner, "Sales & Billing"))
             add(MenuModuleEntry("Print & Service Orders", "Stationery, printing, binding & jobs", "SERVICE_ORDERS", Icons.Filled.Print, "Sales & Billing"))
+            add(
+                MenuModuleEntry(
+                    title = if (state.language == "sw") "Kituo cha Stationary & Print Studio" else "Stationery & Print Studio",
+                    subtitle = if (state.language == "sw") "Kadiria faida, vijitabu, namba za NCR, vifurushi & huduma kipekee" else "Smart quoter, booklet spine, NCR serials, school kits & signature services",
+                    route = "STATIONERY_STUDIO",
+                    icon = Icons.Filled.MenuBook,
+                    section = "Sales & Billing"
+                )
+            )
+            add(MenuModuleEntry("Paper & Ream Management", "Ream lots, photocopy, print & office usage", "PAPER_MANAGEMENT", Icons.Filled.Description, "Inventory & Parties"))
             add(MenuModuleEntry("Bills, Quotes & Orders", "Sale orders, pro-forma, challans", "DOCUMENTS", Icons.AutoMirrored.Filled.ReceiptLong, "Sales & Billing"))
             add(MenuModuleEntry("Online Storefront", "Digital catalog & online orders", "ONLINE_STORE", Icons.Filled.Storefront, "Sales & Billing"))
             add(MenuModuleEntry("Invoice Themes & Style", "Modern, Classic & Minimal layouts", "INVOICE_TEMPLATES", Icons.Filled.Palette, "Sales & Billing"))

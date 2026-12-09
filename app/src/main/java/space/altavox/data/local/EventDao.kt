@@ -50,26 +50,27 @@ interface EventDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertEvent(event: OutboxEventEntity)
 
-    @Query("UPDATE outbox_events SET status = 'UPLOADING' WHERE id = :eventId")
-    suspend fun markUploading(eventId: String)
+    @Query("UPDATE outbox_events SET status = 'UPLOADING' WHERE id = :eventId AND businessId = :businessId")
+    suspend fun markUploading(eventId: String, businessId: String): Int
 
     @Query("UPDATE outbox_events SET status = 'QUEUED', lastError = '' WHERE businessId = :businessId AND status = 'UPLOADING'")
     suspend fun recoverInterruptedUploads(businessId: String): Int
 
-    @Query("UPDATE outbox_events SET status = 'ACKED', lastError = '' WHERE id = :eventId")
-    suspend fun markAcked(eventId: String)
+    @Query("UPDATE outbox_events SET status = 'ACKED', lastError = '' WHERE id = :eventId AND businessId = :businessId")
+    suspend fun markAcked(eventId: String, businessId: String): Int
 
     @Query(
         "UPDATE outbox_events SET status = :status, retryCount = :retryCount, lastError = :lastError, " +
-            "nextAttemptEpochMs = :nextAttemptEpochMs WHERE id = :eventId"
+            "nextAttemptEpochMs = :nextAttemptEpochMs WHERE id = :eventId AND businessId = :businessId"
     )
     suspend fun recordAttemptFailure(
         eventId: String,
+        businessId: String,
         status: String,
         retryCount: Int,
         lastError: String,
         nextAttemptEpochMs: Long
-    )
+    ): Int
 
     @Query(
         "UPDATE outbox_events SET status = 'QUEUED', retryCount = 0, lastError = '', nextAttemptEpochMs = 0 " +

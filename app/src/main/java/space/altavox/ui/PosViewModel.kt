@@ -16,6 +16,7 @@ import space.altavox.data.local.OfflineSaleQueueEntity
 import space.altavox.data.local.ParkedCartEntity
 import space.altavox.data.local.ServiceOrderDao
 import space.altavox.data.local.ServiceOrderEntity
+import space.altavox.data.local.PaperRepository
 import space.altavox.data.local.Product as LocalProduct
 import space.altavox.data.local.ProductDao
 import space.altavox.data.remote.PosRepository
@@ -79,6 +80,8 @@ import space.altavox.domain.model.StockMovement
 import space.altavox.domain.model.StoreOrder
 import space.altavox.domain.model.ServiceOrder
 import space.altavox.domain.inventory.ServiceOrderEngine
+import space.altavox.domain.paper.PaperConsumptionType
+import space.altavox.domain.paper.PrintSides
 import space.altavox.domain.model.Supplier
 import space.altavox.domain.model.UserDirectoryEntry
 import space.altavox.domain.model.UserProfile
@@ -407,6 +410,7 @@ class PosViewModel @AssistedInject constructor(
     private val repository: PosRepository,
     private val productDao: ProductDao,
     private val serviceOrderDao: ServiceOrderDao,
+    private val paperRepository: PaperRepository,
     private val firestoreExportService: FirestoreDataExportService,
     @ApplicationContext private val appContext: Context,
     @Assisted("currentUserId") private val currentUserId: String,
@@ -505,7 +509,9 @@ class PosViewModel @AssistedInject constructor(
         val order = ServiceOrder(
             id = UUID.randomUUID().toString(),
             businessId = business.id,
-            branchId = uiState.value.activeBranch?.id.orEmpty(),
+            branchId = uiState.value.activeBranch?.id?.takeIf { it.isNotBlank() }
+                ?: uiState.value.branches.firstOrNull()?.id
+                ?: "main",
             orderNumber = "JOB-${System.currentTimeMillis()}",
             customerName = customerName.trim(),
             customerPhone = customerPhone.trim(),
@@ -600,6 +606,57 @@ class PosViewModel @AssistedInject constructor(
             remoteResult.onFailure { error ->
                 Log.w("PosViewModel", "Service order status sync deferred/failed: ${error.message}")
                 notify("Status is saved locally; cloud sync needs attention")
+            }
+        }
+    }
+
+    fun recordPaperForServiceOrder(
+        order: ServiceOrderEntity,
+        paperProductId: String,
+        wastedSheets: Long = 0L,
+        confirmedSheets: Long? = null
+    ) {
+        val state = uiState.value
+        val business = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.PAPER_CONSUMPTION_RECORD)) {
+            notify("Permission denied: PAPER_CONSUMPTION_RECORD required")
+            return
+        }
+        val actorUid = state.userProfile?.userId.orEmpty()
+        val actorName = state.activeMember?.displayName?.ifBlank { userDisplayName } ?: userDisplayName
+        val consumptionType = if (order.serviceCategory.contains("photocopy", ignoreCase = true)) {
+            PaperConsumptionType.CUSTOMER_PHOTOCOPY
+        } else {
+            PaperConsumptionType.CUSTOMER_PRINTING
+        }
+        viewModelScope.launch {
+            paperRepository.recordConsumption(
+                businessId = business.id,
+                branchId = order.branchId.ifBlank { state.activeBranch?.id ?: "main" },
+                productId = paperProductId,
+                consumptionType = consumptionType,
+                originalPages = order.pageCount.coerceAtLeast(1L),
+                copyCount = order.copyCount.coerceAtLeast(1L),
+                printSides = PrintSides.fromRaw(order.printSides),
+                pagesPerSheet = 1,
+                wastedSheets = wastedSheets.coerceAtLeast(0L),
+                operatorConfirmedActualSheets = confirmedSheets,
+                revenueMinor = order.quotedAmountMinor.coerceAtLeast(0L),
+                serviceOrderId = order.id,
+                jobNumberInput = order.orderNumber,
+                customerName = order.customerName,
+                notes = "Linked service order ${order.orderNumber} (${order.serviceName})",
+                actorUid = actorUid,
+                actorName = actorName,
+                idempotencyKey = "SO_${order.id}_$paperProductId"
+            ).onSuccess { outcome ->
+                if (outcome.deduplicated) {
+                    notify("Paper already deducted for order ${order.orderNumber}")
+                } else {
+                    notify("Deducted ${outcome.consumption.actualSheetsConsumed} sheets for ${order.orderNumber}")
+                }
+            }.onFailure { err ->
+                notify(err.message ?: "Failed to deduct paper for ${order.orderNumber}")
             }
         }
     }

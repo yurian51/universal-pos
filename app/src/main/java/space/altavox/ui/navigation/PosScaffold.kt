@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.DesktopWindows
@@ -68,6 +69,7 @@ import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NewReleases
@@ -191,6 +193,9 @@ import space.altavox.ui.screens.engines.TreasuryCommandScreen
 import space.altavox.ui.screens.engines.UniversalCreativeStudioScreen
 import space.altavox.ui.screens.engines.CertificateStudioScreen
 import space.altavox.ui.screens.engines.VoiceCommerceDialog
+import space.altavox.ui.screens.paper.PaperManagementScreen
+import space.altavox.ui.screens.paper.PaperViewModel
+import space.altavox.ui.screens.paper.StationeryHubScreen
 import space.altavox.ui.theme.LocalPosColors
 import space.altavox.ui.update.AppUpdateCoordinator
 import space.altavox.ui.update.PlayUpdateStatus
@@ -228,6 +233,8 @@ enum class PosNavDestination(
     ONLINE_STORE(Icons.Filled.Storefront, NavGroup.COMMERCE, "Online Store"),
     INVENTORY(Icons.Filled.Inventory2, NavGroup.OPERATIONS, "Items"),
     SERVICE_ORDERS(Icons.Filled.Print, NavGroup.OPERATIONS, "Service Orders"),
+    STATIONERY_STUDIO(Icons.Filled.MenuBook, NavGroup.OPERATIONS, "Stationery Hub"),
+    PAPER_MANAGEMENT(Icons.Filled.Description, NavGroup.OPERATIONS, "Paper & Reams"),
     OPERATIONS_HUB(Icons.Filled.Factory, NavGroup.OPERATIONS, "BOM & Restock"),
     QHSE_CENTER(Icons.Filled.Shield, NavGroup.OPERATIONS, "QHSE & Safety"),
     CRM_SUPPLY(Icons.Filled.Groups, NavGroup.OPERATIONS, "CRM & Supply"),
@@ -300,6 +307,11 @@ fun PosAppScaffold(
     val erpState by viewModel.erp.state.collectAsStateWithLifecycle()
     val serviceOrders by viewModel.serviceOrders.collectAsStateWithLifecycle()
     val suiteState by viewModel.suite.state.collectAsStateWithLifecycle()
+    val paperViewModel: PaperViewModel = hiltViewModel()
+    LaunchedEffect(state.activeBusiness?.id) {
+        state.activeBusiness?.id?.takeIf { it.isNotBlank() }?.let(paperViewModel::bindBusiness)
+    }
+    val paperState by paperViewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -380,6 +392,8 @@ fun PosAppScaffold(
         PosNavDestination.ONLINE_STORE -> state.strings.onlineStore
         PosNavDestination.INVENTORY -> state.strings.inventory
         PosNavDestination.SERVICE_ORDERS -> if (state.language == "sw") "Oda za Huduma" else "Service Orders"
+        PosNavDestination.STATIONERY_STUDIO -> if (state.language == "sw") "Kituo cha Stationary" else "Stationery Hub"
+        PosNavDestination.PAPER_MANAGEMENT -> if (state.language == "sw") "Karatasi & Rimu" else "Paper & Reams"
         PosNavDestination.CRM_SUPPLY -> state.strings.contacts
         PosNavDestination.QHSE_CENTER -> if (state.language == "sw") "QHSE na Usalama" else "QHSE & Safety"
         PosNavDestination.FINANCE -> state.strings.finance
@@ -425,6 +439,8 @@ fun PosAppScaffold(
             "ONLINE_STORE", "STORE" -> PosNavDestination.ONLINE_STORE
             "INVENTORY", "ITEMS" -> PosNavDestination.INVENTORY
             "SERVICE_ORDERS", "PRINT_ORDERS", "SERVICE_JOBS" -> PosNavDestination.SERVICE_ORDERS
+            "STATIONERY_STUDIO", "STATIONERY_HUB", "STATIONERY" -> PosNavDestination.STATIONERY_STUDIO
+            "PAPER_MANAGEMENT", "PAPER", "REAMS", "PAPER_USAGE" -> PosNavDestination.PAPER_MANAGEMENT
             "OPERATIONS_HUB" -> PosNavDestination.OPERATIONS_HUB
             "QHSE_CENTER", "FIELD_SAFETY" -> PosNavDestination.QHSE_CENTER
             "CRM_SUPPLY" -> PosNavDestination.CRM_SUPPLY
@@ -1415,7 +1431,27 @@ fun PosAppScaffold(
                                 currency = state.activeBusiness?.currency ?: "TZS",
                                 onCreateOrder = viewModel::createServiceOrder,
                                 onUpdateStatus = viewModel::updateServiceOrderStatus,
-                                onOpenServiceCatalog = { activeDest = PosNavDestination.INVENTORY }
+                                onOpenServiceCatalog = { activeDest = PosNavDestination.INVENTORY },
+                                paperProducts = paperState.products,
+                                onRecordOrderPaper = viewModel::recordPaperForServiceOrder,
+                                onOpenPaperManagement = { activeDest = PosNavDestination.PAPER_MANAGEMENT }
+                            )
+                            PosNavDestination.STATIONERY_STUDIO -> StationeryHubScreen(
+                                posState = state,
+                                serviceOrders = serviceOrders,
+                                paperViewModel = paperViewModel,
+                                onSaveServicePreset = viewModel::saveProduct,
+                                onCreateServiceOrder = viewModel::createServiceOrder,
+                                onAddKitToCart = { items ->
+                                    items.forEach { (product, qty) -> viewModel.addProductQtyToCart(product, qty) }
+                                    activeDest = PosNavDestination.POS
+                                },
+                                onNotify = viewModel::notify,
+                                onNavigateRoute = ::navigateByRouteName
+                            )
+                            PosNavDestination.PAPER_MANAGEMENT -> PaperManagementScreen(
+                                posState = state,
+                                viewModel = paperViewModel
                             )
                             PosNavDestination.INVENTORY -> InventoryScreen(
                                 state = state,

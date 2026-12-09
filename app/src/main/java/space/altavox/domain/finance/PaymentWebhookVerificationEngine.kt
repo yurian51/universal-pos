@@ -71,19 +71,47 @@ sealed class CallbackVerificationOutcome {
     ) : CallbackVerificationOutcome()
 }
 
+data class PaymentCallbackDedupRecord(
+    val dedupKey: String,
+    val organizationId: String,
+    val provider: String,
+    val providerTxId: String,
+    val idempotencyKey: String,
+    val paymentId: String,
+    val outcome: String,
+    val processedEpochMs: Long
+)
+
+interface PaymentCallbackIdempotencyStore {
+    fun tryAcquire(record: PaymentCallbackDedupRecord): Boolean
+    fun clearForTest() {}
+}
+
+class InMemoryPaymentCallbackIdempotencyStore : PaymentCallbackIdempotencyStore {
+    private val processed: MutableSet<String> =
+        Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+
+    override fun tryAcquire(record: PaymentCallbackDedupRecord): Boolean =
+        processed.add(record.dedupKey)
+
+    override fun clearForTest() {
+        processed.clear()
+    }
+}
+
 /**
  * Independent verifier & reconciliation engine for mobile money & bank callbacks.
  * SECURITY MANDATE: Never marks a payment SUCCESS/CONFIRMED from an unverified webhook callback.
  */
 object PaymentWebhookVerificationEngine {
-    private val processedIdempotencyKeys: MutableSet<String> =
-        Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+    private val defaultInMemoryStore = InMemoryPaymentCallbackIdempotencyStore()
 
     fun verifyAndProcessCallback(
         config: PaymentProviderConfig,
         webhookSecret: String,
         envelope: PaymentCallbackEnvelope,
-        nowEpochMs: Long = System.currentTimeMillis()
+        nowEpochMs: Long = System.currentTimeMillis(),
+        idempotencyStore: PaymentCallbackIdempotencyStore = defaultInMemoryStore
     ): CallbackVerificationOutcome {
         fun audit(outcome: String, details: String) = AutomationAuditEntry(
             id = "paud_${UUID.randomUUID().toString().replace("-", "").take(10)}",
@@ -159,7 +187,18 @@ object PaymentWebhookVerificationEngine {
             )
         }
         val dedupKey = "${envelope.organizationId}:${envelope.provider.name}:${envelope.providerTxId}:${envelope.idempotencyKey}"
-        if (!processedIdempotencyKeys.add(dedupKey)) {
+        val normalizedStatus = envelope.rawStatus.trim().uppercase()
+        val dedupRecord = PaymentCallbackDedupRecord(
+            dedupKey = dedupKey,
+            organizationId = envelope.organizationId,
+            provider = envelope.provider.name,
+            providerTxId = envelope.providerTxId,
+            idempotencyKey = envelope.idempotencyKey,
+            paymentId = envelope.paymentId,
+            outcome = normalizedStatus.ifBlank { "CONFIRMED" },
+            processedEpochMs = nowEpochMs
+        )
+        if (!idempotencyStore.tryAcquire(dedupRecord)) {
             return CallbackVerificationOutcome.DuplicateIgnored(
                 provider = envelope.provider,
                 providerTxId = envelope.providerTxId,
@@ -167,7 +206,6 @@ object PaymentWebhookVerificationEngine {
                 auditEntry = audit("DUPLICATE_IGNORED", "Duplicate tx ${envelope.providerTxId}")
             )
         }
-        val normalizedStatus = envelope.rawStatus.trim().uppercase()
         if (normalizedStatus in setOf("FAILED", "CANCELLED", "TIMEOUT", "REVERSED")) {
             val mapped = if (normalizedStatus == "CANCELLED") PaymentTransactionStatus.CANCELLED
             else if (normalizedStatus == "REVERSED") PaymentTransactionStatus.REVERSED
@@ -190,6 +228,6 @@ object PaymentWebhookVerificationEngine {
     }
 
     fun resetProcessedForTest() {
-        processedIdempotencyKeys.clear()
+        defaultInMemoryStore.clearForTest()
     }
 }

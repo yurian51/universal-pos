@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -224,13 +225,42 @@ internal fun GeneralPreferencesTab(
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 PreferenceSectionHeading(Icons.Filled.Security, state.strings.dataProtection)
                 Text(
                     state.strings.dataProtectionHelp,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = if (state.language == "sw") "Takwimu za matumizi (Hiari)" else "Opt-in product telemetry",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (state.language == "sw") {
+                                "Zimezimwa kwa chaguo-msingi. Hakuna namba za siri, simu, TIN, au kiasi cha fedha kinachokusanywa."
+                            } else {
+                                "Off by default. Strictly non-PII session actions; never captures emails, phones, TINs, tokens, or monetary amounts."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = prefs.analyticsConsentEnabled,
+                        onCheckedChange = { enabled ->
+                            scope.launch { prefsStore?.setAnalyticsConsent(enabled) }
+                        },
+                        modifier = Modifier.testTag("general_analytics_consent_switch")
+                    )
+                }
             }
         }
     }

@@ -518,19 +518,39 @@ fun CheckoutDialog(
                     if (selectedMethod.isMobileMoney) {
                         Surface(
                             color = posColors.warningContainer,
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, posColors.warning.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth().testTag("checkout_mobile_money_status")
                         ) {
-                            Text(
-                                text = if (isOfflineMode) {
-                                    "${selectedMethod.label}: Offline — marked RECONCILIATION_REQUIRED."
-                                } else {
-                                    "${selectedMethod.label} (${adapterPreview.configStatus.name})${if (requireMobileMoneyRef) " — Transaction Ref required before confirming." else ""}"
-                                },
-                                color = posColors.warning,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(8.dp)
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isOfflineMode) Icons.Filled.CloudOff else Icons.Filled.WarningAmber,
+                                    contentDescription = if (isOfflineMode) "Offline payment" else "Verification required",
+                                    tint = posColors.warning,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = if (isOfflineMode) "OFFLINE · RECONCILIATION REQUIRED" else "${selectedMethod.label.uppercase()} · ${adapterPreview.configStatus.name}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = posColors.warning
+                                    )
+                                    Text(
+                                        text = if (isOfflineMode) {
+                                            "${selectedMethod.label}: Offline — marked RECONCILIATION_REQUIRED."
+                                        } else {
+                                            "${selectedMethod.label} (${adapterPreview.configStatus.name})${if (requireMobileMoneyRef) " — Transaction Ref required before confirming." else ""}"
+                                        },
+                                        color = posColors.warning,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                            }
                         }
                     }
 

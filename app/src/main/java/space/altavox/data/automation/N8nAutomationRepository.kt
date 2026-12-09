@@ -4,6 +4,7 @@ import android.content.Context
 import space.altavox.data.local.OfflineSyncStates
 import space.altavox.data.local.OutboxEventDao
 import space.altavox.data.local.OutboxEventEntity
+import space.altavox.data.local.ProcessedPaymentCallbackDao
 import space.altavox.data.security.AndroidKeystoreVault
 import space.altavox.domain.automation.AutomationAnalyticsSummary
 import space.altavox.domain.automation.AutomationAuditEntry
@@ -62,14 +63,25 @@ class N8nAutomationRepository(
     private val context: Context,
     private val outboxEventDao: OutboxEventDao,
     private val apiClient: N8nApiClient = N8nApiClient(),
-    private val rateLimiter: AutomationRateLimiter = AutomationRateLimiter(maxRequestsPerWindow = 120)
+    private val rateLimiter: AutomationRateLimiter = AutomationRateLimiter(maxRequestsPerWindow = 120),
+    private val processedPaymentCallbackDao: ProcessedPaymentCallbackDao? = null
 ) {
     @Inject
     constructor(
         context: Context,
         outboxEventDao: OutboxEventDao,
-        apiClient: N8nApiClient
-    ) : this(context, outboxEventDao, apiClient, AutomationRateLimiter(maxRequestsPerWindow = 120))
+        apiClient: N8nApiClient,
+        processedPaymentCallbackDao: ProcessedPaymentCallbackDao
+    ) : this(
+        context = context,
+        outboxEventDao = outboxEventDao,
+        apiClient = apiClient,
+        rateLimiter = AutomationRateLimiter(maxRequestsPerWindow = 120),
+        processedPaymentCallbackDao = processedPaymentCallbackDao
+    )
+
+    private val callbackIdempotencyStore =
+        processedPaymentCallbackDao?.let { RoomPaymentCallbackIdempotencyStore(it) }
 
     private val encryptedSecretsByTenant = ConcurrentHashMap<String, MutableMap<String, String>>()
     private val connectionConfigs = ConcurrentHashMap<String, N8nConnectionConfig>()
@@ -491,17 +503,17 @@ class N8nAutomationRepository(
             )
             val sendRes = apiClient.dispatchSignedWebhook(config, webhookSecret, slug, event)
             if (sendRes.isSuccess) {
-                outboxEventDao.updateStatus(item.id, "ACKED", item.retryCount, "")
+                outboxEventDao.updateStatus(item.id, item.businessId, "ACKED", item.retryCount, "")
                 delivered++
             } else {
                 val nextRetries = item.retryCount + 1
                 val errMsg = sendRes.exceptionOrNull()?.message ?: "Webhook delivery failed"
                 if (nextRetries >= config.maxRetries) {
-                    outboxEventDao.updateStatus(item.id, "DEAD_LETTER", nextRetries, errMsg)
+                    outboxEventDao.updateStatus(item.id, item.businessId, "DEAD_LETTER", nextRetries, errMsg)
                     deadLettered++
                     recordAudit(orgId, "system", "OUTBOX_DEAD_LETTER", "EVENT", item.id, "DEAD_LETTER", errMsg)
                 } else {
-                    outboxEventDao.updateStatus(item.id, OfflineSyncStates.FAILED_RETRYABLE, nextRetries, errMsg)
+                    outboxEventDao.updateStatus(item.id, item.businessId, OfflineSyncStates.FAILED_RETRYABLE, nextRetries, errMsg)
                     retried++
                 }
             }
@@ -866,7 +878,16 @@ class N8nAutomationRepository(
         val cfg = paymentConfigsByTenant[orgId]?.get(envelope.provider)
             ?: PaymentProviderConfig(provider = envelope.provider, organizationId = orgId)
         val secret = loadSecret(orgId, "pay_secret_${envelope.provider.name}")
-        val outcome = PaymentWebhookVerificationEngine.verifyAndProcessCallback(cfg, secret, envelope)
+        val outcome = if (callbackIdempotencyStore != null) {
+            PaymentWebhookVerificationEngine.verifyAndProcessCallback(
+                config = cfg,
+                webhookSecret = secret,
+                envelope = envelope,
+                idempotencyStore = callbackIdempotencyStore
+            )
+        } else {
+            PaymentWebhookVerificationEngine.verifyAndProcessCallback(cfg, secret, envelope)
+        }
         val entry = when (outcome) {
             is CallbackVerificationOutcome.VerifiedSuccess -> outcome.auditEntry
             is CallbackVerificationOutcome.DuplicateIgnored -> outcome.auditEntry

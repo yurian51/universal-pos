@@ -91,9 +91,12 @@ import space.altavox.ui.EngineUiState
 import space.altavox.ui.EngineViewModelDelegate
 import space.altavox.ui.PosUiState
 import space.altavox.ui.theme.LocalPosColors
+import androidx.compose.material3.minimumInteractiveComponentSize
 import java.nio.charset.StandardCharsets
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -120,6 +123,8 @@ fun CsvAnalystWorkspace(
     var showActivityLog by remember { mutableStateOf(false) }
     var questionInput by remember { mutableStateOf("") }
     var exportNotice by remember { mutableStateOf<String?>(null) }
+    var pendingCsvTableTitle by remember { mutableStateOf<String?>(null) }
+    var pendingCsvContent by remember { mutableStateOf<String?>(null) }
 
     val csvPickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
@@ -208,6 +213,30 @@ fun CsvAnalystWorkspace(
                 } ?: error("Unable to create PDF output stream.")
             }.onSuccess { exportNotice = "Saved analyst report as PDF." }
                 .onFailure { exportNotice = "PDF export failed: ${it.message}" }
+        }
+    }
+
+    val exportTableCsvLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        val csvContent = pendingCsvContent
+        val tableTitle = pendingCsvTableTitle ?: "table"
+        pendingCsvContent = null
+        pendingCsvTableTitle = null
+        if (uri != null && csvContent != null) {
+            coroutineScope.launch {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(csvContent.toByteArray(StandardCharsets.UTF_8))
+                        } ?: error("Unable to open CSV output stream.")
+                    }
+                }.onSuccess {
+                    exportNotice = if (isSw) "Jedwali '$tableTitle' limehifadhiwa kama CSV." else "Exported '$tableTitle' to CSV."
+                }.onFailure {
+                    exportNotice = if (isSw) "Imeshindwa kuhifadhi CSV: ${it.message}" else "CSV export failed: ${it.message}"
+                }
+            }
         }
     }
 
@@ -846,10 +875,18 @@ fun CsvAnalystWorkspace(
                 }
             }
 
-            // Summary Tables (<= 20 rows)
-            report.tables.forEach { tbl ->
-                item(key = "tbl_${tbl.title}") {
-                    AnalysisTableCard(table = tbl)
+            // Summary Tables (<= 20 rows preview, full CSV export)
+            report.tables.forEachIndexed { idx, tbl ->
+                item(key = "tbl_${idx}_${tbl.title}") {
+                    AnalysisTableCard(
+                        table = tbl,
+                        isSw = isSw,
+                        onExportCsv = {
+                            pendingCsvTableTitle = tbl.title
+                            pendingCsvContent = CsvAndGcsLoader.buildCsvForAnalysisTable(tbl)
+                            exportTableCsvLauncher.launch(CsvAndGcsLoader.buildSafeCsvFileName(tbl.title, "table_${idx + 1}"))
+                        }
+                    )
                 }
             }
 
@@ -1118,7 +1155,11 @@ private fun decodeAnalystChartImage(dataUrl: String?): ImageBitmap? {
 }
 
 @Composable
-private fun AnalysisTableCard(table: AnalysisTableSpec) {
+private fun AnalysisTableCard(
+    table: AnalysisTableSpec,
+    isSw: Boolean = false,
+    onExportCsv: () -> Unit = {}
+) {
     val posColors = LocalPosColors.current
     Card(
         shape = RoundedCornerShape(12.dp),
@@ -1126,7 +1167,32 @@ private fun AnalysisTableCard(table: AnalysisTableSpec) {
         border = BorderStroke(1.dp, posColors.border)
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(table.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    table.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedButton(
+                    onClick = onExportCsv,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("export_analysis_table_csv_button")
+                ) {
+                    Icon(
+                        Icons.Filled.Download,
+                        contentDescription = if (isSw) "Pakua CSV" else "Export CSV",
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (isSw) "CSV" else "Export CSV")
+                }
+            }
             Column(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                 Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     table.headers.forEach { h ->

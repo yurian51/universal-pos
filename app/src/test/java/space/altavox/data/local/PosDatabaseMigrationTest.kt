@@ -75,12 +75,12 @@ class PosDatabaseMigrationTest {
         assertEquals(1, pending.size)
         assertEquals(OfflineSyncStates.QUEUED, pending.first().syncStatus)
 
-        db.offlineSaleQueueDao().updateSyncState("loc_1", OfflineSyncStates.FAILED_RETRYABLE, 1, "Timeout")
+        db.offlineSaleQueueDao().updateSyncState("loc_1", "biz_1", OfflineSyncStates.FAILED_RETRYABLE, 1, "Timeout")
         val retryPending = db.offlineSaleQueueDao().getPendingItems("biz_1")
         assertEquals(1, retryPending.size)
         assertEquals(1, retryPending.first().retryCount)
 
-        db.offlineSaleQueueDao().updateSyncState("loc_1", OfflineSyncStates.VERIFIED, 1, "")
+        db.offlineSaleQueueDao().updateSyncState("loc_1", "biz_1", OfflineSyncStates.VERIFIED, 1, "")
         assertTrue(db.offlineSaleQueueDao().getPendingItems("biz_1").isEmpty())
         db.offlineSaleQueueDao().updateSyncState(
             "loc_1",

@@ -101,7 +101,8 @@ data class CachedCustomerEntity(
     tableName = "offline_sale_queue",
     indices = [
         Index(value = ["businessId", "syncStatus"]),
-        Index(value = ["businessId", "idempotencyKey"])
+        Index(value = ["businessId", "idempotencyKey"]),
+        Index(value = ["businessId", "createdEpochMs"])
     ]
 )
 data class OfflineSaleQueueEntity(
@@ -151,7 +152,10 @@ data class OfflineSaleQueueEntity(
 
 @Entity(
     tableName = "offline_expense_queue",
-    indices = [Index(value = ["businessId", "syncStatus"])]
+    indices = [
+        Index(value = ["businessId", "syncStatus"]),
+        Index(value = ["businessId", "createdEpochMs"])
+    ]
 )
 data class OfflineExpenseQueueEntity(
     @PrimaryKey val localId: String,
@@ -238,4 +242,29 @@ data class SimulationScenarioEntity(
     val resultJson: String,
     val createdByUid: String,
     val createdEpochMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "processed_payment_callbacks",
+    indices = [
+        Index(
+            name = "index_processed_payment_callbacks_org_provider_tx_idem",
+            value = ["organizationId", "provider", "providerTxId", "idempotencyKey"],
+            unique = true
+        ),
+        Index(
+            name = "index_processed_payment_callbacks_processedEpochMs",
+            value = ["processedEpochMs"]
+        )
+    ]
+)
+data class ProcessedPaymentCallbackEntity(
+    @PrimaryKey val dedupKey: String,
+    val organizationId: String,
+    val provider: String,
+    val providerTxId: String,
+    val idempotencyKey: String,
+    val paymentId: String,
+    val outcome: String,
+    val processedEpochMs: Long = System.currentTimeMillis()
 )

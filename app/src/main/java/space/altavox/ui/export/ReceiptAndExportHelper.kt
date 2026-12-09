@@ -13,12 +13,14 @@ import android.graphics.Rect
 import android.graphics.pdf.PdfDocument
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.print.PrintAttributes
 import android.print.PrintManager
 import android.util.Log
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
@@ -486,14 +488,31 @@ object ReceiptAndExportHelper {
         printHtmlDocument(context, "${business.name} - ${sale.receiptNumber}", html, printAsA4)
     }
 
+    @Suppress("DEPRECATION")
     fun printHtmlDocument(
         context: Context,
         jobName: String,
         html: String,
         isA4: Boolean = true
     ) {
-        val webView = WebView(context)
+        val webView = WebView(context).apply {
+            settings.apply {
+                javaScriptEnabled = false
+                allowFileAccess = false
+                allowContentAccess = false
+                allowFileAccessFromFileURLs = false
+                allowUniversalAccessFromFileURLs = false
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    safeBrowsingEnabled = true
+                }
+            }
+        }
         webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
+
+            @Deprecated("Deprecated in Java")
+            override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean = true
+
             override fun onPageFinished(view: WebView, url: String) {
                 val printManager = context.getSystemService(Context.PRINT_SERVICE) as PrintManager
                 val adapter = view.createPrintDocumentAdapter(jobName)
@@ -1482,8 +1501,22 @@ object ReceiptAndExportHelper {
         return sb.toString()
     }
 
-    private fun csvCell(raw: String): String = "\"${raw.replace("\"", "\"\"")}\""
+    internal fun csvCell(raw: String): String {
+        val trimmedLeading = raw.trimStart()
+        val firstNonBlank = trimmedLeading.firstOrNull()
+        val isPlainNegativeNumber = trimmedLeading.matches(Regex("^-[0-9]+(\\.[0-9]+)?$"))
+        val startsWithControlTrigger = raw.firstOrNull()?.let { it == '\t' || it == '\r' } == true
+        val startsWithFormula = startsWithControlTrigger ||
+            (firstNonBlank != null &&
+                (firstNonBlank in setOf('=', '+', '@') || (firstNonBlank == '-' && !isPlainNegativeNumber)))
+        val safe = if (startsWithFormula) "'$raw" else raw
+        return "\"${safe.replace("\"", "\"\"")}\""
+    }
 
-    private fun escapeHtml(raw: String): String =
-        raw.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    internal fun escapeHtml(raw: String): String =
+        raw.replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
+            .replace("'", "&#39;")
 }

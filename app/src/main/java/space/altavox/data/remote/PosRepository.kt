@@ -6054,6 +6054,25 @@ class PosRepository(
         }
     }
 
+    suspend fun loadBusinessAndActorForSync(businessId: String): Triple<Business, String, String>? {
+        val uid = runCatching { requireUserId() }.getOrNull() ?: return null
+        val bizSnap = runCatching {
+            db.collection("businesses").document(businessId).get().await()
+        }.getOrNull()?.takeIf { it.exists() } ?: return null
+        val business = bizSnap.toObject(Business::class.java)?.copy(id = bizSnap.id) ?: return null
+        val member = runCatching {
+            db.collection("businesses").document(businessId)
+                .collection("members").document(uid).get().await()
+                .toObject(BusinessMember::class.java)
+        }.getOrNull()
+        val actorName = member?.displayName?.ifBlank { auth.currentUser?.displayName ?: "Sync Worker" }
+            ?: auth.currentUser?.displayName?.ifBlank { "Sync Worker" }
+            ?: "Sync Worker"
+        val actorRole = member?.role?.ifBlank { PosRole.BUSINESS_OWNER.name }
+            ?: if (business.ownerId == uid) PosRole.BUSINESS_OWNER.name else PosRole.CASHIER.name
+        return Triple(business, actorName, actorRole)
+    }
+
     suspend fun retryOfflineExpense(
         business: Business,
         localId: String,

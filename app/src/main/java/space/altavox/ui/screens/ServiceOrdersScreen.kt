@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import space.altavox.data.local.PaperProductEntity
 import space.altavox.data.local.ServiceOrderEntity
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.model.Product
@@ -50,7 +51,10 @@ fun ServiceOrdersScreen(
         String, String, Long, Long, String, String, String, String, String, Long, Long
     ) -> Unit,
     onUpdateStatus: (ServiceOrderEntity, String, String) -> Unit,
-    onOpenServiceCatalog: () -> Unit = {}
+    onOpenServiceCatalog: () -> Unit = {},
+    paperProducts: List<PaperProductEntity> = emptyList(),
+    onRecordOrderPaper: (ServiceOrderEntity, String, Long, Long?) -> Unit = { _, _, _, _ -> },
+    onOpenPaperManagement: () -> Unit = {}
 ) {
     var selectedService by remember(services) { mutableStateOf(services.firstOrNull()) }
     var serviceMenu by remember { mutableStateOf(false) }
@@ -104,7 +108,15 @@ fun ServiceOrdersScreen(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text("Service Orders", style = MaterialTheme.typography.headlineSmall)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Service Orders", style = MaterialTheme.typography.headlineSmall)
+            OutlinedButton(
+                onClick = onOpenPaperManagement,
+                modifier = Modifier.testTag("service_orders_open_paper_button")
+            ) {
+                Text("Paper & Reams")
+            }
+        }
         Text("Receive service requests, quote customers and track work through delivery.", style = MaterialTheme.typography.bodyMedium)
         if (services.isEmpty()) {
             Card(Modifier.fillMaxWidth()) {
@@ -313,6 +325,19 @@ fun ServiceOrdersScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (next != null) Button(onClick = { onUpdateStatus(order, next, "") }) {
                             Text("Move to ${serviceStatusLabel(next, printOrder)}")
+                        }
+                        if (printOrder && paperProducts.isNotEmpty()) {
+                            OutlinedButton(
+                                onClick = {
+                                    val preferred = paperProducts.firstOrNull {
+                                        it.paperSize.equals(order.paperSize, ignoreCase = true)
+                                    } ?: paperProducts.first()
+                                    onRecordOrderPaper(order, preferred.id, 0L, null)
+                                },
+                                modifier = Modifier.testTag("service_order_deduct_paper_${order.id}")
+                            ) {
+                                Text("Deduct Paper")
+                            }
                         }
                         if (order.status !in listOf("DELIVERED", "CANCELLED")) {
                             TextButton(onClick = { onUpdateStatus(order, "CANCELLED", "Cancelled by operator") }) { Text("Cancel") }
