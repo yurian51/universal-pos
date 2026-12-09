@@ -1211,18 +1211,20 @@ private fun CatalogPane(
                                     .background(MaterialTheme.colorScheme.surfaceVariant)
                                     .testTag("pos_catalog_image_${prod.sku}")
                             ) {
-                                if (prod.imageUrl.isNotBlank()) {
+                                var imageLoadFailed by remember(prod.id, prod.imageUrl) { mutableStateOf(false) }
+                                if (prod.imageUrl.isNotBlank() && !imageLoadFailed) {
                                     AsyncImage(
                                         model = prod.imageUrl,
                                         contentDescription = if (prod.isService) "${prod.name} service image" else "${prod.name} product image",
                                         contentScale = ContentScale.Crop,
+                                        onError = { imageLoadFailed = true },
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 } else {
                                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                         Icon(
                                             imageVector = if (prod.isService) Icons.Filled.AutoAwesome else Icons.Filled.Storefront,
-                                            contentDescription = null,
+                                            contentDescription = if (prod.isService) "Service image unavailable" else "Product image unavailable",
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
                                             modifier = Modifier.size(42.dp)
                                         )
@@ -1277,17 +1279,17 @@ private fun CatalogPane(
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.Top
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    prod.name,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 2,
+                                    if (prod.isService) "SERVICE • ${prod.unit}" else "SKU: ${prod.sku}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = JetBrainsMonoFamily,
+                                    color = if (prod.isService) posColors.success else posColors.mutedText,
+                                    maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
-                                Spacer(Modifier.width(4.dp))
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),
                                     color = when {
@@ -1298,7 +1300,7 @@ private fun CatalogPane(
                                     }
                                 ) {
                                     Text(
-                                        text = if (prod.isService) "SVC" else "${prod.stockQty}",
+                                        text = if (prod.isService) "SVC" else "${prod.stockQty} ${prod.unit}",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontFamily = JetBrainsMonoFamily,
                                         fontWeight = FontWeight.Bold,
@@ -1308,7 +1310,7 @@ private fun CatalogPane(
                                             isLowOrOut -> posColors.warning
                                             else -> posColors.success
                                         },
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
                                     )
                                 }
                             }
@@ -1341,44 +1343,6 @@ private fun CatalogPane(
                                 }
                             }
                             Spacer(Modifier.height(2.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                val priceSurface = if (isZeroPrice) posColors.dangerContainer else MaterialTheme.colorScheme.primaryContainer
-                                val priceForeground = if (isZeroPrice) posColors.danger else MaterialTheme.colorScheme.onPrimaryContainer
-                                Surface(
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = priceSurface
-                                ) {
-                                    Text(
-                                        text = if (isZeroPrice) "Set price" else MoneyFormatter.format(price, currency),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontFamily = JetBrainsMonoFamily,
-                                        fontWeight = FontWeight.Bold,
-                                        color = priceForeground,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp)
-                                    )
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-                                    modifier = Modifier.size(34.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            Icons.Filled.Add,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                            }
                             if (prod.isService) {
                                 Text("Service charge", style = MaterialTheme.typography.labelSmall, color = posColors.success)
                             } else {
