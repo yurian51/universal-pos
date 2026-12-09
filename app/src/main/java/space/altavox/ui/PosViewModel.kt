@@ -84,6 +84,7 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -615,8 +616,11 @@ class PosViewModel @AssistedInject constructor(
         return resolved ?: false
     }
 
+    private var bootstrapJob: Job? = null
+
     private fun bootstrapWorkspace() {
-        viewModelScope.launch {
+        bootstrapJob?.cancel()
+        bootstrapJob = viewModelScope.launch {
             val res = withTimeoutOrNull(15_000L) {
                 withContext(Dispatchers.IO) {
                     repository.ensureWorkspaceBootstrapped(userDisplayName, userEmail)
