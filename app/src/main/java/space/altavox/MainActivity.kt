@@ -55,7 +55,7 @@ import space.altavox.ui.auth.AuthViewModel
 import space.altavox.ui.auth.configureAppCheck
 import space.altavox.ui.navigation.PosAppScaffold
 import space.altavox.ui.screens.BusinessSetupScreen
-import space.altavox.ui.screens.WorkspaceLoadingScreen
+import space.altavox.ui.components.WorkspaceLoadingScreen
 import space.altavox.ui.theme.LocalPosColors
 import space.altavox.ui.theme.UniversalPosTheme
 import com.google.firebase.FirebaseApp

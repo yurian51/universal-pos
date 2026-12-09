@@ -1,13 +1,6 @@
 package space.altavox.ui.screens
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
@@ -44,7 +36,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -57,8 +48,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -67,6 +56,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import space.altavox.domain.engines.BusinessDnaEngine
 import space.altavox.domain.model.Business
+import space.altavox.ui.components.WorkspaceLoadingScreen
 import space.altavox.ui.theme.LocalPosColors
 
 private data class BusinessTypeChoice(
@@ -100,176 +90,6 @@ private val setupMarkets = listOf(
     SetupMarket("Kenya", "KES", "Africa/Nairobi", 1600L, "Kenya · KES", "Kenya · KES"),
     SetupMarket("Uganda", "UGX", "Africa/Kampala", 1800L, "Uganda · UGX", "Uganda · UGX")
 )
-
-@Composable
-fun WorkspaceLoadingScreen(
-    isSwahili: Boolean,
-    isSavingSetup: Boolean = false
-) {
-    val colors = MaterialTheme.colorScheme
-    val transition = rememberInfiniteTransition(label = "workspace_loading")
-    val pulse by transition.animateFloat(
-        initialValue = 0.98f,
-        targetValue = 1.02f,
-        animationSpec = infiniteRepeatable(tween(1200), repeatMode = RepeatMode.Reverse),
-        label = "workspace_loading_pulse"
-    )
-    val orbitRotation by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1800, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "workspace_loading_orbit"
-    )
-    val title = when {
-        isSwahili && isSavingSetup -> "Tunatunza mipangilio yako"
-        isSwahili -> "Tunaandaa biashara yako"
-        isSavingSetup -> "Saving your business setup"
-        else -> "Preparing your workspace"
-    }
-    val description = when {
-        isSwahili && isSavingSetup -> "Tunathibitisha taarifa na kusawazisha mipangilio salama."
-        isSwahili -> "Tunakagua akaunti na kupakia taarifa za biashara yako."
-        isSavingSetup -> "Validating details and syncing your business settings securely."
-        else -> "Checking your account and loading your business details."
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.primary.copy(alpha = 0.035f))
-            .testTag(if (isSavingSetup) "setup_syncing_screen" else "workspace_loading_screen"),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .scale(pulse),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(18.dp)
-        ) {
-            Box(modifier = Modifier.size(112.dp), contentAlignment = Alignment.Center) {
-                Surface(
-                    modifier = Modifier.size(104.dp),
-                    shape = CircleShape,
-                    color = colors.surface.copy(alpha = 0.35f),
-                    border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.18f))
-                ) {}
-                Box(
-                    modifier = Modifier.size(104.dp).rotate(orbitRotation),
-                    contentAlignment = Alignment.TopCenter
-                ) {
-                    Surface(
-                        modifier = Modifier.offset(y = (-2).dp).size(13.dp),
-                        shape = CircleShape,
-                        color = colors.secondary,
-                        border = BorderStroke(2.dp, colors.surface)
-                    ) {}
-                }
-                Surface(
-                    modifier = Modifier.size(76.dp),
-                    shape = CircleShape,
-                    color = colors.primaryContainer,
-                    border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.2f))
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            text = "UP",
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Black,
-                            color = colors.onPrimaryContainer
-                        )
-                    }
-                }
-            }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = if (isSwahili) "UNIVERSAL POS · WORKSPACE" else "UNIVERSAL POS · WORKSPACE",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = colors.primary
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    description,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.onSurfaceVariant
-                )
-            }
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = colors.surface),
-                border = BorderStroke(1.dp, colors.outlineVariant)
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    LoadingStepRow(
-                        number = "01",
-                        label = if (isSwahili) "Akaunti yako" else "Your account",
-                        state = if (isSavingSetup) StepState.COMPLETE else StepState.ACTIVE,
-                        isSwahili = isSwahili
-                    )
-                    LoadingStepRow(
-                        number = "02",
-                        label = if (isSwahili) "Wasifu wa biashara" else "Business profile",
-                        state = if (isSavingSetup) StepState.ACTIVE else StepState.WAITING,
-                        isSwahili = isSwahili
-                    )
-                    LoadingStepRow(
-                        number = "03",
-                        label = if (isSwahili) "Mipangilio ya msingi" else "Essential settings",
-                        state = if (isSavingSetup) StepState.ACTIVE else StepState.WAITING,
-                        isSwahili = isSwahili
-                    )
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                }
-            }
-        }
-    }
-}
-
-private enum class StepState { COMPLETE, ACTIVE, WAITING }
-
-@Composable
-private fun LoadingStepRow(
-    number: String,
-    label: String,
-    state: StepState,
-    isSwahili: Boolean
-) {
-    val colors = MaterialTheme.colorScheme
-    val detail = when (state) {
-        StepState.COMPLETE -> if (isSwahili) "Imekamilika" else "Complete"
-        StepState.ACTIVE -> if (isSwahili) "Inaendelea" else "In progress"
-        StepState.WAITING -> if (isSwahili) "Inasubiri" else "Waiting"
-    }
-    val color = if (state == StepState.WAITING) colors.onSurfaceVariant else colors.primary
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Surface(shape = CircleShape, color = color.copy(alpha = 0.1f)) {
-            Text(
-                text = number,
-                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                color = color
-            )
-        }
-        Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-        Text(detail, style = MaterialTheme.typography.labelSmall, color = color)
-    }
-}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
