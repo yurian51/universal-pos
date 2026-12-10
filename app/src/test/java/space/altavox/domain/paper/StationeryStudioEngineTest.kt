@@ -117,6 +117,9 @@ class StationeryStudioEngineTest {
                 printSides = PrintSides.DOUBLE,
                 finishingUnitCostMinor = 500L,
                 chargePerImpressionOrUnitMinor = 100L,
+                consumablesCostPerBillableUnitMinor = 4L,
+                machineCostPerBillableUnitMinor = 2L,
+                labourCostPerJobMinor = 1_500L,
                 applyVolumeDiscount = true
             ),
             paperLots = lots
@@ -134,9 +137,36 @@ class StationeryStudioEngineTest {
         assertEquals(2_400L, quote.estimatedPaperCostMinor)
         // Finishing cost: 2 copies * 500 = 1000
         assertEquals(1_000L, quote.totalFinishingCostMinor)
-        assertEquals(3_400L, quote.totalCostMinor)
-        assertEquals(13_000L, quote.estimatedProfitMinor)
+        // 200 billable impressions: consumables 800 + machine 400; labour is job-level 1500.
+        assertEquals(800L, quote.estimatedConsumablesCostMinor)
+        assertEquals(400L, quote.estimatedMachineCostMinor)
+        assertEquals(1_500L, quote.estimatedLabourCostMinor)
+        assertEquals(6_100L, quote.totalCostMinor)
+        assertEquals(10_300L, quote.estimatedProfitMinor)
+        assertEquals(62, quote.marginPct)
         assertFalse(quote.insufficientStockWarning)
+    }
+
+    @Test
+    fun smartQuoterReportsNegativeContributionForLossMakingJobs() {
+        val quote = StationeryStudioEngine.quoteStationeryJob(
+            input = StationeryQuoteInput(
+                jobType = StationeryJobType.LAMINATION_BATCH,
+                originalPages = 1L,
+                copyCount = 1L,
+                printSides = PrintSides.SINGLE,
+                chargePerImpressionOrUnitMinor = 100L,
+                consumablesCostPerBillableUnitMinor = 500L,
+                machineCostPerBillableUnitMinor = 100L,
+                labourCostPerJobMinor = 50L,
+                applyVolumeDiscount = false
+            ),
+            paperLots = emptyList()
+        )
+
+        assertEquals(650L, quote.totalCostMinor)
+        assertEquals(-550L, quote.estimatedProfitMinor)
+        assertEquals(-550, quote.marginPct)
     }
 
     @Test
