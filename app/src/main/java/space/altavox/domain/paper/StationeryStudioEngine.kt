@@ -717,7 +717,7 @@ object StationeryStudioEngine {
             val qty = (qtyOverrides[idx] ?: spec.defaultQty).coerceAtLeast(1L)
             val unitPrice = matched?.sellingPriceMinor?.coerceAtLeast(0L) ?: 0L
             val gross = BigInteger.valueOf(qty).multiply(BigInteger.valueOf(unitPrice)).longValueExact()
-            val canSell = matched != null && !matched.isQuarantined && matched.sellingPriceMinor > 0L && matched.stockQty > 0L
+            val canSell = matched != null && !matched.isQuarantined && matched.sellingPriceMinor > 0L && matched.stockQty >= qty
             MatchedKitLine(
                 spec = spec,
                 matchedProduct = matched,
