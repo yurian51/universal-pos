@@ -27,6 +27,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -51,7 +52,7 @@ class EngineRepository(
         auth.currentUser?.uid ?: throw IllegalStateException("Authentication required.")
 
     private val platformAdminAllowed: Boolean
-        get() = PlatformAdminSession.isPlatformAdmin
+        get() = PlatformAdminSession.isPlatformAdminFor(auth.currentUser?.uid)
 
     private fun newDocId(prefix: String): String =
         "${prefix}_${UUID.randomUUID().toString().replace("-", "").take(16)}"
@@ -163,6 +164,20 @@ class EngineRepository(
         }
     }
 
+    fun observeMutedConversationIds(businessId: String): Flow<List<String>> {
+        return safeFlow("users/${auth.currentUser?.uid.orEmpty()}/conversation_preferences") { uid ->
+            db.collection("users").document(uid).collection("conversation_preferences")
+                .whereEqualTo("businessId", businessId)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.documents.mapNotNull { document ->
+                        document.getString("conversationId")
+                            ?.takeIf { document.getBoolean("isMuted") == true }
+                    }
+                }
+        }
+    }
+
     fun observeTeamMessages(businessId: String): Flow<List<TeamMessage>> {
         val path = "businesses/$businessId/team_messages"
         return safeFlow(path) { uid ->
@@ -172,6 +187,22 @@ class EngineRepository(
                 .map { snap ->
                     snap.toObjects(TeamMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedBy { it.createdAt?.toDate()?.time ?: 0L }
+                }
+        }
+    }
+
+    fun observeMutedConversationIds(businessId: String): Flow<List<String>> {
+        val path = "users/${auth.currentUser?.uid.orEmpty()}/conversation_preferences"
+        return safeFlow(path) { uid ->
+            db.collection("users").document(uid).collection("conversation_preferences")
+                .whereEqualTo("businessId", businessId)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.documents.mapNotNull { document ->
+                        document.getBoolean("isMuted")
+                            ?.takeIf { it }
+                            ?.let { document.getString("conversationId") }
+                    }
                 }
         }
     }
@@ -1064,6 +1095,34 @@ class EngineRepository(
         }
     }
 
+    suspend fun setConversationMuted(businessId: String, conversationId: String, muted: Boolean): Result<Unit> {
+        return try {
+            val uid = requireUid()
+            require(businessId.isNotBlank() && conversationId.isNotBlank()) { "A business and conversation are required." }
+            val preferenceKey = "$businessId|$conversationId"
+            val preferenceId = "mute_${CommerceIdentityEngine.sha256Hex(preferenceKey)}"
+            db.collection("users").document(uid)
+                .collection("conversation_preferences").document(preferenceId)
+                .set(
+                    mapOf(
+                        "userId" to uid,
+                        "businessId" to businessId,
+                        "conversationId" to conversationId,
+                        "isMuted" to muted,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ),
+                    SetOptions.merge()
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users/conversation_preferences")
+            Result.failure(e)
+        }
+    }
+
     suspend fun toggleMessageReactionOrPin(
         businessId: String,
         message: TeamMessage,
@@ -1088,6 +1147,35 @@ class EngineRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setConversationMuted(businessId: String, conversationId: String, muted: Boolean): Result<Unit> {
+        return try {
+            val uid = requireUid()
+            require(businessId.isNotBlank() && conversationId.isNotBlank()) {
+                "A business and conversation are required."
+            }
+            val preferenceId = "mute_${CommerceIdentityEngine.sha256Hex("$businessId|$conversationId")}"
+            db.collection("users").document(uid)
+                .collection("conversation_preferences").document(preferenceId)
+                .set(
+                    mapOf(
+                        "userId" to uid,
+                        "businessId" to businessId,
+                        "conversationId" to conversationId,
+                        "isMuted" to muted,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ),
+                    SetOptions.merge()
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users/conversation_preferences")
             Result.failure(e)
         }
     }

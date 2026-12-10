@@ -10,13 +10,27 @@ object OfflineSyncStates {
     const val UPLOADING = "UPLOADING"
     const val ACCEPTED = "ACCEPTED"
     const val VERIFIED = "VERIFIED"
+    const val RECONCILIATION_REQUIRED = "RECONCILIATION_REQUIRED"
     const val FAILED_RETRYABLE = "FAILED_RETRYABLE"
     const val FAILED_PERMANENT = "FAILED_PERMANENT"
+    const val DEAD_LETTER = "DEAD_LETTER"
     const val CONFLICT_REQUIRES_REVIEW = "CONFLICT_REQUIRES_REVIEW"
     // Legacy compatibility labels preserved
     const val PENDING = "PENDING"
     const val SYNCHRONIZED = "SYNCHRONIZED"
     const val FAILED = "FAILED"
+
+    fun canManuallyRetrySale(status: String): Boolean =
+        status in setOf(QUEUED, PENDING, FAILED, FAILED_RETRYABLE)
+
+    fun canDismissSale(status: String): Boolean =
+        status in setOf(SYNCHRONIZED, VERIFIED, FAILED)
+
+    fun canReplayOutbox(status: String): Boolean =
+        status in setOf(FAILED_PERMANENT, DEAD_LETTER)
+
+    fun canManuallyRetryExpense(status: String): Boolean =
+        status in setOf(QUEUED, PENDING, FAILED, FAILED_RETRYABLE)
 }
 
 @Entity(
@@ -87,7 +101,8 @@ data class CachedCustomerEntity(
     tableName = "offline_sale_queue",
     indices = [
         Index(value = ["businessId", "syncStatus"]),
-        Index(value = ["businessId", "idempotencyKey"])
+        Index(value = ["businessId", "idempotencyKey"]),
+        Index(value = ["businessId", "createdEpochMs"])
     ]
 )
 data class OfflineSaleQueueEntity(
@@ -137,7 +152,10 @@ data class OfflineSaleQueueEntity(
 
 @Entity(
     tableName = "offline_expense_queue",
-    indices = [Index(value = ["businessId", "syncStatus"])]
+    indices = [
+        Index(value = ["businessId", "syncStatus"]),
+        Index(value = ["businessId", "createdEpochMs"])
+    ]
 )
 data class OfflineExpenseQueueEntity(
     @PrimaryKey val localId: String,
@@ -224,4 +242,29 @@ data class SimulationScenarioEntity(
     val resultJson: String,
     val createdByUid: String,
     val createdEpochMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "processed_payment_callbacks",
+    indices = [
+        Index(
+            name = "index_processed_payment_callbacks_org_provider_tx_idem",
+            value = ["organizationId", "provider", "providerTxId", "idempotencyKey"],
+            unique = true
+        ),
+        Index(
+            name = "index_processed_payment_callbacks_processedEpochMs",
+            value = ["processedEpochMs"]
+        )
+    ]
+)
+data class ProcessedPaymentCallbackEntity(
+    @PrimaryKey val dedupKey: String,
+    val organizationId: String,
+    val provider: String,
+    val providerTxId: String,
+    val idempotencyKey: String,
+    val paymentId: String,
+    val outcome: String,
+    val processedEpochMs: Long = System.currentTimeMillis()
 )

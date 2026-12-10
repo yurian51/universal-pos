@@ -1,5 +1,6 @@
 package space.altavox.ui.export
 
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
@@ -12,13 +13,17 @@ import android.graphics.Rect
 import android.graphics.pdf.PdfDocument
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.print.PrintAttributes
 import android.print.PrintManager
+import android.util.Log
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.core.content.FileProvider
 import space.altavox.domain.engines.CommerceIdentityEngine
 import space.altavox.domain.finance.MoneyFormatter
@@ -40,6 +45,7 @@ enum class InvoiceShareFormat(val extension: String, val mimeType: String) {
 object ReceiptAndExportHelper {
 
     private const val MAX_SHARED_IMAGE_PIXELS = 12_000_000
+    private const val SHARE_TAG = "ReceiptAndExport"
 
     fun shareInvoiceFile(
         context: Context,
@@ -343,7 +349,12 @@ object ReceiptAndExportHelper {
             sale.id.ifBlank { sale.receiptNumber }
         )
         val qrSvg = if (business.showQrOnReceipt) {
-            CommerceIdentityEngine.encodeQrSvg(qrPayload, modulePx = qrModulePx, quietZoneModules = 1)
+            CommerceIdentityEngine.encodeQrSvg(
+                qrPayload,
+                modulePx = qrModulePx,
+                quietZoneModules = 1,
+                logoBase64 = business.logoBase64.takeIf { business.showLogoOnQr }
+            )
         } else ""
         val logoHtml = if (business.showLogoOnReceipt && (business.logoBase64.isNotBlank() || business.logoUrl.isNotBlank())) {
             val remoteUrl = business.logoUrl.trim().takeIf {
@@ -390,6 +401,14 @@ object ReceiptAndExportHelper {
         } else {
             "border-top: 3px solid $accent; border-bottom: 3px solid $accent; padding-top: 8px; padding-bottom: 8px;"
         }
+        val typeCategoryLabel = UniversalInvoiceTemplateEngine.buildBusinessTypeCategoryLabel(business)
+        val signatureImgHtml = UniversalInvoiceTemplateEngine.buildSafeSignatureImgHtml(
+            business = business,
+            inlineStyle = "max-width:150px;max-height:46px;object-fit:contain;display:block;margin:0 auto 4px;background:#FFFFFF;padding:2px;border-radius:3px;"
+        )
+        val sigBlockHtml = if (business.showSignatureOnInvoice) {
+            """<div style="text-align:center;margin:8px 0 4px;">$signatureImgHtml<div style="font-size:9.5px;color:#334155;border-top:1px dashed #94A3B8;display:inline-block;padding:3px 12px 0;margin-top:2px;">${escapeHtml(business.invoiceSignatureLabel.ifBlank { "Authorized Signatory" })}</div></div>"""
+        } else ""
         return """
             <html><head><style>
             body { font-family: monospace; max-width: $maxWidth; margin: 0 auto; padding: 12px; color: #0F172A; }
@@ -407,6 +426,7 @@ object ReceiptAndExportHelper {
             </style></head><body><div class="receipt-frame">
             $logoHtml
             <h2>${escapeHtml(business.name)}</h2>
+            ${if (typeCategoryLabel.isNotBlank()) """<p style="font-size:10px;color:#475569;">${escapeHtml(typeCategoryLabel)}</p>""" else ""}
             $headerNoteHtml
             <p>${escapeHtml(branch?.name ?: "")} | ${escapeHtml(business.address)}</p>
             <p>Tel: ${escapeHtml(business.phone)} | TIN: ${escapeHtml(business.tinNumber)} | VAT: ${escapeHtml(business.vatNumber)}</p>
@@ -431,6 +451,7 @@ object ReceiptAndExportHelper {
             </div>
             <hr style="border:none;border-top:1px dashed ${accent}88;"/>
             $qrSectionHtml
+            $sigBlockHtml
             <p>${escapeHtml(business.receiptFooter)}</p>
             </div></body></html>
         """.trimIndent()
@@ -467,14 +488,31 @@ object ReceiptAndExportHelper {
         printHtmlDocument(context, "${business.name} - ${sale.receiptNumber}", html, printAsA4)
     }
 
+    @Suppress("DEPRECATION")
     fun printHtmlDocument(
         context: Context,
         jobName: String,
         html: String,
         isA4: Boolean = true
     ) {
-        val webView = WebView(context)
+        val webView = WebView(context).apply {
+            settings.apply {
+                javaScriptEnabled = false
+                allowFileAccess = false
+                allowContentAccess = false
+                allowFileAccessFromFileURLs = false
+                allowUniversalAccessFromFileURLs = false
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    safeBrowsingEnabled = true
+                }
+            }
+        }
         webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
+
+            @Deprecated("Deprecated in Java")
+            override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean = true
+
             override fun onPageFinished(view: WebView, url: String) {
                 val printManager = context.getSystemService(Context.PRINT_SERVICE) as PrintManager
                 val adapter = view.createPrintDocumentAdapter(jobName)
@@ -860,29 +898,64 @@ object ReceiptAndExportHelper {
         return out.toByteArray()
     }
 
-    fun shareTextViaIntent(context: Context, subject: String, text: String) {
-        val intent = Intent(Intent.ACTION_SEND).apply {
+    fun createMultiChannelTextShareIntent(phone: String, subject: String, text: String): Intent {
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, subject)
             putExtra(Intent.EXTRA_TEXT, text)
         }
-        val chooser = Intent.createChooser(intent, subject).apply {
+        val chooser = Intent.createChooser(
+            shareIntent,
+            "$subject — WhatsApp, Telegram, Facebook, or more"
+        ).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        runCatching { context.startActivity(chooser) }
+
+        val digits = toInternationalPhoneDigits(phone)
+        if (digits != null) {
+            val whatsappIntent = Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse("https://wa.me/$digits?text=${Uri.encode(text)}")
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(whatsappIntent))
+        }
+        return chooser
+    }
+
+    private fun toInternationalPhoneDigits(phone: String): String? {
+        val trimmed = phone.trim()
+        if (trimmed.isEmpty() || trimmed.any { it !in '0'..'9' && it !in "+ -()" }) {
+            return null
+        }
+        if (trimmed.count { it == '+' } > 1 || ('+' in trimmed && !trimmed.startsWith('+'))) return null
+
+        val digits = trimmed.filter(Char::isDigit)
+        val explicitInternational = trimmed.startsWith('+') || (digits.length in 11..15 && digits.firstOrNull() != '0')
+        return digits.takeIf { explicitInternational && it.length in 8..15 && it.firstOrNull() != '0' }
+    }
+
+    fun shareTextViaIntent(context: Context, subject: String, text: String) {
+        val chooser = createMultiChannelTextShareIntent("", subject, text)
+        startShareActivity(context, chooser)
     }
 
     fun shareWhatsAppOrReminder(context: Context, phone: String, subject: String, message: String) {
-        val digits = phone.filter { it.isDigit() }
-        if (digits.length >= 7) {
-            val encoded = Uri.encode(message)
-            val waIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$digits?text=$encoded")).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            val started = runCatching { context.startActivity(waIntent) }.isSuccess
-            if (started) return
+        val chooser = createMultiChannelTextShareIntent(phone, subject, message)
+        startShareActivity(context, chooser)
+    }
+
+    private fun startShareActivity(context: Context, chooser: Intent) {
+        try {
+            context.startActivity(chooser)
+        } catch (error: ActivityNotFoundException) {
+            Log.e(SHARE_TAG, "No compatible app is available to share this content", error)
+            Toast.makeText(context, "No compatible app is available to share this content.", Toast.LENGTH_LONG).show()
+        } catch (error: SecurityException) {
+            Log.e(SHARE_TAG, "Sharing this content was blocked by the system", error)
+            Toast.makeText(context, "Sharing this content was blocked by the system.", Toast.LENGTH_LONG).show()
         }
-        shareTextViaIntent(context, subject, message)
     }
 
     fun buildSaleDocumentText(business: Business, doc: SaleDocument): String {
@@ -950,7 +1023,8 @@ object ReceiptAndExportHelper {
                 val qrSvg = CommerceIdentityEngine.encodeQrSvg(
                     CommerceIdentityEngine.buildProductProvenancePayload(prod, currency),
                     modulePx = 2,
-                    quietZoneModules = 1
+                    quietZoneModules = 1,
+                    logoBase64 = business.logoBase64.takeIf { business.showLogoOnQr }
                 )
                 repeat(copiesEach.coerceIn(1, 20)) {
                     append(
@@ -1015,6 +1089,7 @@ object ReceiptAndExportHelper {
             val brandColor = UniversalInvoiceTemplateEngine.resolveAccentColorInt(business, templateStyle)
             val kpiTintColor = UniversalInvoiceTemplateEngine.tintColorInt(brandColor, 0.10f)
             val logoBmp = if (business?.showLogoOnReceipt != false) UniversalInvoiceTemplateEngine.decodeLogoBitmap(business) else null
+            val sigBmp = UniversalInvoiceTemplateEngine.decodeSignatureBitmap(business)
 
             val pdfBytesResult = runCatching {
                 val doc = PdfDocument()
@@ -1234,6 +1309,28 @@ object ReceiptAndExportHelper {
                         canvas.drawLine(margin, y, margin + tableW, y, totalRulePaint)
                         canvas.drawLine(margin, y + totalH, margin + tableW, y + totalH, totalRulePaint)
                         canvas.drawLine(margin, y + totalH + 2f, margin + tableW, y + totalH + 2f, totalRulePaint)
+                        y += totalH + 6f
+                    }
+
+                    if (sigBmp != null && y + 58f <= pageH - 22f) {
+                        val sigBoxW = 140f
+                        val sigRight = margin + tableW - 4f
+                        val sigLeft = sigRight - sigBoxW
+                        val scale = minOf((sigBoxW - 8f) / sigBmp.width.coerceAtLeast(1), 30f / sigBmp.height.coerceAtLeast(1))
+                        val drawW = sigBmp.width * scale
+                        val drawH = sigBmp.height * scale
+                        val sigTop = y + 6f
+                        val dst = android.graphics.RectF(
+                            sigLeft + (sigBoxW - drawW) / 2f,
+                            sigTop,
+                            sigLeft + (sigBoxW + drawW) / 2f,
+                            sigTop + drawH
+                        )
+                        canvas.drawBitmap(sigBmp, null, dst, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+                        val lineY = sigTop + drawH + 3f
+                        canvas.drawLine(sigLeft, lineY, sigRight, lineY, borderPaint)
+                        val sigLabel = business?.invoiceSignatureLabel?.takeIf { it.isNotBlank() } ?: "Authorized Signatory"
+                        canvas.drawText(clipTextToWidth(sigLabel, footerPaint, sigBoxW), sigLeft + 6f, lineY + 10f, footerPaint)
                     }
 
                     drawFooter(canvas, pageNum)
@@ -1243,6 +1340,8 @@ object ReceiptAndExportHelper {
                     doc.writeTo(baos)
                     baos.toByteArray()
                 } finally {
+                    sigBmp?.recycle()
+                    logoBmp?.recycle()
                     runCatching { doc.close() }
                 }
             }
@@ -1306,6 +1405,13 @@ object ReceiptAndExportHelper {
             else -> "border: 1px solid #CBD5E1; border-radius: 8px; padding: 14px; background: #FFFFFF;"
         }
         val sigLabel = business?.invoiceSignatureLabel?.takeIf { it.isNotBlank() } ?: "Authorized Signatory"
+        val sigImgHtml = business?.let {
+            UniversalInvoiceTemplateEngine.buildSafeSignatureImgHtml(
+                business = it,
+                inlineStyle = "max-width:140px;max-height:42px;object-fit:contain;display:block;margin:0 auto 4px;background:#FFFFFF;padding:2px;"
+            )
+        }.orEmpty()
+        val typeCatLabel = UniversalInvoiceTemplateEngine.buildBusinessTypeCategoryLabel(business)
         val footerNote = business?.receiptFooter?.takeIf { it.isNotBlank() }.orEmpty()
 
         val kpiCards = kpis.joinToString("") { (k, v) ->
@@ -1348,12 +1454,14 @@ object ReceiptAndExportHelper {
               tbody tr:nth-child(even){background:#f8fafc;}
               tfoot td{background:#e2e8f0;font-weight:700;border-top:2px solid $accent;border-bottom:3px double $accent;}
               .foot-row{margin-top:14px;padding-top:10px;border-top:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:flex-end;font-size:9.5px;color:#64748b;}
-              .sig{text-align:center;min-width:140px;padding-top:20px;border-top:1px solid #475569;color:#334155;font-weight:600;}
+              .sig{text-align:center;min-width:140px;color:#334155;font-weight:600;}
+              .sig-line{border-top:1px solid #475569;padding-top:4px;margin-top:4px;}
             </style></head><body><div class='frame'>
               <div class='hdr'>
                 $logoHtml
                 <div>
                   <h2>${escapeHtml(businessName)} — ${escapeHtml(title)}</h2>
+                  ${if (typeCatLabel.isNotBlank()) "<p>${escapeHtml(typeCatLabel)}</p>" else ""}
                   <p>${escapeHtml(businessMeta)} | ${escapeHtml(subtitle)}</p>
                 </div>
               </div>
@@ -1365,7 +1473,7 @@ object ReceiptAndExportHelper {
               </table>
               <div class='foot-row'>
                 <div>${if (footerNote.isNotBlank()) "<div>${escapeHtml(footerNote)}</div>" else ""}<div>${escapeHtml(AppBrand.APP_NAME)}</div></div>
-                <div class='sig'>For ${escapeHtml(businessName)}<br/>${escapeHtml(sigLabel)}</div>
+                ${if (business?.showSignatureOnInvoice != false || sigImgHtml.isBlank()) """<div class='sig'>${if (sigImgHtml.isNotBlank()) sigImgHtml else "<div style='height:18px;'></div>"}<div class='sig-line'>For ${escapeHtml(businessName)}<br/>${escapeHtml(sigLabel)}</div></div>""" else ""}
               </div>
             </div></body></html>
         """.trimIndent()
@@ -1393,8 +1501,22 @@ object ReceiptAndExportHelper {
         return sb.toString()
     }
 
-    private fun csvCell(raw: String): String = "\"${raw.replace("\"", "\"\"")}\""
+    internal fun csvCell(raw: String): String {
+        val trimmedLeading = raw.trimStart()
+        val firstNonBlank = trimmedLeading.firstOrNull()
+        val isPlainNegativeNumber = trimmedLeading.matches(Regex("^-[0-9]+(\\.[0-9]+)?$"))
+        val startsWithControlTrigger = raw.firstOrNull()?.let { it == '\t' || it == '\r' } == true
+        val startsWithFormula = startsWithControlTrigger ||
+            (firstNonBlank != null &&
+                (firstNonBlank in setOf('=', '+', '@') || (firstNonBlank == '-' && !isPlainNegativeNumber)))
+        val safe = if (startsWithFormula) "'$raw" else raw
+        return "\"${safe.replace("\"", "\"\"")}\""
+    }
 
-    private fun escapeHtml(raw: String): String =
-        raw.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    internal fun escapeHtml(raw: String): String =
+        raw.replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
+            .replace("'", "&#39;")
 }

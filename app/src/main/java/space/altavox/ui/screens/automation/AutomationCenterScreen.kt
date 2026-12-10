@@ -38,6 +38,8 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import space.altavox.data.local.OfflineSyncStates
 import space.altavox.data.local.OutboxEventEntity
+import space.altavox.domain.model.PosPermission
+import space.altavox.domain.model.RolePermissionMatrix
 import space.altavox.ui.PosUiState
 import space.altavox.ui.automation.AutomationSection
 import space.altavox.ui.automation.AutomationUiState
@@ -54,6 +56,7 @@ fun AutomationCenterScreen(
     val orgId = posState.activeBusiness?.id.orEmpty()
     val branchId = posState.activeBranch?.id.orEmpty()
     val actor = posState.activeMember
+    val canManageAutomation = RolePermissionMatrix.hasPermission(actor, PosPermission.MANAGE_MARKETPLACE)
 
     LaunchedEffect(orgId, branchId, outboxEvents) {
         automationViewModel.bindTenant(orgId, branchId, outboxEvents)
@@ -83,7 +86,8 @@ fun AutomationCenterScreen(
                     modifier = Modifier.testTag("n8n_refresh_button")
                 ) { Text("Sync n8n") }
                 Button(
-                    onClick = { automationViewModel.flushOutbox(posState.isOfflineMode) },
+                    onClick = { automationViewModel.flushOutbox(actor, posState.isOfflineMode) },
+                    enabled = canManageAutomation,
                     modifier = Modifier.testTag("n8n_flush_outbox_button")
                 ) { Text("Flush Outbox") }
             }
@@ -234,8 +238,10 @@ fun AutomationCenterScreen(
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text("${evt.eventType} [${evt.status}] • Retries: ${evt.retryCount}", fontWeight = FontWeight.SemiBold)
                                 Text("Correlation: ${evt.correlationId} • Error: ${evt.lastError}", style = MaterialTheme.typography.bodySmall)
-                                Button(onClick = { automationViewModel.replayDeadLetter(actor, evt.id) }) {
-                                    Text("Manual Replay")
+                                if (canManageAutomation && OfflineSyncStates.canReplayOutbox(evt.status)) {
+                                    Button(onClick = { automationViewModel.replayDeadLetter(actor, evt.id) }) {
+                                        Text("Manual Replay")
+                                    }
                                 }
                             }
                         }

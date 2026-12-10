@@ -41,7 +41,7 @@ fun InventoryValuationPanel(
     isSwahili: Boolean
 ) {
     val posColors = LocalPosColors.current
-    val activeProducts = remember(products) { products.filter { it.isActive && it.stockQty > 0L } }
+    val activeProducts = remember(products) { products.filter { it.isActive && !it.isService && it.stockQty > 0L } }
     val defaultWarehouseNameByBranch = remember(warehouses) {
         warehouses.groupBy { it.branchId }.mapValues { (_, rows) ->
             (rows.firstOrNull { it.isDefault } ?: rows.firstOrNull())?.name

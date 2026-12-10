@@ -340,7 +340,18 @@ exports.completeCashSale = onCall({ region: "us-central1" }, async (request) => 
   return completeCashSale(db, request.auth, request.data);
 });
 
-exports.__test = { businessToday, findPromo, normalizeCode, assertPromoWindow, assertDiscountMatchesPromo, getPromoMaxUses, assertDiscoveryAuth, listActiveBusinessIds };
+exports.__test = {
+  businessToday,
+  findPromo,
+  normalizeCode,
+  assertPromoWindow,
+  assertDiscountMatchesPromo,
+  getPromoMaxUses,
+  assertDiscoveryAuth,
+  assertPromoAuth,
+  isElevatedTenantRole,
+  listActiveBusinessIds,
+};
 
 // Universal Command platform-control-plane API (separate from merchant business permissions).
 Object.assign(exports, require("./platform-admin"));

@@ -74,6 +74,32 @@ object BusinessCategoryCatalog {
         BusinessCategoryChoice("Other", "Nyingine")
     )
 
+    fun supportedUnits(categoryName: String): List<String> {
+        val key = choices.firstOrNull {
+            it.value.equals(categoryName.trim(), ignoreCase = true) ||
+                it.swahili.equals(categoryName.trim(), ignoreCase = true)
+        }?.value ?: ""
+        val lower = key.lowercase()
+        val base = when {
+            lower.contains("pharmacy") || lower.contains("health") || lower.contains("laboratory") || lower.contains("medical") || lower.contains("veterinary") ->
+                listOf("Prescription", "Visit", "Test", "Appointment", "Dose", "Treatment", "Package", "Service")
+            lower.contains("printing") || lower.contains("photocopy") || lower.contains("stationery") || lower.contains("paper") || lower.contains("school") ->
+                listOf("Page", "Copy", "Print", "Set", "Book", "Document", "Piece", "Job", "Delivery")
+            lower.contains("restaurant") || lower.contains("hotel") || lower.contains("catering") || lower.contains("bakery") || lower.contains("food") ->
+                listOf("Order", "Plate", "Event", "Table", "Kg", "Carton", "Delivery", "Visit")
+            lower.contains("transport") || lower.contains("logistics") || lower.contains("delivery") || lower.contains("travel") || lower.contains("motorcycle") ->
+                listOf("Trip", "Shipment", "Delivery", "Order", "Pallet-Day", "Hour", "Km")
+            lower.contains("education") || lower.contains("training") || lower.contains("coaching") || lower.contains("consult") ->
+                listOf("Course", "Session", "Hour", "Month", "Student", "Event", "Service")
+            lower.contains("repair") || lower.contains("garage") || lower.contains("vehicle") || lower.contains("maintenance") || lower.contains("construction") ->
+                listOf("Job", "Visit", "Device", "Hour", "Project", "Service", "Part")
+            lower.contains("agriculture") || lower.contains("farm") || lower.contains("agrovet") || lower.contains("livestock") || lower.contains("fishing") || lower.contains("nursery") ->
+                listOf("Kg", "Litre", "Bag", "Carton", "Visit", "Batch", "Service")
+            else -> listOf("Item", "Job", "Service", "Session", "Hour", "Visit", "Delivery", "Order")
+        }
+        return base.distinct()
+    }
+
     fun search(query: String): List<BusinessCategoryChoice> {
         val term = query.trim()
         return if (term.isEmpty()) choices else choices.filter {

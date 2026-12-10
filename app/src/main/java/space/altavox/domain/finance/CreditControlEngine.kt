@@ -51,6 +51,9 @@ object CreditControlEngine {
                     .thenByDescending { it.bill.balanceMinor }
             )
 
+    fun overdueBills(bills: List<OpenBill>, today: LocalDate): List<AgedBill> =
+        ageBills(bills, today).filter { (it.daysOverdue ?: 0L) > 0L }
+
     fun creditPosition(limitMinor: Long, outstandingMinor: Long): CreditPosition {
         if (limitMinor <= 0L) {
             return CreditPosition(0L, outstandingMinor, 0L, null, CreditStatus.NO_LIMIT)

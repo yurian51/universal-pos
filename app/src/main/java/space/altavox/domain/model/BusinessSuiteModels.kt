@@ -306,6 +306,8 @@ data class GlobalAnnouncement(
     @DocumentId val id: String = "",
     val title: String = "",
     val message: String = "",
+    val swahiliTitle: String = "",
+    val swahiliMessage: String = "",
     val severity: String = "INFO",
     val targetRoute: String = "DASHBOARD",
     val status: String = "PUBLISHED", // PUBLISHED or ARCHIVED
@@ -314,7 +316,13 @@ data class GlobalAnnouncement(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
     val expiresAt: Timestamp? = null
-)
+) {
+    fun localizedTitle(isSwahili: Boolean): String =
+        if (isSwahili) swahiliTitle.ifBlank { title }.ifBlank { "Tangazo la jukwaa" } else title
+
+    fun localizedMessage(isSwahili: Boolean): String =
+        if (isSwahili) swahiliMessage.ifBlank { message }.ifBlank { "Hakuna maelezo ya ziada." } else message
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -386,4 +394,24 @@ data class GrnReceiveLineInput(
 data class StockCountLineInput(
     val productId: String,
     val countedQty: Long
+)
+
+@Keep
+@IgnoreExtraProperties
+data class BusinessVaultGoal(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val title: String = "",
+    val category: String = "TAX_RESERVE", // TAX_RESERVE, RESTOCK, RENT, PAYROLL, EMERGENCY, CUSTOM
+    val targetAmountMinor: Long = 0L,
+    val savedAmountMinor: Long = 0L,
+    val unlockDateIso: String = "",
+    val lockedUntilGoal: Boolean = true,
+    val status: String = "ACTIVE", // ACTIVE, COMPLETED, UNLOCKED
+    val lastContributionMethod: String = "MPESA",
+    val notes: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
 )

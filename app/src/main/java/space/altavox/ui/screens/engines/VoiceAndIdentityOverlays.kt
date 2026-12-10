@@ -11,7 +11,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -72,6 +74,7 @@ import androidx.core.content.ContextCompat
 import space.altavox.domain.engines.CommerceIdentityEngine
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.model.Product
+import space.altavox.domain.model.PosPermission
 import space.altavox.domain.model.QrVerificationResult
 import space.altavox.domain.model.Sale
 import space.altavox.domain.model.VoiceActionType
@@ -81,6 +84,7 @@ import space.altavox.ui.PosUiState
 import space.altavox.ui.PosViewModel
 import space.altavox.ui.hardware.BarcodeScannerDialog
 import space.altavox.ui.hardware.rememberCameraPermissionForScanner
+import space.altavox.ui.components.BusinessLogoUtils
 import space.altavox.ui.theme.JetBrainsMonoFamily
 import space.altavox.ui.theme.LocalPosColors
 
@@ -88,29 +92,50 @@ import space.altavox.ui.theme.LocalPosColors
 fun QrMatrixCanvas(
     content: String,
     modifier: Modifier = Modifier,
-    sizeDp: Dp = 156.dp
+    sizeDp: Dp = 156.dp,
+    showBrandLogo: Boolean = false,
+    logoBase64: String = ""
 ) {
     val matrix = remember(content) { CommerceIdentityEngine.encodeQrMatrix(content) }
+    val logoBitmap = remember(showBrandLogo, logoBase64) {
+        if (showBrandLogo) BusinessLogoUtils.decodeImageBitmap(logoBase64) else null
+    }
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = Color.White,
         border = BorderStroke(1.dp, LocalPosColors.current.border),
         modifier = modifier.size(sizeDp)
     ) {
-        Canvas(modifier = Modifier.fillMaxSize().padding(10.dp)) {
-            val n = matrix.size
-            if (n <= 0) return@Canvas
-            val cellW = size.width / n.toFloat()
-            val cellH = size.height / n.toFloat()
-            for (r in 0 until n) {
-                for (c in 0 until n) {
-                    if (matrix[r][c]) {
-                        drawRect(
-                            color = Color.Black,
-                            topLeft = Offset(c * cellW, r * cellH),
-                            size = Size(cellW + 0.5f, cellH + 0.5f)
-                        )
+        Box(contentAlignment = Alignment.Center) {
+            Canvas(modifier = Modifier.fillMaxSize().padding(10.dp)) {
+                val n = matrix.size
+                if (n <= 0) return@Canvas
+                val cellW = size.width / n.toFloat()
+                val cellH = size.height / n.toFloat()
+                for (r in 0 until n) {
+                    for (c in 0 until n) {
+                        if (matrix[r][c]) {
+                            drawRect(
+                                color = Color.Black,
+                                topLeft = Offset(c * cellW, r * cellH),
+                                size = Size(cellW + 0.5f, cellH + 0.5f)
+                            )
+                        }
                     }
+                }
+            }
+            if (logoBitmap != null) {
+                Surface(
+                    shape = RoundedCornerShape(4.dp),
+                    color = Color.White,
+                    modifier = Modifier.size(sizeDp * 0.19f)
+                ) {
+                    Image(
+                        bitmap = logoBitmap,
+                        contentDescription = "Business logo in QR code",
+                        contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize().padding(2.dp)
+                    )
                 }
             }
         }
@@ -622,6 +647,48 @@ fun IdentityHubScreen(
     }
 }
 
+internal fun PosUiState.canAccessCommandRoute(route: String): Boolean {
+    val base = route.substringBefore(':').uppercase()
+    return when (base) {
+        "PLATFORM_ADMIN" -> isPlatformAdmin
+        "POS", "SCAN_CHECKOUT", "BARCODE_CHECKOUT" -> hasPermission(PosPermission.CREATE_SALES)
+        "FINANCE" -> hasPermission(PosPermission.ACCESS_FINANCIALS)
+        "TREASURY" -> hasPermission(PosPermission.ACCESS_FINANCIALS) || hasPermission(PosPermission.VIEW_REPORTS)
+        "REPORTS" -> hasPermission(PosPermission.VIEW_REPORTS)
+        "PULSE_STUDIO", "INTELLIGENCE" -> hasPermission(PosPermission.VIEW_INTELLIGENCE)
+        "DIGITAL_TWIN" -> hasPermission(PosPermission.RUN_SIMULATIONS) || hasPermission(PosPermission.VIEW_INTELLIGENCE)
+        "PROFIT_PROTECTION" ->
+            hasPermission(PosPermission.MANAGE_RISK_ALERTS) || hasPermission(PosPermission.VIEW_INTELLIGENCE)
+        "CRM_SUPPLY" ->
+            hasPermission(PosPermission.VIEW_SALES) ||
+                hasPermission(PosPermission.ACCESS_FINANCIALS) ||
+                hasPermission(PosPermission.MANAGE_INVENTORY)
+        "INVENTORY", "ITEMS" -> hasPermission(PosPermission.MANAGE_INVENTORY)
+        "SETTINGS" -> hasPermission(PosPermission.MANAGE_SETTINGS)
+        "AUTOMATION" -> hasPermission(PosPermission.MANAGE_MARKETPLACE)
+        "COMMAND_CENTER" -> hasPermission(PosPermission.USE_COMMAND_CENTER)
+        "QHSE_CENTER" -> hasPermission(PosPermission.VIEW_QHSE) ||
+            hasPermission(PosPermission.REPORT_QHSE) ||
+            hasPermission(PosPermission.MANAGE_QHSE)
+        else -> false
+    }
+}
+
+internal fun PosUiState.canSearchProducts(): Boolean =
+    hasPermission(PosPermission.CREATE_SALES)
+
+internal fun PosUiState.canSearchSales(): Boolean =
+    hasPermission(PosPermission.VIEW_SALES)
+
+internal fun PosUiState.canSearchCustomers(): Boolean =
+    hasPermission(PosPermission.VIEW_SALES) || hasPermission(PosPermission.ACCESS_FINANCIALS)
+
+internal fun PosUiState.canSearchSuppliers(): Boolean =
+    hasPermission(PosPermission.ACCESS_FINANCIALS) || hasPermission(PosPermission.MANAGE_INVENTORY)
+
+internal fun PosUiState.canSearchRiskAlerts(): Boolean =
+    hasPermission(PosPermission.VIEW_INTELLIGENCE) || hasPermission(PosPermission.MANAGE_RISK_ALERTS)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun GlobalCommandSearchDialog(
@@ -637,6 +704,12 @@ fun GlobalCommandSearchDialog(
     val posColors = LocalPosColors.current
     val currency = posState.activeBusiness?.currency ?: "TZS"
     val isSw = posState.language == "sw"
+    val canCreateSales = posState.canSearchProducts()
+    val canViewSales = posState.canSearchSales()
+    val canViewFinancials = posState.hasPermission(PosPermission.ACCESS_FINANCIALS)
+    val canViewCustomers = posState.canSearchCustomers()
+    val canViewSuppliers = posState.canSearchSuppliers()
+    val canViewRiskAlerts = posState.canSearchRiskAlerts()
 
     val quickCommands = remember(isSw, posState.isPlatformAdmin) {
         buildList {
@@ -658,26 +731,27 @@ fun GlobalCommandSearchDialog(
         }
     }
 
+    val accessibleCommands = quickCommands.filter { posState.canAccessCommandRoute(it.second) }
     val matchedCommands = if (query.isBlank()) {
-        quickCommands.take(8)
+        accessibleCommands.take(8)
     } else {
-        quickCommands.filter { it.first.contains(query, true) || it.second.contains(query, true) }
+        accessibleCommands.filter { it.first.contains(query, true) || it.second.contains(query, true) }
     }
-    val matchedProducts = posState.products.filter {
+    val matchedProducts = if (canCreateSales) posState.products.filter {
         query.isBlank() || it.name.contains(query, true) || it.sku.contains(query, true) || it.barcode.contains(query, true)
-    }.take(4)
-    val matchedSales = posState.sales.filter {
+    }.take(4) else emptyList()
+    val matchedSales = if (canViewSales) posState.sales.filter {
         query.isBlank() || it.receiptNumber.contains(query, true) || it.customerName.contains(query, true)
-    }.take(4)
-    val matchedCustomers = posState.customers.filter {
+    }.take(4) else emptyList()
+    val matchedCustomers = if (canViewCustomers) posState.customers.filter {
         query.isBlank() || it.name.contains(query, true) || it.phone.contains(query, true)
-    }.take(4)
-    val matchedSuppliers = posState.suppliers.filter {
+    }.take(4) else emptyList()
+    val matchedSuppliers = if (canViewSuppliers) posState.suppliers.filter {
         query.isNotBlank() && (it.name.contains(query, true) || it.phone.contains(query, true))
-    }.take(3)
-    val matchedAlerts = engineState.evaluatedRiskAlerts.filter {
+    }.take(3) else emptyList()
+    val matchedAlerts = if (canViewRiskAlerts) engineState.evaluatedRiskAlerts.filter {
         query.isBlank() || it.title.contains(query, true) || it.explanation.contains(query, true)
-    }.take(3)
+    }.take(3) else emptyList()
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -777,7 +851,9 @@ fun GlobalCommandSearchDialog(
                     matchedCustomers.forEach { c ->
                         Surface(
                             onClick = {
-                                onJumpToRoute(if (c.outstandingBalanceMinor > 0L) "TREASURY" else "CRM_SUPPLY")
+                                onJumpToRoute(
+                                    if (canViewFinancials && c.outstandingBalanceMinor > 0L) "TREASURY" else "CRM_SUPPLY"
+                                )
                                 onDismiss()
                             },
                             shape = RoundedCornerShape(8.dp),
@@ -786,13 +862,15 @@ fun GlobalCommandSearchDialog(
                         ) {
                             Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text("${c.name} ${if (c.phone.isNotBlank()) "(${c.phone})" else ""}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                                Text(
-                                    if (c.outstandingBalanceMinor > 0L) MoneyFormatter.format(c.outstandingBalanceMinor, currency) else "OK",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontFamily = JetBrainsMonoFamily,
-                                    color = if (c.outstandingBalanceMinor > 0L) posColors.warning else posColors.success,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                if (canViewFinancials) {
+                                    Text(
+                                        if (c.outstandingBalanceMinor > 0L) MoneyFormatter.format(c.outstandingBalanceMinor, currency) else "OK",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = JetBrainsMonoFamily,
+                                        color = if (c.outstandingBalanceMinor > 0L) posColors.warning else posColors.success,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
                     }
@@ -808,7 +886,9 @@ fun GlobalCommandSearchDialog(
                         ) {
                             Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text(sup.name, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                                Text(MoneyFormatter.format(sup.outstandingBalanceMinor, currency), style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFamily)
+                                if (canViewFinancials) {
+                                    Text(MoneyFormatter.format(sup.outstandingBalanceMinor, currency), style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFamily)
+                                }
                             }
                         }
                     }

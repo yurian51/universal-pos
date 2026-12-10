@@ -34,7 +34,7 @@ class StaffGovernanceRepository(
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
 
     private val platformAdminAllowed: Boolean
-        get() = auth.isVerifiedPlatformAdmin()
+        get() = PlatformAdminSession.isPlatformAdminFor(auth.currentUser?.uid)
 
     private fun sanitizeId(raw: String): String =
         raw.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120).ifBlank { UUID.randomUUID().toString() }

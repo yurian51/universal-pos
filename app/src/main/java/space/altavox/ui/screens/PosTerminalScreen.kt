@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -74,11 +76,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -105,6 +109,7 @@ import space.altavox.domain.engines.BasketSuggestion
 import space.altavox.domain.engines.ScannedCodeParser
 import space.altavox.domain.finance.CartItem
 import space.altavox.domain.finance.MoneyFormatter
+import space.altavox.domain.inventory.CatalogSearchIndex
 import space.altavox.domain.model.PosPermission
 import space.altavox.domain.model.Product
 import space.altavox.domain.model.RolePermissionMatrix
@@ -204,15 +209,20 @@ fun PosTerminalScreen(
     val categories = remember(branchProducts) {
         listOf("All") + branchProducts.map { it.category }.distinct().sorted()
     }
-    val filteredProducts = remember(branchProducts, searchQuery, selectedCategory) {
-        branchProducts.filter { p ->
-            val catMatch = selectedCategory == "All" || p.category == selectedCategory
-            val qMatch = searchQuery.isBlank() ||
-                p.name.contains(searchQuery, true) ||
-                p.sku.contains(searchQuery, true) ||
-                p.barcode.contains(searchQuery, true)
-            catMatch && qMatch
+    var debouncedSearchQuery by remember { mutableStateOf("") }
+    LaunchedEffect(searchQuery) {
+        if (searchQuery.isEmpty()) {
+            debouncedSearchQuery = ""
+        } else {
+            delay(75L)
+            debouncedSearchQuery = searchQuery
         }
+    }
+    val catalogSearchIndex = remember(branchProducts) {
+        CatalogSearchIndex.fromProducts(branchProducts)
+    }
+    val filteredProducts = remember(catalogSearchIndex, debouncedSearchQuery, selectedCategory) {
+        catalogSearchIndex.filter(debouncedSearchQuery, selectedCategory)
     }
     val isSw = state.language == "sw"
     val basketSuggestions = remember(state.cartItems, branchProducts, state.sales) {
@@ -1200,21 +1210,94 @@ private fun CatalogPane(
                         border = BorderStroke(1.dp, if (isZeroPrice) posColors.warning else posColors.border),
                         modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_product_card_${prod.sku}")
                     ) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(112.dp)
+                                    .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    .testTag("pos_catalog_image_${prod.sku}")
+                            ) {
+                                var imageLoadFailed by remember(prod.id, prod.imageUrl) { mutableStateOf(false) }
+                                if (prod.imageUrl.isNotBlank() && !imageLoadFailed) {
+                                    AsyncImage(
+                                        model = prod.imageUrl,
+                                        contentDescription = if (prod.isService) "${prod.name} service image" else "${prod.name} product image",
+                                        contentScale = ContentScale.Crop,
+                                        onError = { imageLoadFailed = true },
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = if (prod.isService) Icons.Filled.AutoAwesome else Icons.Filled.Storefront,
+                                            contentDescription = if (prod.isService) "Service image unavailable" else "Product image unavailable",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                            modifier = Modifier.size(42.dp)
+                                        )
+                                    }
+                                }
+                                Box(
+                                    Modifier.fillMaxSize().background(
+                                        Brush.verticalGradient(
+                                            listOf(Color.Black.copy(alpha = 0.03f), Color.Black.copy(alpha = 0.72f))
+                                        )
+                                    )
+                                )
+                                Surface(
+                                    modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
+                                    shape = RoundedCornerShape(7.dp),
+                                    color = if (prod.isService) posColors.successContainer.copy(alpha = 0.96f)
+                                    else MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
+                                ) {
+                                    Text(
+                                        text = if (prod.isService) "SERVICE" else "PRODUCT",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (prod.isService) posColors.success else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        prod.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        MoneyFormatter.format(price, currency),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontFamily = JetBrainsMonoFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.Top
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    prod.name,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 2,
+                                    if (prod.isService) "SERVICE • ${prod.unit}" else "SKU: ${prod.sku}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = JetBrainsMonoFamily,
+                                    color = if (prod.isService) posColors.success else posColors.mutedText,
+                                    maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
-                                Spacer(Modifier.width(4.dp))
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),
                                     color = when {
@@ -1225,7 +1308,7 @@ private fun CatalogPane(
                                     }
                                 ) {
                                     Text(
-                                        text = if (prod.isService) "SVC" else "${prod.stockQty}",
+                                        text = if (prod.isService) "SVC" else "${prod.stockQty} ${prod.unit}",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontFamily = JetBrainsMonoFamily,
                                         fontWeight = FontWeight.Bold,
@@ -1235,18 +1318,10 @@ private fun CatalogPane(
                                             isLowOrOut -> posColors.warning
                                             else -> posColors.success
                                         },
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
                                     )
                                 }
                             }
-                            Text(
-                                if (prod.isService) "SERVICE • ${prod.unit}" else "SKU: ${prod.sku}",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = JetBrainsMonoFamily,
-                                color = if (prod.isService) posColors.success else posColors.mutedText,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
                             if (!prod.isService) {
                                 val warehouseName = warehouseNames[prod.warehouseId]
                                     ?: if (prod.warehouseId.isBlank()) defaultWarehouseName else null
@@ -1268,44 +1343,6 @@ private fun CatalogPane(
                                 }
                             }
                             Spacer(Modifier.height(2.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                val priceSurface = if (isZeroPrice) posColors.dangerContainer else MaterialTheme.colorScheme.primaryContainer
-                                val priceForeground = if (isZeroPrice) posColors.danger else MaterialTheme.colorScheme.onPrimaryContainer
-                                Surface(
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = priceSurface
-                                ) {
-                                    Text(
-                                        text = if (isZeroPrice) "Set price" else MoneyFormatter.format(price, currency),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontFamily = JetBrainsMonoFamily,
-                                        fontWeight = FontWeight.Bold,
-                                        color = priceForeground,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp)
-                                    )
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-                                    modifier = Modifier.size(34.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            Icons.Filled.Add,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                            }
                             if (prod.isService) {
                                 Text("Service charge", style = MaterialTheme.typography.labelSmall, color = posColors.success)
                             } else {
@@ -1316,6 +1353,7 @@ private fun CatalogPane(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                            }
                             }
                         }
                     }

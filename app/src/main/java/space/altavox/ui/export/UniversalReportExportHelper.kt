@@ -5,8 +5,10 @@ import android.content.Intent
 import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
+import space.altavox.domain.engines.CommerceIdentityEngine
 import space.altavox.domain.finance.DayBookEntry
 import space.altavox.domain.finance.MoneyFormatter
+import space.altavox.domain.inventory.Code39BarcodeEngine
 import space.altavox.domain.model.AppBrand
 import space.altavox.domain.model.BankAccount
 import space.altavox.domain.model.Branch
@@ -87,7 +89,9 @@ object UniversalReportExportHelper {
         val items = products.filter { it.isActive }.take(120)
         val templateStyle = UniversalInvoiceTemplateStyle.fromCode(business.invoiceTemplateStyle)
         val accentInt = UniversalInvoiceTemplateEngine.resolveAccentColorInt(business, templateStyle)
-        val logoBmp = if (business.showLogoOnReceipt) UniversalInvoiceTemplateEngine.decodeLogoBitmap(business) else null
+        val logoBmp = if (business.showLogoOnReceipt || business.showLogoOnQr) {
+            UniversalInvoiceTemplateEngine.decodeLogoBitmap(business)
+        } else null
         return try {
             val doc = PdfDocument()
             try {
@@ -156,23 +160,57 @@ object UniversalReportExportHelper {
                         canvas.drawText(prod.name.take(22), x + 8f, y + 18f, titlePaint)
                         canvas.drawText("SKU: ${prod.sku.take(18)}", x + 8f, y + 32f, skuPaint)
 
-                        // Deterministic 1D-style barcode stripes from barcode/SKU string
                         val code = prod.barcode.ifBlank { prod.sku }.ifBlank { prod.id.take(10) }
-                        var bx = x + 8f
-                        val maxBx = x + colW - 10f
-                        code.forEach { ch ->
-                            val v = ch.code
-                            for (bit in 0..4) {
-                                if (bx + 2f > maxBx) break
-                                val isDark = ((v shr bit) and 1) == 1 || bit == 0
-                                val w = if ((v + bit) % 2 == 0) 2.2f else 1.3f
-                                if (isDark) {
-                                    canvas.drawRect(bx, y + 38f, bx + w, y + 66f, barPaint)
+                        val barcodeRuns = Code39BarcodeEngine.encode(code)
+                        val barcodeWidth = colW - 58f
+                        val totalModules = barcodeRuns?.sumOf { it.modules } ?: 0
+                        val moduleWidth = if (totalModules > 0) barcodeWidth / totalModules else 0f
+                        if (barcodeRuns != null && moduleWidth >= 0.35f) {
+                            var barcodeX = x + 8f
+                            barcodeRuns.forEach { run ->
+                                val runWidth = moduleWidth * run.modules
+                                if (run.isBar) {
+                                    canvas.drawRect(barcodeX, y + 38f, barcodeX + runWidth, y + 66f, barPaint)
                                 }
-                                bx += w + 1.1f
+                                barcodeX += runWidth
+                            }
+                        } else {
+                            val reason = if (barcodeRuns == null) "Unsupported Code 39 value" else "Code too long for label"
+                            canvas.drawText(reason, x + 8f, y + 54f, skuPaint)
+                        }
+                        val qrSize = 36f
+                        val qrLeft = x + colW - qrSize - 7f
+                        val qrTop = y + 36f
+                        val qrMatrix = CommerceIdentityEngine.encodeQrMatrix(
+                            CommerceIdentityEngine.buildProductProvenancePayload(prod, currency)
+                        )
+                        val qrCell = qrSize / qrMatrix.size
+                        qrMatrix.forEachIndexed { qrRow, row ->
+                            row.forEachIndexed { qrCol, dark ->
+                                if (dark) {
+                                    canvas.drawRect(
+                                        qrLeft + qrCol * qrCell,
+                                        qrTop + qrRow * qrCell,
+                                        qrLeft + (qrCol + 1) * qrCell + 0.1f,
+                                        qrTop + (qrRow + 1) * qrCell + 0.1f,
+                                        barPaint
+                                    )
+                                }
                             }
                         }
-                        canvas.drawText(code.take(20), x + 8f, y + 78f, skuPaint)
+                        if (business.showLogoOnQr && logoBmp != null) {
+                            val logoSize = qrSize * 0.19f
+                            val logoRect = android.graphics.RectF(
+                                qrLeft + (qrSize - logoSize) / 2f,
+                                qrTop + (qrSize - logoSize) / 2f,
+                                qrLeft + (qrSize + logoSize) / 2f,
+                                qrTop + (qrSize + logoSize) / 2f
+                            )
+                            canvas.drawRect(logoRect, Paint().apply { color = android.graphics.Color.WHITE })
+                            canvas.drawBitmap(logoBmp, null, logoRect, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+                        }
+                        val displayCode = if (code.length > 22) "${code.take(19)}..." else code
+                        canvas.drawText(displayCode, x + 8f, y + 78f, skuPaint)
                         canvas.drawText(MoneyFormatter.format(prod.sellingPriceMinor, currency), x + 8f, y + 95f, pricePaint)
                     }
                     val footerExtra = business.receiptFooter.takeIf { it.isNotBlank() }?.let { " | $it" }.orEmpty()

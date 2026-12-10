@@ -21,7 +21,7 @@ import space.altavox.ui.screens.AboutScreen
 import space.altavox.ui.theme.UniversalPosTheme
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [34])
 class AppReleaseInfoTest {
 
     @get:Rule

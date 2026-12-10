@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../../core/app_brand.dart';
 import '../../core/i18n/global_localization_engine.dart';
 import '../../integrations/n8n_automation_bridge.dart';
@@ -48,7 +48,7 @@ class _EnterpriseModuleViewState extends State<EnterpriseModuleView> {
           child: ListTile(
             leading: const Icon(Icons.business),
             title: Text(widget.destination.title),
-            subtitle: Text('${AppBrand.appName} • ${AppBrand.edition} • ${AppBrand.attribution}'),
+            subtitle: const Text('${AppBrand.appName} • ${AppBrand.edition} • ${AppBrand.attribution}'),
             trailing: Chip(label: Text(widget.bridges.platformLabel)),
           ),
         ),

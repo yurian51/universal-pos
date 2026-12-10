@@ -91,9 +91,12 @@ import space.altavox.ui.EngineUiState
 import space.altavox.ui.EngineViewModelDelegate
 import space.altavox.ui.PosUiState
 import space.altavox.ui.theme.LocalPosColors
+import androidx.compose.material3.minimumInteractiveComponentSize
 import java.nio.charset.StandardCharsets
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -115,10 +118,13 @@ fun CsvAnalystWorkspace(
     var analystServiceUrl by remember(savedAnalystServiceUrl) { mutableStateOf(savedAnalystServiceUrl) }
     var showCloudConsent by remember { mutableStateOf(false) }
     var showRemoteBox by remember { mutableStateOf(false) }
+    var showExternalAnalystBox by remember(savedAnalystServiceUrl) { mutableStateOf(savedAnalystServiceUrl.isNotBlank()) }
     var showProfileDetails by remember { mutableStateOf(false) }
     var showActivityLog by remember { mutableStateOf(false) }
     var questionInput by remember { mutableStateOf("") }
     var exportNotice by remember { mutableStateOf<String?>(null) }
+    var pendingCsvTableTitle by remember { mutableStateOf<String?>(null) }
+    var pendingCsvContent by remember { mutableStateOf<String?>(null) }
 
     val csvPickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
@@ -207,6 +213,30 @@ fun CsvAnalystWorkspace(
                 } ?: error("Unable to create PDF output stream.")
             }.onSuccess { exportNotice = "Saved analyst report as PDF." }
                 .onFailure { exportNotice = "PDF export failed: ${it.message}" }
+        }
+    }
+
+    val exportTableCsvLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        val csvContent = pendingCsvContent
+        val tableTitle = pendingCsvTableTitle ?: "table"
+        pendingCsvContent = null
+        pendingCsvTableTitle = null
+        if (uri != null && csvContent != null) {
+            coroutineScope.launch {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(csvContent.toByteArray(StandardCharsets.UTF_8))
+                        } ?: error("Unable to open CSV output stream.")
+                    }
+                }.onSuccess {
+                    exportNotice = if (isSw) "Jedwali '$tableTitle' limehifadhiwa kama CSV." else "Exported '$tableTitle' to CSV."
+                }.onFailure {
+                    exportNotice = if (isSw) "Imeshindwa kuhifadhi CSV: ${it.message}" else "CSV export failed: ${it.message}"
+                }
+            }
         }
     }
 
@@ -403,38 +433,56 @@ fun CsvAnalystWorkspace(
                         }
                     }
                     HorizontalDivider()
-                    Text(
-                        if (isSw) "Uchambuzi wa kina kupitia huduma ya AI" else "Deep analysis with the AI Data Analyst service",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    OutlinedTextField(
-                        value = analystServiceUrl,
-                        onValueChange = { analystServiceUrl = it },
-                        label = { Text("AI Data Analyst HTTPS URL") },
-                        placeholder = { Text("https://your-analyst-service.example") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("analyst_service_url_input")
-                    )
-                    Text(
-                        if (isSw) "CSV na data ya POS vitatumwa kwenye seva hii. HTTPS pekee inakubaliwa."
-                        else "Selected CSV and POS data will be sent to this server. HTTPS is required.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = posColors.mutedText
-                    )
-                    OutlinedButton(
-                        onClick = { showCloudConsent = true },
-                        enabled = !engineState.isAnalystBusy && engineState.analystTables.isNotEmpty() && analystServiceUrl.isNotBlank() && questionInput.isNotBlank(),
-                        modifier = Modifier.fillMaxWidth().testTag("analyst_cloud_run_button")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (engineState.isAnalystBusy) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                            Spacer(Modifier.width(8.dp))
-                        } else {
-                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (isSw) "Huduma ya Nje ya AI Analyst (Hiari)" else "External AI Analyst Service (Optional)",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = { showExternalAnalystBox = !showExternalAnalystBox }) {
+                            Text(
+                                if (showExternalAnalystBox) {
+                                    if (isSw) "Ficha" else "Hide"
+                                } else {
+                                    if (isSw) "Weka URL" else "Configure"
+                                }
+                            )
                         }
-                        Text(if (isSw) "Tuma swali na uchambue mtandaoni" else "Send question for cloud analysis")
+                    }
+                    if (showExternalAnalystBox) {
+                        OutlinedTextField(
+                            value = analystServiceUrl,
+                            onValueChange = { analystServiceUrl = it },
+                            label = { Text("AI Data Analyst HTTPS URL") },
+                            placeholder = { Text("https://your-analyst-service.example") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("analyst_service_url_input")
+                        )
+                        Text(
+                            if (isSw) "CSV na data ya POS vitatumwa kwenye seva hii. HTTPS pekee inakubaliwa."
+                            else "Selected CSV and POS data will be sent to this server. HTTPS is required.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = posColors.mutedText
+                        )
+                        OutlinedButton(
+                            onClick = { showCloudConsent = true },
+                            enabled = !engineState.isAnalystBusy && engineState.analystTables.isNotEmpty() && analystServiceUrl.isNotBlank() && questionInput.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth().testTag("analyst_cloud_run_button")
+                        ) {
+                            if (engineState.isAnalystBusy) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(8.dp))
+                            } else {
+                                Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Text(if (isSw) "Tuma swali na uchambue mtandaoni" else "Send question for cloud analysis")
+                        }
                     }
                 }
             }
@@ -827,10 +875,18 @@ fun CsvAnalystWorkspace(
                 }
             }
 
-            // Summary Tables (<= 20 rows)
-            report.tables.forEach { tbl ->
-                item(key = "tbl_${tbl.title}") {
-                    AnalysisTableCard(table = tbl)
+            // Summary Tables (<= 20 rows preview, full CSV export)
+            report.tables.forEachIndexed { idx, tbl ->
+                item(key = "tbl_${idx}_${tbl.title}") {
+                    AnalysisTableCard(
+                        table = tbl,
+                        isSw = isSw,
+                        onExportCsv = {
+                            pendingCsvTableTitle = tbl.title
+                            pendingCsvContent = CsvAndGcsLoader.buildCsvForAnalysisTable(tbl)
+                            exportTableCsvLauncher.launch(CsvAndGcsLoader.buildSafeCsvFileName(tbl.title, "table_${idx + 1}"))
+                        }
+                    )
                 }
             }
 
@@ -1099,7 +1155,11 @@ private fun decodeAnalystChartImage(dataUrl: String?): ImageBitmap? {
 }
 
 @Composable
-private fun AnalysisTableCard(table: AnalysisTableSpec) {
+private fun AnalysisTableCard(
+    table: AnalysisTableSpec,
+    isSw: Boolean = false,
+    onExportCsv: () -> Unit = {}
+) {
     val posColors = LocalPosColors.current
     Card(
         shape = RoundedCornerShape(12.dp),
@@ -1107,7 +1167,32 @@ private fun AnalysisTableCard(table: AnalysisTableSpec) {
         border = BorderStroke(1.dp, posColors.border)
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(table.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    table.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedButton(
+                    onClick = onExportCsv,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("export_analysis_table_csv_button")
+                ) {
+                    Icon(
+                        Icons.Filled.Download,
+                        contentDescription = if (isSw) "Pakua CSV" else "Export CSV",
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (isSw) "CSV" else "Export CSV")
+                }
+            }
             Column(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                 Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     table.headers.forEach { h ->

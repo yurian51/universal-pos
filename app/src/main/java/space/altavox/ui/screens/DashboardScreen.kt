@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.automirrored.filled.TrendingDown
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AttachMoney
@@ -44,9 +45,13 @@ import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PointOfSale
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Savings
+import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.Store
 import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
@@ -91,11 +96,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import space.altavox.data.security.PosLocalPreferences
+import space.altavox.domain.engines.BusinessAutopilotEngine
 import space.altavox.domain.engines.BusinessPulseEngine
 import space.altavox.domain.engines.TreasuryAndRunwayEngine
 import space.altavox.domain.finance.MoneyFormatter
+import space.altavox.domain.model.ReplenishmentRecommendation
 import space.altavox.domain.model.Sale
 import space.altavox.ui.DailyChartPoint
+import space.altavox.ui.EngineUiState
 import space.altavox.ui.PosUiState
 import space.altavox.ui.BusinessSuiteUiState
 import space.altavox.ui.components.BusinessLogoBadge
@@ -112,6 +120,7 @@ import kotlin.math.roundToInt
 @Composable
 fun DashboardScreen(
     state: PosUiState,
+    engineState: EngineUiState? = null,
     suiteState: BusinessSuiteUiState = BusinessSuiteUiState(),
     prefs: PosLocalPreferences = PosLocalPreferences(),
     hasInternet: Boolean = false,
@@ -121,15 +130,26 @@ fun DashboardScreen(
     onOpenQrScanner: () -> Unit = {},
     onNavigateRoute: (String) -> Unit = {},
     onRefreshDashboard: () -> Unit = {},
-    onMarkAnnouncementRead: (String) -> Unit = {}
+    onMarkAnnouncementRead: (String) -> Unit = {},
+    onCreatePurchaseOrder: (ReplenishmentRecommendation) -> Unit = {}
 ) {
     val currency = state.activeBusiness?.currency ?: "TZS"
     val metrics = state.dashboard
     val strings = state.strings
     val posColors = LocalPosColors.current
     val isSw = state.language == "sw"
+    val autopilotRecommendations = remember(
+        engineState?.evaluatedRiskAlerts,
+        engineState?.persistedRiskAlerts,
+        engineState?.replenishmentSuggestions
+    ) {
+        BusinessAutopilotEngine.buildRecommendations(
+            riskAlerts = engineState?.persistedRiskAlerts.orEmpty() +
+                engineState?.evaluatedRiskAlerts.orEmpty(),
+            replenishment = engineState?.replenishmentSuggestions.orEmpty()
+        )
+    }
     var showAllKpis by remember { mutableStateOf(false) }
-    var showWhatsNew by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
     val pulse = remember(
         state.sales,
         state.expenses,
@@ -372,6 +392,15 @@ fun DashboardScreen(
             }
         }
 
+        item {
+            DashboardAutopilotCard(
+                recommendations = autopilotRecommendations,
+                posState = state,
+                onNavigateRoute = onNavigateRoute,
+                onCreatePurchaseOrder = onCreatePurchaseOrder
+            )
+        }
+
         val unreadAnnouncements = state.globalAnnouncements.filter {
             it.status == "PUBLISHED" && it.id !in state.globalAnnouncementReadIds
         }
@@ -397,7 +426,7 @@ fun DashboardScreen(
                                 ) {
                                     Icon(Icons.Filled.Campaign, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
                                     Text(
-                                        text = ann.title,
+                                        text = ann.localizedTitle(isSw),
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier.weight(1f)
@@ -413,7 +442,7 @@ fun DashboardScreen(
                                     }
                                 }
                                 Text(
-                                    text = ann.message,
+                                    text = ann.localizedMessage(isSw),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -442,16 +471,6 @@ fun DashboardScreen(
                         }
                     }
                 }
-            }
-        }
-
-        item {
-            AnimatedVisibility(
-                visible = showWhatsNew,
-                enter = fadeIn(tween(220)) + expandVertically(spring()),
-                exit = fadeOut(tween(180)) + shrinkVertically(spring())
-            ) {
-                WhatsNewCard(isSw = isSw, onDismiss = { showWhatsNew = false })
             }
         }
 
@@ -804,6 +823,80 @@ fun DashboardScreen(
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        item {
+            val lipaSet = state.activeBusiness?.lipaNumber?.isNotBlank() == true
+            val vaultCount = suiteState.vaultGoals.size
+            val pendingMobileCount = state.payments.count {
+                (it.status == "PENDING_VERIFICATION" || it.status == "RECONCILIATION_REQUIRED")
+            }
+            Card(
+                onClick = { onNavigateRoute("MPESA_HUB") },
+                modifier = Modifier.fillMaxWidth().testTag("dashboard_mpesa_hub_card"),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, posColors.success.copy(alpha = 0.35f))
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SectionHeading(
+                            if (isSw) "M-Pesa Biashara & Lipa Namba" else "M-Pesa Business & Lipa Namba",
+                            if (lipaSet) {
+                                if (isSw) "Lipa: ${state.activeBusiness?.lipaNumber} · Vibubu $vaultCount" else "Till ${state.activeBusiness?.lipaNumber} · $vaultCount vault(s)"
+                            } else {
+                                if (isSw) "Weka Lipa Namba QR, Kibubu cha Kodi & Hakiki SMS" else "Lipa QR counter display, SMS match & tax vaults"
+                            }
+                        )
+                        FilledTonalButton(
+                            onClick = { onNavigateRoute("MPESA_HUB") },
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("dashboard_open_mpesa_hub_button")
+                        ) {
+                            Icon(Icons.Filled.AccountBalanceWallet, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (isSw) "Fungua" else "Hub")
+                        }
+                    }
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        maxItemsInEachRow = 4
+                    ) {
+                        QuickActionTile(
+                            label = if (isSw) "Lipa QR" else "Lipa QR",
+                            icon = Icons.Filled.QrCode2,
+                            highlighted = true,
+                            onClick = { onNavigateRoute("MPESA_HUB") },
+                            modifier = Modifier.weight(1f).testTag("dashboard_mpesa_qr_tile")
+                        )
+                        QuickActionTile(
+                            label = if (isSw) "Hakiki SMS" else "Verify SMS",
+                            icon = Icons.Filled.Sms,
+                            badge = pendingMobileCount,
+                            onClick = { onNavigateRoute("MPESA_HUB") },
+                            modifier = Modifier.weight(1f).testTag("dashboard_mpesa_sms_tile")
+                        )
+                        QuickActionTile(
+                            label = if (isSw) "Kibubu" else "Vaults",
+                            icon = Icons.Filled.Savings,
+                            badge = vaultCount,
+                            onClick = { onNavigateRoute("MPESA_HUB") },
+                            modifier = Modifier.weight(1f).testTag("dashboard_mpesa_vault_tile")
+                        )
+                        QuickActionTile(
+                            label = if (isSw) "Lipa Msamb." else "Pay Supplier",
+                            icon = Icons.Filled.SwapHoriz,
+                            onClick = { onNavigateRoute("FINANCE:PAYMENT_OUT") },
+                            modifier = Modifier.weight(1f).testTag("dashboard_mpesa_pay_supplier_tile")
+                        )
                     }
                 }
             }
@@ -1704,4 +1797,3 @@ private fun TrendMiniKpi(
         }
     }
 }
-

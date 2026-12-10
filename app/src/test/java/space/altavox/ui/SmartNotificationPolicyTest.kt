@@ -19,10 +19,17 @@ class SmartNotificationPolicyTest {
             TeamMessage(id = "own", senderUid = "me", readByUids = listOf("me"), createdAt = Timestamp(Date(now + 1))),
             TeamMessage(id = "already-read", senderUid = "teammate", readByUids = listOf("teammate", "me"), createdAt = Timestamp(Date(now + 2))),
             TeamMessage(id = "old-unread", senderUid = "teammate", readByUids = listOf("teammate"), createdAt = Timestamp(Date(now - 1))),
-            TeamMessage(id = "new-unread", senderUid = "teammate", readByUids = listOf("teammate"), createdAt = Timestamp(Date(now + 3)))
+            TeamMessage(
+                id = "new-unread",
+                conversationId = "active-channel",
+                senderUid = "teammate",
+                readByUids = listOf("teammate"),
+                createdAt = Timestamp(Date(now + 3))
+            )
         )
 
         assertEquals("new-unread", newestUnreadIncomingMessage(messages, "me", now)?.id)
+        assertNull(newestUnreadIncomingMessage(messages, "me", now, setOf("active-channel")))
         assertNull(newestUnreadIncomingMessage(messages, "", now))
     }
 

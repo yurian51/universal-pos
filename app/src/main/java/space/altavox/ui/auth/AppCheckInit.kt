@@ -3,12 +3,17 @@ package space.altavox.ui.auth
 import android.content.Context
 import android.content.Intent
 import android.util.Log
-import space.altavox.BuildConfig
-import space.altavox.R
 import com.google.firebase.FirebaseApp
 import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
 import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import space.altavox.BuildConfig
+import space.altavox.R
 
 private const val TAG = "AppCheckInit"
 
@@ -18,9 +23,64 @@ private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_S
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
 /**
- * Configures Firebase App Check before Compose UI or Firebase calls execute.
+ * Coordinates App Check setup off the main thread during startup while allowing callers such as
+ * AuthViewModel and workspace services to await completion before issuing Firebase requests.
+ */
+object AppCheckCoordinator {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lock = Any()
+
+    @Volatile
+    private var readySignal: CompletableDeferred<Unit> = CompletableDeferred(Unit)
+
+    @Volatile
+    private var configured = false
+
+    @Volatile
+    private var inFlight = false
+
+    fun configureAppCheckAsync(context: Context, intent: Intent?) {
+        val appContext = context.applicationContext
+        val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
+        val currentSignal = synchronized(lock) {
+            if (!configured && !inFlight) {
+                readySignal = CompletableDeferred()
+            }
+            inFlight = true
+            readySignal
+        }
+        scope.launch {
+            try {
+                configureAppCheckInternal(appContext, debugToken)
+                configured = true
+            } finally {
+                synchronized(lock) {
+                    inFlight = false
+                    if (!currentSignal.isCompleted) {
+                        currentSignal.complete(Unit)
+                    }
+                    if (!readySignal.isCompleted) {
+                        readySignal.complete(Unit)
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun awaitAppCheckReady() {
+        readySignal.await()
+    }
+}
+
+/**
+ * Configures Firebase App Check before Firebase calls execute. Kept synchronous for direct
+ * callers and tests while startup invokes [AppCheckCoordinator.configureAppCheckAsync].
  */
 fun configureAppCheck(context: Context, intent: Intent?) {
+    configureAppCheckInternal(context.applicationContext, intent?.getStringExtra(DEBUG_TOKEN_EXTRA))
+}
+
+private fun configureAppCheckInternal(context: Context, debugToken: String?) {
     try {
         val firebaseApp = FirebaseApp.getApps(context).firstOrNull()
             ?: FirebaseApp.initializeApp(context)
@@ -30,7 +90,6 @@ fun configureAppCheck(context: Context, intent: Intent?) {
         }
 
         if (BuildConfig.DEBUG) {
-            val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
             if (!debugToken.isNullOrEmpty()) {
                 val persistenceKey = firebaseApp.persistenceKey
                 val prefs = context.getSharedPreferences(
@@ -40,7 +99,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                 if (prefs.getString(DEBUG_SECRET_KEY, null) != debugToken) {
                     prefs.edit()
                         .putString(DEBUG_SECRET_KEY, debugToken)
-                        .apply()
+                        .commit()
                 }
                 Log.d(TAG, "App Check debug secret configured successfully.")
             } else {

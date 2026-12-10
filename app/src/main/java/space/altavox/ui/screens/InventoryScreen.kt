@@ -1,6 +1,7 @@
 package space.altavox.ui.screens
 
 import android.Manifest
+import android.net.Uri
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -14,6 +15,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.clickable
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.Arrangement
@@ -40,6 +42,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Download
@@ -104,12 +107,21 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.storage.FirebaseStorage
+import com.google.firebase.storage.StorageMetadata
+import com.google.firebase.storage.StorageReference
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import space.altavox.data.security.PosLocalPreferences
 import space.altavox.data.security.PosPreferencesStore
 import space.altavox.nativebridge.services.InventoryAlertEvaluator
 import space.altavox.nativebridge.services.InventoryMonitorScheduler
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
 import java.time.LocalDate
+import java.util.UUID
 import space.altavox.domain.engines.BusinessDnaEngine
 import space.altavox.domain.engines.CommerceIdentityEngine
 import space.altavox.domain.engines.ScannedCodeParser
@@ -121,6 +133,7 @@ import space.altavox.domain.inventory.InventoryExpiryStatus
 import space.altavox.domain.inventory.ProductImportValidationEngine
 import space.altavox.domain.inventory.ProductImportValidationResult
 import space.altavox.domain.model.Business
+import space.altavox.domain.model.BusinessCategoryCatalog
 import space.altavox.domain.model.BusinessServiceCatalog
 import space.altavox.domain.model.IndustryProfile
 import space.altavox.domain.model.PosPermission
@@ -1527,11 +1540,13 @@ fun InventoryScreen(
             prefillDraft = prefillDraft,
             initialItemType = editingProduct?.itemType ?: prefillDraft?.itemType ?: addingItemType,
             branchId = state.activeBranch?.id ?: "",
+            businessId = state.activeBusiness?.id.orEmpty(),
             currency = currency,
             isSwahili = state.language == "sw",
             defaultTaxBps = state.activeBusiness?.taxRateBps ?: 1800L,
             pharmacyEnabled = state.activeBusiness?.enablePharmacyModule == true,
             industryProfiles = BusinessDnaEngine.activeProfiles(state.activeBusiness),
+            businessCategory = state.activeBusiness?.businessCategory.orEmpty(),
             categoryOptions = state.products.map { it.category.trim() }.filter { it.isNotBlank() }.distinct().sorted(),
             unitOptions = state.products.map { it.unit.trim() }.filter { it.isNotBlank() }.distinct().sorted(),
             existingProducts = state.products,
@@ -2199,6 +2214,8 @@ private fun ProductQrPreviewDialog(
                 QrMatrixCanvas(
                     content = payload,
                     sizeDp = 156.dp,
+                    showBrandLogo = business?.showLogoOnQr == true,
+                    logoBase64 = business?.logoBase64.orEmpty(),
                     modifier = Modifier.testTag("product_qr_preview_canvas")
                 )
                 Text(
@@ -2257,11 +2274,13 @@ private fun ProductEditorDialog(
     prefillDraft: Product? = null,
     initialItemType: String = "PRODUCT",
     branchId: String,
+    businessId: String,
     currency: String,
     isSwahili: Boolean = false,
     defaultTaxBps: Long,
     pharmacyEnabled: Boolean,
     industryProfiles: Set<IndustryProfile>,
+    businessCategory: String,
     categoryOptions: List<String>,
     unitOptions: List<String>,
     existingProducts: List<Product>,
@@ -2270,6 +2289,16 @@ private fun ProductEditorDialog(
     onSave: (Product) -> Unit
 ) {
     val seed = existing ?: prefillDraft
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    var selectedImageUri by remember(seed?.id) { mutableStateOf<Uri?>(null) }
+    var catalogImageUrl by remember(seed?.id) { mutableStateOf(seed?.imageUrl.orEmpty()) }
+    var imageUploadError by remember(seed?.id) { mutableStateOf<String?>(null) }
+    var isSaving by remember { mutableStateOf(false) }
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        selectedImageUri = uri
+        imageUploadError = null
+    }
     fun minorToInputOrBlank(minor: Long?): String =
         minor?.takeIf { it > 0L }?.let { MoneyFormatter.minorToPlainInput(it, currency) } ?: ""
 
@@ -2384,6 +2413,53 @@ private fun ProductEditorDialog(
         },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth().testTag("catalog_image_editor")
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val previewModel: Any? = selectedImageUri ?: catalogImageUrl.takeIf { it.isNotBlank() }
+                        if (previewModel != null) {
+                            AsyncImage(
+                                model = previewModel,
+                                contentDescription = if (itemType == "SERVICE") "Service catalog image preview" else "Product catalog image preview",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxWidth().height(136.dp)
+                            )
+                        } else {
+                            Box(
+                                Modifier.fillMaxWidth().height(104.dp).background(MaterialTheme.colorScheme.surfaceVariant),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(34.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(if (itemType == "SERVICE") "Add a photo that represents this service" else "Add a photo of this product", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedButton(
+                                onClick = { imagePicker.launch("image/*") },
+                                modifier = Modifier.weight(1f).testTag("catalog_image_pick_button")
+                            ) {
+                                Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (selectedImageUri != null || catalogImageUrl.isNotBlank()) "Change image" else "Choose image")
+                            }
+                            if (selectedImageUri != null || catalogImageUrl.isNotBlank()) {
+                                TextButton(
+                                    onClick = { selectedImageUri = null; catalogImageUrl = ""; imageUploadError = null },
+                                    modifier = Modifier.testTag("catalog_image_remove_button")
+                                ) { Text("Remove") }
+                            }
+                        }
+                        Text("JPEG or PNG · up to 2 MB. The image is uploaded securely and saved with this catalog item.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (imageUploadError != null) {
+                            Text(imageUploadError.orEmpty(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("catalog_image_error"))
+                        }
+                    }
+                }
                 if (itemType == "PRODUCT") OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Product Name*") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("product_name_input"))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = itemType == "PRODUCT", enabled = existing == null, onClick = { itemType = "PRODUCT" }, label = { Text("Product") }, modifier = Modifier.testTag("item_type_product"))
@@ -2641,11 +2717,27 @@ private fun ProductEditorDialog(
                     OutlinedTextField(value = description, onValueChange = { description = it.take(500) }, label = { Text("Service description (optional)") }, minLines = 2, modifier = Modifier.fillMaxWidth().testTag("service_description_input"))
                     OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Service category") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Text("Service unit", style = MaterialTheme.typography.labelSmall)
+                    val profileServiceUnits = remember(industryProfiles, businessCategory) {
+                        (BusinessServiceCatalog.supportedUnitsForProfiles(industryProfiles) +
+                            BusinessCategoryCatalog.supportedUnits(businessCategory)).distinct()
+                    }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        listOf("Job", "Page", "Copy", "Print", "Set", "Book", "Photo", "File", "Application", "Design", "Hour", "Day", "Visit", "Service").forEach { option ->
-                            FilterChip(selected = serviceUnit == option, onClick = { serviceUnit = option }, label = { Text(option) })
+                        profileServiceUnits.forEach { option ->
+                            FilterChip(
+                                selected = serviceUnit.equals(option, ignoreCase = true),
+                                onClick = { serviceUnit = option },
+                                label = { Text(option) }
+                            )
                         }
                     }
+                    OutlinedTextField(
+                        value = serviceUnit,
+                        onValueChange = { serviceUnit = it.take(40) },
+                        label = { Text(if (isSwahili) "Chaguo maalum / kifaa cha huduma" else "Custom service unit") },
+                        supportingText = { Text(if (isSwahili) "Mfano: matibabu, tunda, mzunguko, mteja" else "Example: visit, prescription, test, project") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("service_unit_input")
+                    )
                     OutlinedTextField(value = sellPrice, onValueChange = { sellPrice = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } }, label = { Text("Service charge / unit ($currency)*") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth().testTag("service_charge_input"))
                     Text("Service tax", style = MaterialTheme.typography.labelLarge)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2957,10 +3049,33 @@ private fun ProductEditorDialog(
             Button(
                 enabled = name.isNotBlank() && (itemType == "SERVICE" || sku.isNotBlank()) && !duplicateSku && !duplicateBarcode &&
                     (itemType == "SERVICE" || validExpiry) &&
-                    (itemType != "SERVICE" || MoneyFormatter.parseInputToMinor(sellPrice, currency) > 0L),
+                    (itemType != "SERVICE" || MoneyFormatter.parseInputToMinor(sellPrice, currency) > 0L) && !isSaving,
                 modifier = Modifier.testTag("save_product_button"),
                 onClick = {
-                    val sell = MoneyFormatter.parseInputToMinor(sellPrice, currency)
+                    coroutineScope.launch {
+                        isSaving = true
+                        imageUploadError = null
+                        try {
+                            val uploadedImageUrl = selectedImageUri?.let { imageUri ->
+                                val uid = FirebaseAuth.getInstance().currentUser?.uid
+                                    ?: throw IllegalStateException("Sign in again before uploading a catalog image.")
+                                require(businessId.isNotBlank()) { "Select an active business before uploading an image." }
+                                val mimeType = context.contentResolver.getType(imageUri)?.lowercase()
+                                val selectedSizeBytes = context.contentResolver
+                                    .openAssetFileDescriptor(imageUri, "r")?.use { it.length } ?: -1L
+                                require(selectedSizeBytes <= 2_097_152L || selectedSizeBytes < 0L) {
+                                    "Image is larger than 2 MB. Choose a smaller/compressed JPEG or PNG."
+                                }
+                                require(mimeType == "image/jpeg" || mimeType == "image/png") {
+                                    "Please choose a JPEG or PNG image. Other image formats are not accepted yet."
+                                }
+                                val extension = if (mimeType == "image/png") "png" else "jpg"
+                                val imageRef = FirebaseStorage.getInstance().reference.child(
+                                    "users/$uid/businesses/$businessId/catalog/${UUID.randomUUID()}.$extension"
+                                )
+                                uploadCatalogImage(imageRef, imageUri, mimeType)
+                            } ?: catalogImageUrl
+                            val sell = MoneyFormatter.parseInputToMinor(sellPrice, currency)
                     val qty = (existing?.stockQty ?: stockQty.toLongOrNull() ?: 0L).coerceAtLeast(0L)
                     val buy = PurchaseCostCalculator.resolveUnitCostMinor(
                         enteredAmountMinor = MoneyFormatter.parseInputToMinor(buyPrice, currency),
@@ -2981,7 +3096,12 @@ private fun ProductEditorDialog(
                             mrpMinor = MoneyFormatter.parseInputToMinor(mrpPrice, currency).coerceAtLeast(0L),
                             category = category.trim().ifBlank { "General" },
                             brand = brand.trim(),
-                            unit = if (itemType == "SERVICE") serviceUnit else unit.trim().ifBlank { "Pcs" },
+                            unit = if (itemType == "SERVICE") {
+                                val normalized = BusinessServiceCatalog.normalizeServiceUnit(serviceUnit, industryProfiles)
+                                if (normalized == "Service" && serviceUnit.isNotBlank()) {
+                                    serviceUnit.trim().take(40)
+                                } else normalized
+                            } else unit.trim().ifBlank { "Pcs" },
                             purchasePriceMinor = if (itemType == "SERVICE") 0L else buy,
                             sellingPriceMinor = sell,
                             wholesalePriceMinor = whole,
@@ -2999,14 +3119,46 @@ private fun ProductEditorDialog(
                             color = colorAttr.trim(),
                             weightOrMeasure = weightAttr.trim(),
                             warrantyMonths = warrantyMonths.toLongOrNull() ?: 0L,
-                            isActive = true
+                            isActive = true,
+                            imageUrl = uploadedImageUrl
                         )
                     )
+                        } catch (error: Exception) {
+                            imageUploadError = error.message ?: "Catalog image upload failed. Check connection and Storage permissions."
+                        } finally {
+                            isSaving = false
+                        }
+                    }
                 }
-            ) { Text("Save") }
+            ) { Text(if (isSaving) "Uploading / saving…" else "Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
+}
+
+private suspend fun uploadCatalogImage(
+    storageReference: StorageReference,
+    imageUri: Uri,
+    mimeType: String
+): String = suspendCancellableCoroutine { continuation ->
+    val uploadTask = storageReference.putFile(
+        imageUri,
+        StorageMetadata.Builder().setContentType(mimeType).build()
+    )
+    continuation.invokeOnCancellation { uploadTask.cancel() }
+    uploadTask.addOnSuccessListener {
+        storageReference.downloadUrl
+            .addOnSuccessListener { downloadUri ->
+                if (continuation.isActive) continuation.resume(downloadUri.toString())
+            }
+            .addOnFailureListener { error ->
+                if (continuation.isActive) continuation.resumeWith(Result.failure(error))
+            }
+    }.addOnFailureListener { error ->
+        if (continuation.isActive) continuation.resumeWith(Result.failure(error))
+    }.addOnCanceledListener {
+        if (continuation.isActive) continuation.cancel()
+    }
 }
 
 @Composable

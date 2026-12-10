@@ -97,7 +97,8 @@ data class EngineRemoteBundle(
     val healthSnapshots: List<BusinessHealthSnapshot> = emptyList(),
     val integrationConnections: List<IntegrationConnection> = emptyList(),
     val outboxEvents: List<OutboxEventEntity> = emptyList(),
-    val qhseEvents: List<QhseEvent> = emptyList()
+    val qhseEvents: List<QhseEvent> = emptyList(),
+    val mutedConversationIds: List<String> = emptyList()
 )
 
 private val EMPTY_BUSINESS_HEALTH_EVALUATION: BusinessHealthEvaluation by lazy {
@@ -128,6 +129,7 @@ data class EngineUiState(
     val conversations: List<ConversationChannel> = emptyList(),
     val activeConversationId: String = "ch_general",
     val teamMessages: List<TeamMessage> = emptyList(),
+    val mutedConversationIds: Set<String> = emptySet(),
     val healthEvaluation: BusinessHealthEvaluation = EMPTY_BUSINESS_HEALTH_EVALUATION,
     val healthSnapshots: List<BusinessHealthSnapshot> = emptyList(),
     val marketplaceCatalog: List<MarketplaceAppSpec> = MarketplaceCatalogEngine.catalog,
@@ -191,7 +193,8 @@ class EngineViewModelDelegate(
                 safe(emptyList()) { engineRepo.observeHealthSnapshots(bizId) },
                 safe(emptyList()) { engineRepo.observeIntegrationConnections(bizId) },
                 safe(emptyList()) { repository.observeOutboxEvents(bizId) },
-                qhseEventsFlow
+                qhseEventsFlow,
+                safe(emptyList()) { engineRepo.observeMutedConversationIds(bizId) }
             ) { arr -> arr }
             combine(partA, partB) { a, b ->
                 @Suppress("UNCHECKED_CAST")
@@ -206,7 +209,8 @@ class EngineViewModelDelegate(
                     healthSnapshots = b[2] as List<BusinessHealthSnapshot>,
                     integrationConnections = b[3] as List<IntegrationConnection>,
                     outboxEvents = b[4] as List<OutboxEventEntity>,
-                    qhseEvents = b[5] as List<QhseEvent>
+                    qhseEvents = b[5] as List<QhseEvent>,
+                    mutedConversationIds = b[6] as List<String>
                 )
             }
         }
@@ -283,6 +287,7 @@ class EngineViewModelDelegate(
             conversations = remote.conversations,
             activeConversationId = loc.activeConversationId,
             teamMessages = remote.teamMessages,
+            mutedConversationIds = remote.mutedConversationIds.toSet(),
             healthEvaluation = healthEval,
             healthSnapshots = remote.healthSnapshots,
             integrationConnections = remote.integrationConnections,
@@ -388,7 +393,7 @@ class EngineViewModelDelegate(
                 },
                 onFailure = { err ->
                     localEngineState.update {
-                        it.copy(lastBiError = err.localizedMessage ?: "AI unreachable; showing deterministic metrics.")
+                        it.copy(lastBiError = AiOrchestrator.toFriendlyUserNotice(err, pos.language))
                     }
                     BusinessIntelligenceEngine.answerDeterministically(
                         question = clean,
@@ -438,7 +443,7 @@ class EngineViewModelDelegate(
                 },
                 onFailure = { err ->
                     localEngineState.update {
-                        it.copy(lastBiError = err.localizedMessage ?: "AI unreachable; showing deterministic executive brief.")
+                        it.copy(lastBiError = AiOrchestrator.toFriendlyUserNotice(err, pos.language))
                     }
                     BusinessIntelligenceEngine.answerDeterministically(
                         question = "profit margin revenue",
@@ -661,6 +666,17 @@ class EngineViewModelDelegate(
             .map { it.id }
         if (unreadIds.isEmpty()) return
         scope.launch { engineRepo.markTeamMessagesRead(businessId, unreadIds) }
+    }
+
+    fun setConversationMuted(channel: ConversationChannel, muted: Boolean) {
+        val pos = baseStateFlow.value
+        val businessId = pos.activeBusiness?.id ?: return
+        val currentUid = pos.userProfile?.userId ?: pos.activeMember?.userId.orEmpty()
+        if (!pos.hasPermission(PosPermission.USE_COMMAND_CENTER) || currentUid !in channel.memberUids) return
+        scope.launch {
+            engineRepo.setConversationMuted(businessId, channel.id, muted)
+                .onFailure { notifyFn(it.message ?: "Failed to update conversation notifications") }
+        }
     }
 
     fun createChannel(
@@ -1188,7 +1204,7 @@ class EngineViewModelDelegate(
                 onFailure = { err ->
                     bundle.fallbackReport.copy(
                         isAiGenerated = false,
-                        fallbackNotice = "Deterministic statistical report shown (${err.message ?: "AI model unavailable"})."
+                        fallbackNotice = AiOrchestrator.toFriendlyUserNotice(err, pos.language)
                     )
                 }
             )
@@ -1199,11 +1215,11 @@ class EngineViewModelDelegate(
                     analystReport = finalReport,
                     analystHistory = (listOf(finalReport) + st.analystHistory).take(12),
                     analystActivityLog = (st.analystActivityLog + AnalystActivityEntry("complete", "${if (finalReport.isAiGenerated) "AI" else "Deterministic"} report ready: ${finalReport.title}")).takeLast(80),
-                    analystError = aiRes.exceptionOrNull()?.message,
+                    analystError = null,
                     analystStatusMessage = if (finalReport.isAiGenerated) {
-                        "Gemini AI synthesized grounded report."
+                        if (pos.language == "sw") "Ripoti ya Gemini AI iko tayari." else "Gemini AI synthesized grounded report."
                     } else {
-                        "Deterministic statistical report ready."
+                        if (pos.language == "sw") "Ripoti ya hesabu za ndani iko tayari." else "Deterministic statistical report ready."
                     }
                 )
             }

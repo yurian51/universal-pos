@@ -1,7 +1,7 @@
 # Universal POS — 12-Module Architecture, Data Model & API Contract
 
 **Status:** DESIGN ONLY — awaiting owner approval before implementation  
-**Repository baseline:** `yurian51/universal-pos`, Android Kotlin + Jetpack Compose, Room v8, Firebase Auth/Firestore, WorkManager/outbox; PostgreSQL 16 and OpenAPI are companion-server blueprints.  
+**Repository baseline:** `yurian51/universal-pos`, Android Kotlin + Jetpack Compose, Room v16, Firebase Auth/Firestore, WorkManager/outbox; PostgreSQL 16 and OpenAPI are companion-server blueprints.
 **Market defaults:** Tanzania first; TZS; Africa/Dar_es_Salaam; Swahili and English.
 
 > This document completes the cross-module design. It does not add runtime code, execute migrations, deploy an API, connect payment/fiscal providers, or imply that the companion REST service is live.

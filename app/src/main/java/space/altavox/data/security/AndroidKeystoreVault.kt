@@ -172,7 +172,9 @@ data class PosLocalPreferences(
     val notificationsPermissionPrompted: Boolean = false,
     val lowStockThresholdOverride: Long = 0L,
     val dailyRevenueGoalMinor: Long = 0L,
-    val monthlyRevenueGoalMinor: Long = 0L
+    val monthlyRevenueGoalMinor: Long = 0L,
+    val analyticsConsentEnabled: Boolean = false,
+    val diagnosticsSharingEnabled: Boolean = false
 )
 
 class PosPreferencesStore(private val context: Context) {
@@ -189,6 +191,8 @@ class PosPreferencesStore(private val context: Context) {
     private val keyMonthlyRevenueGoalMinor = androidx.datastore.preferences.core.longPreferencesKey("monthly_revenue_goal_minor")
     private val keyAiAnalystServiceUrl = stringPreferencesKey("ai_analyst_service_url")
     private val keyDeviceLocalizationPacks = stringPreferencesKey("device_localization_packs_v1")
+    private val keyAnalyticsConsentEnabled = booleanPreferencesKey("analytics_consent_enabled")
+    private val keyDiagnosticsSharingEnabled = booleanPreferencesKey("diagnostics_sharing_enabled")
 
     val aiAnalystServiceUrlFlow: Flow<String> = context.posSettingsDataStore.data.map { prefs ->
         prefs[keyAiAnalystServiceUrl] ?: ""
@@ -247,8 +251,22 @@ class PosPreferencesStore(private val context: Context) {
             notificationsPermissionPrompted = prefs[keyNotifsPermissionPrompted] ?: false,
             lowStockThresholdOverride = prefs[keyLowStockThresholdOverride] ?: 0L,
             dailyRevenueGoalMinor = prefs[keyDailyRevenueGoalMinor] ?: 0L,
-            monthlyRevenueGoalMinor = prefs[keyMonthlyRevenueGoalMinor] ?: 0L
+            monthlyRevenueGoalMinor = prefs[keyMonthlyRevenueGoalMinor] ?: 0L,
+            analyticsConsentEnabled = prefs[keyAnalyticsConsentEnabled] ?: false,
+            diagnosticsSharingEnabled = prefs[keyDiagnosticsSharingEnabled] ?: false
         )
+    }
+
+    suspend fun setAnalyticsConsent(enabled: Boolean) {
+        context.posSettingsDataStore.edit { prefs ->
+            prefs[keyAnalyticsConsentEnabled] = enabled
+        }
+    }
+
+    suspend fun setDiagnosticsSharing(enabled: Boolean) {
+        context.posSettingsDataStore.edit { prefs ->
+            prefs[keyDiagnosticsSharingEnabled] = enabled
+        }
     }
 
     suspend fun wasNotificationsPermissionPrompted(): Boolean {

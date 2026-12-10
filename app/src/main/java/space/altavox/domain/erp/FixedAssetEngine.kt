@@ -4,7 +4,6 @@ import space.altavox.domain.finance.AccountingEngine
 import space.altavox.domain.finance.BuiltJournalPayload
 import space.altavox.domain.finance.JournalLineInput
 import kotlin.math.min
-import kotlin.math.roundToLong
 
 data class AssetDepreciationComputation(
     val assetId: String,
@@ -16,10 +15,30 @@ data class AssetDepreciationComputation(
 
 object FixedAssetEngine {
 
+    private fun safeSubtract(a: Long, b: Long): Long = try {
+        Math.subtractExact(a, b)
+    } catch (_: ArithmeticException) {
+        throw IllegalArgumentException("Fixed asset amount exceeds the supported 64-bit range.")
+    }
+
+    private fun safeAdd(a: Long, b: Long): Long = try {
+        Math.addExact(a, b)
+    } catch (_: ArithmeticException) {
+        throw IllegalArgumentException("Accumulated depreciation exceeds the supported 64-bit range.")
+    }
+
+    private fun divideRoundHalfUp(numerator: Long, denominator: Long): Long {
+        require(denominator > 0L) { "Division denominator must be positive." }
+        val sign = if (numerator >= 0L) 1L else -1L
+        val quotient = kotlin.math.abs(numerator) / denominator
+        val remainder = kotlin.math.abs(numerator) % denominator
+        val rounded = if (remainder * 2L >= denominator) quotient + 1L else quotient
+        return sign * rounded
+    }
+
     fun computeMonthlyDepreciation(asset: FixedAssetRecord): AssetDepreciationComputation {
-        val currentNbv = (asset.purchaseCostMinor - asset.accumulatedDepreciationMinor)
-            .coerceAtLeast(0L)
-        val depreciableRemaining = (currentNbv - asset.salvageValueMinor).coerceAtLeast(0L)
+        val currentNbv = safeSubtract(asset.purchaseCostMinor.coerceAtLeast(0L), asset.accumulatedDepreciationMinor.coerceAtLeast(0L)).coerceAtLeast(0L)
+        val depreciableRemaining = safeSubtract(currentNbv, asset.salvageValueMinor.coerceAtLeast(0L)).coerceAtLeast(0L)
         if (asset.status == "DISPOSED" || depreciableRemaining <= 0L) {
             return AssetDepreciationComputation(
                 assetId = asset.id,
@@ -33,18 +52,18 @@ object FixedAssetEngine {
         val rawMonthly = when (asset.method.uppercase()) {
             "REDUCING_BALANCE" -> {
                 val rateBps = asset.annualRateBps.coerceIn(100L, 10_000L)
-                ((currentNbv.toDouble() * (rateBps.toDouble() / 10_000.0)) / 12.0).roundToLong()
+                divideRoundHalfUp(Math.multiplyExact(currentNbv, rateBps.coerceIn(100L, 10_000L)), 120_000L)
             }
             else -> {
-                val totalDepreciable = (asset.purchaseCostMinor - asset.salvageValueMinor).coerceAtLeast(0L)
+                val totalDepreciable = safeSubtract(asset.purchaseCostMinor.coerceAtLeast(0L), asset.salvageValueMinor.coerceAtLeast(0L)).coerceAtLeast(0L)
                 val months = asset.usefulLifeMonths.coerceAtLeast(1L)
-                (totalDepreciable.toDouble() / months.toDouble()).roundToLong()
+                divideRoundHalfUp(totalDepreciable, months)
             }
         }.coerceAtLeast(1L)
 
         val applied = min(rawMonthly, depreciableRemaining)
-        val nextAccum = asset.accumulatedDepreciationMinor + applied
-        val nextNbv = (asset.purchaseCostMinor - nextAccum).coerceAtLeast(0L)
+        val nextAccum = safeAdd(asset.accumulatedDepreciationMinor.coerceAtLeast(0L), applied)
+        val nextNbv = safeSubtract(asset.purchaseCostMinor.coerceAtLeast(0L), nextAccum).coerceAtLeast(0L)
 
         return AssetDepreciationComputation(
             assetId = asset.id,

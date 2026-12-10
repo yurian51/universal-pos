@@ -8,7 +8,14 @@ import autoTable from 'jspdf-autotable';
 import type {
   ActivityLog, AnalysisReport, ReportChart, ReportTable, UploadedFile,
 } from './types';
-import { LogIn, LogOut, User as UserIcon, Check, Sparkles, Presentation, Database } from 'lucide-react';
+import {
+  filterTableRows,
+  sanitizeCsvFileName,
+  tableToCsv,
+  tablesToCombinedCsv,
+  triggerCsvDownload,
+} from './utils/csvExport';
+import { LogIn, LogOut, User as UserIcon, Check, Sparkles, Presentation, Database, Download } from 'lucide-react';
 
 const PixelatedHeader: React.FC = () => {
   return (
@@ -2168,33 +2175,67 @@ const ReportView: React.FC<{ report: AnalysisReport }> = ({ report }) => {
       )}
 
       {/* Tab 3: Tables */}
-      {activeTab === 'tables' && (
-        <div className="space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-4 rounded-xl border border-neutral-200">
-            <SectionTitle title={`Supporting Data Tables (${report.tables?.length || 0})`} />
-            <div className="relative w-full sm:w-72">
-              <input
-                type="text"
-                placeholder="Search rows across tables..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-4 pr-4 py-2 text-xs rounded-lg border border-neutral-300 focus:border-io-blue outline-none"
-              />
+      {activeTab === 'tables' && (() => {
+        const reportTables = report.tables || [];
+        const hasSearchFilter = Boolean(searchQuery.trim());
+        const exportableRowsCount = reportTables.reduce(
+          (acc, tbl) => acc + filterTableRows(tbl.rows || [], searchQuery).length,
+          0,
+        );
+        const canExportAll = reportTables.length > 0 && (!hasSearchFilter || exportableRowsCount > 0);
+        const datasetPrefix = report.dataset_name ? `${report.dataset_name}_` : '';
+
+        return (
+          <div className="space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-4 rounded-xl border border-neutral-200">
+              <SectionTitle title={`Supporting Data Tables (${reportTables.length})`} />
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 w-full sm:w-auto">
+                <div className="relative w-full sm:w-72">
+                  <input
+                    type="text"
+                    placeholder="Search rows across tables..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className="w-full pl-4 pr-4 py-2 text-xs rounded-lg border border-neutral-300 focus:border-io-blue outline-none"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={!canExportAll}
+                  onClick={() => {
+                    const baseName = reportTables.length === 1
+                      ? `${datasetPrefix}${reportTables[0].title || 'data_table'}`
+                      : `${datasetPrefix}data_tables`;
+                    const csv = tablesToCombinedCsv(reportTables, searchQuery);
+                    triggerCsvDownload(sanitizeCsvFileName(baseName), csv);
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-neutral-200 bg-neutral-900 px-3.5 py-2 text-xs font-semibold text-white shadow-2xs transition hover:bg-io-blue disabled:cursor-not-allowed disabled:bg-neutral-200 disabled:text-neutral-400 cursor-pointer shrink-0"
+                  title={hasSearchFilter ? 'Export matching filtered rows to a new CSV file' : 'Export all analyzed tables to a new CSV file'}
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{hasSearchFilter ? 'Export Filtered CSV' : 'Export CSV'}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-6">
+              {reportTables.map((t, i) => (
+                <DataTable
+                  key={i}
+                  table={t}
+                  searchQuery={searchQuery}
+                  datasetName={report.dataset_name}
+                />
+              ))}
+              {reportTables.length === 0 && (
+                <p className="p-12 text-center text-sm text-neutral-400 bg-white rounded-xl border border-neutral-200">
+                  No tabular data structures returned.
+                </p>
+              )}
             </div>
           </div>
-
-          <div className="space-y-6">
-            {report.tables?.map((t, i) => (
-              <DataTable key={i} table={t} searchQuery={searchQuery} />
-            ))}
-            {(!report.tables || report.tables.length === 0) && (
-              <p className="p-12 text-center text-sm text-neutral-400 bg-white rounded-xl border border-neutral-200">
-                No tabular data structures returned.
-              </p>
-            )}
-          </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Tab 4: Recommendations & Insights */}
       {activeTab === 'recommendations' && (
@@ -2480,25 +2521,43 @@ const ChartCard: React.FC<{ chart: ReportChart; onZoom?: () => void }> = ({ char
   </figure>
 );
 
-const DataTable: React.FC<{ table: ReportTable; searchQuery?: string }> = ({ table, searchQuery = '' }) => {
+const DataTable: React.FC<{
+  table: ReportTable;
+  searchQuery?: string;
+  datasetName?: string;
+}> = ({ table, searchQuery = '', datasetName }) => {
   const filteredRows = useMemo(() => {
-    if (!searchQuery.trim()) return table.rows;
-    const lower = searchQuery.toLowerCase();
-    return table.rows.filter((row) =>
-      row.some((cell) => cell !== null && String(cell).toLowerCase().includes(lower))
-    );
+    return filterTableRows(table.rows || [], searchQuery);
   }, [table.rows, searchQuery]);
+
+  const handleExportTableCsv = () => {
+    const prefix = datasetName ? `${datasetName}_` : '';
+    const fileName = sanitizeCsvFileName(`${prefix}${table.title || 'table'}`);
+    triggerCsvDownload(fileName, tableToCsv(table, searchQuery));
+  };
 
   return (
     <div className="overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-sm">
-      <div className="border-b border-neutral-100 px-5 py-3.5 flex items-center justify-between bg-neutral-50/50">
-        <div>
+      <div className="border-b border-neutral-100 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 bg-neutral-50/50">
+        <div className="min-w-0">
           <p className="text-sm font-bold text-neutral-800">{table.title}</p>
           {table.caption && <p className="mt-0.5 text-xs text-neutral-500">{table.caption}</p>}
         </div>
-        <span className="text-xs font-mono text-neutral-400 bg-neutral-100 px-2.5 py-1 rounded-lg">
-          {filteredRows.length} {filteredRows.length === 1 ? 'row' : 'rows'}
-        </span>
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="text-xs font-mono text-neutral-400 bg-neutral-100 px-2.5 py-1 rounded-lg">
+            {filteredRows.length} {filteredRows.length === 1 ? 'row' : 'rows'}
+          </span>
+          <button
+            type="button"
+            disabled={filteredRows.length === 0 && (table.columns?.length || 0) === 0}
+            onClick={handleExportTableCsv}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-neutral-700 transition hover:bg-neutral-100 hover:text-neutral-900 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+            title={`Export "${table.title}" as CSV`}
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Export CSV</span>
+          </button>
+        </div>
       </div>
       <div className="overflow-x-auto max-h-[500px]">
         <table className="w-full text-xs sm:text-sm">

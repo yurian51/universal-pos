@@ -2,17 +2,21 @@ package space.altavox.ui
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import space.altavox.data.export.FirestoreDataExportService
 import space.altavox.data.export.FirestoreExportSummary
+import space.altavox.data.backup.BackupEntityModule
+import space.altavox.data.backup.WorkspaceBackupPreview
 import space.altavox.data.local.CachedProductEntity
 import space.altavox.data.local.OfflineExpenseQueueEntity
 import space.altavox.data.local.OfflineSaleQueueEntity
 import space.altavox.data.local.ParkedCartEntity
 import space.altavox.data.local.ServiceOrderDao
 import space.altavox.data.local.ServiceOrderEntity
+import space.altavox.data.local.PaperRepository
 import space.altavox.data.local.Product as LocalProduct
 import space.altavox.data.local.ProductDao
 import space.altavox.data.remote.PosRepository
@@ -26,6 +30,7 @@ import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import space.altavox.domain.engines.CommerceIdentityEngine
+import space.altavox.domain.ai.AiOrchestrator
 import space.altavox.domain.engines.ScannedCodeKind
 import space.altavox.domain.engines.ScannedCodeParser
 import space.altavox.domain.finance.AccountingEngine
@@ -47,6 +52,7 @@ import space.altavox.domain.model.AppReleaseInfo
 import space.altavox.domain.model.AuditLog
 import space.altavox.domain.model.Branch
 import space.altavox.domain.model.Business
+import space.altavox.domain.model.BusinessInvitation
 import space.altavox.domain.model.BusinessMember
 import space.altavox.domain.model.CashSession
 import space.altavox.domain.model.Customer
@@ -74,6 +80,8 @@ import space.altavox.domain.model.StockMovement
 import space.altavox.domain.model.StoreOrder
 import space.altavox.domain.model.ServiceOrder
 import space.altavox.domain.inventory.ServiceOrderEngine
+import space.altavox.domain.paper.PaperConsumptionType
+import space.altavox.domain.paper.PrintSides
 import space.altavox.domain.model.Supplier
 import space.altavox.domain.model.UserDirectoryEntry
 import space.altavox.domain.model.UserProfile
@@ -217,6 +225,9 @@ data class DashboardMetrics(
 data class PosLocalState(
     val isBootstrapping: Boolean = true,
     val isPlatformAdmin: Boolean = false,
+    val isAdminCopilotBusy: Boolean = false,
+    val adminCopilotResponse: String = "",
+    val adminCopilotError: String? = null,
     val userProfile: UserProfile? = null,
     val personalBusinessId: String = "",
     val activeBusinessId: String = "",
@@ -260,6 +271,9 @@ data class PosUiState(
     val snackbarMessage: String? = null,
     val userProfile: UserProfile? = null,
     val isPlatformAdmin: Boolean = false,
+    val isAdminCopilotBusy: Boolean = false,
+    val adminCopilotResponse: String = "",
+    val adminCopilotError: String? = null,
     val crossTenantRulesPending: Boolean = false,
     val personalBusinessId: String = "",
     val tenantDiagnostics: Map<String, TenantDiagnosticsSummary> = emptyMap(),
@@ -325,6 +339,7 @@ data class PosUiState(
     val appliedPromoCode: String = "",
     val discountSource: String = "NONE",
     val managerPinOverrideAuthorized: Boolean = false,
+    val incomingInvitations: List<BusinessInvitation> = emptyList(),
     val dashboard: DashboardMetrics = DashboardMetrics()
 ) {
     fun hasPermission(permission: PosPermission): Boolean {
@@ -366,7 +381,8 @@ private data class PlatformUiData(
     val announcements: List<GlobalAnnouncement> = emptyList(),
     val readAnnouncementIds: Set<String> = emptySet(),
     val crossTenantRulesPending: Boolean = false,
-    val androidRelease: AppReleaseInfo? = null
+    val androidRelease: AppReleaseInfo? = null,
+    val incomingInvitations: List<BusinessInvitation> = emptyList()
 )
 
 private data class LedgerBusinessData(
@@ -394,12 +410,15 @@ class PosViewModel @AssistedInject constructor(
     private val repository: PosRepository,
     private val productDao: ProductDao,
     private val serviceOrderDao: ServiceOrderDao,
+    private val paperRepository: PaperRepository,
     private val firestoreExportService: FirestoreDataExportService,
     @ApplicationContext private val appContext: Context,
     @Assisted("currentUserId") private val currentUserId: String,
     @Assisted("userDisplayName") private val userDisplayName: String,
     @Assisted("userEmail") private val userEmail: String
 ) : ViewModel() {
+
+    private val adminAiOrchestrator = AiOrchestrator()
 
     @AssistedFactory
     interface Factory {
@@ -419,20 +438,26 @@ class PosViewModel @AssistedInject constructor(
 
     private val localState = MutableStateFlow(PosLocalState())
     private val activeBizIdFlow = MutableStateFlow("")
-    private val platformUiDataFlow = combine(
-        safeRepoFlow(emptyList(), reportToGlobalError = true) { repository.observeBusinesses() },
+    private val platformAnnouncementsAndInvitesFlow = combine(
         safeRepoFlow(emptyList()) { repository.observeGlobalAnnouncements() },
         safeRepoFlow(emptyList()) { repository.observeGlobalAnnouncementReadIds() },
         repository.crossTenantRulesPending,
-        safeRepoFlow<AppReleaseInfo?>(null) { repository.observeAndroidReleaseManifest() }
-    ) { businesses, announcements, readIds, rulesPending, androidRelease ->
+        safeRepoFlow<AppReleaseInfo?>(null) { repository.observeAndroidReleaseManifest() },
+        safeRepoFlow(emptyList()) { repository.staffGovernanceRepo.observeIncomingInvitations(userEmail) }
+    ) { announcements, readIds, rulesPending, androidRelease, incomingInvites ->
         PlatformUiData(
-            businesses = businesses,
             announcements = announcements,
             readAnnouncementIds = readIds.toSet(),
             crossTenantRulesPending = rulesPending,
-            androidRelease = androidRelease
+            androidRelease = androidRelease,
+            incomingInvitations = incomingInvites.filter { it.status == "PENDING" }
         )
+    }
+    private val platformUiDataFlow = combine(
+        safeRepoFlow(emptyList(), reportToGlobalError = true) { repository.observeBusinesses() },
+        platformAnnouncementsAndInvitesFlow
+    ) { businesses, rest ->
+        rest.copy(businesses = businesses)
     }
     val serviceOrders: StateFlow<List<ServiceOrderEntity>> = activeBizIdFlow
         .flatMapLatest { businessId ->
@@ -484,7 +509,9 @@ class PosViewModel @AssistedInject constructor(
         val order = ServiceOrder(
             id = UUID.randomUUID().toString(),
             businessId = business.id,
-            branchId = uiState.value.activeBranch?.id.orEmpty(),
+            branchId = uiState.value.activeBranch?.id?.takeIf { it.isNotBlank() }
+                ?: uiState.value.branches.firstOrNull()?.id
+                ?: "main",
             orderNumber = "JOB-${System.currentTimeMillis()}",
             customerName = customerName.trim(),
             customerPhone = customerPhone.trim(),
@@ -579,6 +606,57 @@ class PosViewModel @AssistedInject constructor(
             remoteResult.onFailure { error ->
                 Log.w("PosViewModel", "Service order status sync deferred/failed: ${error.message}")
                 notify("Status is saved locally; cloud sync needs attention")
+            }
+        }
+    }
+
+    fun recordPaperForServiceOrder(
+        order: ServiceOrderEntity,
+        paperProductId: String,
+        wastedSheets: Long = 0L,
+        confirmedSheets: Long? = null
+    ) {
+        val state = uiState.value
+        val business = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.PAPER_CONSUMPTION_RECORD)) {
+            notify("Permission denied: PAPER_CONSUMPTION_RECORD required")
+            return
+        }
+        val actorUid = state.userProfile?.userId.orEmpty()
+        val actorName = state.activeMember?.displayName?.ifBlank { userDisplayName } ?: userDisplayName
+        val consumptionType = if (order.serviceCategory.contains("photocopy", ignoreCase = true)) {
+            PaperConsumptionType.CUSTOMER_PHOTOCOPY
+        } else {
+            PaperConsumptionType.CUSTOMER_PRINTING
+        }
+        viewModelScope.launch {
+            paperRepository.recordConsumption(
+                businessId = business.id,
+                branchId = order.branchId.ifBlank { state.activeBranch?.id ?: "main" },
+                productId = paperProductId,
+                consumptionType = consumptionType,
+                originalPages = order.pageCount.coerceAtLeast(1L),
+                copyCount = order.copyCount.coerceAtLeast(1L),
+                printSides = PrintSides.fromRaw(order.printSides),
+                pagesPerSheet = 1,
+                wastedSheets = wastedSheets.coerceAtLeast(0L),
+                operatorConfirmedActualSheets = confirmedSheets,
+                revenueMinor = order.quotedAmountMinor.coerceAtLeast(0L),
+                serviceOrderId = order.id,
+                jobNumberInput = order.orderNumber,
+                customerName = order.customerName,
+                notes = "Linked service order ${order.orderNumber} (${order.serviceName})",
+                actorUid = actorUid,
+                actorName = actorName,
+                idempotencyKey = "SO_${order.id}_$paperProductId"
+            ).onSuccess { outcome ->
+                if (outcome.deduplicated) {
+                    notify("Paper already deducted for order ${order.orderNumber}")
+                } else {
+                    notify("Deducted ${outcome.consumption.actualSheetsConsumed} sheets for ${order.orderNumber}")
+                }
+            }.onFailure { err ->
+                notify(err.message ?: "Failed to deduct paper for ${order.orderNumber}")
             }
         }
     }
@@ -899,6 +977,9 @@ class PosViewModel @AssistedInject constructor(
             snackbarMessage = local.snackbarMessage,
             userProfile = local.userProfile,
             isPlatformAdmin = local.isPlatformAdmin,
+            isAdminCopilotBusy = local.isAdminCopilotBusy,
+            adminCopilotResponse = local.adminCopilotResponse,
+            adminCopilotError = local.adminCopilotError,
             crossTenantRulesPending = platform.crossTenantRulesPending,
             personalBusinessId = resolvedPersonalBusinessId,
             tenantDiagnostics = local.tenantDiagnostics,
@@ -906,6 +987,7 @@ class PosViewModel @AssistedInject constructor(
             globalAnnouncements = platform.announcements,
             globalAnnouncementReadIds = platform.readAnnouncementIds,
             androidRelease = platform.androidRelease,
+            incomingInvitations = platform.incomingInvitations,
             businesses = platform.businesses,
             activeBusiness = activeBiz,
             branches = core.branches,
@@ -973,6 +1055,14 @@ class PosViewModel @AssistedInject constructor(
     )
 
     val engines = EngineViewModelDelegate(
+        scope = viewModelScope,
+        repository = repository,
+        activeBizIdFlow = activeBizIdFlow,
+        baseStateFlow = uiState,
+        notifyFn = { notify(it) }
+    )
+
+    val erp = ErpViewModelDelegate(
         scope = viewModelScope,
         repository = repository,
         activeBizIdFlow = activeBizIdFlow,
@@ -2625,21 +2715,28 @@ class PosViewModel @AssistedInject constructor(
                     cashierName = actorName,
                     cashierRole = actorRole
                 )
-                val syncedExpenses = repository.syncPendingOfflineExpenses(
+                val expenseSync = repository.syncPendingOfflineExpenses(
                     business = biz,
                     actorName = actorName,
                     actorRole = actorRole
                 )
-                val hasPartialIssues = summary.failedCount > 0 || summary.reconciliationCount > 0
+                val hasPartialIssues =
+                    summary.failedCount > 0 ||
+                        summary.reconciliationCount > 0 ||
+                        expenseSync.failedCount > 0
                 localState.update {
                     it.copy(
                         isSyncingQueue = false,
                         lastSyncSuccessEpochMs = System.currentTimeMillis(),
                         syncErrorMessage = if (hasPartialIssues) {
-                            "${summary.failedCount} failed, ${summary.reconciliationCount} need review"
+                            "${summary.failedCount} sales failed, ${summary.reconciliationCount} need review, " +
+                                "${expenseSync.failedCount} expenses failed"
                         } else null,
-                        snackbarMessage = "Sync complete: ${summary.syncedCount} sales, $syncedExpenses expenses synced" +
-                            if (hasPartialIssues) " (${summary.reconciliationCount} review, ${summary.failedCount} failed)" else ""
+                        snackbarMessage = "Sync complete: ${summary.syncedCount} sales, ${expenseSync.syncedCount} expenses synced" +
+                            if (hasPartialIssues) {
+                                " (${summary.failedCount} sales failed, ${summary.reconciliationCount} review, " +
+                                    "${expenseSync.failedCount} expenses failed)"
+                            } else ""
                     )
                 }
             } catch (err: Exception) {
@@ -2655,8 +2752,13 @@ class PosViewModel @AssistedInject constructor(
     }
 
     fun requeueOfflineSale(localId: String) {
+        val businessId = uiState.value.activeBusiness?.id.orEmpty()
+        if (businessId.isBlank()) {
+            notify("Select an active business before retrying an offline sale.")
+            return
+        }
         viewModelScope.launch {
-            repository.requeueOfflineSale(localId)
+            repository.requeueOfflineSale(localId, businessId)
                 .onSuccess {
                     notify("Transaction re-queued for sync")
                     if (!uiState.value.isOfflineMode) syncOfflineQueueNow()
@@ -2666,10 +2768,39 @@ class PosViewModel @AssistedInject constructor(
     }
 
     fun dismissOfflineQueueItem(localId: String) {
+        val businessId = uiState.value.activeBusiness?.id.orEmpty()
+        if (businessId.isBlank()) {
+            notify("Select an active business before clearing an offline sale.")
+            return
+        }
         viewModelScope.launch {
-            repository.dismissOfflineQueueItem(localId)
+            repository.dismissOfflineQueueItem(localId, businessId)
                 .onSuccess { notify("Offline queue entry cleared") }
                 .onFailure { notify(it.message ?: "Failed to clear offline entry") }
+        }
+    }
+
+    fun retryOfflineExpense(localId: String) {
+        val state = uiState.value
+        val business = state.activeBusiness
+        if (business == null) {
+            notify("Select an active business before retrying an expense.")
+            return
+        }
+        if (!state.hasPermission(PosPermission.ACCESS_FINANCIALS)) {
+            notify("Permission denied: ACCESS_FINANCIALS required to retry expenses.")
+            return
+        }
+        if (state.isOfflineMode) {
+            notify("Connect and switch to Online Mode before retrying an expense.")
+            return
+        }
+        val actorName = state.activeMember?.displayName ?: userDisplayName
+        val actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+        viewModelScope.launch {
+            repository.retryOfflineExpense(business, localId, actorName, actorRole)
+                .onSuccess { notify("Offline expense synchronized") }
+                .onFailure { notify(it.message ?: "Failed to retry offline expense") }
         }
     }
 
@@ -3109,11 +3240,20 @@ class PosViewModel @AssistedInject constructor(
         unitCostMinor: Long,
         paidMinor: Long,
         invoiceNumber: String,
-        receiveImmediately: Boolean
+        receiveImmediately: Boolean,
+        targetBranchId: String? = null
     ) {
         val state = uiState.value
         val biz = state.activeBusiness ?: return
-        val branch = state.activeBranch ?: return
+        val branch = if (targetBranchId == null) {
+            state.activeBranch
+        } else {
+            state.branches.firstOrNull { it.id == targetBranchId }
+        }
+        if (branch == null) {
+            notify("Selected branch is unavailable for this purchase order")
+            return
+        }
         if (!state.hasPermission(PosPermission.MANAGE_INVENTORY) && !state.hasPermission(PosPermission.APPROVE_REPLENISHMENT)) {
             notify("Permission denied: MANAGE_INVENTORY or APPROVE_REPLENISHMENT required")
             return
@@ -3492,7 +3632,7 @@ class PosViewModel @AssistedInject constructor(
         }
     }
 
-    fun createBranch(name: String, code: String, address: String, phone: String, manager: String) {
+    fun createBranch(name: String, code: String, address: String, phone: String, manager: String, latitude: Double? = null, longitude: Double? = null, locationAccuracyMeters: Double? = null) {
         val state = uiState.value
         val biz = state.activeBusiness ?: return
         if (!state.hasPermission(PosPermission.MANAGE_SETTINGS)) {
@@ -3500,13 +3640,13 @@ class PosViewModel @AssistedInject constructor(
             return
         }
         viewModelScope.launch {
-            repository.createBranch(biz, name, code, address, phone, manager)
+            repository.createBranch(biz, name, code, address, phone, manager, latitude, longitude, locationAccuracyMeters)
                 .onSuccess { notify("Branch $name created") }
                 .onFailure { notify(it.message ?: "Failed to create branch") }
         }
     }
 
-    fun updateBranch(branchId: String, name: String, code: String, address: String, phone: String, manager: String) {
+    fun updateBranch(branchId: String, name: String, code: String, address: String, phone: String, manager: String, latitude: Double? = null, longitude: Double? = null, locationAccuracyMeters: Double? = null) {
         val state = uiState.value
         val business = state.activeBusiness ?: return
         if (!state.hasPermission(PosPermission.MANAGE_SETTINGS)) {
@@ -3522,6 +3662,9 @@ class PosViewModel @AssistedInject constructor(
                 address = address,
                 phone = phone,
                 managerName = manager,
+                latitude = latitude,
+                longitude = longitude,
+                locationAccuracyMeters = locationAccuracyMeters,
                 actorName = state.userProfile?.displayName ?: userDisplayName,
                 actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
             ).onSuccess { notify("Branch settings saved") }
@@ -3601,7 +3744,7 @@ class PosViewModel @AssistedInject constructor(
         }
     }
 
-    fun createWarehouse(branchId: String, name: String, location: String, makeDefault: Boolean) {
+    fun createWarehouse(branchId: String, name: String, location: String, makeDefault: Boolean, latitude: Double? = null, longitude: Double? = null, locationAccuracyMeters: Double? = null) {
         val state = uiState.value
         val biz = state.activeBusiness ?: return
         if (!state.hasPermission(PosPermission.MANAGE_SETTINGS)) {
@@ -3615,6 +3758,9 @@ class PosViewModel @AssistedInject constructor(
                 name = name,
                 location = location,
                 makeDefault = makeDefault,
+                latitude = latitude,
+                longitude = longitude,
+                locationAccuracyMeters = locationAccuracyMeters,
                 actorName = state.userProfile?.displayName ?: userDisplayName,
                 actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
             ).onSuccess { notify("Warehouse $name created") }
@@ -3627,7 +3773,10 @@ class PosViewModel @AssistedInject constructor(
         branchId: String,
         name: String,
         location: String,
-        makeDefault: Boolean
+        makeDefault: Boolean,
+        latitude: Double? = null,
+        longitude: Double? = null,
+        locationAccuracyMeters: Double? = null
     ) {
         val state = uiState.value
         val biz = state.activeBusiness ?: return
@@ -3643,6 +3792,9 @@ class PosViewModel @AssistedInject constructor(
                 name = name,
                 location = location,
                 makeDefault = makeDefault,
+                latitude = latitude,
+                longitude = longitude,
+                locationAccuracyMeters = locationAccuracyMeters,
                 actorName = state.userProfile?.displayName ?: userDisplayName,
                 actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
             ).onSuccess { notify("Warehouse $name updated") }
@@ -3730,6 +3882,397 @@ class PosViewModel @AssistedInject constructor(
             repository.saveStaffMember(biz, staffUid, name, email, role, branchId, permissions, isActive)
                 .onSuccess { notify("Staff role saved") }
                 .onFailure { notify(it.message ?: "Failed to save staff") }
+        }
+    }
+
+    fun sendStaffInvitation(
+        email: String,
+        name: String,
+        role: PosRole,
+        branchId: String,
+        permissions: List<String>
+    ) {
+        val state = uiState.value
+        val business = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_EMPLOYEES)) {
+            notify("Permission denied: MANAGE_EMPLOYEES required")
+            return
+        }
+        viewModelScope.launch {
+            repository.staffGovernanceRepo.sendStaffInvitation(
+                business = business,
+                inviteeEmail = email,
+                inviteeName = name,
+                role = role,
+                branchId = branchId,
+                permissions = permissions,
+                inviterName = state.activeMember?.displayName.orEmpty().ifBlank { "Owner" }
+            ).onSuccess { notify("Invitation sent") }
+                .onFailure { notify(it.message ?: "Failed to send invitation") }
+        }
+    }
+
+    fun revokeInvitation(invitation: BusinessInvitation) {
+        val state = uiState.value
+        val business = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_EMPLOYEES)) {
+            notify("Permission denied: MANAGE_EMPLOYEES required")
+            return
+        }
+        viewModelScope.launch {
+            repository.staffGovernanceRepo.revokeInvitation(business, invitation)
+                .onSuccess { notify("Invitation revoked") }
+                .onFailure { notify(it.message ?: "Failed to revoke invitation") }
+        }
+    }
+
+    fun acceptIncomingInvitation(invitation: BusinessInvitation) {
+        viewModelScope.launch {
+            val resolvedName = uiState.value.userProfile?.displayName.orEmpty().ifBlank { userDisplayName }
+            val resolvedEmail = uiState.value.userProfile?.email.orEmpty().ifBlank { userEmail }
+            repository.staffGovernanceRepo.acceptInvitation(
+                invite = invitation,
+                displayName = resolvedName,
+                userEmail = resolvedEmail
+            ).onSuccess {
+                activeBizIdFlow.value = invitation.businessId
+                localState.update {
+                    it.copy(
+                        activeBusinessId = invitation.businessId,
+                        activeBranchId = invitation.branchId.ifBlank { it.activeBranchId }
+                    )
+                }
+                notify("Joined ${invitation.businessName.ifBlank { "workspace" }}")
+            }.onFailure { error ->
+                notify(error.message ?: "Failed to accept invitation")
+            }
+        }
+    }
+
+    fun declineIncomingInvitation(invitation: BusinessInvitation) {
+        viewModelScope.launch {
+            repository.staffGovernanceRepo.declineInvitation(invitation)
+                .onSuccess { notify("Invitation declined") }
+                .onFailure { error -> notify(error.message ?: "Failed to decline invitation") }
+        }
+    }
+
+    fun saveRoleTemplate(
+        templateId: String,
+        name: String,
+        description: String,
+        baseRole: PosRole,
+        permissions: List<String>
+    ) {
+        val state = uiState.value
+        val business = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_EMPLOYEES)) {
+            notify("Permission denied: MANAGE_EMPLOYEES required")
+            return
+        }
+        viewModelScope.launch {
+            repository.staffGovernanceRepo.saveRoleTemplate(
+                business, templateId, name, description, baseRole, permissions
+            ).onSuccess { notify("Role template saved") }
+                .onFailure { notify(it.message ?: "Failed to save role template") }
+        }
+    }
+
+    fun deleteRoleTemplate(templateId: String) {
+        val state = uiState.value
+        val business = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_EMPLOYEES)) {
+            notify("Permission denied: MANAGE_EMPLOYEES required")
+            return
+        }
+        viewModelScope.launch {
+            repository.staffGovernanceRepo.deleteRoleTemplate(business, templateId)
+                .onSuccess { notify("Role template deleted") }
+                .onFailure { notify(it.message ?: "Failed to delete role template") }
+        }
+    }
+
+    fun askAdminCopilot(question: String) {
+        val state = uiState.value
+        if (!state.isPlatformAdmin) {
+            notify("Verified platform administrator access is required")
+            return
+        }
+        if (question.isBlank()) {
+            localState.update { it.copy(adminCopilotError = "Enter a question to continue.") }
+            return
+        }
+        val tenantContext = buildString {
+            appendLine("tenantCount=${state.businesses.size}")
+            appendLine("suspendedTenantCount=${state.businesses.count { it.isSuspended }}")
+            appendLine("subscriptionTierCounts=${state.businesses.groupingBy { it.subscriptionTier.ifBlank { "STANDARD" } }.eachCount()}")
+            appendLine("hrPayrollEnabledCount=${state.businesses.count { it.enableHrPayroll }}")
+            appendLine("assetsEnabledCount=${state.businesses.count { it.enableAssets }}")
+            appendLine("fleetEnabledCount=${state.businesses.count { it.enableFleet }}")
+            appendLine("projectsEnabledCount=${state.businesses.count { it.enableProjects }}")
+            appendLine("qualityEnabledCount=${state.businesses.count { it.enableQuality }}")
+        }
+        localState.update {
+            it.copy(isAdminCopilotBusy = true, adminCopilotResponse = "", adminCopilotError = null)
+        }
+        viewModelScope.launch {
+            adminAiOrchestrator.askPlatformAdminCopilot(
+                question = question,
+                platformContext = tenantContext,
+                language = state.language
+            ).onSuccess { response ->
+                localState.update {
+                    it.copy(isAdminCopilotBusy = false, adminCopilotResponse = response)
+                }
+            }.onFailure { error ->
+                val message = space.altavox.domain.ai.AiOrchestrator.toFriendlyUserNotice(error, state.language)
+                localState.update { it.copy(isAdminCopilotBusy = false, adminCopilotError = message) }
+                notify(message)
+            }
+        }
+    }
+
+    fun updateTenantEntitlements(
+        businessId: String,
+        subscriptionTier: String,
+        isSuspended: Boolean,
+        enableHrPayroll: Boolean,
+        enableAssets: Boolean,
+        enableFleet: Boolean,
+        enableProjects: Boolean,
+        enableQuality: Boolean,
+        enableManufacturingBom: Boolean
+    ) {
+        val state = uiState.value
+        if (!state.isPlatformAdmin) {
+            notify("Verified platform administrator access is required")
+            return
+        }
+        if (state.businesses.none { it.id == businessId }) {
+            notify("Workspace is not present in the verified tenant directory")
+            return
+        }
+        viewModelScope.launch {
+            repository.updatePlatformTenantEntitlements(
+                businessId = businessId,
+                subscriptionTier = subscriptionTier,
+                isSuspended = isSuspended,
+                enableHrPayroll = enableHrPayroll,
+                enableAssets = enableAssets,
+                enableFleet = enableFleet,
+                enableProjects = enableProjects,
+                enableQuality = enableQuality,
+                enableManufacturingBom = enableManufacturingBom
+            ).onSuccess { notify("Tenant entitlements updated") }
+                .onFailure { notify(it.message ?: "Failed to update tenant entitlements") }
+        }
+    }
+
+    fun logBackupExport(exportType: String, summary: String) {
+        val state = uiState.value
+        val business = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_SETTINGS) &&
+            !state.hasPermission(PosPermission.ACCESS_FINANCIALS) &&
+            !state.hasPermission(PosPermission.MANAGE_ACCOUNTING)
+        ) {
+            notify("Permission denied: backup export audit requires financial or settings access")
+            return
+        }
+        viewModelScope.launch {
+            repository.recordBackupExport(business, exportType, summary)
+                .onFailure { notify(it.message ?: "Failed to record backup export") }
+        }
+    }
+
+    fun restoreWorkspaceBackup(
+        preview: WorkspaceBackupPreview,
+        selectedModules: Set<BackupEntityModule>,
+        onComplete: (Result<String>) -> Unit
+    ) {
+        val state = uiState.value
+        val business = state.activeBusiness
+        if (business == null) {
+            onComplete(Result.failure(IllegalStateException("Select a workspace before restoring a backup.")))
+            return
+        }
+        if (!state.hasPermission(PosPermission.MANAGE_SETTINGS)) {
+            onComplete(Result.failure(SecurityException("MANAGE_SETTINGS permission is required to restore workspace data.")))
+            return
+        }
+        if (preview.businessId != business.id) {
+            onComplete(Result.failure(IllegalArgumentException("This backup belongs to a different workspace.")))
+            return
+        }
+        if (state.isInspectingExternalTenant) {
+            onComplete(Result.failure(SecurityException("Workspace restore is unavailable while inspecting another tenant.")))
+            return
+        }
+        if (selectedModules.isEmpty() || !preview.availableModules.containsAll(selectedModules)) {
+            onComplete(Result.failure(IllegalArgumentException("Choose one or more modules available in this backup.")))
+            return
+        }
+        val expenseIdsAlreadyPresent = if (BackupEntityModule.EXPENSES in selectedModules) {
+            val existingIds = state.expenses.map { it.id }.toSet()
+            preview.parsedSnapshot.expenses
+                .filter { it.id.isNotBlank() && it.id in existingIds }
+                .map { it.id }
+        } else {
+            emptyList()
+        }
+        if (expenseIdsAlreadyPresent.isNotEmpty()) {
+            onComplete(
+                Result.failure(
+                    IllegalStateException(
+                        "Expense restore would duplicate ${expenseIdsAlreadyPresent.size} existing record(s); " +
+                            "the current ledger does not support safe in-place expense restore."
+                    )
+                )
+            )
+            return
+        }
+        viewModelScope.launch {
+            var completedWrites = 0
+            try {
+                val actorName = state.activeMember?.displayName.orEmpty().ifBlank { userDisplayName }
+                val actorRole = state.activeMember?.role.orEmpty().ifBlank {
+                    if (business.ownerId == state.userProfile?.userId) PosRole.BUSINESS_OWNER.name else PosRole.CASHIER.name
+                }
+                val snapshot = preview.parsedSnapshot
+                if (BackupEntityModule.PRODUCTS in selectedModules) {
+                    snapshot.products.forEach { product ->
+                        repository.saveProduct(business, product, actorName, actorRole).getOrThrow()
+                        completedWrites++
+                    }
+                }
+                if (BackupEntityModule.CUSTOMERS in selectedModules) {
+                    snapshot.customers.forEach { customer ->
+                        repository.saveCustomer(business, customer).getOrThrow()
+                        completedWrites++
+                    }
+                }
+                if (BackupEntityModule.SUPPLIERS in selectedModules) {
+                    snapshot.suppliers.forEach { supplier ->
+                        repository.saveSupplier(business, supplier).getOrThrow()
+                        completedWrites++
+                    }
+                }
+                if (BackupEntityModule.EXPENSES in selectedModules) {
+                    snapshot.expenses.forEachIndexed { index, expense ->
+                        repository.recordExpense(
+                            business = business,
+                            branchId = expense.branchId.ifBlank { state.activeBranch?.id.orEmpty() },
+                            title = expense.title,
+                            category = expense.category,
+                            amountMinor = expense.amountMinor,
+                            paymentMethod = expense.paymentMethod,
+                            notes = expense.notes,
+                            actorName = actorName,
+                            actorRole = actorRole,
+                            idempotencyKey = "workspace_backup_${preview.sha256Checksum}_${expense.id.ifBlank { index.toString() }}",
+                            taxEnabled = expense.taxEnabled,
+                            taxMinor = expense.taxMinor
+                        ).getOrThrow()
+                        completedWrites++
+                    }
+                }
+                if (BackupEntityModule.BANK_ACCOUNTS in selectedModules) {
+                    snapshot.bankAccounts.forEach { account ->
+                        repository.suiteRepo.saveBankAccount(business, account).getOrThrow()
+                        completedWrites++
+                    }
+                }
+                if (BackupEntityModule.SETTINGS in selectedModules) {
+                    val patch = snapshot.settings
+                        ?: throw IllegalArgumentException("The selected backup does not contain business settings.")
+                    repository.updateBusinessSettings(
+                        business.copy(
+                            taxRateBps = patch.taxRateBps,
+                            receiptFooter = patch.receiptFooter,
+                            allowNegativeStock = patch.allowNegativeStock,
+                            requireMobileMoneyRef = patch.requireMobileMoneyRef
+                        )
+                    ).getOrThrow()
+                    completedWrites++
+                }
+                onComplete(Result.success("Restored $completedWrites record(s) across ${selectedModules.size} selected module(s)."))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                onComplete(
+                    Result.failure(
+                        IllegalStateException(
+                            "Restore stopped after $completedWrites write(s); earlier changes remain applied. ${e.message}",
+                            e
+                        )
+                    )
+                )
+            }
+        }
+    }
+
+    fun updateDeviceSessionId(deviceSessionId: String) {
+        val state = uiState.value
+        val business = state.activeBusiness ?: return
+        val cleanId = deviceSessionId.trim()
+        if (cleanId.isBlank()) {
+            notify("Device session ID is required")
+            return
+        }
+        viewModelScope.launch {
+            repository.staffGovernanceRepo.registerOrHeartbeatDevice(
+                business = business,
+                deviceId = cleanId,
+                deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim().take(120),
+                osVersion = Build.VERSION.RELEASE.orEmpty().take(80),
+                appVersion = "",
+                userName = state.activeMember?.displayName.orEmpty(),
+                branchId = state.activeBranch?.id.orEmpty()
+            ).onSuccess { notify("Device session registered") }
+                .onFailure { notify(it.message ?: "Failed to register device session") }
+        }
+    }
+
+    fun revokeDevice(deviceId: String, reason: String) {
+        setDeviceRevocation(deviceId, revoke = true, reason = reason)
+    }
+
+    fun restoreDevice(deviceId: String) {
+        setDeviceRevocation(deviceId, revoke = false, reason = "")
+    }
+
+    private fun setDeviceRevocation(deviceId: String, revoke: Boolean, reason: String) {
+        val state = uiState.value
+        val business = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_EMPLOYEES) &&
+            !state.hasPermission(PosPermission.MANAGE_SETTINGS)
+        ) {
+            notify("Permission denied: device management permission required")
+            return
+        }
+        viewModelScope.launch {
+            repository.staffGovernanceRepo.setDeviceRevocation(business, deviceId, revoke, reason)
+                .onSuccess {
+                    notify(if (revoke) "Device revoked" else "Device restored")
+                }
+                .onFailure { notify(it.message ?: "Failed to update device") }
+        }
+    }
+
+    fun toggleStaffMemberActive(member: BusinessMember) {
+        val state = uiState.value
+        val business = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_EMPLOYEES)) {
+            notify("Permission denied: MANAGE_EMPLOYEES required")
+            return
+        }
+        if (member.userId == business.ownerId) {
+            notify("Workspace owner cannot be deactivated")
+            return
+        }
+        viewModelScope.launch {
+            repository.setStaffMemberActive(business, member.userId, !member.isActive)
+                .onSuccess { notify(if (member.isActive) "Staff member suspended" else "Staff member restored") }
+                .onFailure { notify(it.message ?: "Failed to update staff status") }
         }
     }
 
@@ -4120,6 +4663,8 @@ class PosViewModel @AssistedInject constructor(
     fun publishGlobalAnnouncement(
         title: String,
         message: String,
+        swahiliTitle: String = "",
+        swahiliMessage: String = "",
         severity: String,
         targetRoute: String
     ) {
@@ -4129,7 +4674,14 @@ class PosViewModel @AssistedInject constructor(
         }
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                repository.publishGlobalAnnouncement(title, message, severity, targetRoute)
+                repository.publishGlobalAnnouncement(
+                    title = title,
+                    message = message,
+                    swahiliTitle = swahiliTitle,
+                    swahiliMessage = swahiliMessage,
+                    severity = severity,
+                    targetRoute = targetRoute
+                )
             }
             result.onSuccess {
                 notify(if (localState.value.language == "sw") "Tangazo limechapishwa kwa watumiaji wote" else "Global announcement published to all workspaces")

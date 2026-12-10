@@ -13,6 +13,7 @@ import com.google.firebase.Timestamp
 import space.altavox.domain.model.ConversationChannel
 import space.altavox.domain.model.TeamMessage
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -60,6 +61,37 @@ class CommandCenterUiTest {
         composeRule.onNodeWithTag("channel_row_dm_1").assertIsDisplayed()
         composeRule.onNodeWithText("Asha").assertIsDisplayed()
         composeRule.onNodeWithText("Team group chat").assertIsDisplayed()
+    }
+
+    @Test
+    fun `muted chat exposes an unmute action in its conversation menu`() {
+        val channel = ConversationChannel(
+            id = "muted_chat",
+            name = "Warehouse",
+            channelType = "GROUP",
+            memberUids = listOf("viewer-1", "staff-2"),
+            mutedByUids = listOf("viewer-1")
+        )
+        var toggledChannelId = ""
+        composeRule.setContent {
+            MaterialTheme {
+                ConversationListPane(
+                    channels = listOf(channel),
+                    messages = emptyList(),
+                    currentUid = "viewer-1",
+                    activeId = channel.id,
+                    isSw = false,
+                    canChat = true,
+                    onSelect = {},
+                    onNewChannel = {},
+                    onToggleMute = { toggledChannelId = it.id }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("channel_menu_muted_chat").performClick()
+        composeRule.onNodeWithTag("channel_mute_toggle_muted_chat").performClick()
+        assertTrue(toggledChannelId == channel.id)
     }
 
     @Test
@@ -114,5 +146,31 @@ class CommandCenterUiTest {
         composeRule.onNodeWithTag("chat_search_field").performTextInput("loading bay")
         composeRule.onNodeWithTag("channel_row_safety").performClick()
         assertEquals("safety", openedConversation)
+    }
+
+    @Test
+    fun `conversation row can mute notifications from its menu`() {
+        val channel = ConversationChannel(id = "operations", name = "Operations")
+        var mutedConversation = ""
+        composeRule.setContent {
+            MaterialTheme {
+                ConversationListPane(
+                    channels = listOf(channel),
+                    messages = emptyList(),
+                    currentUid = "viewer-1",
+                    activeId = channel.id,
+                    isSw = false,
+                    canChat = true,
+                    onSelect = {},
+                    onNewChannel = {},
+                    onToggleMute = { mutedConversation = it.id }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("channel_menu_operations").performClick()
+        composeRule.onNodeWithText("Mute notifications").performClick()
+
+        assertEquals("operations", mutedConversation)
     }
 }

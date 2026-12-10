@@ -42,7 +42,7 @@ class ErpModulesRepository(
         auth.currentUser?.uid ?: throw IllegalStateException("Authentication required.")
 
     private val platformAdminAllowed: Boolean
-        get() = auth.isVerifiedPlatformAdmin()
+        get() = PlatformAdminSession.isPlatformAdminFor(auth.currentUser?.uid)
 
     private fun newDocId(prefix: String): String =
         "${prefix}_${UUID.randomUUID().toString().replace("-", "").take(16)}"
@@ -619,9 +619,10 @@ class ErpModulesRepository(
         val uid = requireUid()
         require(record.inspectedQty >= 1L && record.defectQty >= 0L) { "Inspected qty must be >= 1." }
         val docId = if (record.id.isBlank()) newDocId("qc") else sanitizeId(record.id)
-        db.collection("businesses").document(business.id)
+        val ref = db.collection("businesses").document(business.id)
             .collection("quality_inspections").document(docId)
-            .set(
+        if (record.id.isBlank()) {
+            ref.set(
                 baseTenantMap(business).apply {
                     put("inspectionType", record.inspectionType)
                     put("referenceNumber", record.referenceNumber.take(64))
@@ -636,6 +637,21 @@ class ErpModulesRepository(
                     put("updatedAt", FieldValue.serverTimestamp())
                 }
             ).await()
+        } else {
+            ref.update(
+                mapOf(
+                    "inspectionType" to record.inspectionType,
+                    "referenceNumber" to record.referenceNumber.take(64),
+                    "productName" to record.productName.take(140),
+                    "inspectorName" to record.inspectorName.take(100),
+                    "inspectedQty" to record.inspectedQty.coerceAtLeast(1L),
+                    "defectQty" to record.defectQty.coerceAtLeast(0L),
+                    "status" to record.status,
+                    "findings" to record.findings.take(300),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
         docId
     }.onFailure { if (it is CancellationException) throw it }
 }

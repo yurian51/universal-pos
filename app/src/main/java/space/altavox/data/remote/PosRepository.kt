@@ -10,11 +10,14 @@ import space.altavox.R
 import space.altavox.data.local.CachedCustomerEntity
 import space.altavox.data.local.CachedProductEntity
 import space.altavox.data.local.OfflineExpenseQueueEntity
+import space.altavox.data.local.OfflineExpenseQueueDao
 import space.altavox.data.local.OfflineSaleQueueEntity
 import space.altavox.data.local.OfflineSyncStates
 import space.altavox.data.local.OutboxEventEntity
 import space.altavox.data.local.ParkedCartEntity
 import space.altavox.data.local.ServiceOrderEntity
+import space.altavox.data.backup.BackupEntityModule
+import space.altavox.data.backup.WorkspaceBackupPreview
 import space.altavox.data.local.PosDatabase
 import space.altavox.domain.automation.AutomationEventTypes
 import space.altavox.domain.automation.PosDomainEvent
@@ -81,6 +84,8 @@ import com.google.firebase.functions.FirebaseFunctionsException
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
@@ -126,6 +131,11 @@ data class SyncRunSummary(
     val reconciliationCount: Int
 )
 
+data class OfflineExpenseSyncSummary(
+    val syncedCount: Int,
+    val failedCount: Int
+)
+
 data class TenantDiagnosticsSummary(
     val businessId: String,
     val branchCount: Int,
@@ -137,6 +147,52 @@ data class TenantDiagnosticsSummary(
     val fetchedAtEpochMs: Long = System.currentTimeMillis()
 )
 
+private data class SaleReturnQuantityKey(
+    val productId: String,
+    val unitPriceMinor: Long,
+    val unitCostMinor: Long
+)
+
+private fun readCumulativeReturnedItems(
+    refund: DocumentSnapshot
+): Map<SaleReturnQuantityKey, Long>? {
+    if (!refund.contains("cumulativeReturnedItems")) return null
+    val entries = refund.get("cumulativeReturnedItems") as? List<*>
+        ?: throw IllegalStateException("Stored refund return-quantity history is invalid.")
+    val result = mutableMapOf<SaleReturnQuantityKey, Long>()
+    entries.forEach { entry ->
+        val fields = entry as? Map<*, *>
+            ?: throw IllegalStateException("Stored refund return-quantity history is invalid.")
+        val productId = fields["productId"] as? String
+            ?: throw IllegalStateException("Stored refund return-quantity history is invalid.")
+        val unitPriceMinor = (fields["unitPriceMinor"] as? Number)?.toLong()
+            ?: throw IllegalStateException("Stored refund return-quantity history is invalid.")
+        val unitCostMinor = (fields["unitCostMinor"] as? Number)?.toLong()
+            ?: throw IllegalStateException("Stored refund return-quantity history is invalid.")
+        val returnedQty = (fields["returnedQty"] as? Number)?.toLong()
+            ?: throw IllegalStateException("Stored refund return-quantity history is invalid.")
+        if (productId.isBlank() || unitPriceMinor < 0L || unitCostMinor < 0L || returnedQty <= 0L) {
+            throw IllegalStateException("Stored refund return-quantity history is invalid.")
+        }
+        val key = SaleReturnQuantityKey(productId, unitPriceMinor, unitCostMinor)
+        result[key] = Math.addExact(result[key] ?: 0L, returnedQty)
+    }
+    return result
+}
+
+private fun writeCumulativeReturnedItems(
+    quantities: Map<SaleReturnQuantityKey, Long>
+): List<Map<String, Any>> = quantities.entries
+    .filter { it.value > 0L }
+    .map { (key, returnedQty) ->
+        mapOf(
+            "productId" to key.productId,
+            "unitPriceMinor" to key.unitPriceMinor,
+            "unitCostMinor" to key.unitCostMinor,
+            "returnedQty" to returnedQty
+        )
+    }
+
 class PosRepository(
     private val db: FirebaseFirestore,
     private val localDb: PosDatabase? = null,
@@ -144,6 +200,15 @@ class PosRepository(
     private val appContext: Context? = null,
     private val localEventBus: space.altavox.data.automation.LocalEventBus? = null
 ) {
+    private val offlineExpenseSyncMutex = Mutex()
+
+    private fun validateLocationCoordinates(latitude: Double?, longitude: Double?, accuracyMeters: Double?) {
+        require((latitude == null) == (longitude == null)) { "Latitude and longitude must be provided together." }
+        require(latitude == null || latitude.isFinite() && latitude in -90.0..90.0) { "Latitude must be between -90 and 90." }
+        require(longitude == null || longitude.isFinite() && longitude in -180.0..180.0) { "Longitude must be between -180 and 180." }
+        require(accuracyMeters == null || accuracyMeters.isFinite() && accuracyMeters >= 0.0) { "Location accuracy must be non-negative." }
+    }
+
     constructor(context: Context) : this(
         db = FirebaseFirestore.getInstance(
             context.applicationContext.getString(R.string.firestore_database_id)
@@ -174,6 +239,22 @@ class PosRepository(
         )
     }
 
+    val erpRepo: ErpModulesRepository by lazy {
+        ErpModulesRepository(
+            db = db,
+            auth = auth,
+            onAdminRulesFallback = { _crossTenantRulesPending.value = true }
+        )
+    }
+
+    val staffGovernanceRepo: StaffGovernanceRepository by lazy {
+        StaffGovernanceRepository(
+            db = db,
+            auth = auth,
+            onAdminRulesFallback = { _crossTenantRulesPending.value = true }
+        )
+    }
+
     private fun requireUserId(): String =
         auth.currentUser?.uid
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
@@ -187,10 +268,85 @@ class PosRepository(
         appContext ?: runCatching { db.app.applicationContext }.getOrNull()
 
     private val platformAdminAllowed: Boolean
-        get() = PlatformAdminSession.isPlatformAdmin
+        get() = PlatformAdminSession.isPlatformAdminFor(auth.currentUser?.uid)
 
     suspend fun resolvePlatformAdminUser(forceRefresh: Boolean = false): Boolean =
         auth.resolvePlatformAdminSession(forceRefresh)
+
+    suspend fun updatePlatformTenantEntitlements(
+        businessId: String,
+        subscriptionTier: String,
+        isSuspended: Boolean,
+        enableHrPayroll: Boolean,
+        enableAssets: Boolean,
+        enableFleet: Boolean,
+        enableProjects: Boolean,
+        enableQuality: Boolean,
+        enableManufacturingBom: Boolean
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            if (!resolvePlatformAdminUser(forceRefresh = true)) {
+                return Result.failure(SecurityException("Verified platform administrator access is required."))
+            }
+            val cleanBusinessId = businessId.trim()
+            require(Regex("^[A-Za-z0-9_-]{1,128}$").matches(cleanBusinessId)) {
+                "Workspace ID is invalid."
+            }
+            val cleanTier = subscriptionTier.trim().uppercase(java.util.Locale.ROOT)
+            require(cleanTier in setOf("FREE", "STANDARD", "ENTERPRISE")) {
+                "Subscription tier is invalid."
+            }
+            val businessRef = db.collection("businesses").document(cleanBusinessId)
+            val auditRef = businessRef.collection("audit_logs").document(newDocId("aud"))
+            db.runTransaction { tx ->
+                val businessSnapshot = tx.get(businessRef)
+                require(businessSnapshot.exists()) { "Workspace no longer exists." }
+                val ownerId = businessSnapshot.getString("ownerId").orEmpty()
+                val memberUids = (businessSnapshot.get("memberUids") as? List<*>)
+                    ?.filterIsInstance<String>()
+                    .orEmpty()
+                require(ownerId.isNotBlank() && memberUids.isNotEmpty()) {
+                    "Workspace tenancy metadata is invalid."
+                }
+                val patch = mapOf(
+                    "subscriptionTier" to cleanTier,
+                    "isSuspended" to isSuspended,
+                    "enableHrPayroll" to enableHrPayroll,
+                    "enableAssets" to enableAssets,
+                    "enableFleet" to enableFleet,
+                    "enableProjects" to enableProjects,
+                    "enableQuality" to enableQuality,
+                    "enableManufacturingBom" to enableManufacturingBom,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                tx.update(businessRef, patch)
+                tx.set(
+                    auditRef,
+                    mapOf(
+                        "businessId" to cleanBusinessId,
+                        "ownerId" to ownerId,
+                        "memberUids" to memberUids,
+                        "actorUid" to uid,
+                        "actorName" to auth.currentUser?.displayName.orEmpty().ifBlank { "Platform administrator" },
+                        "actorRole" to PosRole.PLATFORM_SUPER_ADMIN.name,
+                        "action" to "UPDATE_TENANT_ENTITLEMENTS",
+                        "entityType" to "BUSINESS",
+                        "entityId" to cleanBusinessId,
+                        "details" to "Updated tenant entitlements: tier=$cleanTier, suspended=$isSuspended",
+                        "branchId" to "",
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/$businessId")
+            Result.failure(e)
+        }
+    }
 
     private fun sanitizeId(raw: String): String =
         raw.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120).ifBlank { UUID.randomUUID().toString() }
@@ -415,6 +571,7 @@ class PosRepository(
                         "receiptFooter" to "Thank you for shopping with us! Karibu tena.",
                         "showLogoOnReceipt" to true,
                         "showQrOnReceipt" to true,
+                        "showLogoOnQr" to false,
                         "receiptQrSize" to "COMPACT",
                         "printerWidthMm" to 80L,
                         "enableRestaurantModule" to false,
@@ -1355,6 +1512,8 @@ class PosRepository(
                     "tinNumber" to business.tinNumber.take(60),
                     "vatNumber" to business.vatNumber.take(60),
                     "address" to business.address.take(240),
+                    "latitude" to business.latitude,
+                    "longitude" to business.longitude,
                     "pincode" to business.pincode.take(40),
                     "phone" to business.phone.take(40),
                     "secondaryPhone" to business.secondaryPhone.take(40),
@@ -1371,6 +1530,7 @@ class PosRepository(
                     "receiptFooter" to business.receiptFooter.take(240),
                     "showLogoOnReceipt" to business.showLogoOnReceipt,
                     "showQrOnReceipt" to business.showQrOnReceipt,
+                    "showLogoOnQr" to business.showLogoOnQr,
                     "receiptQrSize" to business.receiptQrSize.ifBlank { "COMPACT" }.take(24),
                     "printerWidthMm" to (if (business.printerWidthMm == 58L) 58L else 80L),
                     "invoiceTemplateStyle" to business.invoiceTemplateStyle.ifBlank { "MODERN_ACCENT" }.take(40),
@@ -1397,6 +1557,12 @@ class PosRepository(
                     "cashierMaxDiscountPct" to business.cashierMaxDiscountPct.coerceIn(0L, 100L),
                     "managerMaxDiscountPct" to business.managerMaxDiscountPct.coerceIn(0L, 100L),
                     "offlineConflictPolicy" to (business.offlineConflictPolicy.takeIf { it in setOf("RECONCILE", "ACCEPT_NEGATIVE") } ?: "RECONCILE"),
+                    "lipaNumber" to business.lipaNumber.trim().take(40),
+                    "lipaNetwork" to (business.lipaNetwork.trim().uppercase().takeIf { it in setOf("MPESA", "AIRTEL_MONEY", "MIXX_BY_YAS", "HALOPESA") } ?: "MPESA"),
+                    "lipaAccountName" to business.lipaAccountName.trim().take(100),
+                    "paybillNumber" to business.paybillNumber.trim().take(40),
+                    "paybillAccount" to business.paybillAccount.trim().take(60),
+                    "mobileMoneyFloatTargetMinor" to business.mobileMoneyFloatTargetMinor.coerceAtLeast(0L),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -1452,6 +1618,8 @@ class PosRepository(
                     "tinNumber" to business.tinNumber.trim().take(60),
                     "vatNumber" to business.vatNumber.trim().take(60),
                     "address" to business.address.trim().take(240),
+                    "latitude" to business.latitude,
+                    "longitude" to business.longitude,
                     "pincode" to business.pincode.trim().take(40),
                     "phone" to business.phone.trim().take(40),
                     "secondaryPhone" to business.secondaryPhone.trim().take(40),
@@ -1733,10 +1901,14 @@ class PosRepository(
         code: String,
         address: String,
         phone: String,
-        managerName: String
+        managerName: String,
+        latitude: Double? = null,
+        longitude: Double? = null,
+        locationAccuracyMeters: Double? = null
     ): Result<String> {
         return try {
             val uid = requireUserId()
+            validateLocationCoordinates(latitude, longitude, locationAccuracyMeters)
             require(business.id.isNotBlank()) { "Business context is required." }
             require(name.trim().length in 2..100) { "Branch name must contain 2-100 characters." }
             require(code.trim().length in 2..20) { "Branch code must contain 2-20 characters." }
@@ -1776,7 +1948,10 @@ class PosRepository(
                         "memberUids" to business.memberUids,
                         "branchId" to branchId,
                         "name" to "${name.trim().take(80)} Warehouse",
-                        "location" to code.trim().take(20),
+                        "location" to address.trim().take(200).ifBlank { code.trim().take(20) },
+                        "latitude" to latitude,
+                        "longitude" to longitude,
+                        "locationAccuracyMeters" to locationAccuracyMeters,
                         "isDefault" to true,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
@@ -1814,11 +1989,15 @@ class PosRepository(
         address: String,
         phone: String,
         managerName: String,
+        latitude: Double? = null,
+        longitude: Double? = null,
+        locationAccuracyMeters: Double? = null,
         actorName: String = auth.currentUser?.displayName ?: "Owner",
         actorRole: String = PosRole.BUSINESS_OWNER.name
     ): Result<Unit> {
         return try {
             val uid = requireUserId()
+            validateLocationCoordinates(latitude, longitude, locationAccuracyMeters)
             require(business.id.isNotBlank() && branchId.isNotBlank()) { "Business and branch are required." }
             require(name.trim().length in 2..100) { "Branch name must contain 2-100 characters." }
             require(code.trim().length in 2..20) { "Branch code must contain 2-20 characters." }
@@ -1837,6 +2016,9 @@ class PosRepository(
                         "name" to name.trim().take(100),
                         "code" to code.trim().take(20),
                         "address" to address.trim().take(240),
+                        "latitude" to latitude,
+                        "longitude" to longitude,
+                        "locationAccuracyMeters" to locationAccuracyMeters,
                         "phone" to phone.trim().take(40),
                         "managerName" to managerName.trim().take(100),
                         "updatedAt" to FieldValue.serverTimestamp()
@@ -2109,11 +2291,15 @@ class PosRepository(
         name: String,
         location: String,
         makeDefault: Boolean = false,
+        latitude: Double? = null,
+        longitude: Double? = null,
+        locationAccuracyMeters: Double? = null,
         actorName: String = auth.currentUser?.displayName ?: "Owner",
         actorRole: String = PosRole.BUSINESS_OWNER.name
     ): Result<String> {
         return try {
             val uid = requireUserId()
+            validateLocationCoordinates(latitude, longitude, locationAccuracyMeters)
             require(business.id.isNotBlank() && branchId.isNotBlank()) { "Business and branch are required." }
             require(name.trim().length in 2..100) { "Warehouse name must contain 2-100 characters." }
             val bizRef = db.collection("businesses").document(business.id)
@@ -2156,6 +2342,9 @@ class PosRepository(
                         "branchId" to branchId,
                         "name" to name.trim().take(100),
                         "location" to location.trim().take(200),
+                        "latitude" to latitude,
+                        "longitude" to longitude,
+                        "locationAccuracyMeters" to locationAccuracyMeters,
                         "isDefault" to makeDefault,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
@@ -2186,11 +2375,15 @@ class PosRepository(
         name: String,
         location: String,
         makeDefault: Boolean,
+        latitude: Double? = null,
+        longitude: Double? = null,
+        locationAccuracyMeters: Double? = null,
         actorName: String = auth.currentUser?.displayName ?: "Owner",
         actorRole: String = PosRole.BUSINESS_OWNER.name
     ): Result<Unit> {
         return try {
             val uid = requireUserId()
+            validateLocationCoordinates(latitude, longitude, locationAccuracyMeters)
             require(warehouseId.isNotBlank() && branchId.isNotBlank()) { "Warehouse and branch are required." }
             require(name.trim().length in 2..100) { "Warehouse name must contain 2-100 characters." }
             val bizRef = db.collection("businesses").document(business.id)
@@ -2239,6 +2432,9 @@ class PosRepository(
                         "branchId" to branchId,
                         "name" to name.trim().take(100),
                         "location" to location.trim().take(200),
+                        "latitude" to latitude,
+                        "longitude" to longitude,
+                        "locationAccuracyMeters" to locationAccuracyMeters,
                         "isDefault" to makeDefault,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -3082,6 +3278,10 @@ class PosRepository(
             return Result.failure(IllegalArgumentException("Cart is empty."))
         }
 
+        if (cartItems.any { it.effectiveStockUnitsForDeduction <= 0L }) {
+            return Result.failure(IllegalArgumentException("Sale quantities must be greater than zero."))
+        }
+
         if (cartItems.any { it.unitPriceMinor <= 0L }) {
             return Result.failure(IllegalArgumentException("Set selling price first for all items before completing a sale."))
         }
@@ -3337,12 +3537,17 @@ class PosRepository(
                 // 1. Read & verify all cloud product stocks (local Room items are decremented locally)
                 val productSnaps = cartItems
                     .filterNot { it.productId.startsWith("local_room_") }
-                    .map { item ->
+                    .groupBy { it.productId }
+                    .map { (_, items) ->
+                        val item = items.first()
+                        val neededUnits = items.fold(0L) { total, line ->
+                            Math.addExact(total, line.effectiveStockUnitsForDeduction)
+                        }
                         val ref = bizRef.collection("products").document(item.productId)
-                        item to (ref to tx.get(ref))
+                        Triple(item, neededUnits, ref to tx.get(ref))
                     }
                 val allowNeg = business.allowNegativeStock || acceptNegativeConflict
-                for ((item, pair) in productSnaps) {
+                for ((item, neededUnits, pair) in productSnaps) {
                     val snap = pair.second
                     if (!snap.exists()) {
                         throw IllegalStateException("Product ${item.name} no longer exists.")
@@ -3352,7 +3557,6 @@ class PosRepository(
                     }
                     if (snap.getString("itemType")?.equals("SERVICE", ignoreCase = true) == true) continue
                     val currentStock = snap.getLong("stockQty") ?: 0L
-                    val neededUnits = item.effectiveStockUnitsForDeduction
                     if (!allowNeg && currentStock < neededUnits) {
                         throw IllegalStateException("Insufficient stock for ${item.name} (available: $currentStock, requested: $neededUnits).")
                     }
@@ -3436,12 +3640,11 @@ class PosRepository(
                 }
 
                 // 4. Write stock deductions & movements
-                for ((item, pair) in productSnaps) {
+                for ((item, deductedUnits, pair) in productSnaps) {
                     val (ref, snap) = pair
                     if (snap.getString("itemType")?.equals("SERVICE", ignoreCase = true) == true) continue
                     val prevQty = snap.getLong("stockQty") ?: 0L
-                    val deductedUnits = item.effectiveStockUnitsForDeduction
-                    val newQty = prevQty - deductedUnits
+                    val newQty = Math.subtractExact(prevQty, deductedUnits)
                     tx.update(
                         ref,
                         mapOf(
@@ -3556,7 +3759,7 @@ class PosRepository(
                 val resolvedDiscountAuthor = discountAppliedBy.ifBlank {
                     if (totals.totalDiscountMinor > 0L) cashierName else ""
                 }
-                val serviceProductIds = productSnaps.mapNotNull { (item, pair) ->
+                val serviceProductIds = productSnaps.mapNotNull { (item, _, pair) ->
                     item.productId.takeIf {
                         pair.second.getString("itemType")?.equals("SERVICE", ignoreCase = true) == true
                     }
@@ -4211,21 +4414,24 @@ class PosRepository(
         return SyncRunSummary(synced, failed, reconciliation)
     }
 
-    suspend fun requeueOfflineSale(localId: String): Result<Unit> = runCatching {
+    suspend fun requeueOfflineSale(localId: String, businessId: String): Result<Unit> = runCatching {
         val queueDao = localDb?.offlineSaleQueueDao()
             ?: throw IllegalStateException("Local offline database is not initialized.")
-        queueDao.updateSyncState(
-            localId = localId,
-            status = OfflineSyncStates.QUEUED,
-            retryCount = 0,
-            error = "Queued manually for retry"
-        )
+        require(businessId.isNotBlank()) { "An active business is required to retry an offline sale." }
+        val updated = queueDao.requeueForRetry(localId, businessId)
+        check(updated == 1) {
+            "This sale is not eligible for retry in the active business. Reconcile uncertain payments or stock conflicts first."
+        }
     }
 
-    suspend fun dismissOfflineQueueItem(localId: String): Result<Unit> = runCatching {
+    suspend fun dismissOfflineQueueItem(localId: String, businessId: String): Result<Unit> = runCatching {
         val queueDao = localDb?.offlineSaleQueueDao()
             ?: throw IllegalStateException("Local offline database is not initialized.")
-        queueDao.deleteById(localId)
+        require(businessId.isNotBlank()) { "An active business is required to clear an offline sale." }
+        val deleted = queueDao.dismissResolvedItem(localId, businessId)
+        check(deleted == 1) {
+            "This sale is unresolved or does not belong to the active business, so it was retained."
+        }
     }
 
     suspend fun parkCartLocally(
@@ -4549,7 +4755,23 @@ class PosRepository(
             val refundId = "ref_${sanitizeId(idempotencyKey)}"
             val refundRef = bizRef.collection("refunds").document(refundId)
             val normalizedReason = reason.ifBlank { "Customer return" }.take(240)
+            require(returnedItems.none { it.returnedQty < 0L }) {
+                "Returned quantities cannot be negative."
+            }
             val activeReturnLines = returnedItems.filter { it.returnedQty > 0L }
+            val effectiveRestoreInventory = restoreInventory ||
+                activeReturnLines.any { it.disposition == "SELLABLE" }
+            require(
+                activeReturnLines.all {
+                    it.soldQty > 0L &&
+                        it.returnedQty <= it.soldQty &&
+                        it.unitPriceMinor >= 0L &&
+                        it.unitCostMinor >= 0L &&
+                        it.disposition in setOf("SELLABLE", "DAMAGED", "EXPIRED", "NO_RESTOCK")
+                }
+            ) {
+                "Returned item details are invalid."
+            }
 
             val refundCreated = db.runTransaction { tx ->
                 val snap = tx.get(saleRef)
@@ -4560,13 +4782,16 @@ class PosRepository(
                 // A repeated request with the same key must not apply stock, cash or ledger effects twice.
                 val existingRefund = tx.get(refundRef)
                 if (existingRefund.exists()) {
+                    val storedReturnItems = existingRefund.get("returnedItems") as? List<*>
+                        ?: emptyList<Any>()
                     val sameRequest =
                         existingRefund.getString("businessId") == business.id &&
                             existingRefund.getString("saleId") == sale.id &&
                             existingRefund.getLong("amountMinor") == refundAmountMinor &&
                             existingRefund.getBoolean("isExchange") == isExchange &&
-                            existingRefund.getBoolean("restoreInventory") == restoreInventory &&
-                            existingRefund.getString("reason") == normalizedReason
+                            existingRefund.getBoolean("restoreInventory") == effectiveRestoreInventory &&
+                            existingRefund.getString("reason") == normalizedReason &&
+                            storedReturnItems == activeReturnLines.map { it.toMap() }
                     if (!sameRequest) {
                         throw IllegalStateException("Refund idempotency key was reused for a different request.")
                     }
@@ -4608,15 +4833,95 @@ class PosRepository(
                 @Suppress("UNCHECKED_CAST")
                 val authItems = (snap.get("items") as? List<Map<String, Any>>) ?: sale.items
 
+                val soldReturnQuantities = mutableMapOf<SaleReturnQuantityKey, Long>()
+                for (itemMap in authItems) {
+                    val productId = itemMap["productId"] as? String ?: continue
+                    if (productId.isBlank()) continue
+                    val quantity = (itemMap["qty"] as? Number)?.toLong() ?: 0L
+                    val unitPriceMinor = (itemMap["unitPriceMinor"] as? Number)?.toLong() ?: 0L
+                    val unitCostMinor = (itemMap["unitCostMinor"] as? Number)?.toLong() ?: 0L
+                    if (quantity < 0L || unitPriceMinor < 0L || unitCostMinor < 0L) {
+                        throw IllegalStateException("Stored sale item quantities or values are invalid.")
+                    }
+                    if (quantity > 0L) {
+                        val key = SaleReturnQuantityKey(productId, unitPriceMinor, unitCostMinor)
+                        soldReturnQuantities[key] = Math.addExact(soldReturnQuantities[key] ?: 0L, quantity)
+                    }
+                }
+
+                val previousRefundId = snap.getString("lastRefundId").orEmpty()
+                val previousCumulativeReturns = when {
+                    previousRefundId.isNotBlank() -> {
+                        val previousRefund = tx.get(bizRef.collection("refunds").document(previousRefundId))
+                        if (!previousRefund.exists() || previousRefund.getString("saleId") != sale.id) {
+                            throw IllegalStateException("Refund history is incomplete. Reconcile this sale before processing another refund.")
+                        }
+                        readCumulativeReturnedItems(previousRefund)
+                    }
+                    alreadyRefunded == 0L -> emptyMap()
+                    else -> null
+                }
+                val hasReturnInventoryChanges = activeReturnLines.isNotEmpty() || restoreInventory
+                if (hasReturnInventoryChanges && previousCumulativeReturns == null) {
+                    throw IllegalStateException(
+                        "A previous refund does not contain return-quantity history. Reconcile this sale before restoring inventory."
+                    )
+                }
+
+                previousCumulativeReturns?.forEach { (key, returnedQty) ->
+                    val soldQty = soldReturnQuantities[key]
+                        ?: throw IllegalStateException("Stored refund history references an item not present in the sale.")
+                    if (returnedQty > soldQty) {
+                        throw IllegalStateException("Stored refund history exceeds the quantity sold.")
+                    }
+                }
+
+                val returnQuantitiesToAdd = mutableMapOf<SaleReturnQuantityKey, Long>()
+                if (activeReturnLines.isNotEmpty()) {
+                    for (line in activeReturnLines) {
+                        val key = SaleReturnQuantityKey(line.productId, line.unitPriceMinor, line.unitCostMinor)
+                        if (soldReturnQuantities[key] == null) {
+                            throw IllegalArgumentException("${line.name} was not included in this sale.")
+                        }
+                        returnQuantitiesToAdd[key] = Math.addExact(
+                            returnQuantitiesToAdd[key] ?: 0L,
+                            line.returnedQty
+                        )
+                    }
+                } else if (restoreInventory) {
+                    returnQuantitiesToAdd.putAll(soldReturnQuantities)
+                }
+
+                returnQuantitiesToAdd.forEach { (key, returnedQty) ->
+                    val soldQty = soldReturnQuantities[key]
+                        ?: throw IllegalArgumentException("Returned item was not included in this sale.")
+                    val previouslyReturned = previousCumulativeReturns?.get(key) ?: 0L
+                    if (Math.addExact(previouslyReturned, returnedQty) > soldQty) {
+                        throw IllegalArgumentException("Returned quantity exceeds the remaining quantity sold.")
+                    }
+                }
+
+                val nextCumulativeReturns = previousCumulativeReturns?.toMutableMap()?.apply {
+                    returnQuantitiesToAdd.forEach { (key, returnedQty) ->
+                        this[key] = Math.addExact(this[key] ?: 0L, returnedQty)
+                    }
+                }
+
                 val newRefunded = alreadyRefunded + refundAmountMinor
                 val newStatus = if (newRefunded >= totalMinor) "REFUNDED" else "PARTIALLY_REFUNDED"
 
                 // Read products first before any writes
                 val itemLevelReads = if (activeReturnLines.isNotEmpty()) {
-                    activeReturnLines.map { line ->
-                        val pRef = bizRef.collection("products").document(line.productId)
-                        line to (pRef to tx.get(pRef))
-                    }
+                    activeReturnLines
+                        .groupBy { it.productId to it.disposition }
+                        .map { (_, lines) ->
+                            val line = lines.first()
+                            val returnedQty = lines.fold(0L) { total, returnedLine ->
+                                Math.addExact(total, returnedLine.returnedQty)
+                            }
+                            val pRef = bizRef.collection("products").document(line.productId)
+                            Triple(line, returnedQty, pRef to tx.get(pRef))
+                        }
                 } else emptyList()
 
                 val fullBasketReads = if (activeReturnLines.isEmpty() && restoreInventory) {
@@ -4625,6 +4930,12 @@ class PosRepository(
                         val pid = itemMap["productId"] as? String ?: return@mapNotNull null
                         val qty = (itemMap["qty"] as? Number)?.toLong() ?: 0L
                         val name = itemMap["name"] as? String ?: "Item"
+                        Triple(pid, qty, name)
+                    }.groupBy { it.first }.map { (pid, lines) ->
+                        val qty = lines.fold(0L) { total, line ->
+                            Math.addExact(total, line.second)
+                        }
+                        val name = lines.first().third
                         val pRef = bizRef.collection("products").document(pid)
                         Triple(pRef, qty, name) to tx.get(pRef)
                     }
@@ -4649,37 +4960,38 @@ class PosRepository(
                     )
                 )
 
-                tx.set(
-                    refundRef,
-                    mapOf(
-                        "businessId" to business.id,
-                        "ownerId" to business.ownerId,
-                        "memberUids" to business.memberUids,
-                        "saleId" to sale.id,
-                        "receiptNumber" to authReceiptNumber,
-                        "branchId" to authBranchId,
-                        "processedByUid" to uid,
-                        "reason" to normalizedReason,
-                        "amountMinor" to refundAmountMinor,
-                        "isExchange" to isExchange,
-                        "restoreInventory" to (restoreInventory || activeReturnLines.any { it.disposition == "SELLABLE" }),
-                        "idempotencyKey" to idempotencyKey,
-                        "returnedItems" to activeReturnLines.map { it.toMap() },
-                        "createdAt" to FieldValue.serverTimestamp()
-                    )
+                val refundData = mutableMapOf<String, Any>(
+                    "businessId" to business.id,
+                    "ownerId" to business.ownerId,
+                    "memberUids" to business.memberUids,
+                    "saleId" to sale.id,
+                    "receiptNumber" to authReceiptNumber,
+                    "branchId" to authBranchId,
+                    "processedByUid" to uid,
+                    "reason" to normalizedReason,
+                    "amountMinor" to refundAmountMinor,
+                    "isExchange" to isExchange,
+                    "restoreInventory" to effectiveRestoreInventory,
+                    "idempotencyKey" to idempotencyKey,
+                    "returnedItems" to activeReturnLines.map { it.toMap() },
+                    "createdAt" to FieldValue.serverTimestamp()
                 )
+                nextCumulativeReturns?.let {
+                    refundData["cumulativeReturnedItems"] = writeCumulativeReturnedItems(it)
+                }
+                tx.set(refundRef, refundData)
 
                 if (activeReturnLines.isNotEmpty()) {
-                    for ((line, pair) in itemLevelReads) {
+                    for ((line, returnedQty, pair) in itemLevelReads) {
                         val (pRef, prodSnap) = pair
-                        if (!prodSnap.exists() || line.returnedQty <= 0L) continue
+                        if (!prodSnap.exists() || returnedQty <= 0L) continue
                         if (prodSnap.getString("itemType")?.equals("SERVICE", ignoreCase = true) == true) continue
                         val prevStock = prodSnap.getLong("stockQty") ?: 0L
                         val prevDamaged = prodSnap.getLong("damagedQty") ?: 0L
                         val prevExpired = prodSnap.getLong("expiredQty") ?: 0L
                         when (line.disposition) {
                             "SELLABLE" -> {
-                                val nextStock = prevStock + line.returnedQty
+                                val nextStock = Math.addExact(prevStock, returnedQty)
                                 tx.update(pRef, mapOf("stockQty" to nextStock, "updatedAt" to FieldValue.serverTimestamp()))
                                 tx.set(
                                     bizRef.collection("stock_movements").document(newDocId("mov")),
@@ -4693,7 +5005,7 @@ class PosRepository(
                                         "warehouseId" to (prodSnap.getString("warehouseId") ?: ""),
                                         "targetBranchId" to "",
                                         "type" to "REFUND",
-                                        "quantityDelta" to line.returnedQty,
+                                        "quantityDelta" to returnedQty,
                                         "previousQty" to prevStock,
                                         "newQty" to nextStock,
                                         "reason" to "Credit Note $authReceiptNumber (Sellable): $normalizedReason".take(240),
@@ -4706,7 +5018,7 @@ class PosRepository(
                                 )
                             }
                             "DAMAGED" -> {
-                                val nextDamaged = prevDamaged + line.returnedQty
+                                val nextDamaged = Math.addExact(prevDamaged, returnedQty)
                                 tx.update(pRef, mapOf("damagedQty" to nextDamaged, "updatedAt" to FieldValue.serverTimestamp()))
                                 tx.set(
                                     bizRef.collection("stock_movements").document(newDocId("mov")),
@@ -4720,7 +5032,7 @@ class PosRepository(
                                         "warehouseId" to (prodSnap.getString("warehouseId") ?: ""),
                                         "targetBranchId" to "",
                                         "type" to "DAMAGED",
-                                        "quantityDelta" to line.returnedQty,
+                                        "quantityDelta" to returnedQty,
                                         "previousQty" to prevDamaged,
                                         "newQty" to nextDamaged,
                                         "reason" to "Credit Note $authReceiptNumber (Damaged): $normalizedReason".take(240),
@@ -4733,7 +5045,7 @@ class PosRepository(
                                 )
                             }
                             "EXPIRED" -> {
-                                val nextExpired = prevExpired + line.returnedQty
+                                val nextExpired = Math.addExact(prevExpired, returnedQty)
                                 tx.update(pRef, mapOf("expiredQty" to nextExpired, "updatedAt" to FieldValue.serverTimestamp()))
                                 tx.set(
                                     bizRef.collection("stock_movements").document(newDocId("mov")),
@@ -4747,7 +5059,7 @@ class PosRepository(
                                         "warehouseId" to (prodSnap.getString("warehouseId") ?: ""),
                                         "targetBranchId" to "",
                                         "type" to "EXPIRED",
-                                        "quantityDelta" to line.returnedQty,
+                                        "quantityDelta" to returnedQty,
                                         "previousQty" to prevExpired,
                                         "newQty" to nextExpired,
                                         "reason" to "Credit Note $authReceiptNumber (Expired): $normalizedReason".take(240),
@@ -4767,7 +5079,7 @@ class PosRepository(
                         val isService = prodSnap.getString("itemType")?.equals("SERVICE", ignoreCase = true) == true
                         if (prodSnap.exists() && !isService && qty > 0L) {
                             val prevQty = prodSnap.getLong("stockQty") ?: 0L
-                            val nextQty = prevQty + qty
+                            val nextQty = Math.addExact(prevQty, qty)
                             tx.update(pRef, mapOf("stockQty" to nextQty, "updatedAt" to FieldValue.serverTimestamp()))
                             tx.set(
                                 bizRef.collection("stock_movements").document(newDocId("mov")),
@@ -4811,11 +5123,15 @@ class PosRepository(
                     )
                 }
 
-                val cogsRestore = if (activeReturnLines.isNotEmpty()) {
-                    activeReturnLines.sumOf { it.lineCogsRestoreMinor }
-                } else if (restoreInventory && totalMinor > 0L) {
-                    ((cogsMinor.toDouble() * refundAmountMinor.toDouble()) / totalMinor.toDouble()).toLong().coerceAtLeast(0L)
-                } else 0L
+                val cogsRestore = when {
+                    activeReturnLines.isNotEmpty() -> activeReturnLines
+                        .filter { it.disposition == "SELLABLE" }
+                        .fold(0L) { total, line ->
+                            Math.addExact(total, Math.multiplyExact(line.unitCostMinor, line.returnedQty))
+                        }
+                    restoreInventory && totalMinor > 0L -> cogsMinor
+                    else -> 0L
+                }
                 val (creditCode, creditName) = when {
                     isCashRefund -> "1010" to "Cash on Hand & Drawer"
                     isCreditRefund -> "1200" to "Accounts Receivable"
@@ -5320,7 +5636,8 @@ class PosRepository(
         return try {
             val uid = requireUserId()
             require(orderedQty > 0L) { "Order quantity must be positive." }
-            val totalCost = orderedQty * unitCostMinor
+            require(unitCostMinor >= 0L) { "Purchase unit cost cannot be negative." }
+            val totalCost = Math.multiplyExact(orderedQty, unitCostMinor)
             val cappedPaid = paidMinor.coerceIn(0L, totalCost)
             val poId = newDocId("po")
             val poNum = "PO-${System.currentTimeMillis().toString().takeLast(6)}"
@@ -5740,56 +6057,146 @@ class PosRepository(
         business: Business,
         actorName: String,
         actorRole: String
-    ): Int {
-        val dao = localDb?.offlineExpenseQueueDao() ?: return 0
-        val pending = dao.getPendingExpenses(business.id)
-        var synced = 0
-        for (entry in pending) {
-            val itemsList = runCatching {
-                val arr = JSONArray(entry.billedItemsJson)
-                (0 until arr.length()).map { i ->
-                    val obj = arr.getJSONObject(i)
-                    mapOf<String, Any>(
-                        "name" to obj.optString("name", ""),
-                        "qty" to obj.optLong("qty", 1L),
-                        "rateMinor" to obj.optLong("rateMinor", 0L),
-                        "amountMinor" to obj.optLong("amountMinor", 0L)
-                    )
+    ): OfflineExpenseSyncSummary {
+        return offlineExpenseSyncMutex.withLock {
+            val dao = localDb?.offlineExpenseQueueDao()
+                ?: throw IllegalStateException("Local offline expense database is not initialized.")
+            dao.recoverInterruptedUploads(business.id)
+            val pending = dao.getPendingExpenses(business.id)
+            var synced = 0
+            var failed = 0
+            for (entry in pending) {
+                if (dao.markSyncing(entry.localId, business.id) != 1) continue
+                val result = syncOfflineExpenseEntry(business, entry, actorName, actorRole, dao)
+                if (result.isSuccess) {
+                    synced++
+                } else {
+                    failed++
                 }
-            }.getOrDefault(emptyList())
-            val res = recordExpense(
-                business = business,
-                branchId = entry.branchId,
-                title = entry.title,
-                category = entry.category,
-                amountMinor = entry.amountMinor,
-                paymentMethod = entry.paymentMethod,
-                notes = entry.notes,
-                actorName = actorName,
-                actorRole = actorRole,
-                idempotencyKey = entry.localId,
-                expenseNumber = entry.expenseNumber,
-                expenseDateIso = entry.expenseDateIso,
-                expenseTimeLabel = entry.expenseTimeLabel,
-                firmName = entry.firmName,
-                taxEnabled = entry.taxEnabled,
-                taxMinor = entry.taxMinor,
-                billedItems = itemsList,
-                isOfflineMode = false
-            )
-            if (res.isSuccess) {
-                dao.updateSyncState(entry.localId, OfflineSyncStates.SYNCHRONIZED, entry.retryCount + 1, "")
-                synced++
-            } else {
-                dao.updateSyncState(
-                    entry.localId,
-                    OfflineSyncStates.FAILED_RETRYABLE,
-                    entry.retryCount + 1,
-                    res.exceptionOrNull()?.message ?: "Sync failed"
+            }
+            OfflineExpenseSyncSummary(syncedCount = synced, failedCount = failed)
+        }
+    }
+
+    suspend fun loadBusinessAndActorForSync(businessId: String): Triple<Business, String, String>? {
+        val uid = runCatching { requireUserId() }.getOrNull() ?: return null
+        val bizSnap = runCatching {
+            db.collection("businesses").document(businessId).get().await()
+        }.getOrNull()?.takeIf { it.exists() } ?: return null
+        val business = bizSnap.toObject(Business::class.java)?.copy(id = bizSnap.id) ?: return null
+        val member = runCatching {
+            db.collection("businesses").document(businessId)
+                .collection("members").document(uid).get().await()
+                .toObject(BusinessMember::class.java)
+        }.getOrNull()
+        val actorName = member?.displayName?.ifBlank { auth.currentUser?.displayName ?: "Sync Worker" }
+            ?: auth.currentUser?.displayName?.ifBlank { "Sync Worker" }
+            ?: "Sync Worker"
+        val actorRole = member?.role?.ifBlank { PosRole.BUSINESS_OWNER.name }
+            ?: if (business.ownerId == uid) PosRole.BUSINESS_OWNER.name else PosRole.CASHIER.name
+        return Triple(business, actorName, actorRole)
+    }
+
+    suspend fun retryOfflineExpense(
+        business: Business,
+        localId: String,
+        actorName: String,
+        actorRole: String
+    ): Result<Unit> {
+        return try {
+            offlineExpenseSyncMutex.withLock {
+                val dao = localDb?.offlineExpenseQueueDao()
+                    ?: throw IllegalStateException("Local offline expense database is not initialized.")
+                dao.recoverInterruptedUploads(business.id)
+                val entry = dao.findForBusiness(localId, business.id)
+                    ?: throw IllegalArgumentException("Offline expense was not found for the active business.")
+                check(OfflineSyncStates.canManuallyRetryExpense(entry.syncStatus)) {
+                    "Expense is not eligible for retry in state ${entry.syncStatus}."
+                }
+                check(dao.markSyncing(localId, business.id) == 1) {
+                    "Expense is already syncing or no longer eligible for retry."
+                }
+                syncOfflineExpenseEntry(business, entry, actorName, actorRole, dao)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    private suspend fun syncOfflineExpenseEntry(
+        business: Business,
+        entry: OfflineExpenseQueueEntity,
+        actorName: String,
+        actorRole: String,
+        dao: OfflineExpenseQueueDao
+    ): Result<Unit> {
+        val billedItems = try {
+            val arr = JSONArray(entry.billedItemsJson)
+            (0 until arr.length()).map { index ->
+                val obj = arr.getJSONObject(index)
+                mapOf<String, Any>(
+                    "name" to obj.optString("name", ""),
+                    "qty" to obj.optLong("qty", 1L),
+                    "rateMinor" to obj.optLong("rateMinor", 0L),
+                    "amountMinor" to obj.optLong("amountMinor", 0L)
                 )
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            val message = "Offline expense details are invalid and require review: ${error.message ?: "invalid item data"}"
+            dao.updateSyncState(
+                entry.localId,
+                business.id,
+                OfflineSyncStates.FAILED_PERMANENT,
+                entry.retryCount,
+                message
+            )
+            return Result.failure(IllegalArgumentException(message, error))
         }
-        return synced
+
+        val result = recordExpense(
+            business = business,
+            branchId = entry.branchId,
+            title = entry.title,
+            category = entry.category,
+            amountMinor = entry.amountMinor,
+            paymentMethod = entry.paymentMethod,
+            notes = entry.notes,
+            actorName = actorName,
+            actorRole = actorRole,
+            idempotencyKey = entry.localId,
+            expenseNumber = entry.expenseNumber,
+            expenseDateIso = entry.expenseDateIso,
+            expenseTimeLabel = entry.expenseTimeLabel,
+            firmName = entry.firmName,
+            taxEnabled = entry.taxEnabled,
+            taxMinor = entry.taxMinor,
+            billedItems = billedItems,
+            isOfflineMode = false
+        )
+        return if (result.isSuccess) {
+            dao.updateSyncState(
+                entry.localId,
+                business.id,
+                OfflineSyncStates.SYNCHRONIZED,
+                entry.retryCount + 1,
+                ""
+            )
+            Result.success(Unit)
+        } else {
+            val error = result.exceptionOrNull() ?: IllegalStateException("Expense synchronization failed.")
+            dao.updateSyncState(
+                entry.localId,
+                business.id,
+                OfflineSyncStates.FAILED_RETRYABLE,
+                entry.retryCount + 1,
+                error.message ?: "Expense synchronization failed."
+            )
+            Result.failure(error)
+        }
     }
 
     suspend fun openCashSession(
@@ -6074,6 +6481,73 @@ class PosRepository(
         }
     }
 
+    suspend fun setStaffMemberActive(
+        business: Business,
+        memberUserId: String,
+        isActive: Boolean
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val cleanStaffUid = sanitizeId(memberUserId)
+            require(cleanStaffUid != business.ownerId) { "Workspace owner cannot be deactivated." }
+            val bizRef = db.collection("businesses").document(business.id)
+            val memberRef = bizRef.collection("members").document(cleanStaffUid)
+            val auditRef = bizRef.collection("audit_logs").document(newDocId("aud"))
+            val actorRole = if (uid == business.ownerId) PosRole.BUSINESS_OWNER.name else PosRole.ADMIN.name
+            val updatedMemberUids = db.runTransaction { tx ->
+                val businessSnapshot = tx.get(bizRef)
+                val memberSnapshot = tx.get(memberRef)
+                require(businessSnapshot.exists()) { "Workspace no longer exists." }
+                require(memberSnapshot.exists()) { "Staff member no longer exists." }
+                val ownerId = businessSnapshot.getString("ownerId") ?: business.ownerId
+                require(cleanStaffUid != ownerId) { "Workspace owner cannot be deactivated." }
+                val currentMemberUids = (businessSnapshot.get("memberUids") as? List<*>)
+                    ?.filterIsInstance<String>()
+                    .orEmpty()
+                val updatedUids = when {
+                    !isActive -> currentMemberUids.filterNot { it == cleanStaffUid }
+                    cleanStaffUid in currentMemberUids -> currentMemberUids
+                    currentMemberUids.size < 50 -> currentMemberUids + cleanStaffUid
+                    else -> throw IllegalStateException("Workspace staff limit reached.")
+                }
+                tx.update(
+                    memberRef,
+                    mapOf(
+                        "isActive" to isActive,
+                        "memberUids" to updatedUids,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.update(
+                    bizRef,
+                    mapOf(
+                        "memberUids" to updatedUids,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    auditRef,
+                    auditMap(
+                        business, uid, auth.currentUser?.displayName ?: "Owner", actorRole,
+                        "UPDATE_STAFF_STATUS", "MEMBER", cleanStaffUid,
+                        "Set staff active=$isActive",
+                        memberSnapshot.getString("branchId").orEmpty()
+                    )
+                )
+                updatedUids
+            }.await()
+            if (updatedMemberUids != business.memberUids) {
+                propagateMemberUids(bizRef, uid, updatedMemberUids, skipRef = memberRef)
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/members")
+            Result.failure(e)
+        }
+    }
+
     suspend fun deleteStaffMember(
         business: Business,
         memberUserId: String
@@ -6158,6 +6632,40 @@ class PosRepository(
                 )
             }
             propBatch.commit().await()
+        }
+    }
+
+    suspend fun recordBackupExport(
+        business: Business,
+        exportType: String,
+        summary: String
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val cleanType = exportType.trim().take(80)
+            require(cleanType.isNotBlank()) { "Backup export type is required." }
+            val actorRole = if (uid == business.ownerId) PosRole.BUSINESS_OWNER.name else "MEMBER"
+            db.collection("businesses").document(business.id)
+                .collection("audit_logs").document(newDocId("aud"))
+                .set(
+                    auditMap(
+                        business = business,
+                        actorUid = uid,
+                        actorName = auth.currentUser?.displayName ?: "User",
+                        actorRole = actorRole,
+                        action = "EXPORT_WORKSPACE_BACKUP",
+                        entityType = "BACKUP",
+                        entityId = cleanType,
+                        details = summary,
+                        branchId = ""
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/audit_logs")
+            Result.failure(e)
         }
     }
 
@@ -6533,6 +7041,8 @@ class PosRepository(
     suspend fun publishGlobalAnnouncement(
         title: String,
         message: String,
+        swahiliTitle: String = "",
+        swahiliMessage: String = "",
         severity: String,
         targetRoute: String
     ): Result<String> {
@@ -6557,6 +7067,8 @@ class PosRepository(
                     mapOf(
                         "title" to cleanTitle,
                         "message" to cleanMessage,
+                        "swahiliTitle" to swahiliTitle.trim().take(120),
+                        "swahiliMessage" to swahiliMessage.trim().take(600),
                         "severity" to cleanSeverity,
                         "targetRoute" to cleanRoute,
                         "status" to "PUBLISHED",
@@ -6668,6 +7180,189 @@ class PosRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.LIST, "businesses/$businessId/diagnostics")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateTenantEntitlements(
+        businessId: String,
+        subscriptionTier: String,
+        isSuspended: Boolean,
+        enableHrPayroll: Boolean,
+        enableAssets: Boolean,
+        enableFleet: Boolean,
+        enableProjects: Boolean,
+        enableQuality: Boolean,
+        enableManufacturingBom: Boolean
+    ): Result<Unit> {
+        if (!platformAdminAllowed) {
+            return Result.failure(SecurityException("Platform super-admin privileges required."))
+        }
+        return try {
+            requireUserId()
+            val cleanBizId = sanitizeId(businessId)
+            val cleanTier = subscriptionTier.trim().uppercase()
+                .takeIf { it in setOf("FREE", "STANDARD", "ENTERPRISE") } ?: "STANDARD"
+            db.collection("businesses").document(cleanBizId).update(
+                mapOf(
+                    "subscriptionTier" to cleanTier,
+                    "isSuspended" to isSuspended,
+                    "enableHrPayroll" to enableHrPayroll,
+                    "enableAssets" to enableAssets,
+                    "enableFleet" to enableFleet,
+                    "enableProjects" to enableProjects,
+                    "enableQuality" to enableQuality,
+                    "enableManufacturingBom" to enableManufacturingBom,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/$businessId/entitlements")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun logBackupExport(
+        business: Business,
+        exportType: String,
+        summary: String,
+        actorName: String,
+        actorRole: String
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val bizRef = db.collection("businesses").document(business.id)
+            bizRef.collection("audit_logs").document(newDocId("aud")).set(
+                auditMap(
+                    business = business,
+                    actorUid = uid,
+                    actorName = actorName,
+                    actorRole = actorRole,
+                    action = "EXPORT_BACKUP",
+                    entityType = "BACKUP",
+                    entityId = exportType.take(64),
+                    details = summary.take(500),
+                    branchId = ""
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "businesses/${business.id}/audit_logs")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun restoreWorkspaceBackup(
+        business: Business,
+        preview: WorkspaceBackupPreview,
+        selectedModules: Set<BackupEntityModule>,
+        actorName: String,
+        actorRole: String
+    ): Result<String> {
+        return try {
+            val uid = requireUserId()
+            val bizRef = db.collection("businesses").document(business.id)
+            val snapshot = preview.parsedSnapshot
+            val counts = mutableListOf<String>()
+
+            if (BackupEntityModule.PRODUCTS in selectedModules && snapshot.products.isNotEmpty()) {
+                val existingIds = bizRef.collection("products").get().await().documents.map { it.id }.toSet()
+                var restored = 0
+                for (prod in snapshot.products) {
+                    val target = if (prod.id.isNotBlank() && prod.id in existingIds) prod else prod.copy(id = "")
+                    saveProduct(business, target, actorName, actorRole).onSuccess { restored++ }
+                }
+                counts.add("$restored product(s)")
+            }
+
+            if (BackupEntityModule.CUSTOMERS in selectedModules && snapshot.customers.isNotEmpty()) {
+                val existingIds = bizRef.collection("customers").get().await().documents.map { it.id }.toSet()
+                var restored = 0
+                for (cust in snapshot.customers) {
+                    val isNew = cust.id.isBlank() || cust.id !in existingIds
+                    saveCustomer(business, cust, forceCreate = isNew).onSuccess { restored++ }
+                }
+                counts.add("$restored customer(s)")
+            }
+
+            if (BackupEntityModule.SUPPLIERS in selectedModules && snapshot.suppliers.isNotEmpty()) {
+                val existingIds = bizRef.collection("suppliers").get().await().documents.map { it.id }.toSet()
+                var restored = 0
+                for (sup in snapshot.suppliers) {
+                    val target = if (sup.id.isNotBlank() && sup.id in existingIds) sup else sup.copy(id = "")
+                    saveSupplier(business, target).onSuccess { restored++ }
+                }
+                counts.add("$restored supplier(s)")
+            }
+
+            if (BackupEntityModule.EXPENSES in selectedModules && snapshot.expenses.isNotEmpty()) {
+                val existingIds = bizRef.collection("expenses").get().await().documents.map { it.id }.toSet()
+                var restored = 0
+                for (exp in snapshot.expenses) {
+                    if (exp.id.isBlank() || exp.id !in existingIds) {
+                        recordExpense(
+                            business = business,
+                            branchId = exp.branchId,
+                            title = exp.title,
+                            category = exp.category,
+                            amountMinor = exp.amountMinor,
+                            paymentMethod = exp.paymentMethod,
+                            notes = exp.notes,
+                            actorName = actorName,
+                            actorRole = actorRole
+                        ).onSuccess { restored++ }
+                    }
+                }
+                counts.add("$restored expense(s)")
+            }
+
+            if (BackupEntityModule.BANK_ACCOUNTS in selectedModules && snapshot.bankAccounts.isNotEmpty()) {
+                val existingIds = bizRef.collection("bank_accounts").get().await().documents.map { it.id }.toSet()
+                var restored = 0
+                for (bank in snapshot.bankAccounts) {
+                    val target = if (bank.id.isNotBlank() && bank.id in existingIds) bank else bank.copy(id = "")
+                    suiteRepo.saveBankAccount(business, target).onSuccess { restored++ }
+                }
+                counts.add("$restored bank account(s)")
+            }
+
+            if (BackupEntityModule.SETTINGS in selectedModules && snapshot.settings != null) {
+                val s = snapshot.settings
+                updateBusinessSettings(
+                    business.copy(
+                        taxRateBps = s.taxRateBps,
+                        receiptFooter = s.receiptFooter,
+                        allowNegativeStock = s.allowNegativeStock,
+                        requireMobileMoneyRef = s.requireMobileMoneyRef
+                    )
+                ).getOrThrow()
+                counts.add("settings")
+            }
+
+            val summary = if (counts.isEmpty()) "No matching records restored" else "Restored ${counts.joinToString(", ")}"
+            bizRef.collection("audit_logs").document(newDocId("aud")).set(
+                auditMap(
+                    business = business,
+                    actorUid = uid,
+                    actorName = actorName,
+                    actorRole = actorRole,
+                    action = "RESTORE_BACKUP",
+                    entityType = "BACKUP",
+                    entityId = preview.sha256Checksum.take(16),
+                    details = "$summary from ${preview.businessName}".take(500),
+                    branchId = ""
+                )
+            ).await()
+            Result.success(summary)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/restore")
             Result.failure(e)
         }
     }

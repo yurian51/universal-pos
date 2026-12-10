@@ -545,18 +545,44 @@ object CsvAndGcsLoader {
         }
     }
 
-    private fun buildCsvForAnalysisTable(tbl: AnalysisTableSpec): String {
-        val escCsv = { raw: String ->
-            if (raw.contains(',') || raw.contains('"') || raw.contains('\n') || raw.contains('\r')) {
-                "\"" + raw.replace("\"", "\"\"") + "\""
-            } else {
-                raw
-            }
+    fun buildSafeCsvFileName(rawTitle: String, fallback: String = "analyzed_table"): String {
+        val withoutExt = rawTitle.trim().replace(Regex("\\.csv$", RegexOption.IGNORE_CASE), "")
+        val slug = withoutExt.lowercase(Locale.ROOT)
+            .replace(Regex("[^a-z0-9]+"), "_")
+            .trim('_')
+            .ifBlank { fallback }
+        return "$slug.csv"
+    }
+
+    fun buildCsvForAnalysisTable(tbl: AnalysisTableSpec): String =
+        buildCsvText(tbl.headers, tbl.rows)
+
+    fun buildCsvForAnalystTable(tbl: AnalystTable): String =
+        buildCsvText(tbl.headers, tbl.rows)
+
+    fun sanitizeCsvCell(raw: String): String {
+        val trimmedLeading = raw.trimStart()
+        val firstNonBlank = trimmedLeading.firstOrNull()
+        val isPlainNegativeNumber = trimmedLeading.matches(Regex("^-[0-9]+(\\.[0-9]+)?$"))
+        val startsWithControlTrigger = raw.firstOrNull()?.let { it == '\t' || it == '\r' } == true
+        val startsWithFormula = startsWithControlTrigger ||
+            (firstNonBlank != null &&
+                (firstNonBlank in setOf('=', '+', '@') || (firstNonBlank == '-' && !isPlainNegativeNumber)))
+        val safe = if (startsWithFormula) "'$raw" else raw
+        return if (safe.contains(',') || safe.contains('"') || safe.contains('\n') || safe.contains('\r')) {
+            "\"" + safe.replace("\"", "\"\"") + "\""
+        } else {
+            safe
         }
+    }
+
+    private fun buildCsvText(headers: List<String>, rows: List<List<String>>): String {
         return buildString {
-            appendLine(tbl.headers.joinToString(",", transform = escCsv))
-            tbl.rows.forEach { r ->
-                appendLine(r.joinToString(",", transform = escCsv))
+            if (headers.isNotEmpty()) {
+                appendLine(headers.joinToString(",", transform = ::sanitizeCsvCell))
+            }
+            rows.forEach { r ->
+                appendLine(r.joinToString(",", transform = ::sanitizeCsvCell))
             }
         }
     }

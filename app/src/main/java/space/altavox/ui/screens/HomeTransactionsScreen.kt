@@ -17,9 +17,11 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -101,6 +103,27 @@ private enum class HomeTxFilter(val label: String) {
     OVERDUE("Overdue")
 }
 
+internal enum class HomeTxPaymentFilter(val label: String) {
+    ALL("Any payment"),
+    PAID("Paid"),
+    PARTIAL("Partial"),
+    UNPAID("Unpaid")
+}
+
+internal fun saleMatchesPaymentFilter(sale: Sale, balanceDueMinor: Long, filter: HomeTxPaymentFilter): Boolean = when (filter) {
+    HomeTxPaymentFilter.ALL -> true
+    HomeTxPaymentFilter.PAID -> !sale.status.equals("VOIDED", true) && balanceDueMinor <= 0L
+    HomeTxPaymentFilter.PARTIAL -> !sale.status.equals("VOIDED", true) && balanceDueMinor > 0L && sale.paidMinor > 0L
+    HomeTxPaymentFilter.UNPAID -> !sale.status.equals("VOIDED", true) && balanceDueMinor > 0L && sale.paidMinor <= 0L
+}
+
+internal fun purchaseMatchesPaymentFilter(purchase: PurchaseOrder, filter: HomeTxPaymentFilter): Boolean = when (filter) {
+    HomeTxPaymentFilter.ALL -> true
+    HomeTxPaymentFilter.PAID -> purchase.balanceMinor <= 0L
+    HomeTxPaymentFilter.PARTIAL -> purchase.balanceMinor > 0L && purchase.balanceMinor < purchase.totalCostMinor
+    HomeTxPaymentFilter.UNPAID -> purchase.balanceMinor > 0L && purchase.balanceMinor >= purchase.totalCostMinor
+}
+
 private sealed class UnifiedTxRow(val sortSeconds: Long) {
     data class SaleRow(val sale: Sale, val balanceDueMinor: Long, val isOverdue: Boolean) :
         UnifiedTxRow(sale.createdAt?.seconds ?: 0L)
@@ -140,6 +163,7 @@ fun HomeTransactionsScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
     var typeFilter by remember { mutableStateOf(HomeTxFilter.ALL) }
+    var paymentFilter by remember { mutableStateOf(HomeTxPaymentFilter.ALL) }
     var showAddTxMenu by remember { mutableStateOf(false) }
     var showExpenseDialog by remember { mutableStateOf(false) }
     var paymentPromptSale by remember { mutableStateOf<Sale?>(null) }
@@ -160,7 +184,17 @@ fun HomeTransactionsScreen(
         (saleRows + poRows + expRows).sortedByDescending { it.sortSeconds }
     }
 
-    val filteredRows = remember(unifiedRows, searchQuery, typeFilter) {
+    val reportableSales = remember(state.sales) { state.sales.filterNot { it.status.equals("VOIDED", ignoreCase = true) } }
+    val grossSalesMinor = remember(reportableSales) { reportableSales.sumOf { it.totalMinor.coerceAtLeast(0L) } }
+    val expensesMinor = remember(state.expenses) { state.expenses.sumOf { it.amountMinor.coerceAtLeast(0L) } }
+    val receivableMinor = remember(reportableSales) {
+        reportableSales.sumOf { (it.totalMinor - it.paidMinor).coerceAtLeast(it.dueAmountMinor).coerceAtLeast(0L) }
+    }
+    val receivableCount = remember(reportableSales) {
+        reportableSales.count { (it.totalMinor - it.paidMinor).coerceAtLeast(it.dueAmountMinor) > 0L }
+    }
+
+    val filteredRows = remember(unifiedRows, searchQuery, typeFilter, paymentFilter, currency) {
         val q = searchQuery.trim()
         unifiedRows.filter { row ->
             val matchesType = when (typeFilter) {
@@ -172,18 +206,39 @@ fun HomeTransactionsScreen(
                     (row is UnifiedTxRow.PurchaseRow && row.isOverdue)
             }
             if (!matchesType) return@filter false
+
+            val matchesPayment = when (row) {
+                is UnifiedTxRow.SaleRow -> saleMatchesPaymentFilter(row.sale, row.balanceDueMinor, paymentFilter)
+                is UnifiedTxRow.PurchaseRow -> purchaseMatchesPaymentFilter(row.po, paymentFilter)
+                is UnifiedTxRow.ExpenseRow -> paymentFilter == HomeTxPaymentFilter.ALL
+            }
+            if (!matchesPayment) return@filter false
             if (q.isBlank()) return@filter true
             when (row) {
-                is UnifiedTxRow.SaleRow -> row.sale.receiptNumber.contains(q, true) ||
-                    row.sale.customerName.contains(q, true) ||
-                    row.sale.paymentSummary.contains(q, true)
-                is UnifiedTxRow.PurchaseRow -> row.po.poNumber.contains(q, true) ||
-                    row.po.supplierName.contains(q, true) ||
-                    row.po.invoiceNumber.contains(q, true)
-                is UnifiedTxRow.ExpenseRow -> row.expense.title.contains(q, true) ||
-                    row.expense.category.contains(q, true) ||
-                    row.expense.firmName.contains(q, true) ||
-                    row.expense.expenseNumber.contains(q, true)
+                is UnifiedTxRow.SaleRow -> {
+                    val s = row.sale
+                    s.id.contains(q, true) || s.receiptNumber.contains(q, true) ||
+                        s.customerName.contains(q, true) || s.customerPhone.contains(q, true) ||
+                        s.cashierName.contains(q, true) || s.paymentSummary.contains(q, true) ||
+                        s.status.contains(q, true) || s.syncStatus.contains(q, true) ||
+                        s.totalMinor.toString().contains(q, true) ||
+                        MoneyFormatter.format(s.totalMinor, currency).contains(q, true)
+                }
+                is UnifiedTxRow.PurchaseRow -> {
+                    val p = row.po
+                    p.id.contains(q, true) || p.poNumber.contains(q, true) ||
+                        p.supplierName.contains(q, true) || p.invoiceNumber.contains(q, true) ||
+                        p.status.contains(q, true) || p.totalCostMinor.toString().contains(q, true) ||
+                        MoneyFormatter.format(p.totalCostMinor, currency).contains(q, true)
+                }
+                is UnifiedTxRow.ExpenseRow -> {
+                    val e = row.expense
+                    e.id.contains(q, true) || e.title.contains(q, true) ||
+                        e.category.contains(q, true) || e.firmName.contains(q, true) ||
+                        e.expenseNumber.contains(q, true) || e.paymentMethod.contains(q, true) ||
+                        e.amountMinor.toString().contains(q, true) ||
+                        MoneyFormatter.format(e.amountMinor, currency).contains(q, true)
+                }
             }
         }
     }
@@ -247,12 +302,44 @@ fun HomeTransactionsScreen(
                     ) {
                         selectedTab = 0
                         typeFilter = HomeTxFilter.ALL
+                        paymentFilter = HomeTxPaymentFilter.ALL
                         searchQuery = ""
                     }
                 }
             }
 
             if (selectedTab == 0) {
+                // Live, data-derived financial pulse. No demo or synthetic figures.
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    item {
+                        TransactionMetricCard(
+                            label = "Gross sales",
+                            value = MoneyFormatter.format(grossSalesMinor, currency),
+                            detail = "${reportableSales.size} invoices",
+                            modifier = Modifier.width(156.dp).testTag("home_metric_gross_sales")
+                        )
+                    }
+                    item {
+                        TransactionMetricCard(
+                            label = "Expenses",
+                            value = MoneyFormatter.format(expensesMinor, currency),
+                            detail = "${state.expenses.size} entries",
+                            modifier = Modifier.width(156.dp).testTag("home_metric_expenses")
+                        )
+                    }
+                    item {
+                        TransactionMetricCard(
+                            label = "Receivable",
+                            value = MoneyFormatter.format(receivableMinor, currency),
+                            detail = "${receivableCount} open",
+                            modifier = Modifier.width(156.dp).testTag("home_metric_receivables")
+                        )
+                    }
+                }
+
                 Column(
                     modifier = Modifier.padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -307,6 +394,46 @@ fun HomeTransactionsScreen(
                             )
                         }
                     }
+                    val paymentCounts = remember(unifiedRows) {
+                        val payableRows = unifiedRows.filter {
+                            it !is UnifiedTxRow.ExpenseRow &&
+                                !(it is UnifiedTxRow.SaleRow && it.sale.status.equals("VOIDED", ignoreCase = true))
+                        }
+                        mapOf(
+                            HomeTxPaymentFilter.ALL to payableRows.size,
+                            HomeTxPaymentFilter.PAID to payableRows.count {
+                                when (it) {
+                                    is UnifiedTxRow.SaleRow -> saleMatchesPaymentFilter(it.sale, it.balanceDueMinor, HomeTxPaymentFilter.PAID)
+                                    is UnifiedTxRow.PurchaseRow -> purchaseMatchesPaymentFilter(it.po, HomeTxPaymentFilter.PAID)
+                                    is UnifiedTxRow.ExpenseRow -> false
+                                }
+                            },
+                            HomeTxPaymentFilter.PARTIAL to payableRows.count {
+                                when (it) {
+                                    is UnifiedTxRow.SaleRow -> saleMatchesPaymentFilter(it.sale, it.balanceDueMinor, HomeTxPaymentFilter.PARTIAL)
+                                    is UnifiedTxRow.PurchaseRow -> purchaseMatchesPaymentFilter(it.po, HomeTxPaymentFilter.PARTIAL)
+                                    is UnifiedTxRow.ExpenseRow -> false
+                                }
+                            },
+                            HomeTxPaymentFilter.UNPAID to payableRows.count {
+                                when (it) {
+                                    is UnifiedTxRow.SaleRow -> saleMatchesPaymentFilter(it.sale, it.balanceDueMinor, HomeTxPaymentFilter.UNPAID)
+                                    is UnifiedTxRow.PurchaseRow -> purchaseMatchesPaymentFilter(it.po, HomeTxPaymentFilter.UNPAID)
+                                    is UnifiedTxRow.ExpenseRow -> false
+                                }
+                            }
+                        )
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(HomeTxPaymentFilter.entries) { f ->
+                            FilterChip(
+                                selected = paymentFilter == f,
+                                onClick = { paymentFilter = f },
+                                label = { Text("${f.label} (${paymentCounts[f] ?: 0})") },
+                                modifier = Modifier.testTag("home_payment_filter_${f.name.lowercase()}")
+                            )
+                        }
+                    }
                 }
 
                 LazyColumn(
@@ -314,6 +441,66 @@ fun HomeTransactionsScreen(
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 92.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    if (state.incomingInvitations.isNotEmpty()) {
+                        item(key = "incoming_staff_invitations_card") {
+                            val sw = state.language == "sw"
+                            Card(
+                                modifier = Modifier.fillMaxWidth().testTag("home_incoming_invitations_card"),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                            ) {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = if (sw) {
+                                            "Mialiko ya Biashara (${state.incomingInvitations.size})"
+                                        } else {
+                                            "Pending Workspace Invitations (${state.incomingInvitations.size})"
+                                        },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    state.incomingInvitations.forEach { inv ->
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.surface,
+                                            border = BorderStroke(1.dp, posColors.border),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Text(inv.businessName.ifBlank { inv.businessId }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                                    Text(
+                                                        if (sw) "Nafasi: ${inv.role} · Kutoka kwa ${inv.invitedByName}" else "Role: ${inv.role} · Invited by ${inv.invitedByName}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = posColors.mutedText
+                                                    )
+                                                }
+                                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    OutlinedButton(
+                                                        onClick = { viewModel.declineIncomingInvitation(inv) },
+                                                        modifier = Modifier.testTag("decline_invite_${inv.id}")
+                                                    ) {
+                                                        Text(if (sw) "Kataa" else "Decline")
+                                                    }
+                                                    Button(
+                                                        onClick = { viewModel.acceptIncomingInvitation(inv) },
+                                                        modifier = Modifier.testTag("accept_invite_${inv.id}")
+                                                    ) {
+                                                        Text(if (sw) "Kubali" else "Accept")
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if (filteredRows.isEmpty()) {
                         item {
                             Card(
@@ -619,6 +806,37 @@ fun HomeTransactionsScreen(
 }
 
 @Composable
+private fun TransactionMetricCard(
+    label: String,
+    value: String,
+    detail: String,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.62f)),
+        border = BorderStroke(1.dp, LocalPosColors.current.border)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(label, style = MaterialTheme.typography.labelSmall, color = LocalPosColors.current.mutedText, maxLines = 1)
+            Text(
+                value,
+                style = MaterialTheme.typography.bodyMedium,
+                fontFamily = JetBrainsMonoFamily,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(detail, style = MaterialTheme.typography.labelSmall, color = LocalPosColors.current.mutedText, maxLines = 1)
+        }
+    }
+}
+
+@Composable
 private fun QuickActionTile(
     label: String,
     icon: ImageVector,
@@ -707,11 +925,25 @@ private fun SaleTransactionCard(
                         color = posColors.mutedText
                     )
                 }
-                TxTypeBadge(
-                    label = if (isOverdue) "OVERDUE" else "SALE",
-                    bg = if (isOverdue) posColors.dangerContainer else posColors.successContainer,
-                    fg = if (isOverdue) posColors.danger else posColors.success
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val isVoided = sale.status.equals("VOIDED", ignoreCase = true)
+                    TxTypeBadge(
+                        label = if (isVoided) "VOIDED" else if (isOverdue) "OVERDUE" else "SALE",
+                        bg = if (isVoided) posColors.border else if (isOverdue) posColors.dangerContainer else posColors.successContainer,
+                        fg = if (isVoided) posColors.mutedText else if (isOverdue) posColors.danger else posColors.success
+                    )
+                    val paymentLabel = when {
+                        balanceDueMinor <= 0L -> "PAID"
+                        sale.paidMinor > 0L -> "PARTIAL"
+                        else -> "UNPAID"
+                    }
+                    val paymentColor = when (paymentLabel) {
+                        "PAID" -> posColors.success
+                        "PARTIAL" -> posColors.warning
+                        else -> posColors.danger
+                    }
+                    TxTypeBadge(label = paymentLabel, bg = paymentColor.copy(alpha = 0.13f), fg = paymentColor)
+                }
             }
             if (sale.dueDateIso.isNotBlank()) {
                 Text("Due Date: ${sale.dueDateIso}", style = MaterialTheme.typography.labelSmall, color = if (isOverdue) posColors.danger else posColors.mutedText)
@@ -734,7 +966,16 @@ private fun SaleTransactionCard(
             }
             HorizontalDivider(color = posColors.border)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(sale.paymentSummary.ifBlank { sale.status }, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(sale.paymentSummary.ifBlank { sale.status }, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        "${sale.items.size} item${if (sale.items.size == 1) "" else "s"}${sale.cashierName.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = posColors.mutedText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onPrint) { Icon(Icons.Filled.Print, contentDescription = "Print invoice") }
                     Box {
@@ -770,13 +1011,22 @@ private fun SaleTransactionCard(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(if (isSwahili) "Chagua muonekano wa risiti kwanza" else "Choose the receipt layout first")
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        if (isSwahili) "Gusa muundo wa kuona chini, kisha chagua PDF, PNG au JPG." else "Tap a visual layout below, then choose PDF, PNG or JPG.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = LocalPosColors.current.mutedText
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         UniversalInvoiceTemplateStyle.entries.forEach { style ->
-                            FilterChip(
+                            TemplateWireframeCard(
+                                style = style,
                                 selected = selectedTemplateStyle == style,
+                                accentColor = MaterialTheme.colorScheme.primary,
+                                isSw = isSwahili,
                                 onClick = { selectedTemplateStyle = style },
-                                label = { Text(if (isSwahili) style.swahiliName else style.displayName) },
-                                modifier = Modifier.testTag("share_template_${style.code}")
                             )
                         }
                     }

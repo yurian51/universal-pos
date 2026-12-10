@@ -13,6 +13,8 @@ const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
 const ALICE_UID = "alice_owner_123";
 const BOB_UID = "bob_rival_456";
 const CASHIER_UID = "carol_cashier_789";
+const STAFF_MANAGER_UID = "dave_staff_manager_321";
+const STAFF_TARGET_UID = "erin_staff_654";
 const DM_MANAGER_UID = "dm_manager_321";
 const NO_CHAT_UID = "no_chat_staff_654";
 
@@ -349,7 +351,11 @@ test("Unverified email accounts cannot access Firestore", async () => {
   await assertFails(
     unverifiedDb.collection("users").doc(ALICE_UID).set({
       userId: ALICE_UID,
+      displayName: "Alice Owner",
       email: "alice@karibu.co.tz",
+      language: "en",
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
     })
   );
 });
@@ -585,6 +591,122 @@ test("Non-owner staff cannot self-assign or escalate role in members collection"
   );
 });
 
+test("Employee managers cannot self-escalate or grant permissions they do not hold", async () => {
+  const memberUids = [ALICE_UID, STAFF_MANAGER_UID, STAFF_TARGET_UID];
+  await seedBusiness("biz_1", memberUids);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const members = ctx.firestore().collection("businesses").doc("biz_1").collection("members");
+    const timestamps = { createdAt: nowTs(), updatedAt: nowTs() };
+    await members.doc(STAFF_MANAGER_UID).set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids,
+      userId: STAFF_MANAGER_UID,
+      displayName: "Dave Manager",
+      email: "dave@karibu.co.tz",
+      role: "MANAGER",
+      branchId: "br_1",
+      permissions: ["MANAGE_EMPLOYEES", "VIEW_SALES"],
+      isActive: true,
+      ...timestamps,
+    });
+    await members.doc(STAFF_TARGET_UID).set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids,
+      userId: STAFF_TARGET_UID,
+      displayName: "Erin Staff",
+      email: "erin@karibu.co.tz",
+      role: "CASHIER",
+      branchId: "br_1",
+      permissions: ["VIEW_SALES"],
+      isActive: true,
+      ...timestamps,
+    });
+  });
+
+  const managerDb = verifiedAuthContext(STAFF_MANAGER_UID).firestore();
+  const members = managerDb.collection("businesses").doc("biz_1").collection("members");
+  await assertFails(
+    members.doc(STAFF_MANAGER_UID).update({
+      permissions: ["MANAGE_EMPLOYEES", "ACCESS_FINANCIALS", "PROCESS_REFUNDS"],
+      updatedAt: nowTs(),
+    })
+  );
+  await assertSucceeds(
+    members.doc(STAFF_MANAGER_UID).update({
+      displayName: "Dave Updated",
+      updatedAt: nowTs(),
+    })
+  );
+  await assertFails(
+    members.doc(STAFF_MANAGER_UID).update({
+      role: "FINANCE_MANAGER",
+      updatedAt: nowTs(),
+    })
+  );
+  await assertFails(
+    members.doc(STAFF_TARGET_UID).update({
+      permissions: ["VIEW_SALES", "ACCESS_FINANCIALS"],
+      updatedAt: nowTs(),
+    })
+  );
+  await assertSucceeds(
+    members.doc(STAFF_TARGET_UID).update({
+      displayName: "Erin Updated",
+      updatedAt: nowTs(),
+    })
+  );
+  await assertSucceeds(
+    members.doc("allowed_new_staff").set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [...memberUids, "allowed_new_staff"],
+      userId: "allowed_new_staff",
+      displayName: "New Cashier",
+      email: "new@karibu.co.tz",
+      role: "CASHIER",
+      branchId: "br_1",
+      permissions: ["VIEW_SALES"],
+      isActive: true,
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    })
+  );
+  await assertFails(
+    members.doc("unauthorized_finance_staff").set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [...memberUids, "unauthorized_finance_staff"],
+      userId: "unauthorized_finance_staff",
+      displayName: "Finance Staff",
+      email: "finance@karibu.co.tz",
+      role: "CASHIER",
+      branchId: "br_1",
+      permissions: ["ACCESS_FINANCIALS"],
+      isActive: true,
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    })
+  );
+  await assertFails(
+    members.doc("empty_default_role").set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [...memberUids, "empty_default_role"],
+      userId: "empty_default_role",
+      displayName: "Empty Role",
+      email: "empty@karibu.co.tz",
+      role: "MANAGER",
+      branchId: "br_1",
+      permissions: [],
+      isActive: true,
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    })
+  );
+});
+
 // 7. Financial Integrity: Completed sales cannot be deleted or tampered with, only refunded by authorized role
 test("Completed sale cannot be deleted or edited arbitrarily, and refund requires PROCESS_REFUNDS permission", async () => {
   await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
@@ -659,7 +781,7 @@ test("Completed sale cannot be deleted or edited arbitrarily, and refund require
     businessId: "biz_1", ownerId: ALICE_UID, memberUids: [ALICE_UID, CASHIER_UID],
     saleId: "sale_001", receiptNumber: "RCP-2026-0001", branchId: "branch_main",
     processedByUid: ALICE_UID, reason: "Customer return", amountMinor: 11800,
-    isExchange: false, createdAt: nowTs(),
+    isExchange: false, cumulativeReturnedItems: [], createdAt: nowTs(),
   };
   await assertFails(refundRef.set(refund));
   await assertFails(ownerSaleRef.update({ status: "REFUNDED", refundedMinor: 11800, lastRefundId: "refund_001", updatedAt: nowTs() }));
@@ -667,6 +789,10 @@ test("Completed sale cannot be deleted or edited arbitrarily, and refund require
   badBatch.set(refundRef, { ...refund, amountMinor: 11799 });
   badBatch.update(ownerSaleRef, { status: "REFUNDED", refundedMinor: 11800, lastRefundId: "refund_001", updatedAt: nowTs() });
   await assertFails(badBatch.commit());
+  const invalidReturnHistoryBatch = aliceDb.batch();
+  invalidReturnHistoryBatch.set(refundRef, { ...refund, cumulativeReturnedItems: "invalid" });
+  invalidReturnHistoryBatch.update(ownerSaleRef, { status: "REFUNDED", refundedMinor: 11800, lastRefundId: "refund_001", updatedAt: nowTs() });
+  await assertFails(invalidReturnHistoryBatch.commit());
   const batch = aliceDb.batch();
   batch.set(refundRef, refund);
   batch.update(ownerSaleRef, { status: "REFUNDED", refundedMinor: 11800, lastRefundId: "refund_001", updatedAt: nowTs() });
@@ -1317,6 +1443,23 @@ test("Engine collections enforce tenant isolation, RBAC permissions, and immutab
       updatedAt: nowTs(),
     })
   );
+  const mutePreferenceRef = cashierDb.collection("users").doc(CASHIER_UID)
+    .collection("conversation_preferences").doc("mute_ch_general");
+  await assertSucceeds(mutePreferenceRef.set({
+    userId: CASHIER_UID,
+    businessId: "biz_1",
+    conversationId: "ch_general",
+    isMuted: true,
+    updatedAt: nowTs(),
+  }));
+  await assertSucceeds(mutePreferenceRef.update({ isMuted: false, updatedAt: nowTs() }));
+  await assertSucceeds(
+    cashierDb.collection("users").doc(CASHIER_UID).collection("conversation_preferences")
+      .where("businessId", "==", "biz_1").get()
+  );
+  await assertFails(bobDb.collection("users").doc(CASHIER_UID)
+    .collection("conversation_preferences").doc("mute_ch_general").get());
+  await assertFails(mutePreferenceRef.update({ conversationId: "ch_other", updatedAt: nowTs() }));
   const msgRef = aliceDb.collection("businesses").doc("biz_1").collection("team_messages").doc("msg_1");
   await assertSucceeds(
     msgRef.set({
@@ -1711,7 +1854,7 @@ test("Owner can update invoice template settings and manage loan_accounts with s
     })
   );
 
-  // Full 41-field PosRepository.updateBusinessSettings() payload by owner must succeed
+  // Full settings payload by owner must remain writable through the validated business rules.
   await assertSucceeds(
     aliceDb.collection("businesses").doc("biz_1").update({
       name: "Karibu Mart Ltd",
@@ -1737,6 +1880,7 @@ test("Owner can update invoice template settings and manage loan_accounts with s
       receiptFooter: "Asante kwa kutuunga mkono",
       showLogoOnReceipt: true,
       showQrOnReceipt: true,
+      showLogoOnQr: true,
       receiptQrSize: "COMPACT",
       printerWidthMm: 80,
       invoiceTemplateStyle: "EXECUTIVE_SIDEBAR",
@@ -2692,7 +2836,11 @@ test("Platform Super Admin can read cross-tenant businesses and publish global a
   const adminDb = testEnv.authenticatedContext(adminUid, {
     email: "altavoxtechnologies@gmail.com",
     email_verified: true,
-    platform_admin: true,
+    firebase: { sign_in_provider: "google.com" },
+  }).firestore();
+  const secondAdminDb = testEnv.authenticatedContext("super_admin_uid_2", {
+    email: "yurianarshad@gmail.com",
+    email_verified: true,
     firebase: { sign_in_provider: "google.com" },
   }).firestore();
   const unverifiedAdminDb = testEnv.authenticatedContext("super_admin_unverified", {
@@ -2707,7 +2855,7 @@ test("Platform Super Admin can read cross-tenant businesses and publish global a
     firebase: { sign_in_provider: "password" },
   }).firestore();
 
-  // A platform claim is not a tenant role: even a seeded legacy tenant-role record must not elevate access.
+  // A platform admin is not a tenant role: even a seeded legacy tenant-role record must not elevate access.
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
     await db.collection("businesses").doc("biz_1").update({ memberUids: [ALICE_UID, CASHIER_UID] });
@@ -2720,9 +2868,11 @@ test("Platform Super Admin can read cross-tenant businesses and publish global a
   });
   await assertFails(adminDb.collection("businesses").doc("biz_1").collection("products").get());
 
-  // Verified platform admin can list/get the business directory only
+  // Both verified Google platform admin emails can list/get the business directory only
   await assertSucceeds(adminDb.collection("businesses").get());
   await assertSucceeds(adminDb.collection("businesses").doc("biz_1").get());
+  await assertSucceeds(secondAdminDb.collection("businesses").get());
+  await assertSucceeds(secondAdminDb.collection("businesses").doc("biz_1").get());
 
   // Verified platform admin gets no tenant operational data without membership
   await assertFails(adminDb.collection("businesses").doc("biz_1").collection("products").get());
@@ -2733,14 +2883,23 @@ test("Platform Super Admin can read cross-tenant businesses and publish global a
   await assertFails(unverifiedAdminDb.collection("businesses").get());
   await assertFails(unverifiedAdminDb.collection("businesses").doc("biz_1").get());
 
-  // A matching admin email without the platform_admin claim gets no cross-tenant access
-  const emailOnlyDb = testEnv.authenticatedContext("email_only_admin", {
-    email: "altavoxtechnologies@gmail.com",
+  // Non-allowlisted email even with platform_admin custom claim gets no cross-tenant access
+  const otherClaimAdminDb = testEnv.authenticatedContext("other_claim_admin", {
+    email: "intruder@gmail.com",
     email_verified: true,
+    platform_admin: true,
     firebase: { sign_in_provider: "google.com" },
   }).firestore();
-  await assertFails(emailOnlyDb.collection("businesses").get());
-  await assertFails(emailOnlyDb.collection("businesses").doc("biz_1").collection("products").get());
+  await assertFails(otherClaimAdminDb.collection("businesses").get());
+  await assertFails(otherClaimAdminDb.collection("businesses").doc("biz_1").collection("products").get());
+
+  // Non-Google password provider with admin email is also rejected
+  const passwordAdminDb = testEnv.authenticatedContext("password_admin", {
+    email: "altavoxtechnologies@gmail.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  }).firestore();
+  await assertFails(passwordAdminDb.collection("businesses").get());
 
   // Private DMs remain hidden even from platform admins
   await assertFails(adminDb.collection("businesses").doc("biz_1").collection("conversations").doc("dm_secret").get());
@@ -2936,4 +3095,499 @@ test("Signed-in users can read /platform_releases/android while only verified pl
   }));
   await assertFails(regularDb.collection("platform_releases").doc("android").delete());
 });
+
+test("platform admins can update only tenant entitlements and append audit logs", async () => {
+  await seedBusiness("biz_1", [ALICE_UID]);
+  const adminUid = "entitlement_admin_123";
+  const adminDb = testEnv.authenticatedContext(adminUid, {
+    email: "yurianarshad@gmail.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "google.com" },
+  }).firestore();
+  const ownerDb = verifiedAuthContext(ALICE_UID).firestore();
+  const businessRef = adminDb.collection("businesses").doc("biz_1");
+
+  await assertSucceeds(businessRef.update({
+    subscriptionTier: "ENTERPRISE",
+    isSuspended: true,
+    enableHrPayroll: true,
+    enableAssets: true,
+    enableFleet: false,
+    enableProjects: true,
+    enableQuality: false,
+    enableManufacturingBom: true,
+    updatedAt: nowTs(),
+  }));
+  await assertFails(businessRef.update({ name: "Changed by platform admin", updatedAt: nowTs() }));
+  await assertFails(ownerDb.collection("businesses").doc("biz_1").update({
+    subscriptionTier: "FREE",
+    updatedAt: nowTs(),
+  }));
+
+  await assertSucceeds(
+    businessRef.collection("audit_logs").doc("admin_entitlement_change").set({
+      businessId: "biz_1",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID],
+      actorUid: adminUid,
+      actorName: "Platform Admin",
+      actorRole: "PLATFORM_SUPER_ADMIN",
+      action: "UPDATE_TENANT_ENTITLEMENTS",
+      entityType: "BUSINESS",
+      entityId: "biz_1",
+      details: "Updated tenant entitlements",
+      branchId: "",
+      createdAt: nowTs(),
+    })
+  );
+});
+
+test("only verified Email, Phone Auth, and Google Sign-In satisfy isSignedIn while unverified password and removed OAuth providers are blocked", async () => {
+  await seedBusiness("biz_1", [ALICE_UID]);
+
+  const verifiedPasswordDb = testEnv.authenticatedContext(ALICE_UID, {
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  }).firestore();
+  await assertSucceeds(verifiedPasswordDb.collection("businesses").doc("biz_1").get());
+
+  const googleDb = testEnv.authenticatedContext(ALICE_UID, {
+    email_verified: false,
+    firebase: { sign_in_provider: "google.com" },
+  }).firestore();
+  await assertSucceeds(googleDb.collection("businesses").doc("biz_1").get());
+
+  const phoneDb = testEnv.authenticatedContext(ALICE_UID, {
+    email_verified: false,
+    phone_number: "+255712345678",
+    firebase: { sign_in_provider: "phone" },
+  }).firestore();
+  await assertSucceeds(phoneDb.collection("businesses").doc("biz_1").get());
+
+  const unverifiedPasswordDb = testEnv.authenticatedContext(ALICE_UID, {
+    email_verified: false,
+    firebase: { sign_in_provider: "password" },
+  }).firestore();
+  await assertFails(unverifiedPasswordDb.collection("businesses").doc("biz_1").get());
+
+  for (const removedProvider of ["github.com", "facebook.com", "microsoft.com", "apple.com", "twitter.com"]) {
+    const removedDb = testEnv.authenticatedContext(ALICE_UID, {
+      email_verified: false,
+      firebase: { sign_in_provider: removedProvider },
+    }).firestore();
+    await assertFails(removedDb.collection("businesses").doc("biz_1").get());
+  }
+});
+
+test("ERP HR, Payroll, Assets, Fleet, Projects, Quality, and Vault collections enforce tenant isolation and RBAC", async () => {
+  const members = [ALICE_UID, CASHIER_UID];
+  await seedBusiness("biz_1", members);
+  await seedBusiness("biz_other", [BOB_UID]);
+
+  const ownerDb = verifiedAuthContext(ALICE_UID).firestore();
+  const cashierDb = verifiedAuthContext(CASHIER_UID).firestore();
+  const rivalDb = verifiedAuthContext(BOB_UID).firestore();
+  const ownerBiz = ownerDb.collection("businesses").doc("biz_1");
+  const cashierBiz = cashierDb.collection("businesses").doc("biz_1");
+  const rivalBiz = rivalDb.collection("businesses").doc("biz_1");
+
+  const tenantFields = {
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: members,
+  };
+
+  // Employees
+  await assertSucceeds(ownerBiz.collection("employees").doc("emp_1").set({
+    ...tenantFields,
+    staffUid: CASHIER_UID,
+    employeeCode: "EMP-001",
+    fullName: "Carol Cashier",
+    phone: "+255711111111",
+    email: "carol@karibu.co.tz",
+    department: "Sales",
+    jobTitle: "Cashier",
+    branchId: "br_1",
+    basicSalaryMinor: 50000000,
+    allowancesMinor: 5000000,
+    tinNumber: "",
+    nssfNumber: "",
+    employmentType: "FULL_TIME",
+    isActive: true,
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+  await assertFails(cashierBiz.collection("employees").doc("emp_2").set({
+    ...tenantFields,
+    staffUid: "",
+    employeeCode: "EMP-002",
+    fullName: "Unauthorized Staff",
+    phone: "",
+    email: "",
+    department: "Sales",
+    jobTitle: "Clerk",
+    branchId: "br_1",
+    basicSalaryMinor: 100000,
+    allowancesMinor: 0,
+    tinNumber: "",
+    nssfNumber: "",
+    employmentType: "FULL_TIME",
+    isActive: true,
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+  await assertSucceeds(cashierBiz.collection("employees").where("memberUids", "array-contains", CASHIER_UID).get());
+  await assertFails(rivalBiz.collection("employees").where("memberUids", "array-contains", BOB_UID).get());
+
+  // Attendance Logs (any active member can log own attendance; immutable)
+  await assertSucceeds(cashierBiz.collection("attendance_logs").doc("att_1").set({
+    ...tenantFields,
+    employeeId: "emp_1",
+    employeeName: "Carol Cashier",
+    dateIso: "2026-12-07",
+    checkInLabel: "08:00",
+    checkOutLabel: "17:00",
+    hoursWorked: 8,
+    overtimeHours: 0,
+    status: "PRESENT",
+    notes: "On time",
+    createdByUid: CASHIER_UID,
+    createdAt: nowTs(),
+  }));
+  await assertSucceeds(cashierBiz.collection("attendance_logs").where("memberUids", "array-contains", CASHIER_UID).get());
+  await assertFails(ownerBiz.collection("attendance_logs").doc("att_1").update({ notes: "Tampered" }));
+
+  // Leave Requests (member creates PENDING; only HR/Settings/Owner approves/rejects)
+  await assertSucceeds(cashierBiz.collection("leave_requests").doc("leave_1").set({
+    ...tenantFields,
+    employeeId: "emp_1",
+    employeeName: "Carol Cashier",
+    leaveType: "ANNUAL",
+    startDateIso: "2026-12-20",
+    endDateIso: "2026-12-24",
+    daysCount: 5,
+    reason: "Family travel",
+    status: "PENDING",
+    reviewedByName: "",
+    createdByUid: CASHIER_UID,
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+  await assertFails(cashierBiz.collection("leave_requests").doc("leave_1").update({
+    status: "APPROVED",
+    reviewedByName: "Carol Cashier",
+    updatedAt: nowTs(),
+  }));
+  await assertSucceeds(ownerBiz.collection("leave_requests").doc("leave_1").update({
+    status: "APPROVED",
+    reviewedByName: "Alice Owner",
+    updatedAt: nowTs(),
+  }));
+
+  // Payroll Runs (restricted to HR/Finance/Owner; Cashier cannot list/get/create)
+  await assertSucceeds(ownerBiz.collection("payroll_runs").doc("pay_1").set({
+    ...tenantFields,
+    periodLabel: "2026-12",
+    currency: "TZS",
+    employeeCount: 1,
+    grossPayMinor: 55000000,
+    payeMinor: 3500000,
+    nssfEmployeeMinor: 5500000,
+    nssfEmployerMinor: 5500000,
+    sdlMinor: 1925000,
+    wcfMinor: 275000,
+    netPayMinor: 46000000,
+    totalEmployerCostMinor: 62700000,
+    journalEntryId: "je_pay_1",
+    status: "POSTED",
+    runByUid: ALICE_UID,
+    runByName: "Alice Owner",
+    createdAt: nowTs(),
+  }));
+  await assertSucceeds(ownerBiz.collection("payroll_runs").where("memberUids", "array-contains", ALICE_UID).get());
+  await assertFails(cashierBiz.collection("payroll_runs").where("memberUids", "array-contains", CASHIER_UID).get());
+  await assertFails(cashierBiz.collection("payroll_runs").doc("pay_1").get());
+
+  // Fixed Assets & Maintenance
+  await assertSucceeds(ownerBiz.collection("fixed_assets").doc("ast_1").set({
+    ...tenantFields,
+    assetTag: "AST-001",
+    name: "Thermal POS Printer",
+    category: "Equipment",
+    branchId: "br_1",
+    assignedToName: "Front Desk",
+    acquisitionDateIso: "2026-01-10",
+    purchaseCostMinor: 45000000,
+    salvageValueMinor: 5000000,
+    usefulLifeMonths: 36,
+    method: "STRAIGHT_LINE",
+    annualRateBps: 2500,
+    accumulatedDepreciationMinor: 0,
+    netBookValueMinor: 45000000,
+    lastDepreciatedPeriod: "",
+    status: "ACTIVE",
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+  await assertSucceeds(cashierBiz.collection("fixed_assets").where("memberUids", "array-contains", CASHIER_UID).get());
+  await assertSucceeds(cashierBiz.collection("asset_maintenance").doc("maint_1").set({
+    ...tenantFields,
+    assetId: "ast_1",
+    assetName: "Thermal POS Printer",
+    serviceDateIso: "2026-12-07",
+    description: "Cleaned print head",
+    costMinor: 1500000,
+    vendorName: "TechCare Ltd",
+    nextDueDateIso: "2027-06-07",
+    status: "COMPLETED",
+    recordedByUid: CASHIER_UID,
+    createdAt: nowTs(),
+  }));
+  await assertSucceeds(cashierBiz.collection("asset_maintenance").where("memberUids", "array-contains", CASHIER_UID).get());
+
+  // Fleet Vehicles & Logs
+  await assertSucceeds(ownerBiz.collection("fleet_vehicles").doc("veh_1").set({
+    ...tenantFields,
+    plateNumber: "T123ABC",
+    makeModel: "Toyota Hiace",
+    vehicleType: "Delivery Van",
+    branchId: "br_1",
+    driverName: "Juma Driver",
+    currentOdometerKm: 12000,
+    nextServiceOdometerKm: 17000,
+    status: "AVAILABLE",
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+  await assertSucceeds(cashierBiz.collection("fleet_vehicles").where("memberUids", "array-contains", CASHIER_UID).get());
+  await assertSucceeds(cashierBiz.collection("fleet_logs").doc("flog_1").set({
+    ...tenantFields,
+    vehicleId: "veh_1",
+    plateNumber: "T123ABC",
+    logType: "FUEL",
+    dateIso: "2026-12-07",
+    routeOrStation: "Arusha Depot",
+    distanceKm: 120,
+    fuelLiters: 18.5,
+    costMinor: 5500000,
+    notes: "Full tank",
+    recordedByUid: CASHIER_UID,
+    createdAt: nowTs(),
+  }));
+  await assertSucceeds(cashierBiz.collection("fleet_logs").where("memberUids", "array-contains", CASHIER_UID).get());
+  await assertSucceeds(cashierBiz.collection("fleet_vehicles").doc("veh_1").update({
+    currentOdometerKm: 12120,
+    nextServiceOdometerKm: 17000,
+    status: "AVAILABLE",
+    updatedAt: nowTs(),
+  }));
+
+  // Projects & Tasks
+  await assertSucceeds(ownerBiz.collection("projects").doc("prj_1").set({
+    ...tenantFields,
+    projectCode: "PRJ-01",
+    name: "Branch Fitout",
+    clientName: "Internal",
+    branchId: "br_1",
+    managerName: "Alice Owner",
+    budgetMinor: 500000000,
+    spentCostMinor: 0,
+    billedMinor: 0,
+    startDateIso: "2026-12-01",
+    dueDateIso: "2027-01-31",
+    status: "ACTIVE",
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+  await assertSucceeds(cashierBiz.collection("projects").where("memberUids", "array-contains", CASHIER_UID).get());
+  await assertSucceeds(cashierBiz.collection("project_tasks").doc("tsk_1").set({
+    ...tenantFields,
+    projectId: "prj_1",
+    title: "Install counter wiring",
+    assigneeName: "Carol Cashier",
+    estimatedCostMinor: 25000000,
+    actualCostMinor: 0,
+    dueDateIso: "2026-12-12",
+    status: "TODO",
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+  await assertSucceeds(cashierBiz.collection("project_tasks").where("memberUids", "array-contains", CASHIER_UID).get());
+
+  // Quality Inspections (create + update preserving createdAt)
+  const qcCreated = nowTs();
+  await assertSucceeds(ownerBiz.collection("quality_inspections").doc("qc_1").set({
+    ...tenantFields,
+    inspectionType: "INCOMING_GRN",
+    referenceNumber: "GRN-100",
+    productName: "A4 Paper Box",
+    inspectorName: "Alice Owner",
+    inspectedQty: 50,
+    defectQty: 0,
+    status: "PASSED",
+    findings: "All cartons intact",
+    createdByUid: ALICE_UID,
+    createdAt: qcCreated,
+    updatedAt: nowTs(),
+  }));
+  await assertSucceeds(ownerBiz.collection("quality_inspections").doc("qc_1").update({
+    status: "HOLD",
+    defectQty: 2,
+    findings: "2 cartons damp",
+    updatedAt: nowTs(),
+  }));
+  await assertSucceeds(cashierBiz.collection("quality_inspections").where("memberUids", "array-contains", CASHIER_UID).get());
+
+  // Business Vault Goals
+  await assertSucceeds(ownerBiz.collection("vault_goals").doc("vault_1").set({
+    ...tenantFields,
+    title: "TRA VAT Reserve",
+    category: "TAX_RESERVE",
+    targetAmountMinor: 100000000,
+    savedAmountMinor: 25000000,
+    unlockDateIso: "2026-12-20",
+    lockedUntilGoal: true,
+    status: "ACTIVE",
+    lastContributionMethod: "CASH",
+    notes: "Monthly VAT reserve",
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+  await assertSucceeds(cashierBiz.collection("vault_goals").where("memberUids", "array-contains", CASHIER_UID).get());
+  await assertFails(cashierBiz.collection("vault_goals").doc("vault_2").set({
+    ...tenantFields,
+    title: "Unauthorized Goal",
+    category: "CUSTOM",
+    targetAmountMinor: 100000,
+    savedAmountMinor: 0,
+    unlockDateIso: "",
+    lockedUntilGoal: false,
+    status: "ACTIVE",
+    lastContributionMethod: "CASH",
+    notes: "",
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+});
+
+test("Staff Governance invitations, user_invitations, role_templates, and devices support atomic acceptance", async () => {
+  await seedBusiness("biz_1", [ALICE_UID]);
+  const crypto = require("node:crypto");
+  const inviteeEmail = "erin.staff@karibu.co.tz";
+  const emailHash = crypto.createHash("sha256").update(inviteeEmail).digest("hex");
+
+  const ownerDb = verifiedAuthContext(ALICE_UID).firestore();
+  const erinDb = testEnv.authenticatedContext(STAFF_TARGET_UID, {
+    email: inviteeEmail,
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  }).firestore();
+  const rivalDb = verifiedAuthContext(BOB_UID).firestore();
+
+  const invitePayload = {
+    businessId: "biz_1",
+    businessName: "Karibu Mart",
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID],
+    inviteeEmail,
+    inviteeEmailHash: emailHash,
+    inviteeName: "Erin Staff",
+    role: "CASHIER",
+    branchId: "br_1",
+    permissions: ["VIEW_SALES", "CREATE_SALES"],
+    status: "PENDING",
+    invitedByUid: ALICE_UID,
+    invitedByName: "Alice Owner",
+    acceptedByUid: "",
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  };
+
+  // Owner creates business invitation + user_invitations mirror
+  await assertSucceeds(ownerDb.collection("businesses").doc("biz_1").collection("invitations").doc("inv_1").set(invitePayload));
+  await assertSucceeds(ownerDb.collection("user_invitations").doc(emailHash).collection("items").doc("inv_1").set(invitePayload));
+
+  // Role templates
+  await assertSucceeds(ownerDb.collection("businesses").doc("biz_1").collection("role_templates").doc("tpl_1").set({
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID],
+    name: "Shift Cashier",
+    description: "Front counter POS access",
+    baseRole: "CASHIER",
+    permissions: ["VIEW_SALES", "CREATE_SALES"],
+    createdByUid: ALICE_UID,
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+
+  // Invitee lists own inbox; rival cannot
+  await assertSucceeds(erinDb.collection("user_invitations").doc(emailHash).collection("items").where("inviteeEmail", "==", inviteeEmail).get());
+  await assertFails(rivalDb.collection("user_invitations").doc(emailHash).collection("items").where("inviteeEmail", "==", inviteeEmail).get());
+
+  // Invitee accepts invitation via atomic batch (invitations + user_invitations + businesses + members)
+  const batch = erinDb.batch();
+  const bizRef = erinDb.collection("businesses").doc("biz_1");
+  batch.update(bizRef.collection("invitations").doc("inv_1"), {
+    status: "ACCEPTED",
+    acceptedByUid: STAFF_TARGET_UID,
+    memberUids: [ALICE_UID, STAFF_TARGET_UID],
+    updatedAt: nowTs(),
+  });
+  batch.update(erinDb.collection("user_invitations").doc(emailHash).collection("items").doc("inv_1"), {
+    status: "ACCEPTED",
+    acceptedByUid: STAFF_TARGET_UID,
+    updatedAt: nowTs(),
+  });
+  batch.update(bizRef, {
+    memberUids: [ALICE_UID, STAFF_TARGET_UID],
+    updatedAt: nowTs(),
+  });
+  batch.set(bizRef.collection("members").doc(STAFF_TARGET_UID), {
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID, STAFF_TARGET_UID],
+    userId: STAFF_TARGET_UID,
+    displayName: "Erin Staff",
+    email: inviteeEmail,
+    role: "CASHIER",
+    branchId: "br_1",
+    permissions: ["VIEW_SALES", "CREATE_SALES"],
+    acceptedInviteId: "inv_1",
+    isActive: true,
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  });
+  await assertSucceeds(batch.commit());
+
+  // Registered devices: active member registers own device; owner revokes it
+  await assertSucceeds(erinDb.collection("businesses").doc("biz_1").collection("devices").doc("dev_erin_1").set({
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID, STAFF_TARGET_UID],
+    deviceId: "dev_erin_1",
+    deviceName: "Sunmi V2 Pro",
+    osVersion: "Android 14",
+    appVersion: "1.0.0",
+    userId: STAFF_TARGET_UID,
+    userName: "Erin Staff",
+    branchId: "br_1",
+    status: "ACTIVE",
+    isRevoked: false,
+    revokedByUid: "",
+    revokedReason: "",
+    lastActiveEpochMs: Date.now(),
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+  await assertSucceeds(erinDb.collection("businesses").doc("biz_1").collection("devices").where("memberUids", "array-contains", STAFF_TARGET_UID).get());
+  await assertSucceeds(ownerDb.collection("businesses").doc("biz_1").collection("devices").doc("dev_erin_1").update({
+    status: "REVOKED",
+    isRevoked: true,
+    revokedByUid: ALICE_UID,
+    revokedReason: "Shift ended",
+    updatedAt: nowTs(),
+  }));
+});
+
 

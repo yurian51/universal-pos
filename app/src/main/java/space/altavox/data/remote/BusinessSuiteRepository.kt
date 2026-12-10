@@ -6,6 +6,7 @@ import space.altavox.domain.model.AppNotificationRecord
 import space.altavox.domain.model.BankAccount
 import space.altavox.domain.model.BankTransaction
 import space.altavox.domain.model.Business
+import space.altavox.domain.model.BusinessVaultGoal
 import space.altavox.domain.model.GrnReceiveLineInput
 import space.altavox.domain.model.InventoryStocktake
 import space.altavox.domain.model.InventoryStocktakeLine
@@ -58,7 +59,7 @@ class BusinessSuiteRepository(
     private fun requireUserId(): String = requireUid()
 
     private val platformAdminAllowed: Boolean
-        get() = PlatformAdminSession.isPlatformAdmin
+        get() = PlatformAdminSession.isPlatformAdminFor(auth.currentUser?.uid)
 
     private fun newDocId(prefix: String): String =
         "${prefix}_${UUID.randomUUID().toString().replace("-", "").take(16)}"
@@ -116,6 +117,15 @@ class BusinessSuiteRepository(
             db.collection("businesses").document(businessId).collection("stocktakes")
                 .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
                     it.toObjects(InventoryStocktake::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+        }
+    }
+
+    fun observeVaultGoals(businessId: String): Flow<List<BusinessVaultGoal>> {
+        return safeFlow("businesses/$businessId/vault_goals") { uid ->
+            db.collection("businesses").document(businessId).collection("vault_goals")
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(BusinessVaultGoal::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 }
         }
     }
@@ -2633,6 +2643,142 @@ class BusinessSuiteRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // PesaLock Business Vault Goals (Tax, Rent, Restock, Payroll Lockbox)
+    // -------------------------------------------------------------------------
+    suspend fun saveVaultGoal(business: Business, goal: BusinessVaultGoal): Result<String> {
+        return try {
+            requireUid()
+            val cleanTitle = goal.title.trim().take(100)
+            require(cleanTitle.length >= 2) { "Vault goal title must be at least 2 characters." }
+            val cleanCategory = goal.category.trim().uppercase()
+                .takeIf { it in setOf("TAX_RESERVE", "RESTOCK", "RENT", "PAYROLL", "EMERGENCY", "CUSTOM") }
+                ?: "CUSTOM"
+            val docId = if (goal.id.isBlank()) newDocId("vault") else sanitizeId(goal.id)
+            val ref = db.collection("businesses").document(business.id).collection("vault_goals").document(docId)
+            val cleanTarget = goal.targetAmountMinor.coerceAtLeast(0L)
+            val cleanSaved = goal.savedAmountMinor.coerceAtLeast(0L)
+            val resolvedStatus = when {
+                goal.status in setOf("ACTIVE", "COMPLETED", "UNLOCKED") -> goal.status
+                cleanTarget > 0L && cleanSaved >= cleanTarget -> "COMPLETED"
+                else -> "ACTIVE"
+            }
+            val payload = mapOf(
+                "businessId" to business.id,
+                "ownerId" to business.ownerId,
+                "memberUids" to business.memberUids,
+                "title" to cleanTitle,
+                "category" to cleanCategory,
+                "targetAmountMinor" to cleanTarget,
+                "savedAmountMinor" to cleanSaved,
+                "unlockDateIso" to goal.unlockDateIso.trim().take(20),
+                "lockedUntilGoal" to goal.lockedUntilGoal,
+                "status" to resolvedStatus,
+                "lastContributionMethod" to goal.lastContributionMethod.ifBlank { "MPESA" }.take(40),
+                "notes" to goal.notes.trim().take(300),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (goal.id.isBlank()) {
+                ref.set(payload + ("createdAt" to FieldValue.serverTimestamp())).await()
+            } else {
+                ref.update(payload).await()
+            }
+            Result.success(docId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/vault_goals")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adjustVaultGoalBalanceAtomic(
+        business: Business,
+        goalId: String,
+        amountMinor: Long,
+        isWithdraw: Boolean,
+        method: String,
+        forceUnlock: Boolean,
+        actorName: String,
+        actorRole: String
+    ): Result<Long> {
+        return try {
+            val uid = requireUid()
+            require(amountMinor > 0L) { "Amount must be greater than zero." }
+            val cleanId = sanitizeId(goalId)
+            val bizRef = db.collection("businesses").document(business.id)
+            val goalRef = bizRef.collection("vault_goals").document(cleanId)
+            val newBalance = db.runTransaction { tx ->
+                val snap = tx.get(goalRef)
+                if (!snap.exists()) throw IllegalStateException("Vault goal not found.")
+                val curSaved = snap.getLong("savedAmountMinor") ?: 0L
+                val target = snap.getLong("targetAmountMinor") ?: 0L
+                val lockedUntilGoal = snap.getBoolean("lockedUntilGoal") == true
+                val title = snap.getString("title").orEmpty()
+                val updated = if (isWithdraw) {
+                    if (lockedUntilGoal && target > 0L && curSaved < target && !forceUnlock) {
+                        throw IllegalStateException("Vault '$title' is locked until target is reached.")
+                    }
+                    if (amountMinor > curSaved) {
+                        throw IllegalStateException("Withdrawal exceeds saved vault balance.")
+                    }
+                    curSaved - amountMinor
+                } else {
+                    curSaved + amountMinor
+                }
+                val nextStatus = when {
+                    isWithdraw && forceUnlock -> "UNLOCKED"
+                    target > 0L && updated >= target -> "COMPLETED"
+                    else -> "ACTIVE"
+                }
+                tx.update(
+                    goalRef,
+                    mapOf(
+                        "savedAmountMinor" to updated,
+                        "status" to nextStatus,
+                        "lastContributionMethod" to method.ifBlank { "MPESA" }.take(40),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    bizRef.collection("audit_logs").document(newDocId("aud")),
+                    auditMap(
+                        business = business,
+                        actorUid = uid,
+                        actorName = actorName,
+                        actorRole = actorRole,
+                        action = if (isWithdraw) "VAULT_WITHDRAW" else "VAULT_DEPOSIT",
+                        entityType = "VAULT_GOAL",
+                        entityId = cleanId,
+                        details = "${if (isWithdraw) "Withdrew" else "Deposited"} $amountMinor via $method (${title.take(60)})",
+                        branchId = ""
+                    )
+                )
+                updated
+            }.await()
+            Result.success(newBalance)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/vault_goals/$goalId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteVaultGoal(businessId: String, goalId: String): Result<Unit> {
+        return try {
+            requireUid()
+            db.collection("businesses").document(businessId)
+                .collection("vault_goals").document(sanitizeId(goalId))
+                .delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

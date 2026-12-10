@@ -301,6 +301,11 @@ class EnginesUnitTest {
         assertTrue(svg.startsWith("<svg"))
         assertTrue(svg.contains("fill=\"#000000\""))
         assertTrue(svg.contains("</svg>"))
+
+        val brandedSvg = CommerceIdentityEngine.encodeQrSvg(payload, logoBase64 = "aGVsbG8=")
+        assertTrue(brandedSvg.contains("data:image/jpeg;base64,aGVsbG8="))
+        assertTrue(brandedSvg.contains("<rect x="))
+        assertFalse(CommerceIdentityEngine.encodeQrSvg(payload, logoBase64 = "\"><script>").contains("<script>"))
     }
 
     @Test
@@ -579,5 +584,87 @@ class EnginesUnitTest {
         val spec = MarketplaceCatalogEngine.catalog.first()
         val payload = MarketplaceCatalogEngine.buildSandboxTestPayload(spec, "biz_1", null)
         assertTrue(payload.contains("\"authoritativeFinancialSettlement\": false"))
+    }
+
+    @Test
+    fun engine09_businessHealth_excludesServicesFromLowStockAndCostPenalties() {
+        val biz = sampleBusiness()
+        val catalog = listOf(
+            Product(
+                id = "p_real",
+                name = "A4 Ream",
+                sku = "PAP-001",
+                itemType = "PRODUCT",
+                purchasePriceMinor = 10_000L,
+                sellingPriceMinor = 15_000L,
+                stockQty = 20L,
+                minStockLevel = 5L,
+                isActive = true
+            ),
+            Product(
+                id = "svc_print",
+                name = "Color Printing",
+                sku = "SVC-001",
+                itemType = "SERVICE",
+                purchasePriceMinor = 0L,
+                sellingPriceMinor = 1_000L,
+                stockQty = 0L,
+                minStockLevel = 0L,
+                isActive = true
+            ),
+            Product(
+                id = "svc_bind",
+                name = "Spiral Binding",
+                sku = "SVC-002",
+                itemType = "SERVICE",
+                purchasePriceMinor = 0L,
+                sellingPriceMinor = 3_000L,
+                stockQty = 0L,
+                minStockLevel = 0L,
+                isActive = true
+            )
+        )
+        val snap = BusinessIntelligenceEngine.computeSnapshot(
+            products = catalog,
+            sales = listOf(Sale(id = "s_1", status = "COMPLETED", totalMinor = 50_000L, costOfGoodsMinor = 20_000L)),
+            expenses = emptyList(),
+            customers = emptyList(),
+            suppliers = emptyList(),
+            branches = listOf(Branch(id = "br_1", name = "HQ")),
+            currency = "TZS"
+        )
+        val eval = BusinessHealthEngine.evaluate(
+            business = biz,
+            snapshot = snap,
+            products = catalog,
+            sales = listOf(Sale(id = "s_1", status = "COMPLETED", totalMinor = 50_000L, costOfGoodsMinor = 20_000L)),
+            payments = listOf(PaymentRecord(id = "pay_1", status = "CONFIRMED")),
+            purchases = emptyList(),
+            cashSessions = listOf(CashSession(id = "cs_1", status = "CLOSED", varianceMinor = 0L)),
+            journals = listOf(JournalEntry(id = "j_1", totalDebitMinor = 50_000L, totalCreditMinor = 50_000L)),
+            offlinePendingCount = 0
+        )
+
+        val invDim = eval.dimensions.first { it.key == "INVENTORY_HEALTH" }
+        assertEquals(98, invDim.score)
+        assertTrue(invDim.evidenceSummary.contains("1 active stock SKUs (0 low/out)"))
+
+        val dqDim = eval.dimensions.first { it.key == "DATA_QUALITY" }
+        assertEquals(100, dqDim.score)
+        assertEquals("3 / 3 complete SKUs", dqDim.evidenceSummary)
+
+        val serviceOnlyEval = BusinessHealthEngine.evaluate(
+            business = biz,
+            snapshot = snap,
+            products = catalog.filter { it.isService },
+            sales = emptyList(),
+            payments = emptyList(),
+            purchases = emptyList(),
+            cashSessions = emptyList(),
+            journals = emptyList(),
+            offlinePendingCount = 0
+        )
+        val serviceOnlyInv = serviceOnlyEval.dimensions.first { it.key == "INVENTORY_HEALTH" }
+        assertNull(serviceOnlyInv.score)
     }
 }

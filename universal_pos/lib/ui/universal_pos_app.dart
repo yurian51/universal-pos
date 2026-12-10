@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'core/app_brand.dart';
 import 'core/security/rbac_guard.dart';
 import 'domain/models/pos_models.dart';
@@ -61,10 +61,14 @@ class _UniversalPosAppState extends State<UniversalPosApp> {
       theme: ThemeData(
         colorSchemeSeed: const Color(0xFF155EEF),
         useMaterial3: true,
+        visualDensity: VisualDensity.adaptivePlatformDensity,
       ),
       home: LayoutBuilder(
         builder: (context, constraints) {
           final wide = constraints.maxWidth >= 840;
+          final mobile = constraints.maxWidth < 600;
+          final primaryDestinations = PosModuleDestination.values.take(5).toList();
+          final primaryIndex = primaryDestinations.indexOf(_selected);
           final body = _selected == PosModuleDestination.posCheckout
               ? PosCheckoutScreen(
                   bridges: _bridges,
@@ -79,42 +83,63 @@ class _UniversalPosAppState extends State<UniversalPosApp> {
               title: Text('${AppBrand.appName} • ${_selected.title}'),
               actions: [
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: Center(child: Chip(label: Text(_bridges.platformLabel))),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Center(
+                    child: Chip(
+                      visualDensity: VisualDensity.compact,
+                      label: Text(
+                        _bridges.platformLabel,
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                    ),
+                  ),
                 ),
               ],
             ),
             drawer: wide
                 ? null
                 : Drawer(
-                    child: ListView(
-                      children: [
-                        const DrawerHeader(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisAlignment: MainAxisAlignment.end,
-                            children: [
-                              Text(AppBrand.appName, style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-                              Text(AppBrand.attribution),
-                            ],
+                    child: SafeArea(
+                      child: ListView(
+                        children: [
+                          const DrawerHeader(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              children: [
+                                Text(
+                                  AppBrand.appName,
+                                  style: TextStyle(
+                                    fontSize: 20,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                                Text(AppBrand.attribution),
+                              ],
+                            ),
                           ),
-                        ),
-                        ...PosModuleDestination.values.map(
-                          (dest) => ListTile(
-                            selected: dest == _selected,
-                            title: Text(dest.title),
-                            onTap: () {
-                              setState(() => _selected = dest);
-                              Navigator.pop(context);
-                            },
+                          ...PosModuleDestination.values.map(
+                            (dest) => ListTile(
+                              selected: dest == _selected,
+                              leading: Icon(
+                                dest == PosModuleDestination.posCheckout
+                                    ? Icons.point_of_sale
+                                    : Icons.apps,
+                              ),
+                              title: Text(dest.title),
+                              onTap: () {
+                                setState(() => _selected = dest);
+                                Navigator.pop(context);
+                              },
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
             body: Row(
               children: [
-                if (wide)
+                if (wide && !mobile)
                   NavigationRail(
                     selectedIndex: PosModuleDestination.values.indexOf(_selected),
                     onDestinationSelected: (idx) => setState(() => _selected = PosModuleDestination.values[idx]),
@@ -130,6 +155,43 @@ class _UniversalPosAppState extends State<UniversalPosApp> {
                 Expanded(child: body),
               ],
             ),
+            bottomNavigationBar: mobile
+                ? NavigationBar(
+                    selectedIndex: primaryIndex < 0 ? 0 : primaryIndex,
+                    onDestinationSelected: (idx) {
+                      setState(() => _selected = primaryDestinations[idx]);
+                    },
+                    destinations: primaryDestinations
+                        .map(
+                          (dest) => NavigationDestination(
+                            icon: Icon(
+                              dest == PosModuleDestination.posCheckout
+                                  ? Icons.point_of_sale_outlined
+                                  : dest == PosModuleDestination.inventory
+                                      ? Icons.inventory_2_outlined
+                                      : dest == PosModuleDestination.purchasing
+                                          ? Icons.local_shipping_outlined
+                                          : dest == PosModuleDestination.crm
+                                              ? Icons.people_outline
+                                              : Icons.account_balance_outlined,
+                            ),
+                            selectedIcon: Icon(
+                              dest == PosModuleDestination.posCheckout
+                                  ? Icons.point_of_sale
+                                  : dest == PosModuleDestination.inventory
+                                      ? Icons.inventory_2
+                                      : dest == PosModuleDestination.purchasing
+                                          ? Icons.local_shipping
+                                          : dest == PosModuleDestination.crm
+                                              ? Icons.people
+                                              : Icons.account_balance,
+                            ),
+                            label: dest.title.split(' ').first,
+                          ),
+                        )
+                        .toList(),
+                  )
+                : null,
           );
         },
       ),

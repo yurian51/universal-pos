@@ -155,8 +155,8 @@ class SeamlessReceiptPrinterController internal constructor(
     fun getConnectionStatus(): PrinterConnectionStatus = computeImmediateStatus()
 
     internal fun startMonitoring() {
-        usbPrinterUtility.startMonitoring()
-        bluetoothPrinterManager.startMonitoring()
+        usbPrinterUtility.startMonitoring(refreshImmediately = false)
+        bluetoothPrinterManager.startMonitoring(refreshImmediately = false)
     }
 
     internal fun stopMonitoring() {

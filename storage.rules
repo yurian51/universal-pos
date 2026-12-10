@@ -17,6 +17,17 @@ service firebase.storage {
       allow delete: if isVerifiedOwner(uid);
     }
 
+    // Product/service artwork is tenant-scoped to the authenticated verified owner.
+    // Download URLs are stored on catalog records; raw object access remains owner-only.
+    match /users/{uid}/businesses/{businessId}/catalog/{imageFile} {
+      allow read: if isVerifiedOwner(uid);
+      allow write: if isVerifiedOwner(uid) &&
+        request.resource != null &&
+        request.resource.size <= 2097152 &&
+        request.resource.contentType.matches('image/(jpeg|png)');
+      allow delete: if isVerifiedOwner(uid);
+    }
+
     match /users/{uid}/profile/{imageFile} {
       function isProfileAvatarFile() {
         return imageFile.matches('^avatar-[A-Za-z0-9_-]{1,80}\\.(jpg|png)$');

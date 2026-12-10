@@ -51,11 +51,10 @@ import space.altavox.data.security.PosLocalPreferences
 import space.altavox.data.security.PosPreferencesStore
 import space.altavox.domain.model.AppBrand
 import space.altavox.ui.PosViewModel
-import space.altavox.ui.WorkspaceStartupPhase
-import space.altavox.ui.resolveWorkspaceStartupPhase
+import space.altavox.ui.auth.AppCheckCoordinator
 import space.altavox.ui.auth.AuthScreen
+import space.altavox.ui.auth.AuthUiStatus
 import space.altavox.ui.auth.AuthViewModel
-import space.altavox.ui.auth.configureAppCheck
 import space.altavox.ui.navigation.PosAppScaffold
 import space.altavox.ui.screens.BusinessSetupScreen
 import space.altavox.ui.components.WorkspaceLoadingScreen
@@ -91,10 +90,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
-        configureAppCheck(this, intent)
-        val initialFirebaseReady = runCatching {
-            FirebaseApp.getApps(applicationContext).isNotEmpty() || FirebaseApp.initializeApp(applicationContext) != null
-        }.getOrDefault(false)
+        // Dispatch App Check + SharedPreferences debug secret persistence on IO so MainActivity
+        // does not stall initial SurfaceSyncGroup frame commits while Auth/Firestore await readiness.
+        AppCheckCoordinator.configureAppCheckAsync(this, intent)
         enableEdgeToEdge()
 
         setContent {
@@ -103,14 +101,7 @@ class MainActivity : ComponentActivity() {
             val prefsStore = remember(context) { PosPreferencesStore(context.applicationContext) }
             val prefs by prefsStore.preferencesFlow.collectAsStateWithLifecycle(initialValue = PosLocalPreferences())
             val systemDark = isSystemInDarkTheme()
-            val hasInternet by remember(context) { context.networkConnectivityFlow() }.collectAsStateWithLifecycle(initialValue = false)
             val isDarkTheme = prefs.darkTheme ?: systemDark
-
-            LaunchedEffect(Unit) {
-                withContext(Dispatchers.IO) {
-                    runCatching { prefsStore.ensureDeviceSessionId() }
-                }
-            }
 
             UniversalPosTheme(darkTheme = isDarkTheme) {
                 Surface(
@@ -119,8 +110,6 @@ class MainActivity : ComponentActivity() {
                 ) {
                     AppNavigation(
                         isDarkTheme = isDarkTheme,
-                        hasInternet = hasInternet,
-                        isFirebaseInitialized = initialFirebaseReady,
                         prefs = prefs,
                         prefsStore = prefsStore,
                         onWarmWorkspaceServices = {
@@ -139,7 +128,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        configureAppCheck(this, intent)
+        AppCheckCoordinator.configureAppCheckAsync(this, intent)
     }
 }
 
@@ -154,23 +143,57 @@ fun AppNavigation(
     onWarmWorkspaceServices: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    val firebaseReady = isFirebaseInitialized ?: remember(context) { FirebaseApp.getApps(context).isNotEmpty() }
-    if (!firebaseReady) {
-        MissingFirebaseConfigScreen()
-        return
+    var firebaseReady by remember(isFirebaseInitialized, context) {
+        mutableStateOf(
+            isFirebaseInitialized ?: runCatching {
+                FirebaseApp.getApps(context.applicationContext).isNotEmpty()
+            }.getOrDefault(false).let { if (it) true else null }
+        )
+    }
+    LaunchedEffect(isFirebaseInitialized, context) {
+        if (isFirebaseInitialized != null) {
+            firebaseReady = isFirebaseInitialized
+            return@LaunchedEffect
+        }
+        if (firebaseReady == true) return@LaunchedEffect
+        kotlinx.coroutines.withTimeoutOrNull(4_000L) { AppCheckCoordinator.awaitAppCheckReady() }
+        firebaseReady = withContext(Dispatchers.IO) {
+            runCatching {
+                FirebaseApp.getApps(context.applicationContext).isNotEmpty() ||
+                    FirebaseApp.initializeApp(context.applicationContext) != null
+            }.getOrDefault(false)
+        }
+    }
+    when (firebaseReady) {
+        null -> {
+            SessionCheckPlaceholder()
+            return
+        }
+        false -> {
+            MissingFirebaseConfigScreen()
+            return
+        }
+        true -> Unit
     }
     val authViewModel: AuthViewModel = hiltViewModel()
     val authState by authViewModel.uiState.collectAsStateWithLifecycle()
 
     val signedInUser = authState.currentUser
-    if (signedInUser == null) {
+    if (authState.status is AuthUiStatus.CheckingSession) {
+        SessionCheckPlaceholder()
+    } else if (signedInUser == null) {
         AuthScreen(authViewModel = authViewModel)
     } else {
         key(signedInUser.uid) {
+            val activeInternet by remember(context, hasInternet) {
+                if (hasInternet) kotlinx.coroutines.flow.flowOf(true) else context.networkConnectivityFlow()
+            }.collectAsStateWithLifecycle(initialValue = hasInternet)
             var workspaceWarm by remember(signedInUser.uid) { mutableStateOf(false) }
             LaunchedEffect(signedInUser.uid) {
                 if (!workspaceWarm) {
                     withFrameNanos { }
+                    withFrameNanos { }
+                    kotlinx.coroutines.withTimeoutOrNull(4_000L) { AppCheckCoordinator.awaitAppCheckReady() }
                     withContext(Dispatchers.IO) {
                         val appCtx = context.applicationContext
                         runCatching { AppDatabase.getInstance(appCtx) }
@@ -186,12 +209,16 @@ fun AppNavigation(
             if (!workspaceWarm) {
                 WorkspaceLoadingScreen(isSwahili = prefs.preferredLanguage == "sw")
             } else {
+                val resolvedName = signedInUser.displayName?.takeIf { it.isNotBlank() }
+                    ?: signedInUser.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
+                    ?: signedInUser.phoneNumber?.takeIf { it.isNotBlank() }
+                    ?: "Store Manager"
                 val viewModel = hiltViewModel<PosViewModel, PosViewModel.Factory>(
                     key = signedInUser.uid
                 ) { factory ->
                     factory.create(
                         currentUserId = signedInUser.uid,
-                        userDisplayName = signedInUser.displayName ?: "Store Manager",
+                        userDisplayName = resolvedName,
                         userEmail = signedInUser.email ?: ""
                     )
                 }
@@ -231,7 +258,7 @@ fun AppNavigation(
                             state = uiState,
                             viewModel = viewModel,
                             isDarkTheme = isDarkTheme,
-                            hasInternet = hasInternet,
+                            hasInternet = activeInternet,
                             onToggleDarkTheme = onToggleDarkTheme,
                             prefs = prefs,
                             prefsStore = prefsStore,
@@ -242,6 +269,29 @@ fun AppNavigation(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SessionCheckPlaceholder() {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .safeDrawingPadding()
+            .testTag("session_check_placeholder"),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = AppBrand.APP_NAME,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+            androidx.compose.material3.CircularProgressIndicator()
         }
     }
 }

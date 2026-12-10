@@ -7,13 +7,15 @@ import space.altavox.domain.model.TeamMessage
 internal fun newestUnreadIncomingMessage(
     messages: List<TeamMessage>,
     currentUid: String,
-    afterEpochMs: Long
+    afterEpochMs: Long,
+    mutedConversationIds: Set<String> = emptySet()
 ): TeamMessage? {
     if (currentUid.isBlank()) return null
     return messages.asSequence()
         .filter { message ->
             val createdAt = message.createdAt?.toDate()?.time ?: return@filter false
             message.senderUid != currentUid &&
+                message.conversationId !in mutedConversationIds &&
                 message.readByUids.isNotEmpty() &&
                 currentUid !in message.readByUids &&
                 createdAt > afterEpochMs

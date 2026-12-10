@@ -70,7 +70,36 @@ data class RegisteredDevice(
 object PlatformAdminAccess {
     const val CLAIM_NAME = "platform_admin"
 
-    fun isPlatformAdminClaim(claims: Map<String, Any?>): Boolean = claims[CLAIM_NAME] == true
+    val ALLOWED_ADMIN_EMAILS: Set<String> = setOf(
+        "altavoxtechnologies@gmail.com",
+        "yurianarshad@gmail.com"
+    )
+
+    fun isAllowedAdminEmail(email: String?): Boolean {
+        val normalized = email?.trim()?.lowercase(java.util.Locale.ROOT).orEmpty()
+        return normalized in ALLOWED_ADMIN_EMAILS
+    }
+
+    fun isVerifiedPlatformAdminUser(
+        email: String?,
+        isEmailVerified: Boolean,
+        signInProvider: String? = "google.com"
+    ): Boolean {
+        if (!isEmailVerified) return false
+        if (signInProvider != null && signInProvider != "google.com") return false
+        return isAllowedAdminEmail(email)
+    }
+
+    fun isPlatformAdminClaim(claims: Map<String, Any?>): Boolean {
+        val email = claims["email"] as? String
+        val emailVerified = claims["email_verified"] == true
+        val provider = ((claims["firebase"] as? Map<*, *>)?.get("sign_in_provider") as? String)
+        return isVerifiedPlatformAdminUser(
+            email = email,
+            isEmailVerified = emailVerified,
+            signInProvider = provider
+        )
+    }
 }
 
 enum class PosRole(val label: String) {
@@ -171,7 +200,18 @@ enum class PosPermission(val label: String) {
     EDIT_POS_PRICE("Override Item Price at POS"),
     VOID_SALE("Void Completed Sales"),
     APPLY_CREDIT("Approve Customer Credit Sales"),
-    REOPEN_HELD_BILL("Reopen / Resume Held Bills")
+    REOPEN_HELD_BILL("Reopen / Resume Held Bills"),
+    PAPER_INVENTORY_VIEW("View Paper Inventory & Lots"),
+    PAPER_PURCHASE_CREATE("Record Paper Purchases & Reams"),
+    PAPER_CONSUMPTION_VIEW("View Paper Consumption Logs"),
+    PAPER_CONSUMPTION_RECORD("Record Photocopy & Print Paper Usage"),
+    PAPER_OFFICE_USAGE_CREATE("Record Internal Office Paper Usage"),
+    PAPER_ADJUSTMENT_CREATE("Create Paper Stock Adjustments & Wastage"),
+    PAPER_ADJUSTMENT_APPROVE("Approve Paper Adjustments & Lot Exhaustion"),
+    PAPER_COST_VIEW("View Paper Unit Cost & Margin Data"),
+    PAPER_REPORTS_VIEW("View & Export Paper Cost Reports"),
+    PAPER_AUDIT_VIEW("View Paper Movement Audit Trail"),
+    PAPER_SETTINGS_MANAGE("Manage Paper Ream & Allocation Settings")
 }
 
 object RolePermissionMatrix {
@@ -208,7 +248,17 @@ object RolePermissionMatrix {
             PosPermission.EDIT_POS_PRICE,
             PosPermission.VOID_SALE,
             PosPermission.APPLY_CREDIT,
-            PosPermission.REOPEN_HELD_BILL
+            PosPermission.REOPEN_HELD_BILL,
+            PosPermission.PAPER_INVENTORY_VIEW,
+            PosPermission.PAPER_PURCHASE_CREATE,
+            PosPermission.PAPER_CONSUMPTION_VIEW,
+            PosPermission.PAPER_CONSUMPTION_RECORD,
+            PosPermission.PAPER_OFFICE_USAGE_CREATE,
+            PosPermission.PAPER_ADJUSTMENT_CREATE,
+            PosPermission.PAPER_ADJUSTMENT_APPROVE,
+            PosPermission.PAPER_COST_VIEW,
+            PosPermission.PAPER_REPORTS_VIEW,
+            PosPermission.PAPER_AUDIT_VIEW
         )
 
         PosRole.FINANCE_MANAGER,
@@ -221,7 +271,12 @@ object RolePermissionMatrix {
             PosPermission.RUN_SIMULATIONS,
             PosPermission.MANAGE_RISK_ALERTS,
             PosPermission.VIEW_QHSE,
-            PosPermission.USE_COMMAND_CENTER
+            PosPermission.USE_COMMAND_CENTER,
+            PosPermission.PAPER_INVENTORY_VIEW,
+            PosPermission.PAPER_CONSUMPTION_VIEW,
+            PosPermission.PAPER_COST_VIEW,
+            PosPermission.PAPER_REPORTS_VIEW,
+            PosPermission.PAPER_AUDIT_VIEW
         )
 
         PosRole.INVENTORY_MANAGER,
@@ -234,7 +289,16 @@ object RolePermissionMatrix {
             PosPermission.MANAGE_QHSE,
             PosPermission.USE_COMMAND_CENTER,
             PosPermission.MANAGE_PRODUCTION,
-            PosPermission.APPROVE_REPLENISHMENT
+            PosPermission.APPROVE_REPLENISHMENT,
+            PosPermission.PAPER_INVENTORY_VIEW,
+            PosPermission.PAPER_PURCHASE_CREATE,
+            PosPermission.PAPER_CONSUMPTION_VIEW,
+            PosPermission.PAPER_CONSUMPTION_RECORD,
+            PosPermission.PAPER_OFFICE_USAGE_CREATE,
+            PosPermission.PAPER_ADJUSTMENT_CREATE,
+            PosPermission.PAPER_COST_VIEW,
+            PosPermission.PAPER_REPORTS_VIEW,
+            PosPermission.PAPER_AUDIT_VIEW
         )
 
         PosRole.PROCUREMENT_OFFICER -> setOf(
@@ -245,7 +309,11 @@ object RolePermissionMatrix {
             PosPermission.REPORT_QHSE,
             PosPermission.VIEW_QHSE,
             PosPermission.USE_COMMAND_CENTER,
-            PosPermission.APPROVE_REPLENISHMENT
+            PosPermission.APPROVE_REPLENISHMENT,
+            PosPermission.PAPER_INVENTORY_VIEW,
+            PosPermission.PAPER_PURCHASE_CREATE,
+            PosPermission.PAPER_COST_VIEW,
+            PosPermission.PAPER_REPORTS_VIEW
         )
 
         PosRole.CASHIER -> setOf(
@@ -255,7 +323,11 @@ object RolePermissionMatrix {
             PosPermission.ACCESS_FINANCIALS,
             PosPermission.USE_COMMAND_CENTER,
             PosPermission.APPLY_CREDIT,
-            PosPermission.REOPEN_HELD_BILL
+            PosPermission.REOPEN_HELD_BILL,
+            PosPermission.PAPER_INVENTORY_VIEW,
+            PosPermission.PAPER_CONSUMPTION_VIEW,
+            PosPermission.PAPER_CONSUMPTION_RECORD,
+            PosPermission.PAPER_OFFICE_USAGE_CREATE
         )
 
         PosRole.SALESPERSON -> setOf(
@@ -265,7 +337,10 @@ object RolePermissionMatrix {
             PosPermission.APPLY_DISCOUNTS,
             PosPermission.APPLY_CREDIT,
             PosPermission.REOPEN_HELD_BILL,
-            PosPermission.USE_COMMAND_CENTER
+            PosPermission.USE_COMMAND_CENTER,
+            PosPermission.PAPER_INVENTORY_VIEW,
+            PosPermission.PAPER_CONSUMPTION_VIEW,
+            PosPermission.PAPER_CONSUMPTION_RECORD
         )
 
         PosRole.AUDITOR -> setOf(
@@ -275,14 +350,21 @@ object RolePermissionMatrix {
             PosPermission.ACCESS_FINANCIALS,
             PosPermission.VIEW_INTELLIGENCE,
             PosPermission.MANAGE_RISK_ALERTS,
-            PosPermission.USE_COMMAND_CENTER
+            PosPermission.USE_COMMAND_CENTER,
+            PosPermission.PAPER_INVENTORY_VIEW,
+            PosPermission.PAPER_CONSUMPTION_VIEW,
+            PosPermission.PAPER_COST_VIEW,
+            PosPermission.PAPER_REPORTS_VIEW,
+            PosPermission.PAPER_AUDIT_VIEW
         )
 
         PosRole.CUSTOMER_SUPPORT -> setOf(
             PosPermission.VIEW_SALES,
             PosPermission.REPORT_QHSE,
             PosPermission.PROCESS_REFUNDS,
-            PosPermission.USE_COMMAND_CENTER
+            PosPermission.USE_COMMAND_CENTER,
+            PosPermission.PAPER_INVENTORY_VIEW,
+            PosPermission.PAPER_CONSUMPTION_VIEW
         )
     }
 

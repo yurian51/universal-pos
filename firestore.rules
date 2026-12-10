@@ -14,17 +14,31 @@ service cloud.firestore {
     // Global Security Primitives
     // -------------------------------------------------------------------------
     function isSignedIn() {
+      // Supported auth methods: verified Email/Password, Google Sign-In, and verified Phone Auth.
       return request.auth != null && (
         request.auth.token.get('email_verified', false) == true ||
-        request.auth.token.get('firebase', {}).get('sign_in_provider', '') == 'google.com'
+        request.auth.token.get('firebase', {}).get('sign_in_provider', '') in [
+          'google.com',
+          'phone'
+        ]
       );
     }
 
-    // Platform admins are granted by the platform_admin custom claim (see functions/scripts/platform-admin.js),
-    // never by email string. The claim only unlocks the business directory and global announcements;
-    // tenant subcollections require active membership, so admins get no merchant data by default.
+    // Platform admins are strictly limited to verified Google Sign-In accounts for the two authorized
+    // platform admin emails. This unlocks only the business directory, entitlements, and global announcements;
+    // tenant subcollections still require active membership, so admins get no merchant operational data by default.
+    function isAllowedPlatformAdminEmail() {
+      return request.auth.token.get('email', '').lower() in [
+        'altavoxtechnologies@gmail.com',
+        'yurianarshad@gmail.com'
+      ];
+    }
+
     function isPlatformAdmin() {
-      return isSignedIn() && request.auth.token.get('platform_admin', false) == true;
+      return isSignedIn() &&
+        request.auth.token.get('email_verified', false) == true &&
+        request.auth.token.get('firebase', {}).get('sign_in_provider', '') == 'google.com' &&
+        isAllowedPlatformAdminEmail();
     }
 
     function incoming() {
@@ -214,6 +228,30 @@ service cloud.firestore {
       );
     }
 
+    function conversationPreferencePath(businessId, conversationId) {
+      return /databases/$(database)/documents/businesses/$(businessId)/conversations/$(conversationId);
+    }
+
+    function canAccessConversationPreference(businessId, conversationId) {
+      let path = conversationPreferencePath(businessId, conversationId);
+      return isValidId(businessId) &&
+             isValidId(conversationId) &&
+             isActiveMember(businessId) &&
+             hasPermission(businessId, 'USE_COMMAND_CENTER') &&
+             exists(path) &&
+             canReadConversation(businessId, get(path).data);
+    }
+
+    function isValidConversationPreference(data, businessId, conversationId) {
+      return data.keys().hasAll(['userId', 'businessId', 'conversationId', 'isMuted', 'updatedAt']) &&
+             data.keys().hasOnly(['userId', 'businessId', 'conversationId', 'isMuted', 'updatedAt']) &&
+             data.userId == request.auth.uid &&
+             data.businessId == businessId &&
+             data.conversationId == conversationId &&
+             data.isMuted is bool &&
+             isValidTimestamp(data.updatedAt);
+    }
+
     function canReadTeamMessage(businessId, data) {
       let privateDm = data.get('conversationType', '') == 'DM' &&
                       data.get('memberUids', []) is list &&
@@ -243,6 +281,21 @@ service cloud.firestore {
              request.auth.uid in nextReads &&
              !(request.auth.uid in previousReads) &&
              nextReads.size() <= existingData.memberUids.size();
+    }
+
+    function canChangeOwnConversationMute(existingData, incomingData) {
+      let previousMuted = existingData.get('mutedByUids', []);
+      let nextMuted = incomingData.get('mutedByUids', []);
+      return previousMuted is list && nextMuted is list && (
+        (request.auth.uid in previousMuted &&
+         !(request.auth.uid in nextMuted) &&
+         previousMuted.size() == nextMuted.size() + 1 &&
+         previousMuted.hasAll(nextMuted)) ||
+        (!(request.auth.uid in previousMuted) &&
+         request.auth.uid in nextMuted &&
+         nextMuted.size() == previousMuted.size() + 1 &&
+         nextMuted.hasAll(previousMuted))
+      );
     }
 
     function hasBusinessTenantFields(data, businessId) {
@@ -299,49 +352,76 @@ service cloud.firestore {
 
     function isValidBusiness(data) {
       let accentHex = data.get('invoiceAccentColorHex', '');
-      let promos = data.get('promoCodes', []);
-      return sRange(data.name, 2, 120) &&
-             sRange(data.businessType, 2, 60) &&
-             sRange(data.country, 2, 80) &&
-             sRange(data.currency, 3, 10) &&
-             sRange(data.timezone, 3, 80) &&
+      return data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+             data.businessType is string && data.businessType.size() >= 2 && data.businessType.size() <= 60 &&
+             data.country is string && data.country.size() >= 2 && data.country.size() <= 80 &&
+             data.currency is string && data.currency.size() >= 3 && data.currency.size() <= 10 &&
+             data.timezone is string && data.timezone.size() >= 3 && data.timezone.size() <= 80 &&
              data.taxRateBps is int && data.taxRateBps >= 0 && data.taxRateBps <= 5000 &&
-             sMax(data.get('logoBase64', ''), 1000000) &&
-             sMax(data.get('signatureBase64', ''), 1000000) &&
-             optStr(data, 'logoUrl', 2048) &&
-             optStr(data, 'signatureUrl', 2048) &&
+             (!('logoBase64' in data) || (data.logoBase64 is string && data.logoBase64.size() <= 1000000)) &&
+             (!('signatureBase64' in data) || (data.signatureBase64 is string && data.signatureBase64.size() <= 1000000)) &&
+             (!('logoUrl' in data) || data.logoUrl == null || (data.logoUrl is string && data.logoUrl.size() <= 2048)) &&
+             (!('signatureUrl' in data) || data.signatureUrl == null || (data.signatureUrl is string && data.signatureUrl.size() <= 2048)) &&
              (accentHex == '' || (accentHex is string && accentHex.matches('^#[0-9A-Fa-f]{6}$'))) &&
-             data.get('printerWidthMm', 80) in [58, 80] &&
-             data.get('receiptQrSize', 'COMPACT') in ['SMALL', 'COMPACT', 'STANDARD'] &&
-             data.get('dateFormat', 'DD/MM/YYYY') in ['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD'] &&
-             data.get('timeFormat', '24H') in ['12H', '24H'] &&
-             data.get('decimalSeparator', '.') in ['.', ','] &&
-             data.get('groupingSeparator', ',') in ['.', ',', ' ', "'"] &&
-             optIntRange(data, 'quantityDecimalPlaces', 0, 0, 4) &&
-             optIntRange(data, 'roundOffStepMinor', 0, 0, 1000) &&
-             optIntRange(data, 'parkedBillStaleHours', 4, 1, 72) &&
-             optIntRange(data, 'cashierMaxDiscountPct', 5, 0, 100) &&
-             optIntRange(data, 'managerMaxDiscountPct', 20, 0, 100) &&
-             optIntRange(data, 'repeatVisitCouponEveryN', 5, 0, 10000) &&
-             optIntRange(data, 'repeatVisitCouponPercent', 5, 1, 100) &&
-             optIntRange(data, 'couponValidityDays', 30, 1, 3650) &&
-             data.get('offlineConflictPolicy', 'RECONCILE') in ['RECONCILE', 'ACCEPT_NEGATIVE'] &&
-             promos is list && promos.size() <= 100 &&
-             data.get('initialSetupComplete', true) is bool &&
-             data.get('enableItemModule', true) is bool &&
-             data.get('enableStockMaintenance', true) is bool &&
-             data.get('enableManufacturingBom', false) is bool &&
-             data.get('requireMobileMoneyRef', false) is bool &&
-             data.get('reserveStockForParkedBills', false) is bool &&
-             data.get('taxInclusivePricing', false) is bool &&
-             data.get('allowNegativeStock', false) is bool &&
-             data.get('showLogoOnReceipt', true) is bool &&
-             data.get('showQrOnReceipt', true) is bool &&
+             (!('printerWidthMm' in data) || data.printerWidthMm in [58, 80]) &&
+             (!('receiptQrSize' in data) || data.receiptQrSize in ['SMALL', 'COMPACT', 'STANDARD']) &&
+             (!('dateFormat' in data) || data.dateFormat in ['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD']) &&
+             (!('timeFormat' in data) || data.timeFormat in ['12H', '24H']) &&
+             (!('decimalSeparator' in data) || data.decimalSeparator in ['.', ',']) &&
+             (!('groupingSeparator' in data) || data.groupingSeparator in ['.', ',', ' ', "'"]) &&
+             (!('quantityDecimalPlaces' in data) || (data.quantityDecimalPlaces is int && data.quantityDecimalPlaces >= 0 && data.quantityDecimalPlaces <= 4)) &&
+             (!('roundOffStepMinor' in data) || (data.roundOffStepMinor is int && data.roundOffStepMinor >= 0 && data.roundOffStepMinor <= 1000)) &&
+             (!('parkedBillStaleHours' in data) || (data.parkedBillStaleHours is int && data.parkedBillStaleHours >= 1 && data.parkedBillStaleHours <= 72)) &&
+             (!('cashierMaxDiscountPct' in data) || (data.cashierMaxDiscountPct is int && data.cashierMaxDiscountPct >= 0 && data.cashierMaxDiscountPct <= 100)) &&
+             (!('managerMaxDiscountPct' in data) || (data.managerMaxDiscountPct is int && data.managerMaxDiscountPct >= 0 && data.managerMaxDiscountPct <= 100)) &&
+             (!('repeatVisitCouponEveryN' in data) || (data.repeatVisitCouponEveryN is int && data.repeatVisitCouponEveryN >= 0 && data.repeatVisitCouponEveryN <= 10000)) &&
+             (!('repeatVisitCouponPercent' in data) || (data.repeatVisitCouponPercent is int && data.repeatVisitCouponPercent >= 1 && data.repeatVisitCouponPercent <= 100)) &&
+             (!('couponValidityDays' in data) || (data.couponValidityDays is int && data.couponValidityDays >= 1 && data.couponValidityDays <= 3650)) &&
+             (!('offlineConflictPolicy' in data) || data.offlineConflictPolicy in ['RECONCILE', 'ACCEPT_NEGATIVE']) &&
+             (!('promoCodes' in data) || (data.promoCodes is list && data.promoCodes.size() <= 100)) &&
+             (!('initialSetupComplete' in data) || data.initialSetupComplete is bool) &&
+             (!('enableItemModule' in data) || data.enableItemModule is bool) &&
+             (!('enableStockMaintenance' in data) || data.enableStockMaintenance is bool) &&
+             (!('enableManufacturingBom' in data) || data.enableManufacturingBom is bool) &&
+             (!('enableHrPayroll' in data) || data.enableHrPayroll is bool) &&
+             (!('enableAssets' in data) || data.enableAssets is bool) &&
+             (!('enableFleet' in data) || data.enableFleet is bool) &&
+             (!('enableProjects' in data) || data.enableProjects is bool) &&
+             (!('enableQuality' in data) || data.enableQuality is bool) &&
+             (!('isSuspended' in data) || data.isSuspended is bool) &&
+             (!('subscriptionTier' in data) || data.subscriptionTier in ['FREE', 'STANDARD', 'ENTERPRISE']) &&
+             (!('requireMobileMoneyRef' in data) || data.requireMobileMoneyRef is bool) &&
+             (!('reserveStockForParkedBills' in data) || data.reserveStockForParkedBills is bool) &&
+             (!('taxInclusivePricing' in data) || data.taxInclusivePricing is bool) &&
+             (!('allowNegativeStock' in data) || data.allowNegativeStock is bool) &&
+             (!('showLogoOnReceipt' in data) || data.showLogoOnReceipt is bool) &&
+             (!('showQrOnReceipt' in data) || data.showQrOnReceipt is bool) &&
+             (!('showLogoOnQr' in data) || data.showLogoOnQr is bool) &&
              isValidId(data.ownerId) &&
              isValidMemberList(data.memberUids) &&
              data.ownerId in data.memberUids &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
+    }
+
+    function isPlatformEntitlementUpdate() {
+      return isPlatformAdmin() &&
+             incoming().ownerId == existing().ownerId &&
+             incoming().createdAt == existing().createdAt &&
+             incoming().get('subscriptionTier', 'STANDARD') in ['FREE', 'STANDARD', 'ENTERPRISE'] &&
+             incoming().get('isSuspended', false) is bool &&
+             incoming().get('enableHrPayroll', false) is bool &&
+             incoming().get('enableAssets', false) is bool &&
+             incoming().get('enableFleet', false) is bool &&
+             incoming().get('enableProjects', false) is bool &&
+             incoming().get('enableQuality', false) is bool &&
+             incoming().get('enableManufacturingBom', false) is bool &&
+             isValidTimestamp(incoming().updatedAt) &&
+             incoming().diff(existing()).affectedKeys().hasOnly([
+               'subscriptionTier', 'isSuspended', 'enableHrPayroll', 'enableAssets',
+               'enableFleet', 'enableProjects', 'enableQuality',
+               'enableManufacturingBom', 'updatedAt'
+             ]);
     }
 
     function isValidBranch(data) {
@@ -608,6 +688,8 @@ service cloud.firestore {
              data.reason is string && data.reason.size() >= 2 && data.reason.size() <= 240 &&
              data.amountMinor is int && data.amountMinor > 0 &&
              data.isExchange is bool &&
+             (!data.keys().hasAny(['cumulativeReturnedItems']) ||
+              (data.cumulativeReturnedItems is list && data.cumulativeReturnedItems.size() <= 100)) &&
              isValidTimestamp(data.createdAt);
     }
 
@@ -934,6 +1016,242 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidEmployee(data) {
+      return optStr(data, 'staffUid', 128) &&
+             sRange(data.employeeCode, 1, 32) &&
+             sRange(data.fullName, 2, 120) &&
+             optStr(data, 'phone', 40) &&
+             optStr(data, 'email', 160) &&
+             sRange(data.department, 1, 80) &&
+             sRange(data.jobTitle, 1, 80) &&
+             optStr(data, 'branchId', 128) &&
+             data.basicSalaryMinor is int && data.basicSalaryMinor >= 0 &&
+             data.allowancesMinor is int && data.allowancesMinor >= 0 &&
+             optStr(data, 'tinNumber', 40) &&
+             optStr(data, 'nssfNumber', 40) &&
+             data.employmentType in ['FULL_TIME', 'PART_TIME', 'CONTRACT'] &&
+             data.isActive is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAttendanceLog(data) {
+      return isValidId(data.employeeId) &&
+             sMax(data.employeeName, 120) &&
+             sMax(data.dateIso, 20) &&
+             sMax(data.checkInLabel, 20) &&
+             sMax(data.checkOutLabel, 20) &&
+             data.hoursWorked is number && data.hoursWorked >= 0 && data.hoursWorked <= 24 &&
+             data.overtimeHours is number && data.overtimeHours >= 0 && data.overtimeHours <= 16 &&
+             data.status in ['PRESENT', 'LATE', 'ABSENT', 'LEAVE'] &&
+             optStr(data, 'notes', 240) &&
+             isValidId(data.createdByUid) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidLeaveRequest(data) {
+      return isValidId(data.employeeId) &&
+             sMax(data.employeeName, 120) &&
+             data.leaveType in ['ANNUAL', 'SICK', 'MATERNITY', 'UNPAID'] &&
+             sMax(data.startDateIso, 20) &&
+             sMax(data.endDateIso, 20) &&
+             data.daysCount is int && data.daysCount >= 1 && data.daysCount <= 366 &&
+             optStr(data, 'reason', 240) &&
+             data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+             optStr(data, 'reviewedByName', 100) &&
+             isValidId(data.createdByUid) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPayrollRun(data) {
+      return sRange(data.periodLabel, 1, 40) &&
+             sRange(data.currency, 3, 10) &&
+             data.employeeCount is int && data.employeeCount >= 1 &&
+             data.grossPayMinor is int && data.grossPayMinor > 0 &&
+             data.payeMinor is int && data.payeMinor >= 0 &&
+             data.nssfEmployeeMinor is int && data.nssfEmployeeMinor >= 0 &&
+             data.nssfEmployerMinor is int && data.nssfEmployerMinor >= 0 &&
+             data.sdlMinor is int && data.sdlMinor >= 0 &&
+             data.wcfMinor is int && data.wcfMinor >= 0 &&
+             data.netPayMinor is int && data.netPayMinor >= 0 &&
+             data.totalEmployerCostMinor is int && data.totalEmployerCostMinor >= data.grossPayMinor &&
+             isValidId(data.journalEntryId) &&
+             data.status in ['POSTED'] &&
+             isValidId(data.runByUid) &&
+             sMax(data.runByName, 100) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidFixedAsset(data) {
+      return sRange(data.assetTag, 1, 32) &&
+             sRange(data.name, 2, 140) &&
+             sRange(data.category, 1, 80) &&
+             optStr(data, 'branchId', 128) &&
+             optStr(data, 'assignedToName', 100) &&
+             optStr(data, 'acquisitionDateIso', 20) &&
+             data.purchaseCostMinor is int && data.purchaseCostMinor > 0 &&
+             data.salvageValueMinor is int && data.salvageValueMinor >= 0 &&
+             data.usefulLifeMonths is int && data.usefulLifeMonths >= 1 &&
+             data.method in ['STRAIGHT_LINE', 'REDUCING_BALANCE'] &&
+             data.annualRateBps is int && data.annualRateBps >= 100 && data.annualRateBps <= 10000 &&
+             data.accumulatedDepreciationMinor is int && data.accumulatedDepreciationMinor >= 0 &&
+             data.netBookValueMinor is int && data.netBookValueMinor >= 0 &&
+             optStr(data, 'lastDepreciatedPeriod', 40) &&
+             data.status in ['ACTIVE', 'MAINTENANCE', 'DISPOSED'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAssetMaintenance(data) {
+      return isValidId(data.assetId) &&
+             sMax(data.assetName, 120) &&
+             sMax(data.serviceDateIso, 20) &&
+             sRange(data.description, 1, 240) &&
+             data.costMinor is int && data.costMinor >= 0 &&
+             optStr(data, 'vendorName', 120) &&
+             optStr(data, 'nextDueDateIso', 20) &&
+             data.status in ['SCHEDULED', 'COMPLETED'] &&
+             isValidId(data.recordedByUid) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidFleetVehicle(data) {
+      return sRange(data.plateNumber, 2, 32) &&
+             optStr(data, 'makeModel', 100) &&
+             sRange(data.vehicleType, 1, 60) &&
+             optStr(data, 'branchId', 128) &&
+             optStr(data, 'driverName', 100) &&
+             data.currentOdometerKm is int && data.currentOdometerKm >= 0 &&
+             data.nextServiceOdometerKm is int && data.nextServiceOdometerKm >= 0 &&
+             data.status in ['AVAILABLE', 'IN_TRANSIT', 'MAINTENANCE'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFleetLog(data) {
+      return isValidId(data.vehicleId) &&
+             sRange(data.plateNumber, 1, 32) &&
+             data.logType in ['TRIP', 'FUEL', 'SERVICE'] &&
+             optStr(data, 'dateIso', 20) &&
+             optStr(data, 'routeOrStation', 140) &&
+             data.distanceKm is int && data.distanceKm >= 0 &&
+             data.fuelLiters is number && data.fuelLiters >= 0 &&
+             data.costMinor is int && data.costMinor >= 0 &&
+             optStr(data, 'notes', 240) &&
+             isValidId(data.recordedByUid) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidProject(data) {
+      return sRange(data.projectCode, 1, 32) &&
+             sRange(data.name, 2, 140) &&
+             optStr(data, 'clientName', 120) &&
+             optStr(data, 'branchId', 128) &&
+             optStr(data, 'managerName', 100) &&
+             data.budgetMinor is int && data.budgetMinor >= 0 &&
+             data.spentCostMinor is int && data.spentCostMinor >= 0 &&
+             data.billedMinor is int && data.billedMinor >= 0 &&
+             optStr(data, 'startDateIso', 20) &&
+             optStr(data, 'dueDateIso', 20) &&
+             data.status in ['PLANNING', 'ACTIVE', 'ON_HOLD', 'COMPLETED'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidProjectTask(data) {
+      return isValidId(data.projectId) &&
+             sRange(data.title, 2, 160) &&
+             optStr(data, 'assigneeName', 100) &&
+             data.estimatedCostMinor is int && data.estimatedCostMinor >= 0 &&
+             data.actualCostMinor is int && data.actualCostMinor >= 0 &&
+             optStr(data, 'dueDateIso', 20) &&
+             data.status in ['TODO', 'IN_PROGRESS', 'DONE'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidQualityInspection(data) {
+      return data.inspectionType in ['INCOMING_GRN', 'PRODUCTION_WIP', 'FINISHED_GOODS', 'FIELD_CHECK'] &&
+             optStr(data, 'referenceNumber', 64) &&
+             optStr(data, 'productName', 140) &&
+             optStr(data, 'inspectorName', 100) &&
+             data.inspectedQty is int && data.inspectedQty >= 1 &&
+             data.defectQty is int && data.defectQty >= 0 &&
+             data.status in ['PASSED', 'HOLD', 'FAILED'] &&
+             optStr(data, 'findings', 300) &&
+             isValidId(data.createdByUid) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidVaultGoal(data) {
+      return sRange(data.title, 2, 100) &&
+             data.category in ['TAX_RESERVE', 'RESTOCK', 'RENT', 'PAYROLL', 'EMERGENCY', 'CUSTOM'] &&
+             data.targetAmountMinor is int && data.targetAmountMinor >= 0 &&
+             data.savedAmountMinor is int && data.savedAmountMinor >= 0 &&
+             optStr(data, 'unlockDateIso', 20) &&
+             data.lockedUntilGoal is bool &&
+             data.status in ['ACTIVE', 'COMPLETED', 'UNLOCKED'] &&
+             sRange(data.lastContributionMethod, 1, 40) &&
+             optStr(data, 'notes', 300) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidStaffRoleName(role) {
+      return role in [
+        'ADMIN', 'MANAGER', 'GENERAL_MANAGER', 'BRANCH_MANAGER',
+        'ACCOUNTANT', 'FINANCE_MANAGER', 'INVENTORY_MANAGER', 'WAREHOUSE_MANAGER',
+        'CASHIER', 'SALESPERSON', 'PROCUREMENT_OFFICER', 'AUDITOR', 'CUSTOMER_SUPPORT'
+      ];
+    }
+
+    function isValidBusinessInvitation(data) {
+      return isValidId(data.businessId) &&
+             sRange(data.businessName, 1, 120) &&
+             isValidId(data.ownerId) &&
+             sRange(data.inviteeEmail, 3, 160) &&
+             data.inviteeEmailHash is string && data.inviteeEmailHash.matches('^[a-f0-9]{64}$') &&
+             optStr(data, 'inviteeName', 100) &&
+             isValidStaffRoleName(data.role) &&
+             optStr(data, 'branchId', 128) &&
+             data.permissions is list && data.permissions.size() <= 30 &&
+             data.status in ['PENDING', 'ACCEPTED', 'DECLINED', 'REVOKED'] &&
+             isValidId(data.invitedByUid) &&
+             sRange(data.invitedByName, 1, 100) &&
+             optStr(data, 'acceptedByUid', 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRoleTemplate(data) {
+      return sRange(data.name, 2, 80) &&
+             optStr(data, 'description', 240) &&
+             isValidStaffRoleName(data.baseRole) &&
+             data.permissions is list && data.permissions.size() <= 30 &&
+             isValidId(data.createdByUid) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRegisteredDevice(data) {
+      return isValidId(data.deviceId) &&
+             sRange(data.deviceName, 1, 120) &&
+             optStr(data, 'osVersion', 80) &&
+             optStr(data, 'appVersion', 40) &&
+             isValidId(data.userId) &&
+             optStr(data, 'userName', 100) &&
+             optStr(data, 'branchId', 128) &&
+             data.status in ['ACTIVE', 'REVOKED'] &&
+             data.isRevoked is bool &&
+             optStr(data, 'revokedByUid', 128) &&
+             optStr(data, 'revokedReason', 240) &&
+             data.lastActiveEpochMs is int && data.lastActiveEpochMs >= 0 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
     function isValidGlobalAnnouncement(data) {
       return sMax(data.title, 120) && data.title.size() >= 2 &&
              sMax(data.message, 600) && data.message.size() >= 3 &&
@@ -1044,6 +1362,23 @@ service cloud.firestore {
         allow delete: if isSignedIn() && request.auth.uid == userId && isValidId(businessId);
       }
 
+      match /conversation_preferences/{preferenceId} {
+        allow get, list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+        allow create: if isSignedIn() && isValidId(userId) && request.auth.uid == userId &&
+                         isValidId(preferenceId) &&
+                         isValidConversationPreference(incoming(), incoming().businessId, incoming().conversationId) &&
+                         canAccessConversationPreference(incoming().businessId, incoming().conversationId);
+        allow update: if isSignedIn() && isValidId(userId) && request.auth.uid == userId &&
+                         isValidId(preferenceId) &&
+                         isValidConversationPreference(incoming(), existing().businessId, existing().conversationId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().businessId == existing().businessId &&
+                         incoming().conversationId == existing().conversationId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['isMuted', 'updatedAt']) &&
+                         canAccessConversationPreference(existing().businessId, existing().conversationId);
+        allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      }
+
       match /announcement_reads/{announcementId} {
         allow get, list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
         allow create, update: if isSignedIn() &&
@@ -1053,6 +1388,34 @@ service cloud.firestore {
                                  incoming().announcementId == announcementId &&
                                  isValidTimestamp(incoming().readAt);
         allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      }
+
+      match /conversation_preferences/{preferenceId} {
+        allow get, list: if isSignedIn() &&
+                            isValidId(userId) &&
+                            request.auth.uid == userId;
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         request.auth.uid == userId &&
+                         isValidId(preferenceId) &&
+                         isValidConversationPreference(incoming(), incoming().businessId, incoming().conversationId) &&
+                         canAccessConversationPreference(incoming().businessId, incoming().conversationId);
+        allow update: if isSignedIn() &&
+                         isValidId(userId) &&
+                         request.auth.uid == userId &&
+                         isValidId(preferenceId) &&
+                         isValidConversationPreference(incoming(), existing().businessId, existing().conversationId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().businessId == existing().businessId &&
+                         incoming().conversationId == existing().conversationId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['isMuted', 'updatedAt']) &&
+                         canAccessConversationPreference(existing().businessId, existing().conversationId);
+        allow delete: if isSignedIn() &&
+                         isValidId(userId) &&
+                         request.auth.uid == userId &&
+                         isValidId(preferenceId) &&
+                         isValidConversationPreference(existing(), existing().businessId, existing().conversationId) &&
+                         canAccessConversationPreference(existing().businessId, existing().conversationId);
       }
     }
 
@@ -1074,6 +1437,93 @@ service cloud.firestore {
     }
 
     // -------------------------------------------------------------------------
+    // /user_invitations/{emailHash}/items/{inviteId}
+    // -------------------------------------------------------------------------
+    match /user_invitations/{emailHash}/items/{inviteId} {
+      allow get: if isSignedIn() &&
+                    emailHash.matches('^[a-f0-9]{64}$') &&
+                    isValidId(inviteId) &&
+                    request.auth.token.get('email_verified', false) == true &&
+                    request.auth.token.get('email', '').lower() == existing().inviteeEmail;
+      allow list: if isSignedIn() &&
+                     emailHash.matches('^[a-f0-9]{64}$') &&
+                     request.auth.token.get('email_verified', false) == true &&
+                     request.auth.token.get('email', '').lower() == existing().inviteeEmail;
+      allow create: if isSignedIn() &&
+                       emailHash.matches('^[a-f0-9]{64}$') &&
+                       isValidId(inviteId) &&
+                       isValidBusinessInvitation(incoming()) &&
+                       incoming().inviteeEmailHash == emailHash &&
+                       incoming().invitedByUid == request.auth.uid &&
+                       incoming().status == 'PENDING' &&
+                       hasPermission(incoming().businessId, 'MANAGE_EMPLOYEES') &&
+                       hasBusinessTenantFields(incoming(), incoming().businessId) &&
+                       (isBusinessOwner(incoming().businessId) ||
+                         (incoming().role != 'ADMIN' && !incoming().permissions.hasAny(['MANAGE_EMPLOYEES', 'MANAGE_SETTINGS'])));
+      allow update: if isSignedIn() &&
+                       emailHash.matches('^[a-f0-9]{64}$') &&
+                       isValidId(inviteId) &&
+                       isValidBusinessInvitation(incoming()) &&
+                       incoming().businessId == existing().businessId &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().inviteeEmail == existing().inviteeEmail &&
+                       incoming().inviteeEmailHash == existing().inviteeEmailHash &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (
+                           hasPermission(existing().businessId, 'MANAGE_EMPLOYEES') &&
+                           (
+                             (incoming().status == 'REVOKED' &&
+                              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+                             (existing().status != 'PENDING' &&
+                              incoming().status == 'PENDING' &&
+                              incoming().invitedByUid == request.auth.uid &&
+                              (isBusinessOwner(existing().businessId) ||
+                                (incoming().role != 'ADMIN' && !incoming().permissions.hasAny(['MANAGE_EMPLOYEES', 'MANAGE_SETTINGS']))) &&
+                              incoming().diff(existing()).affectedKeys().hasOnly([
+                                'businessName', 'inviteeName', 'role', 'branchId', 'permissions',
+                                'status', 'invitedByUid', 'invitedByName', 'acceptedByUid', 'updatedAt'
+                              ]))
+                           )
+                         ) ||
+                         (
+                           request.auth.token.get('email_verified', false) == true &&
+                           request.auth.token.get('email', '').lower() == existing().inviteeEmail &&
+                           existing().status == 'PENDING' &&
+                           (
+                             (incoming().status == 'DECLINED' &&
+                              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+                             (incoming().status == 'ACCEPTED' &&
+                              incoming().acceptedByUid == request.auth.uid &&
+                              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedByUid', 'updatedAt']))
+                           )
+                         )
+                       );
+      allow delete: if false;
+    }
+
+    function canAcceptBusinessInvite(businessId) {
+      let memberDocPath = /databases/$(database)/documents/businesses/$(businessId)/members/$(request.auth.uid);
+      let inviteId = getAfter(memberDocPath).data.get('acceptedInviteId', '');
+      let invitePath = /databases/$(database)/documents/businesses/$(businessId)/invitations/$(inviteId);
+      return !(request.auth.uid in existing().memberUids) &&
+             request.auth.uid in incoming().memberUids &&
+             incoming().ownerId in incoming().memberUids &&
+             isValidMemberList(incoming().memberUids) &&
+             incoming().memberUids.hasAll(existing().memberUids) &&
+             incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+             incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+             request.auth.token.get('email_verified', false) == true &&
+             request.auth.token.get('email', '') != '' &&
+             !exists(memberDocPath) &&
+             existsAfter(memberDocPath) &&
+             isValidId(inviteId) &&
+             exists(invitePath) &&
+             get(invitePath).data.status == 'PENDING' &&
+             get(invitePath).data.inviteeEmail == request.auth.token.email.lower();
+    }
+
+    // -------------------------------------------------------------------------
     // /businesses/{businessId}
     // -------------------------------------------------------------------------
     match /businesses/{businessId} {
@@ -1083,8 +1533,16 @@ service cloud.firestore {
                        isValidId(businessId) &&
                        incoming().ownerId == request.auth.uid &&
                        incoming().keys().hasAll(['name', 'businessType', 'country', 'currency', 'timezone', 'taxRateBps', 'ownerId', 'memberUids', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['name', 'businessType', 'industryProfiles', 'initialSetupComplete', 'enableItemModule', 'enableStockMaintenance', 'enableManufacturingBom', 'country', 'currency', 'baseCurrency', 'fxRatesSummary', 'fiscalPeriodLabel', 'timezone', 'timeFormat', 'taxRateBps', 'tinNumber', 'vatNumber', 'address', 'pincode', 'phone', 'secondaryPhone', 'email', 'description', 'businessCategory', 'logoBase64', 'logoUrl', 'signatureBase64', 'signatureUrl', 'showSignatureOnInvoice', 'showBusinessTypeOnInvoice', 'showBusinessCategoryOnInvoice', 'receiptHeaderNote', 'receiptFooter', 'showLogoOnReceipt', 'showQrOnReceipt', 'receiptQrSize', 'printerWidthMm', 'invoiceTemplateStyle', 'invoiceAccentColorHex', 'invoiceBankDetails', 'invoiceTermsAndConditions', 'invoiceSignatureLabel', 'invoiceShowTaxTable', 'invoiceShowAmountInWords', 'invoiceShowPartyBalance', 'enableRestaurantModule', 'enablePharmacyModule', 'taxInclusivePricing', 'allowNegativeStock', 'requireMobileMoneyRef', 'parkedBillStaleHours', 'reserveStockForParkedBills', 'cashierMaxDiscountPct', 'managerMaxDiscountPct', 'offlineConflictPolicy', 'profitAlertMaxDiscountPct', 'profitAlertMinMarginPct', 'profitAlertCashVarianceMinor', 'dateFormat', 'quantityDecimalPlaces', 'decimalSeparator', 'groupingSeparator', 'expenseCategories', 'promoCodes', 'loyaltyPointValueMinor', 'repeatVisitCouponEveryN', 'repeatVisitCouponPercent', 'couponValidityDays', 'syncShareCode', 'roundOffStepMinor', 'ownerId', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'businessType', 'industryProfiles', 'initialSetupComplete', 'enableItemModule', 'enableStockMaintenance', 'enableManufacturingBom', 'country', 'currency', 'baseCurrency', 'fxRatesSummary', 'fiscalPeriodLabel', 'timezone', 'timeFormat', 'taxRateBps', 'tinNumber', 'vatNumber', 'address', 'pincode', 'phone', 'secondaryPhone', 'email', 'description', 'businessCategory', 'logoBase64', 'logoUrl', 'signatureBase64', 'signatureUrl', 'showSignatureOnInvoice', 'showBusinessTypeOnInvoice', 'showBusinessCategoryOnInvoice', 'receiptHeaderNote', 'receiptFooter', 'showLogoOnReceipt', 'showQrOnReceipt', 'showLogoOnQr', 'receiptQrSize', 'printerWidthMm', 'invoiceTemplateStyle', 'invoiceAccentColorHex', 'invoiceBankDetails', 'invoiceTermsAndConditions', 'invoiceSignatureLabel', 'invoiceShowTaxTable', 'invoiceShowAmountInWords', 'invoiceShowPartyBalance', 'enableRestaurantModule', 'enablePharmacyModule', 'taxInclusivePricing', 'allowNegativeStock', 'requireMobileMoneyRef', 'parkedBillStaleHours', 'reserveStockForParkedBills', 'managerOverridePin', 'cashierMaxDiscountPct', 'managerMaxDiscountPct', 'offlineConflictPolicy', 'profitAlertMaxDiscountPct', 'profitAlertMinMarginPct', 'profitAlertCashVarianceMinor', 'dateFormat', 'quantityDecimalPlaces', 'decimalSeparator', 'groupingSeparator', 'expenseCategories', 'promoCodes', 'loyaltyPointValueMinor', 'repeatVisitCouponEveryN', 'repeatVisitCouponPercent', 'couponValidityDays', 'syncShareCode', 'roundOffStepMinor', 'ownerId', 'memberUids', 'createdAt', 'updatedAt']) &&
                        isValidBusiness(incoming());
+      allow update: if isValidId(businessId) && isPlatformEntitlementUpdate();
+      allow update: if !(request.auth.uid in existing().memberUids) &&
+                       isSignedIn() &&
+                       isValidId(businessId) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       canAcceptBusinessInvite(businessId);
       allow update: if isSignedIn() &&
                        isValidId(businessId) &&
                        (existing().ownerId == request.auth.uid ||
@@ -1095,7 +1553,7 @@ service cloud.firestore {
                        incoming().ownerId == existing().ownerId &&
                        incoming().createdAt == existing().createdAt &&
                        (existing().ownerId == request.auth.uid || incoming().memberUids == existing().memberUids) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'businessType', 'industryProfiles', 'initialSetupComplete', 'enableItemModule', 'enableStockMaintenance', 'enableManufacturingBom', 'country', 'currency', 'baseCurrency', 'fxRatesSummary', 'fiscalPeriodLabel', 'timezone', 'timeFormat', 'taxRateBps', 'tinNumber', 'vatNumber', 'address', 'pincode', 'phone', 'secondaryPhone', 'email', 'description', 'businessCategory', 'logoBase64', 'logoUrl', 'signatureBase64', 'signatureUrl', 'showSignatureOnInvoice', 'showBusinessTypeOnInvoice', 'showBusinessCategoryOnInvoice', 'receiptHeaderNote', 'receiptFooter', 'showLogoOnReceipt', 'showQrOnReceipt', 'receiptQrSize', 'printerWidthMm', 'invoiceTemplateStyle', 'invoiceAccentColorHex', 'invoiceBankDetails', 'invoiceTermsAndConditions', 'invoiceSignatureLabel', 'invoiceShowTaxTable', 'invoiceShowAmountInWords', 'invoiceShowPartyBalance', 'enableRestaurantModule', 'enablePharmacyModule', 'taxInclusivePricing', 'allowNegativeStock', 'requireMobileMoneyRef', 'parkedBillStaleHours', 'reserveStockForParkedBills', 'cashierMaxDiscountPct', 'managerMaxDiscountPct', 'offlineConflictPolicy', 'profitAlertMaxDiscountPct', 'profitAlertMinMarginPct', 'profitAlertCashVarianceMinor', 'dateFormat', 'quantityDecimalPlaces', 'decimalSeparator', 'groupingSeparator', 'expenseCategories', 'promoCodes', 'loyaltyPointValueMinor', 'repeatVisitCouponEveryN', 'repeatVisitCouponPercent', 'couponValidityDays', 'syncShareCode', 'roundOffStepMinor', 'memberUids', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'businessType', 'industryProfiles', 'initialSetupComplete', 'enableItemModule', 'enableStockMaintenance', 'enableManufacturingBom', 'country', 'currency', 'baseCurrency', 'fxRatesSummary', 'fiscalPeriodLabel', 'timezone', 'timeFormat', 'taxRateBps', 'tinNumber', 'vatNumber', 'address', 'pincode', 'phone', 'secondaryPhone', 'email', 'description', 'businessCategory', 'logoBase64', 'logoUrl', 'signatureBase64', 'signatureUrl', 'showSignatureOnInvoice', 'showBusinessTypeOnInvoice', 'showBusinessCategoryOnInvoice', 'receiptHeaderNote', 'receiptFooter', 'showLogoOnReceipt', 'showQrOnReceipt', 'showLogoOnQr', 'receiptQrSize', 'printerWidthMm', 'invoiceTemplateStyle', 'invoiceAccentColorHex', 'invoiceBankDetails', 'invoiceTermsAndConditions', 'invoiceSignatureLabel', 'invoiceShowTaxTable', 'invoiceShowAmountInWords', 'invoiceShowPartyBalance', 'enableRestaurantModule', 'enablePharmacyModule', 'taxInclusivePricing', 'allowNegativeStock', 'requireMobileMoneyRef', 'parkedBillStaleHours', 'reserveStockForParkedBills', 'managerOverridePin', 'cashierMaxDiscountPct', 'managerMaxDiscountPct', 'offlineConflictPolicy', 'profitAlertMaxDiscountPct', 'profitAlertMinMarginPct', 'profitAlertCashVarianceMinor', 'dateFormat', 'quantityDecimalPlaces', 'decimalSeparator', 'groupingSeparator', 'expenseCategories', 'promoCodes', 'loyaltyPointValueMinor', 'repeatVisitCouponEveryN', 'repeatVisitCouponPercent', 'couponValidityDays', 'syncShareCode', 'roundOffStepMinor', 'memberUids', 'updatedAt']);
       allow delete: if isSignedIn() && isValidId(businessId) && existing().ownerId == request.auth.uid;
 
       match /workspace_sync_codes/{syncCode} {
@@ -1288,7 +1746,29 @@ service cloud.firestore {
                              hasPermission(businessId, 'MANAGE_EMPLOYEES') &&
                              incoming().userId != incoming().ownerId &&
                              !isPrivilegedMemberRole(incoming().role) &&
+                             incoming().permissions.size() > 0 &&
+                             (
+                               memberData(businessId).role == 'ADMIN' ||
+                               incoming().permissions.hasOnly(memberData(businessId).permissions)
+                             ) &&
                              !incoming().permissions.hasAny(['MANAGE_EMPLOYEES', 'MANAGE_SETTINGS'])
+                           ) ||
+                           (
+                             memberId == request.auth.uid &&
+                             request.auth.token.get('email_verified', false) == true &&
+                             request.auth.token.get('email', '') != '' &&
+                             'acceptedInviteId' in incoming() &&
+                             isValidId(incoming().acceptedInviteId) &&
+                             exists(/databases/$(database)/documents/businesses/$(businessId)/invitations/$(incoming().acceptedInviteId)) &&
+                             get(/databases/$(database)/documents/businesses/$(businessId)/invitations/$(incoming().acceptedInviteId)).data.status == 'PENDING' &&
+                             get(/databases/$(database)/documents/businesses/$(businessId)/invitations/$(incoming().acceptedInviteId)).data.inviteeEmail == request.auth.token.email.lower() &&
+                             incoming().role == get(/databases/$(database)/documents/businesses/$(businessId)/invitations/$(incoming().acceptedInviteId)).data.role &&
+                             incoming().branchId == get(/databases/$(database)/documents/businesses/$(businessId)/invitations/$(incoming().acceptedInviteId)).data.branchId &&
+                             incoming().permissions == get(/databases/$(database)/documents/businesses/$(businessId)/invitations/$(incoming().acceptedInviteId)).data.permissions &&
+                             incoming().isActive == true &&
+                             incoming().userId != incoming().ownerId &&
+                             getAfter(/databases/$(database)/documents/businesses/$(businessId)/invitations/$(incoming().acceptedInviteId)).data.status == 'ACCEPTED' &&
+                             getAfter(/databases/$(database)/documents/businesses/$(businessId)/invitations/$(incoming().acceptedInviteId)).data.acceptedByUid == request.auth.uid
                            )
                          );
         allow update: if isSignedIn() &&
@@ -1306,10 +1786,26 @@ service cloud.firestore {
                                 incoming().branchId == existing().branchId &&
                                 incoming().memberUids == existing().memberUids))) ||
                            (
+                             existing().userId == request.auth.uid &&
+                             isActiveMember(businessId) &&
+                             incoming().role == existing().role &&
+                             incoming().isActive == existing().isActive &&
+                             incoming().permissions == existing().permissions &&
+                             incoming().branchId == existing().branchId &&
+                             incoming().memberUids == existing().memberUids
+                           ) ||
+                           (
                              hasPermission(businessId, 'MANAGE_EMPLOYEES') &&
                              existing().userId != existing().ownerId &&
+                             existing().userId != request.auth.uid &&
                              !isPrivilegedMemberRole(existing().role) &&
                              !isPrivilegedMemberRole(incoming().role) &&
+                             incoming().permissions.size() > 0 &&
+                             (
+                               memberData(businessId).role == 'ADMIN' ||
+                               incoming().permissions.removeAll(existing().permissions)
+                                 .hasOnly(memberData(businessId).permissions)
+                             ) &&
                              !incoming().permissions.hasAny(['MANAGE_EMPLOYEES', 'MANAGE_SETTINGS']) &&
                              incoming().memberUids == existing().memberUids
                            )
@@ -1830,8 +2326,14 @@ service cloud.firestore {
                          isValidId(businessId) && isValidId(logId) &&
                          isValidAuditLog(incoming()) &&
                          incoming().actorUid == request.auth.uid &&
-                         isActiveMember(businessId) &&
-                         hasBusinessTenantFields(incoming(), businessId);
+                         (
+                           (isActiveMember(businessId) && hasBusinessTenantFields(incoming(), businessId)) ||
+                           (isPlatformAdmin() &&
+                            businessExists(businessId) &&
+                            incoming().businessId == businessId &&
+                            incoming().ownerId == businessDoc(businessId).data.ownerId &&
+                            incoming().memberUids == businessDoc(businessId).data.memberUids)
+                         );
         allow update, delete: if false;
       }
 
@@ -2028,6 +2530,8 @@ service cloud.firestore {
         allow create: if isSignedIn() && isValidId(businessId) && isValidId(conversationId) &&
                          incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 100 &&
                          incoming().channelType in ['DM', 'GROUP', 'BRANCH', 'CHANNEL', 'ALERTS'] &&
+                         incoming().get('mutedByUids', []) is list &&
+                         incoming().get('mutedByUids', []).size() == 0 &&
                          isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
                          hasPermission(businessId, 'USE_COMMAND_CENTER') &&
                          (incoming().channelType == 'DM'
@@ -2037,7 +2541,10 @@ service cloud.firestore {
                          canReadConversation(businessId, existing()) && immutableTenantFields() &&
                          hasPermission(businessId, 'USE_COMMAND_CENTER') &&
                          incoming().memberUids == existing().memberUids &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['topic', 'pinnedMessagePreview', 'lastMessagePreview', 'updatedAt']);
+                         ((incoming().diff(existing()).affectedKeys().hasOnly(['mutedByUids']) &&
+                           (canChangeOwnConversationMute(existing(), incoming()) ||
+                            incoming().get('mutedByUids', []) == existing().get('mutedByUids', []))) ||
+                          incoming().diff(existing()).affectedKeys().hasOnly(['topic', 'pinnedMessagePreview', 'lastMessagePreview', 'updatedAt']));
         allow delete: if isSignedIn() && isValidId(businessId) && isValidId(conversationId) &&
                          isBusinessOwner(businessId) && !isPrivateDirectConversation(existing());
       }
@@ -2359,6 +2866,382 @@ service cloud.firestore {
                          isValidTimestamp(incoming().updatedAt) &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'memberUids', 'updatedAt']);
         allow delete: if isSignedIn() && isValidId(businessId) && isValidId(notificationId) && isBusinessOwner(businessId);
+      }
+
+      // ERP Employees
+      match /employees/{employeeId} {
+        allow get: if isValidId(businessId) && isValidId(employeeId) && canGetBusinessSubdoc(businessId);
+        allow list: if (isActiveMember(businessId) && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
+        allow create: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(employeeId) &&
+                         isValidEmployee(incoming()) &&
+                         hasAnyPermission(businessId, ['MANAGE_EMPLOYEES', 'MANAGE_SETTINGS']) &&
+                         hasBusinessTenantFields(incoming(), businessId);
+        allow update: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(employeeId) &&
+                         isValidEmployee(incoming()) &&
+                         isMemberOfDoc(existing()) &&
+                         immutableTenantFields() &&
+                         hasAnyPermission(businessId, ['MANAGE_EMPLOYEES', 'MANAGE_SETTINGS']) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'staffUid', 'employeeCode', 'fullName', 'phone', 'email', 'department', 'jobTitle',
+                           'branchId', 'basicSalaryMinor', 'allowancesMinor', 'tinNumber', 'nssfNumber',
+                           'employmentType', 'isActive', 'memberUids', 'updatedAt'
+                         ]);
+        allow delete: if isSignedIn() && isValidId(businessId) && isValidId(employeeId) && isBusinessOwner(businessId);
+      }
+
+      // ERP Attendance Logs (Append-only)
+      match /attendance_logs/{logId} {
+        allow get: if isValidId(businessId) && isValidId(logId) && canGetBusinessSubdoc(businessId);
+        allow list: if (isActiveMember(businessId) && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
+        allow create: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(logId) &&
+                         isValidAttendanceLog(incoming()) &&
+                         incoming().createdByUid == request.auth.uid &&
+                         isActiveMember(businessId) &&
+                         hasBusinessTenantFields(incoming(), businessId);
+        allow update, delete: if false;
+      }
+
+      // ERP Leave Requests
+      match /leave_requests/{requestId} {
+        allow get: if isValidId(businessId) && isValidId(requestId) && canGetBusinessSubdoc(businessId);
+        allow list: if (isActiveMember(businessId) && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
+        allow create: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(requestId) &&
+                         isValidLeaveRequest(incoming()) &&
+                         incoming().status == 'PENDING' &&
+                         incoming().createdByUid == request.auth.uid &&
+                         isActiveMember(businessId) &&
+                         hasBusinessTenantFields(incoming(), businessId);
+        allow update: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(requestId) &&
+                         isValidLeaveRequest(incoming()) &&
+                         isMemberOfDoc(existing()) &&
+                         immutableTenantFields() &&
+                         existing().status == 'PENDING' &&
+                         incoming().status in ['APPROVED', 'REJECTED'] &&
+                         hasAnyPermission(businessId, ['MANAGE_EMPLOYEES', 'MANAGE_SETTINGS']) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedByName', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      // ERP Statutory Payroll Runs (Restricted to HR / Finance / Owner; immutable)
+      match /payroll_runs/{runId} {
+        allow get: if isValidId(businessId) && isValidId(runId) &&
+                      canGetBusinessSubdoc(businessId) &&
+                      hasAnyPermission(businessId, ['MANAGE_EMPLOYEES', 'MANAGE_ACCOUNTING', 'ACCESS_FINANCIALS']);
+        allow list: if hasAnyPermission(businessId, ['MANAGE_EMPLOYEES', 'MANAGE_ACCOUNTING', 'ACCESS_FINANCIALS']) &&
+                       (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+        allow create: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(runId) &&
+                         isValidPayrollRun(incoming()) &&
+                         incoming().runByUid == request.auth.uid &&
+                         hasAnyPermission(businessId, ['MANAGE_EMPLOYEES', 'MANAGE_ACCOUNTING', 'ACCESS_FINANCIALS']) &&
+                         hasBusinessTenantFields(incoming(), businessId);
+        allow update, delete: if false;
+      }
+
+      // ERP Fixed Assets
+      match /fixed_assets/{assetId} {
+        allow get: if isValidId(businessId) && isValidId(assetId) && canGetBusinessSubdoc(businessId);
+        allow list: if (isActiveMember(businessId) && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
+        allow create: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(assetId) &&
+                         isValidFixedAsset(incoming()) &&
+                         hasAnyPermission(businessId, ['MANAGE_INVENTORY', 'MANAGE_ACCOUNTING', 'MANAGE_SETTINGS']) &&
+                         hasBusinessTenantFields(incoming(), businessId);
+        allow update: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(assetId) &&
+                         isValidFixedAsset(incoming()) &&
+                         isMemberOfDoc(existing()) &&
+                         immutableTenantFields() &&
+                         hasAnyPermission(businessId, ['MANAGE_INVENTORY', 'MANAGE_ACCOUNTING', 'MANAGE_SETTINGS']) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'category', 'assignedToName', 'accumulatedDepreciationMinor',
+                           'netBookValueMinor', 'lastDepreciatedPeriod', 'status', 'memberUids', 'updatedAt'
+                         ]);
+        allow delete: if isSignedIn() && isValidId(businessId) && isValidId(assetId) && isBusinessOwner(businessId);
+      }
+
+      // ERP Asset Maintenance Logs (Append-only)
+      match /asset_maintenance/{maintenanceId} {
+        allow get: if isValidId(businessId) && isValidId(maintenanceId) && canGetBusinessSubdoc(businessId);
+        allow list: if (isActiveMember(businessId) && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
+        allow create: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(maintenanceId) &&
+                         isValidAssetMaintenance(incoming()) &&
+                         incoming().recordedByUid == request.auth.uid &&
+                         isActiveMember(businessId) &&
+                         hasBusinessTenantFields(incoming(), businessId);
+        allow update, delete: if false;
+      }
+
+      // ERP Fleet Vehicles
+      match /fleet_vehicles/{vehicleId} {
+        allow get: if isValidId(businessId) && isValidId(vehicleId) && canGetBusinessSubdoc(businessId);
+        allow list: if (isActiveMember(businessId) && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
+        allow create: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(vehicleId) &&
+                         isValidFleetVehicle(incoming()) &&
+                         hasAnyPermission(businessId, ['MANAGE_INVENTORY', 'MANAGE_SETTINGS', 'MANAGE_PRODUCTION']) &&
+                         hasBusinessTenantFields(incoming(), businessId);
+        allow update: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(vehicleId) &&
+                         isValidFleetVehicle(incoming()) &&
+                         isMemberOfDoc(existing()) &&
+                         immutableTenantFields() &&
+                         (
+                           (hasAnyPermission(businessId, ['MANAGE_INVENTORY', 'MANAGE_SETTINGS', 'MANAGE_PRODUCTION']) &&
+                            incoming().diff(existing()).affectedKeys().hasOnly([
+                              'driverName', 'currentOdometerKm', 'nextServiceOdometerKm', 'status', 'memberUids', 'updatedAt'
+                            ])) ||
+                           (isActiveMember(businessId) &&
+                            incoming().currentOdometerKm >= existing().currentOdometerKm &&
+                            incoming().diff(existing()).affectedKeys().hasOnly([
+                              'currentOdometerKm', 'nextServiceOdometerKm', 'status', 'updatedAt'
+                            ]))
+                         );
+        allow delete: if isSignedIn() && isValidId(businessId) && isValidId(vehicleId) && isBusinessOwner(businessId);
+      }
+
+      // ERP Fleet Trip, Fuel & Service Logs (Append-only)
+      match /fleet_logs/{logId} {
+        allow get: if isValidId(businessId) && isValidId(logId) && canGetBusinessSubdoc(businessId);
+        allow list: if (isActiveMember(businessId) && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
+        allow create: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(logId) &&
+                         isValidFleetLog(incoming()) &&
+                         incoming().recordedByUid == request.auth.uid &&
+                         isActiveMember(businessId) &&
+                         hasBusinessTenantFields(incoming(), businessId);
+        allow update, delete: if false;
+      }
+
+      // ERP Projects
+      match /projects/{projectId} {
+        allow get: if isValidId(businessId) && isValidId(projectId) && canGetBusinessSubdoc(businessId);
+        allow list: if (isActiveMember(businessId) && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
+        allow create: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(projectId) &&
+                         isValidProject(incoming()) &&
+                         hasAnyPermission(businessId, ['MANAGE_PRODUCTION', 'MANAGE_SETTINGS', 'MANAGE_ACCOUNTING']) &&
+                         hasBusinessTenantFields(incoming(), businessId);
+        allow update: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(projectId) &&
+                         isValidProject(incoming()) &&
+                         isMemberOfDoc(existing()) &&
+                         immutableTenantFields() &&
+                         (
+                           (hasAnyPermission(businessId, ['MANAGE_PRODUCTION', 'MANAGE_SETTINGS', 'MANAGE_ACCOUNTING']) &&
+                            incoming().diff(existing()).affectedKeys().hasOnly([
+                              'name', 'clientName', 'budgetMinor', 'spentCostMinor', 'billedMinor', 'status', 'memberUids', 'updatedAt'
+                            ])) ||
+                           (isActiveMember(businessId) &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['spentCostMinor', 'updatedAt']))
+                         );
+        allow delete: if isSignedIn() && isValidId(businessId) && isValidId(projectId) && isBusinessOwner(businessId);
+      }
+
+      // ERP Project Tasks
+      match /project_tasks/{taskId} {
+        allow get: if isValidId(businessId) && isValidId(taskId) && canGetBusinessSubdoc(businessId);
+        allow list: if (isActiveMember(businessId) && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
+        allow create: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(taskId) &&
+                         isValidProjectTask(incoming()) &&
+                         isActiveMember(businessId) &&
+                         hasBusinessTenantFields(incoming(), businessId);
+        allow update: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(taskId) &&
+                         isValidProjectTask(incoming()) &&
+                         isMemberOfDoc(existing()) &&
+                         immutableTenantFields() &&
+                         isActiveMember(businessId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'assigneeName', 'actualCostMinor', 'status', 'memberUids', 'updatedAt'
+                         ]);
+        allow delete: if isSignedIn() && isValidId(businessId) && isValidId(taskId) && isBusinessOwner(businessId);
+      }
+
+      // ERP Quality Inspections
+      match /quality_inspections/{inspectionId} {
+        allow get: if isValidId(businessId) && isValidId(inspectionId) && canGetBusinessSubdoc(businessId);
+        allow list: if (isActiveMember(businessId) && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
+        allow create: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(inspectionId) &&
+                         isValidQualityInspection(incoming()) &&
+                         incoming().createdByUid == request.auth.uid &&
+                         hasAnyPermission(businessId, ['MANAGE_PRODUCTION', 'MANAGE_INVENTORY', 'MANAGE_SETTINGS']) &&
+                         hasBusinessTenantFields(incoming(), businessId);
+        allow update: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(inspectionId) &&
+                         isValidQualityInspection(incoming()) &&
+                         isMemberOfDoc(existing()) &&
+                         immutableTenantFields() &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         hasAnyPermission(businessId, ['MANAGE_PRODUCTION', 'MANAGE_INVENTORY', 'MANAGE_SETTINGS']) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'inspectionType', 'referenceNumber', 'productName', 'inspectorName',
+                           'inspectedQty', 'defectQty', 'status', 'findings', 'memberUids', 'updatedAt'
+                         ]);
+        allow delete: if isSignedIn() && isValidId(businessId) && isValidId(inspectionId) && isBusinessOwner(businessId);
+      }
+
+      // Business Suite PesaLock Business Vault Goals
+      match /vault_goals/{goalId} {
+        allow get: if isValidId(businessId) && isValidId(goalId) && canGetBusinessSubdoc(businessId);
+        allow list: if (isActiveMember(businessId) && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
+        allow create: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(goalId) &&
+                         isValidVaultGoal(incoming()) &&
+                         hasAnyPermission(businessId, ['ACCESS_FINANCIALS', 'MANAGE_ACCOUNTING', 'MANAGE_SETTINGS']) &&
+                         hasBusinessTenantFields(incoming(), businessId);
+        allow update: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(goalId) &&
+                         isValidVaultGoal(incoming()) &&
+                         isMemberOfDoc(existing()) &&
+                         immutableTenantFields() &&
+                         (
+                           (hasAnyPermission(businessId, ['ACCESS_FINANCIALS', 'MANAGE_ACCOUNTING', 'MANAGE_SETTINGS']) &&
+                            incoming().diff(existing()).affectedKeys().hasOnly([
+                              'title', 'category', 'targetAmountMinor', 'savedAmountMinor',
+                              'unlockDateIso', 'lockedUntilGoal', 'status', 'lastContributionMethod',
+                              'notes', 'memberUids', 'updatedAt'
+                            ])) ||
+                           (hasAnyPermission(businessId, ['ACCESS_FINANCIALS', 'MANAGE_ACCOUNTING']) &&
+                            incoming().diff(existing()).affectedKeys().hasOnly([
+                              'savedAmountMinor', 'status', 'lastContributionMethod', 'updatedAt'
+                            ]))
+                         );
+        allow delete: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(goalId) &&
+                         hasAnyPermission(businessId, ['ACCESS_FINANCIALS', 'MANAGE_ACCOUNTING', 'MANAGE_SETTINGS']);
+      }
+
+      // Staff Governance: Business Invitations
+      match /invitations/{inviteId} {
+        allow get: if isValidId(businessId) && isValidId(inviteId) && (
+          canGetBusinessSubdoc(businessId) ||
+          (isSignedIn() &&
+           request.auth.token.get('email_verified', false) == true &&
+           request.auth.token.get('email', '').lower() == existing().inviteeEmail)
+        );
+        allow list: if (isActiveMember(businessId) && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
+        allow create: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(inviteId) &&
+                         isValidBusinessInvitation(incoming()) &&
+                         incoming().invitedByUid == request.auth.uid &&
+                         incoming().status == 'PENDING' &&
+                         hasPermission(businessId, 'MANAGE_EMPLOYEES') &&
+                         hasBusinessTenantFields(incoming(), businessId) &&
+                         (isBusinessOwner(businessId) ||
+                           (incoming().role != 'ADMIN' && !incoming().permissions.hasAny(['MANAGE_EMPLOYEES', 'MANAGE_SETTINGS'])));
+        allow update: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(inviteId) &&
+                         isValidBusinessInvitation(incoming()) &&
+                         immutableTenantFields() &&
+                         incoming().inviteeEmail == existing().inviteeEmail &&
+                         incoming().inviteeEmailHash == existing().inviteeEmailHash &&
+                         (
+                           (
+                             hasPermission(businessId, 'MANAGE_EMPLOYEES') &&
+                             (
+                               (incoming().status == 'REVOKED' &&
+                                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+                               (existing().status != 'PENDING' &&
+                                incoming().status == 'PENDING' &&
+                                incoming().invitedByUid == request.auth.uid &&
+                                (isBusinessOwner(businessId) ||
+                                  (incoming().role != 'ADMIN' && !incoming().permissions.hasAny(['MANAGE_EMPLOYEES', 'MANAGE_SETTINGS']))) &&
+                                incoming().diff(existing()).affectedKeys().hasOnly([
+                                  'businessName', 'inviteeName', 'role', 'branchId', 'permissions',
+                                  'status', 'invitedByUid', 'invitedByName', 'acceptedByUid', 'memberUids', 'updatedAt'
+                                ]))
+                             )
+                           ) ||
+                           (
+                             request.auth.token.get('email_verified', false) == true &&
+                             request.auth.token.get('email', '').lower() == existing().inviteeEmail &&
+                             existing().status == 'PENDING' &&
+                             (
+                               (incoming().status == 'DECLINED' &&
+                                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+                               (incoming().status == 'ACCEPTED' &&
+                                incoming().acceptedByUid == request.auth.uid &&
+                                request.auth.uid in incoming().memberUids &&
+                                incoming().memberUids.hasAll(existing().memberUids) &&
+                                incoming().memberUids.size() <= existing().memberUids.size() + 1 &&
+                                incoming().diff(existing()).affectedKeys().hasOnly([
+                                  'status', 'acceptedByUid', 'memberUids', 'updatedAt'
+                                ]))
+                             )
+                           )
+                         );
+        allow delete: if false;
+      }
+
+      // Staff Governance: Custom Role Templates
+      match /role_templates/{templateId} {
+        allow get: if isValidId(businessId) && isValidId(templateId) && canGetBusinessSubdoc(businessId);
+        allow list: if (isActiveMember(businessId) && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
+        allow create: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(templateId) &&
+                         isValidRoleTemplate(incoming()) &&
+                         incoming().createdByUid == request.auth.uid &&
+                         hasPermission(businessId, 'MANAGE_EMPLOYEES') &&
+                         hasBusinessTenantFields(incoming(), businessId) &&
+                         (isBusinessOwner(businessId) ||
+                           (incoming().baseRole != 'ADMIN' && !incoming().permissions.hasAny(['MANAGE_EMPLOYEES', 'MANAGE_SETTINGS'])));
+        allow update: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(templateId) &&
+                         isValidRoleTemplate(incoming()) &&
+                         isMemberOfDoc(existing()) &&
+                         immutableTenantFields() &&
+                         hasPermission(businessId, 'MANAGE_EMPLOYEES') &&
+                         (isBusinessOwner(businessId) ||
+                           (incoming().baseRole != 'ADMIN' && !incoming().permissions.hasAny(['MANAGE_EMPLOYEES', 'MANAGE_SETTINGS']))) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'description', 'baseRole', 'permissions', 'memberUids', 'updatedAt'
+                         ]);
+        allow delete: if isSignedIn() && isValidId(businessId) && isValidId(templateId) && hasPermission(businessId, 'MANAGE_EMPLOYEES');
+      }
+
+      // Staff Governance: Registered Devices & Terminal Revocation
+      match /devices/{deviceId} {
+        allow get: if isValidId(businessId) && isValidId(deviceId) && canGetBusinessSubdoc(businessId);
+        allow list: if (isActiveMember(businessId) && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
+        allow create: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(deviceId) &&
+                         isValidRegisteredDevice(incoming()) &&
+                         incoming().deviceId == deviceId &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().status == 'ACTIVE' &&
+                         incoming().isRevoked == false &&
+                         isActiveMember(businessId) &&
+                         hasBusinessTenantFields(incoming(), businessId);
+        allow update: if isSignedIn() &&
+                         isValidId(businessId) && isValidId(deviceId) &&
+                         isValidRegisteredDevice(incoming()) &&
+                         isMemberOfDoc(existing()) &&
+                         immutableTenantFields() &&
+                         incoming().deviceId == existing().deviceId &&
+                         incoming().userId == existing().userId &&
+                         (
+                           (existing().userId == request.auth.uid &&
+                            existing().isRevoked == false &&
+                            existing().status == 'ACTIVE' &&
+                            isActiveMember(businessId) &&
+                            incoming().diff(existing()).affectedKeys().hasOnly([
+                              'deviceName', 'osVersion', 'appVersion', 'userName', 'branchId', 'lastActiveEpochMs', 'updatedAt'
+                            ])) ||
+                           (hasAnyPermission(businessId, ['MANAGE_EMPLOYEES', 'MANAGE_SETTINGS']) &&
+                            incoming().diff(existing()).affectedKeys().hasOnly([
+                              'status', 'isRevoked', 'revokedByUid', 'revokedReason', 'memberUids', 'updatedAt'
+                            ]))
+                         );
+        allow delete: if isSignedIn() && isValidId(businessId) && isValidId(deviceId) && isBusinessOwner(businessId);
       }
     }
   }

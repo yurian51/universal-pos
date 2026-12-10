@@ -190,7 +190,15 @@ class DirectSettlementAdapter(
 }
 
 object PaymentGatewayRegistry {
-    private val processedCallbacks = mutableSetOf<String>()
+    private val processedCallbacks: MutableSet<String> =
+        java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
+
+    @Volatile
+    private var persistentStore: PaymentCallbackIdempotencyStore? = null
+
+    fun bindPersistentStore(store: PaymentCallbackIdempotencyStore?) {
+        persistentStore = store
+    }
 
     fun adapterFor(
         method: PaymentMethod,
@@ -225,15 +233,36 @@ object PaymentGatewayRegistry {
     }
 
     /**
-     * Duplicate callback protection: rejects duplicate provider transaction IDs.
+     * Duplicate callback protection: rejects duplicate provider transaction IDs
+     * using the persistent store when bound, falling back to a synchronized in-memory set.
      */
-    fun acceptCallbackOnce(providerTxId: String): Boolean {
+    fun acceptCallbackOnce(
+        providerTxId: String,
+        organizationId: String = "_global",
+        provider: String = "UNSPECIFIED"
+    ): Boolean {
         val normalized = providerTxId.trim()
         if (normalized.isEmpty()) return false
-        return processedCallbacks.add(normalized)
+        val store = persistentStore
+        if (store != null) {
+            return store.tryAcquire(
+                PaymentCallbackDedupRecord(
+                    dedupKey = "$organizationId:$provider:$normalized",
+                    organizationId = organizationId,
+                    provider = provider,
+                    providerTxId = normalized,
+                    idempotencyKey = normalized,
+                    paymentId = normalized,
+                    outcome = "ACCEPTED",
+                    processedEpochMs = System.currentTimeMillis()
+                )
+            )
+        }
+        return processedCallbacks.add("$organizationId:$provider:$normalized")
     }
 
     fun resetCallbacksForTest() {
         processedCallbacks.clear()
+        persistentStore = null
     }
 }

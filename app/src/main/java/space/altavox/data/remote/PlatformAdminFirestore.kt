@@ -16,26 +16,46 @@ import space.altavox.domain.model.PlatformAdminAccess
 
 internal object PlatformAdminSession {
     @Volatile
-    var isPlatformAdmin: Boolean = false
+    private var resolvedSession: Pair<String, Boolean>? = null
+
+    fun isPlatformAdminFor(uid: String?): Boolean =
+        uid != null && resolvedSession?.let { it.first == uid && it.second } == true
+
+    fun update(uid: String?, isPlatformAdmin: Boolean) {
+        resolvedSession = uid?.let { it to isPlatformAdmin }
+    }
 }
 
 internal suspend fun FirebaseAuth.isVerifiedPlatformAdmin(forceRefresh: Boolean = false): Boolean {
     val user = currentUser ?: return false
     if (!user.isEmailVerified) return false
-    val claims = try {
-        user.getIdToken(forceRefresh).await().claims
+    val tokenResult = try {
+        user.getIdToken(forceRefresh).await()
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         return false
     }
-    return PlatformAdminAccess.isPlatformAdminClaim(claims)
+    val claims = tokenResult.claims
+    val provider = tokenResult.signInProvider
+        ?: ((claims["firebase"] as? Map<*, *>)?.get("sign_in_provider") as? String)
+    return PlatformAdminAccess.isVerifiedPlatformAdminUser(
+        email = user.email ?: (claims["email"] as? String),
+        isEmailVerified = user.isEmailVerified || (claims["email_verified"] == true),
+        signInProvider = provider
+    )
 }
 
 internal suspend fun FirebaseAuth.resolvePlatformAdminSession(forceRefresh: Boolean = false): Boolean {
+    val uid = currentUser?.uid
+    if (uid.isNullOrBlank()) {
+        PlatformAdminSession.update(null, false)
+        return false
+    }
     val isAdmin = isVerifiedPlatformAdmin(forceRefresh)
-    PlatformAdminSession.isPlatformAdmin = isAdmin
-    return isAdmin
+    val sessionStillCurrent = currentUser?.uid == uid
+    PlatformAdminSession.update(uid.takeIf { sessionStillCurrent }, isAdmin && sessionStillCurrent)
+    return isAdmin && sessionStillCurrent
 }
 
 internal fun Throwable.isFirestorePermissionDenied(): Boolean =

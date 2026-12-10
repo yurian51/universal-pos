@@ -4,7 +4,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -57,8 +59,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import coil.compose.AsyncImagePainter
+import coil.compose.rememberAsyncImagePainter
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -616,7 +621,7 @@ fun InvoiceTemplateSelectionScreen(
 }
 
 @Composable
-private fun TemplateWireframeCard(
+internal fun TemplateWireframeCard(
     style: UniversalInvoiceTemplateStyle,
     selected: Boolean,
     accentColor: Color,
@@ -1091,6 +1096,7 @@ private fun LiveInvoicePaperPreview(
                                     cornerRadius = 6.dp
                                 )
                             }
+                            val typeCategoryLabel = UniversalInvoiceTemplateEngine.buildBusinessTypeCategoryLabel(business)
                             Text(
                                 text = business.name.ifBlank { "Universal POS" }.uppercase(),
                                 fontFamily = FontFamily.Monospace,
@@ -1098,6 +1104,14 @@ private fun LiveInvoicePaperPreview(
                                 fontSize = 14.sp,
                                 color = Color(0xFF0F172A)
                             )
+                            if (typeCategoryLabel.isNotBlank()) {
+                                Text(
+                                    text = typeCategoryLabel,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 9.5.sp,
+                                    color = Color(0xFF475569)
+                                )
+                            }
                             if (business.receiptHeaderNote.isNotBlank()) {
                                 Text(business.receiptHeaderNote, fontSize = 10.sp, color = Color(0xFF475569), fontFamily = FontFamily.Monospace)
                             }
@@ -1289,6 +1303,18 @@ private fun LiveInvoicePaperPreview(
                     }
 
                     // Footer: Terms, Compact Verification QR, Signatory
+                    val sigBitmap = remember(business.signatureBase64) {
+                        BusinessLogoUtils.decodeSignatureBitmap(business.signatureBase64, autoTrimWhitespace = true)
+                    }
+                    val trustedSigUrl = remember(business.signatureUrl) {
+                        BusinessLogoUtils.trustedStorageImageUrl(business.signatureUrl)
+                    }
+                    val remoteSigPainter = rememberAsyncImagePainter(model = trustedSigUrl)
+                    val remoteSigReady = sigBitmap == null &&
+                        trustedSigUrl.isNotBlank() &&
+                        remoteSigPainter.state is AsyncImagePainter.State.Success
+                    val hasSignatureGraphic = sigBitmap != null || remoteSigReady
+
                     HorizontalDivider(color = Color(0xFFE2E8F0))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1305,7 +1331,45 @@ private fun LiveInvoicePaperPreview(
                                 color = Color(0xFF334155)
                             )
                             if (printOptions["acknowledgement"] == true) Text("ACKNOWLEDGEMENT · Received by: __________", fontSize = 8.sp, color = accentColor)
-                            if (!isThermal) {
+                            if (!isThermal || (business.showSignatureOnInvoice && hasSignatureGraphic)) {
+                                if (business.showSignatureOnInvoice && hasSignatureGraphic) {
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(top = 4.dp, bottom = 2.dp)
+                                            .widthIn(max = 156.dp)
+                                            .height(40.dp)
+                                            .background(Color.White, RoundedCornerShape(4.dp))
+                                            .border(0.6.dp, Color(0xFFE2E8F0), RoundedCornerShape(4.dp))
+                                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                                            .testTag("invoice_preview_signature_box"),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        if (sigBitmap != null) {
+                                            Image(
+                                                bitmap = sigBitmap,
+                                                contentDescription = "Business digital signature",
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else {
+                                            Image(
+                                                painter = remoteSigPainter,
+                                                contentDescription = "Business digital signature",
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
+                                    }
+                                }
+                                if (business.showSignatureOnInvoice) {
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(top = 2.dp)
+                                            .width(120.dp)
+                                            .height(1.dp)
+                                            .background(Color(0xFFCBD5E1))
+                                    )
+                                }
                                 Text(
                                     text = business.invoiceSignatureLabel.ifBlank { "Authorized Signatory" },
                                     fontSize = 9.sp,
@@ -1317,7 +1381,9 @@ private fun LiveInvoicePaperPreview(
                         if (business.showQrOnReceipt) {
                             QrMatrixCanvas(
                                 content = payload.qrPayload,
-                                sizeDp = qrSizeDp
+                                sizeDp = qrSizeDp,
+                                showBrandLogo = business.showLogoOnQr,
+                                logoBase64 = business.logoBase64
                             )
                         }
                     }
@@ -1355,7 +1421,11 @@ private fun PreviewHeaderRow(
                 )
             }
             Column {
+                val typeCategoryLabel = UniversalInvoiceTemplateEngine.buildBusinessTypeCategoryLabel(business)
                 Text(business.name.ifBlank { "Universal POS" }, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (typeCategoryLabel.isNotBlank()) {
+                    Text(typeCategoryLabel, fontSize = 9.sp, color = sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
                 if (business.address.isNotBlank() && (printOptions["showAddress"] ?: true)) Text(business.address, fontSize = 9.sp, color = sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val contactLines = listOfNotNull(
                     business.phone.takeIf { it.isNotBlank() && (printOptions["showPhone"] ?: true) },

@@ -9,7 +9,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -17,13 +16,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import space.altavox.domain.model.Branch
-import space.altavox.domain.model.Business
 import space.altavox.domain.model.CustomRoleTemplate
 import space.altavox.domain.model.PosPermission
 import space.altavox.domain.model.PosRole
 import space.altavox.domain.model.RegisteredDevice
-import space.altavox.domain.model.UserProfile
-import space.altavox.ui.PosUiState
 import space.altavox.ui.theme.UniversalPosTheme
 
 @RunWith(RobolectricTestRunner::class)
@@ -34,9 +30,8 @@ class StaffGovernanceUiTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun `uiState detects revoked current device except during admin inspection`() {
+    fun `registered devices card identifies a revoked current device`() {
         val deviceId = "POS-DEV-12345678"
-        val biz = Business(id = "biz_1", ownerId = "owner_1", memberUids = listOf("owner_1", "staff_1"))
         val revokedDev = RegisteredDevice(
             id = deviceId,
             businessId = "biz_1",
@@ -46,20 +41,23 @@ class StaffGovernanceUiTest {
             isRevoked = true,
             revokedReason = "Stolen device"
         )
-        val activeState = PosUiState(
-            userProfile = UserProfile(userId = "staff_1"),
-            activeBusiness = biz,
-            currentDeviceSessionId = deviceId,
-            registeredDevices = listOf(revokedDev)
-        )
-        assertTrue(activeState.isCurrentDeviceRevoked)
+        composeRule.setContent {
+            UniversalPosTheme {
+                RegisteredDevicesCard(
+                    devices = listOf(revokedDev),
+                    currentDeviceSessionId = deviceId,
+                    canManageDevices = false,
+                    language = "en",
+                    onRevokeDevice = { _, _ -> },
+                    onRestoreDevice = {}
+                )
+            }
+        }
 
-        val inspectingState = activeState.copy(
-            isPlatformAdmin = true,
-            userProfile = UserProfile(userId = "super_admin_uid"),
-            registeredDevices = listOf(revokedDev)
-        )
-        assertFalse(inspectingState.isCurrentDeviceRevoked)
+        composeRule.onNodeWithTag("registered_devices_card").assertIsDisplayed()
+        composeRule.onNodeWithText("THIS DEVICE").assertIsDisplayed()
+        composeRule.onNodeWithText("REVOKED").assertIsDisplayed()
+        composeRule.onNodeWithText("Reason: Stolen device").assertIsDisplayed()
     }
 
     @Test

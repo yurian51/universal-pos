@@ -48,6 +48,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -56,7 +57,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import space.altavox.domain.engines.BusinessDnaEngine
 import space.altavox.domain.model.Business
-import space.altavox.ui.components.WorkspaceLoadingScreen
+import space.altavox.domain.settings.parseTaxRateBasisPoints
 import space.altavox.ui.theme.LocalPosColors
 
 private data class BusinessTypeChoice(
@@ -91,6 +92,185 @@ private val setupMarkets = listOf(
     SetupMarket("Uganda", "UGX", "Africa/Kampala", 1800L, "Uganda · UGX", "Uganda · UGX")
 )
 
+@Composable
+fun WorkspaceLoadingScreen(
+    isSwahili: Boolean,
+    isSavingSetup: Boolean = false
+) {
+    val colors = MaterialTheme.colorScheme
+    val transition = rememberInfiniteTransition(label = "workspace_loading")
+    val pulse by transition.animateFloat(
+        initialValue = 0.98f,
+        targetValue = 1.02f,
+        animationSpec = infiniteRepeatable(tween(1200), repeatMode = RepeatMode.Reverse),
+        label = "workspace_loading_pulse"
+    )
+    val orbitRotation by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1800, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "workspace_loading_orbit"
+    )
+    val title = when {
+        isSwahili && isSavingSetup -> "Tunatunza mipangilio yako"
+        isSwahili -> "Tunaandaa biashara yako"
+        isSavingSetup -> "Saving your business setup"
+        else -> "Preparing your workspace"
+    }
+    val description = when {
+        isSwahili && isSavingSetup -> "Tunathibitisha taarifa na kusawazisha mipangilio salama."
+        isSwahili -> "Tunakagua akaunti na kupakia taarifa za biashara yako."
+        isSavingSetup -> "Validating details and syncing your business settings securely."
+        else -> "Checking your account and loading your business details."
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.primary.copy(alpha = 0.035f))
+            .testTag(if (isSavingSetup) "setup_syncing_screen" else "workspace_loading_screen"),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(112.dp)
+                    .graphicsLayer {
+                        scaleX = pulse
+                        scaleY = pulse
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    modifier = Modifier.size(104.dp),
+                    shape = CircleShape,
+                    color = colors.surface.copy(alpha = 0.35f),
+                    border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.18f))
+                ) {}
+                Box(
+                    modifier = Modifier
+                        .size(104.dp)
+                        .graphicsLayer { rotationZ = orbitRotation },
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    Surface(
+                        modifier = Modifier.offset(y = (-2).dp).size(13.dp),
+                        shape = CircleShape,
+                        color = colors.secondary,
+                        border = BorderStroke(2.dp, colors.surface)
+                    ) {}
+                }
+                Surface(
+                    modifier = Modifier.size(76.dp),
+                    shape = CircleShape,
+                    color = colors.primaryContainer,
+                    border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.2f))
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "UP",
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Black,
+                            color = colors.onPrimaryContainer
+                        )
+                    }
+                }
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = if (isSwahili) "UNIVERSAL POS · WORKSPACE" else "UNIVERSAL POS · WORKSPACE",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.primary
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    description,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant
+                )
+            }
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = colors.surface),
+                border = BorderStroke(1.dp, colors.outlineVariant)
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    LoadingStepRow(
+                        number = "01",
+                        label = if (isSwahili) "Akaunti yako" else "Your account",
+                        state = if (isSavingSetup) StepState.COMPLETE else StepState.ACTIVE,
+                        isSwahili = isSwahili
+                    )
+                    LoadingStepRow(
+                        number = "02",
+                        label = if (isSwahili) "Wasifu wa biashara" else "Business profile",
+                        state = if (isSavingSetup) StepState.ACTIVE else StepState.WAITING,
+                        isSwahili = isSwahili
+                    )
+                    LoadingStepRow(
+                        number = "03",
+                        label = if (isSwahili) "Mipangilio ya msingi" else "Essential settings",
+                        state = if (isSavingSetup) StepState.ACTIVE else StepState.WAITING,
+                        isSwahili = isSwahili
+                    )
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+            }
+        }
+    }
+}
+
+private enum class StepState { COMPLETE, ACTIVE, WAITING }
+
+@Composable
+private fun LoadingStepRow(
+    number: String,
+    label: String,
+    state: StepState,
+    isSwahili: Boolean
+) {
+    val colors = MaterialTheme.colorScheme
+    val detail = when (state) {
+        StepState.COMPLETE -> if (isSwahili) "Imekamilika" else "Complete"
+        StepState.ACTIVE -> if (isSwahili) "Inaendelea" else "In progress"
+        StepState.WAITING -> if (isSwahili) "Inasubiri" else "Waiting"
+    }
+    val color = if (state == StepState.WAITING) colors.onSurfaceVariant else colors.primary
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(shape = CircleShape, color = color.copy(alpha = 0.1f)) {
+            Text(
+                text = number,
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = color
+            )
+        }
+        Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+        Text(detail, style = MaterialTheme.typography.labelSmall, color = color)
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BusinessSetupScreen(
@@ -119,8 +299,10 @@ fun BusinessSetupScreen(
         return
     }
 
-    val validTaxRate = taxRateInput.toDoubleOrNull()?.takeIf { it.isFinite() && it in 0.0..50.0 }
-    val canSave = businessName.isNotBlank() && selectedBusinessType.isNotBlank() && (!taxEnabled || validTaxRate != null)
+    val taxRateResult = remember(taxEnabled, taxRateInput) {
+        if (taxEnabled) parseTaxRateBasisPoints(taxRateInput) else Result.success(0L)
+    }
+    val canSave = businessName.isNotBlank() && selectedBusinessType.isNotBlank() && taxRateResult.isSuccess
     val posColors = LocalPosColors.current
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -249,7 +431,10 @@ fun BusinessSetupScreen(
                         label = { Text(if (isSwahili) "Kiwango cha kodi (%)" else "Tax rate (%)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
-                        isError = validTaxRate == null
+                        isError = taxEnabled && taxRateResult.isFailure,
+                        supportingText = if (taxEnabled && taxRateResult.isFailure) {
+                            { Text(taxRateResult.exceptionOrNull()?.localizedMessage ?: if (isSwahili) "Kiwango cha kodi si sahihi." else "Enter a valid tax rate.") }
+                        } else null
                     )
                 }
                 SetupSwitchRow(
@@ -339,7 +524,11 @@ fun BusinessSetupScreen(
                 Button(
                     onClick = {
                         val profile = BusinessDnaEngine.findMatchingProfile(selectedBusinessType)
-                        val rateBps = if (taxEnabled) ((validTaxRate ?: 0.0) * 100.0).toLong() else 0L
+                        val rateBps = taxRateResult.getOrElse {
+                            errorMessage = it.localizedMessage
+                                ?: if (isSwahili) "Kiwango cha kodi si sahihi." else "Enter a valid tax rate."
+                            return@Button
+                        }
                         val updatedBusiness = business.copy(
                             name = businessName.trim(),
                             businessType = selectedBusinessType,

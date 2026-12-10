@@ -1,6 +1,7 @@
 package space.altavox.automation
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -214,7 +215,7 @@ class SettingsEventBusAndReceiptRobolectricTest {
             minimalPayload = mapOf("receiptNumber" to "RCP-RECOVERY-1")
         )
         assertTrue(bus.publish(event, webhookSlug = "upos-sale-completed", triggerWorkManager = false).isSuccess)
-        db.eventDao().markUploading(event.eventId)
+        db.eventDao().markUploading(event.eventId, "org_recovery")
         assertEquals("UPLOADING", db.eventDao().findById(event.eventId, "org_recovery")?.status)
 
         val result = bus.drainPendingToN8n(
@@ -295,6 +296,41 @@ class SettingsEventBusAndReceiptRobolectricTest {
         val escBytesWithQr = ThermalPrinterManager.buildEscPosBytes(biz, branch, sale)
         val escBytesNoQr = ThermalPrinterManager.buildEscPosBytes(biz.copy(showQrOnReceipt = false), branch, sale)
         assertTrue(escBytesWithQr.size > escBytesNoQr.size)
+    }
+
+    @Test
+    fun `text sharing keeps a general app chooser and adds a prefilled WhatsApp option`() {
+        val chooser = ReceiptAndExportHelper.createMultiChannelTextShareIntent(
+            phone = "+255 754 123 456",
+            subject = "Invoice RCP-909",
+            text = "Please pay TZS 25,000"
+        )
+
+        assertEquals(Intent.ACTION_CHOOSER, chooser.action)
+        val shareIntent = chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
+        assertEquals(Intent.ACTION_SEND, shareIntent?.action)
+        assertEquals("text/plain", shareIntent?.type)
+        assertEquals("Please pay TZS 25,000", shareIntent?.getStringExtra(Intent.EXTRA_TEXT))
+
+        val initialIntents = chooser.getParcelableArrayExtra(Intent.EXTRA_INITIAL_INTENTS)
+            .orEmpty()
+            .filterIsInstance<Intent>()
+        val whatsappIntent = initialIntents.single()
+        assertEquals(Intent.ACTION_VIEW, whatsappIntent.action)
+        assertEquals("255754123456", whatsappIntent.data?.pathSegments?.last())
+        assertEquals("Please pay TZS 25,000", whatsappIntent.data?.getQueryParameter("text"))
+    }
+
+    @Test
+    fun `text sharing without an international phone still allows any compatible app`() {
+        val chooser = ReceiptAndExportHelper.createMultiChannelTextShareIntent(
+            phone = "0754 123 456",
+            subject = "Business update",
+            text = "We are open today"
+        )
+
+        assertEquals(Intent.ACTION_CHOOSER, chooser.action)
+        assertTrue(chooser.getParcelableArrayExtra(Intent.EXTRA_INITIAL_INTENTS).isNullOrEmpty())
     }
 
     @Test

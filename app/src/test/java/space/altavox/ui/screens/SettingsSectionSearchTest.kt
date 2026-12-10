@@ -8,7 +8,7 @@ class SettingsSectionSearchTest {
     @Test
     fun blankQueryReturnsOnlyKnownSettingsDestinations() {
         assertEquals(
-            listOf(0, 1, 2, 3, 4, 5, 6, 7, 8),
+            listOf(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13),
             searchSettingsSections("").map { it.tabIndex }
         )
     }
@@ -57,6 +57,13 @@ class SettingsSectionSearchTest {
     }
 
     @Test
+    fun substringSearchFindsBusinessAndDeviceAreas() {
+        assertTrue(searchSettingsSections("lowstock").contains(SettingsSection.SECURITY_DEVICES).not())
+        assertTrue(searchSettingsSections("template").contains(SettingsSection.INVOICE_TEMPLATES))
+        assertTrue(searchSettingsSections("appearance").contains(SettingsSection.GENERAL))
+    }
+
+    @Test
     fun unknownSearchDoesNotInventDestinations() {
         assertTrue(searchSettingsSections("quantum settings").isEmpty())
     }
@@ -93,4 +100,18 @@ class SettingsSectionSearchTest {
         assertEquals(listOf(SettingsSection.BUSINESS), searchSettingsSections("restaurant module"))
     }
 
+    @Test
+    fun certificateAndBusinessCardSearchRouteToDesignIdentity() {
+        assertEquals(listOf(SettingsSection.DESIGN_IDENTITY), searchSettingsSections("certificate"))
+        assertEquals(listOf(SettingsSection.DESIGN_IDENTITY), searchSettingsSections("business card"))
+        assertEquals(listOf(SettingsSection.DESIGN_IDENTITY), searchSettingsSections("cheti"))
+    }
+
+    @Test
+    fun searchIncludesPreviouslyUnlistedSettingsDestinations() {
+        assertEquals(listOf(SettingsSection.RECYCLE_BIN), searchSettingsSections("recycle bin"))
+        assertEquals(listOf(SettingsSection.FINANCIAL_YEAR_CLOSE), searchSettingsSections("year end"))
+        assertEquals(listOf(SettingsSection.DATA_VERIFICATION), searchSettingsSections("data verification"))
+        assertEquals(listOf(SettingsSection.TALLY_XML_EXPORT), searchSettingsSections("tally"))
+    }
 }
