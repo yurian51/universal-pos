@@ -16,6 +16,7 @@ import space.altavox.domain.paper.PaperCostingPolicy
 import space.altavox.domain.paper.PaperLotSnapshot
 import space.altavox.domain.paper.PaperLotStatus
 import space.altavox.domain.paper.PaperMovementType
+import space.altavox.domain.paper.PaperStockPurpose
 import space.altavox.domain.paper.PaperUnit
 import space.altavox.domain.paper.PrintSides
 import java.text.SimpleDateFormat
@@ -174,6 +175,9 @@ class PaperRepository @Inject constructor(
     ): Result<PaperLotEntity> = runCatching {
         require(quantity > 0L) { "Purchase quantity must be greater than zero." }
         require(totalCostMinor >= 0L) { "Purchase cost cannot be negative." }
+        require(PaperStockPurpose.entries.any { it.name == stockPurpose }) {
+            "Unknown stock purpose. Select SALE_STOCK, BUSINESS_OPERATION, MIXED, or LEGACY_UNCLASSIFIED."
+        }
 
         lockFor(businessId).withLock {
             appDatabase.withTransaction {
