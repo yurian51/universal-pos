@@ -170,6 +170,29 @@ class StationeryStudioEngineTest {
     }
 
     @Test
+    fun smartQuoterClampsNegativeDirectCostInputsInsteadOfCreatingArtificialProfitLoss() {
+        val quote = StationeryStudioEngine.quoteStationeryJob(
+            input = StationeryQuoteInput(
+                jobType = StationeryJobType.LAMINATION_BATCH,
+                originalPages = 1L,
+                copyCount = 1L,
+                printSides = PrintSides.SINGLE,
+                finishingUnitCostMinor = -300L,
+                chargePerImpressionOrUnitMinor = 100L,
+                consumablesCostPerBillableUnitMinor = -500L,
+                machineCostPerBillableUnitMinor = -200L,
+                labourCostPerJobMinor = -100L,
+                applyVolumeDiscount = false
+            ),
+            paperLots = emptyList()
+        )
+
+        assertEquals(0L, quote.totalCostMinor)
+        assertEquals(100L, quote.estimatedProfitMinor)
+        assertEquals(100, quote.marginPct)
+    }
+
+    @Test
     fun smartQuoterFlagsInsufficientPaperStockGracefully() {
         val lots = listOf(
             PaperLotEntity(
