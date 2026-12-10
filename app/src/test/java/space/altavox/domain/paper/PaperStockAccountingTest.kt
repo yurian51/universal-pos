@@ -14,6 +14,10 @@ class PaperStockAccountingTest {
         assertFalse(runCatching { PaperStockAccounting.quantity(-1) }.isSuccess)
         assertFalse(runCatching { PaperStockAccounting.quantity(10, 0) }.isSuccess)
     }
+    @Test fun purposeCatalogKeepsLegacyExplicitAndDistinct() {
+        assertEquals(setOf("SALE_STOCK", "BUSINESS_OPERATION", "MIXED", "LEGACY_UNCLASSIFIED"), PaperStockPurpose.entries.map { it.name }.toSet())
+        assertEquals("Needs classification", PaperStockPurpose.LEGACY_UNCLASSIFIED.label)
+    }
     @Test fun balancesAndDetectsVariance() {
         assertTrue(PaperStockAccounting.reconcile(1000, 477, 523, 0).isBalanced)
         assertEquals(7L, PaperStockAccounting.reconcile(1000, 470, 523, 0).unexplainedDeltaSheets)
