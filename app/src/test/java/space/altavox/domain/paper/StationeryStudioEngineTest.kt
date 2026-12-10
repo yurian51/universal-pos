@@ -271,6 +271,16 @@ class StationeryStudioEngineTest {
         // 5% discount = 1030 -> net = 19570
         assertEquals(1_030L, eval.discountMinor)
         assertEquals(19_570L, eval.bundleNetMinor)
+
+        // A line must not be marked cart-ready when available stock is below the requested quantity.
+        val oversizedKit = StationeryStudioEngine.evaluateKitTemplate(
+            primaryKit,
+            products,
+            qtyOverrides = mapOf(0 to 25L)
+        )
+        assertFalse(oversizedKit.lines[0].isAvailableForCart)
+        assertEquals(20L, oversizedKit.lines[0].availableQty)
+        assertEquals(25L, oversizedKit.lines[0].qty)
     }
 
     @Test
