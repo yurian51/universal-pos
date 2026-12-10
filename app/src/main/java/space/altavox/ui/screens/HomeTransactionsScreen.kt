@@ -172,10 +172,14 @@ fun HomeTransactionsScreen(
         (saleRows + poRows + expRows).sortedByDescending { it.sortSeconds }
     }
 
-    val grossSalesMinor = remember(state.sales) { state.sales.sumOf { it.totalMinor.coerceAtLeast(0L) } }
+    val reportableSales = remember(state.sales) { state.sales.filterNot { it.status.equals("VOIDED", ignoreCase = true) } }
+    val grossSalesMinor = remember(reportableSales) { reportableSales.sumOf { it.totalMinor.coerceAtLeast(0L) } }
     val expensesMinor = remember(state.expenses) { state.expenses.sumOf { it.amountMinor.coerceAtLeast(0L) } }
-    val receivableMinor = remember(state.sales) {
-        state.sales.sumOf { (it.totalMinor - it.paidMinor).coerceAtLeast(it.dueAmountMinor).coerceAtLeast(0L) }
+    val receivableMinor = remember(reportableSales) {
+        reportableSales.sumOf { (it.totalMinor - it.paidMinor).coerceAtLeast(it.dueAmountMinor).coerceAtLeast(0L) }
+    }
+    val receivableCount = remember(reportableSales) {
+        reportableSales.count { (it.totalMinor - it.paidMinor).coerceAtLeast(it.dueAmountMinor) > 0L }
     }
 
     val filteredRows = remember(unifiedRows, searchQuery, typeFilter, paymentFilter, currency) {
@@ -194,17 +198,17 @@ fun HomeTransactionsScreen(
             val matchesPayment = when (paymentFilter) {
                 HomeTxPaymentFilter.ALL -> true
                 HomeTxPaymentFilter.PAID -> when (row) {
-                    is UnifiedTxRow.SaleRow -> row.balanceDueMinor <= 0L
+                    is UnifiedTxRow.SaleRow -> !row.sale.status.equals("VOIDED", ignoreCase = true) && row.balanceDueMinor <= 0L
                     is UnifiedTxRow.PurchaseRow -> row.po.balanceMinor <= 0L
                     is UnifiedTxRow.ExpenseRow -> false
                 }
                 HomeTxPaymentFilter.PARTIAL -> when (row) {
-                    is UnifiedTxRow.SaleRow -> row.balanceDueMinor > 0L && row.sale.paidMinor > 0L
+                    is UnifiedTxRow.SaleRow -> !row.sale.status.equals("VOIDED", ignoreCase = true) && row.balanceDueMinor > 0L && row.sale.paidMinor > 0L
                     is UnifiedTxRow.PurchaseRow -> row.po.balanceMinor > 0L && row.po.balanceMinor < row.po.totalCostMinor
                     is UnifiedTxRow.ExpenseRow -> false
                 }
                 HomeTxPaymentFilter.UNPAID -> when (row) {
-                    is UnifiedTxRow.SaleRow -> row.balanceDueMinor > 0L && row.sale.paidMinor <= 0L
+                    is UnifiedTxRow.SaleRow -> !row.sale.status.equals("VOIDED", ignoreCase = true) && row.balanceDueMinor > 0L && row.sale.paidMinor <= 0L
                     is UnifiedTxRow.PurchaseRow -> row.po.balanceMinor >= row.po.totalCostMinor && row.po.balanceMinor > 0L
                     is UnifiedTxRow.ExpenseRow -> false
                 }
@@ -307,28 +311,34 @@ fun HomeTransactionsScreen(
 
             if (selectedTab == 0) {
                 // Live, data-derived financial pulse. No demo or synthetic figures.
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    TransactionMetricCard(
-                        label = "Gross sales",
-                        value = MoneyFormatter.format(grossSalesMinor, currency),
-                        detail = "${state.sales.size} invoices",
-                        modifier = Modifier.weight(1f)
-                    )
-                    TransactionMetricCard(
-                        label = "Expenses",
-                        value = MoneyFormatter.format(expensesMinor, currency),
-                        detail = "${state.expenses.size} entries",
-                        modifier = Modifier.weight(1f)
-                    )
-                    TransactionMetricCard(
-                        label = "Receivable",
-                        value = MoneyFormatter.format(receivableMinor, currency),
-                        detail = "${state.sales.count { (it.totalMinor - it.paidMinor).coerceAtLeast(it.dueAmountMinor) > 0L }} open",
-                        modifier = Modifier.weight(1f)
-                    )
+                    item {
+                        TransactionMetricCard(
+                            label = "Gross sales",
+                            value = MoneyFormatter.format(grossSalesMinor, currency),
+                            detail = "${reportableSales.size} invoices",
+                            modifier = Modifier.width(156.dp).testTag("home_metric_gross_sales")
+                        )
+                    }
+                    item {
+                        TransactionMetricCard(
+                            label = "Expenses",
+                            value = MoneyFormatter.format(expensesMinor, currency),
+                            detail = "${state.expenses.size} entries",
+                            modifier = Modifier.width(156.dp).testTag("home_metric_expenses")
+                        )
+                    }
+                    item {
+                        TransactionMetricCard(
+                            label = "Receivable",
+                            value = MoneyFormatter.format(receivableMinor, currency),
+                            detail = "${receivableCount} open",
+                            modifier = Modifier.width(156.dp).testTag("home_metric_receivables")
+                        )
+                    }
                 }
 
                 Column(
@@ -386,7 +396,10 @@ fun HomeTransactionsScreen(
                         }
                     }
                     val paymentCounts = remember(unifiedRows) {
-                        val payableRows = unifiedRows.filter { it !is UnifiedTxRow.ExpenseRow }
+                        val payableRows = unifiedRows.filter {
+                            it !is UnifiedTxRow.ExpenseRow &&
+                                !(it is UnifiedTxRow.SaleRow && it.sale.status.equals("VOIDED", ignoreCase = true))
+                        }
                         mapOf(
                             HomeTxPaymentFilter.ALL to payableRows.size,
                             HomeTxPaymentFilter.PAID to payableRows.count {
