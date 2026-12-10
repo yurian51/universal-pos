@@ -105,11 +105,25 @@ private enum class HomeTxFilter(val label: String) {
     OVERDUE("Overdue")
 }
 
-private enum class HomeTxPaymentFilter(val label: String) {
+internal enum class HomeTxPaymentFilter(val label: String) {
     ALL("Any payment"),
     PAID("Paid"),
     PARTIAL("Partial"),
     UNPAID("Unpaid")
+}
+
+internal fun saleMatchesPaymentFilter(sale: Sale, balanceDueMinor: Long, filter: HomeTxPaymentFilter): Boolean = when (filter) {
+    HomeTxPaymentFilter.ALL -> true
+    HomeTxPaymentFilter.PAID -> !sale.status.equals("VOIDED", true) && balanceDueMinor <= 0L
+    HomeTxPaymentFilter.PARTIAL -> !sale.status.equals("VOIDED", true) && balanceDueMinor > 0L && sale.paidMinor > 0L
+    HomeTxPaymentFilter.UNPAID -> !sale.status.equals("VOIDED", true) && balanceDueMinor > 0L && sale.paidMinor <= 0L
+}
+
+internal fun purchaseMatchesPaymentFilter(purchase: PurchaseOrder, filter: HomeTxPaymentFilter): Boolean = when (filter) {
+    HomeTxPaymentFilter.ALL -> true
+    HomeTxPaymentFilter.PAID -> purchase.balanceMinor <= 0L
+    HomeTxPaymentFilter.PARTIAL -> purchase.balanceMinor > 0L && purchase.balanceMinor < purchase.totalCostMinor
+    HomeTxPaymentFilter.UNPAID -> purchase.balanceMinor > 0L && purchase.balanceMinor >= purchase.totalCostMinor
 }
 
 private sealed class UnifiedTxRow(val sortSeconds: Long) {
@@ -195,23 +209,10 @@ fun HomeTransactionsScreen(
             }
             if (!matchesType) return@filter false
 
-            val matchesPayment = when (paymentFilter) {
-                HomeTxPaymentFilter.ALL -> true
-                HomeTxPaymentFilter.PAID -> when (row) {
-                    is UnifiedTxRow.SaleRow -> !row.sale.status.equals("VOIDED", ignoreCase = true) && row.balanceDueMinor <= 0L
-                    is UnifiedTxRow.PurchaseRow -> row.po.balanceMinor <= 0L
-                    is UnifiedTxRow.ExpenseRow -> false
-                }
-                HomeTxPaymentFilter.PARTIAL -> when (row) {
-                    is UnifiedTxRow.SaleRow -> !row.sale.status.equals("VOIDED", ignoreCase = true) && row.balanceDueMinor > 0L && row.sale.paidMinor > 0L
-                    is UnifiedTxRow.PurchaseRow -> row.po.balanceMinor > 0L && row.po.balanceMinor < row.po.totalCostMinor
-                    is UnifiedTxRow.ExpenseRow -> false
-                }
-                HomeTxPaymentFilter.UNPAID -> when (row) {
-                    is UnifiedTxRow.SaleRow -> !row.sale.status.equals("VOIDED", ignoreCase = true) && row.balanceDueMinor > 0L && row.sale.paidMinor <= 0L
-                    is UnifiedTxRow.PurchaseRow -> row.po.balanceMinor >= row.po.totalCostMinor && row.po.balanceMinor > 0L
-                    is UnifiedTxRow.ExpenseRow -> false
-                }
+            val matchesPayment = when (row) {
+                is UnifiedTxRow.SaleRow -> saleMatchesPaymentFilter(row.sale, row.balanceDueMinor, paymentFilter)
+                is UnifiedTxRow.PurchaseRow -> purchaseMatchesPaymentFilter(row.po, paymentFilter)
+                is UnifiedTxRow.ExpenseRow -> paymentFilter == HomeTxPaymentFilter.ALL
             }
             if (!matchesPayment) return@filter false
             if (q.isBlank()) return@filter true
@@ -404,22 +405,22 @@ fun HomeTransactionsScreen(
                             HomeTxPaymentFilter.ALL to payableRows.size,
                             HomeTxPaymentFilter.PAID to payableRows.count {
                                 when (it) {
-                                    is UnifiedTxRow.SaleRow -> it.balanceDueMinor <= 0L
-                                    is UnifiedTxRow.PurchaseRow -> it.po.balanceMinor <= 0L
+                                    is UnifiedTxRow.SaleRow -> saleMatchesPaymentFilter(it.sale, it.balanceDueMinor, HomeTxPaymentFilter.PAID)
+                                    is UnifiedTxRow.PurchaseRow -> purchaseMatchesPaymentFilter(it.po, HomeTxPaymentFilter.PAID)
                                     is UnifiedTxRow.ExpenseRow -> false
                                 }
                             },
                             HomeTxPaymentFilter.PARTIAL to payableRows.count {
                                 when (it) {
-                                    is UnifiedTxRow.SaleRow -> it.balanceDueMinor > 0L && it.sale.paidMinor > 0L
-                                    is UnifiedTxRow.PurchaseRow -> it.po.balanceMinor > 0L && it.po.balanceMinor < it.po.totalCostMinor
+                                    is UnifiedTxRow.SaleRow -> saleMatchesPaymentFilter(it.sale, it.balanceDueMinor, HomeTxPaymentFilter.PARTIAL)
+                                    is UnifiedTxRow.PurchaseRow -> purchaseMatchesPaymentFilter(it.po, HomeTxPaymentFilter.PARTIAL)
                                     is UnifiedTxRow.ExpenseRow -> false
                                 }
                             },
                             HomeTxPaymentFilter.UNPAID to payableRows.count {
                                 when (it) {
-                                    is UnifiedTxRow.SaleRow -> it.balanceDueMinor > 0L && it.sale.paidMinor <= 0L
-                                    is UnifiedTxRow.PurchaseRow -> it.po.balanceMinor >= it.po.totalCostMinor && it.po.balanceMinor > 0L
+                                    is UnifiedTxRow.SaleRow -> saleMatchesPaymentFilter(it.sale, it.balanceDueMinor, HomeTxPaymentFilter.UNPAID)
+                                    is UnifiedTxRow.PurchaseRow -> purchaseMatchesPaymentFilter(it.po, HomeTxPaymentFilter.UNPAID)
                                     is UnifiedTxRow.ExpenseRow -> false
                                 }
                             }
@@ -927,10 +928,11 @@ private fun SaleTransactionCard(
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val isVoided = sale.status.equals("VOIDED", ignoreCase = true)
                     TxTypeBadge(
-                        label = if (isOverdue) "OVERDUE" else "SALE",
-                        bg = if (isOverdue) posColors.dangerContainer else posColors.successContainer,
-                        fg = if (isOverdue) posColors.danger else posColors.success
+                        label = if (isVoided) "VOIDED" else if (isOverdue) "OVERDUE" else "SALE",
+                        bg = if (isVoided) posColors.border else if (isOverdue) posColors.dangerContainer else posColors.successContainer,
+                        fg = if (isVoided) posColors.mutedText else if (isOverdue) posColors.danger else posColors.success
                     )
                     val paymentLabel = when {
                         balanceDueMinor <= 0L -> "PAID"
