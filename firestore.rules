@@ -1339,6 +1339,23 @@ service cloud.firestore {
         allow delete: if isSignedIn() && request.auth.uid == userId && isValidId(businessId);
       }
 
+      match /conversation_preferences/{preferenceId} {
+        allow get, list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+        allow create: if isSignedIn() && isValidId(userId) && request.auth.uid == userId &&
+                         isValidId(preferenceId) &&
+                         isValidConversationPreference(incoming(), incoming().businessId, incoming().conversationId) &&
+                         canAccessConversationPreference(incoming().businessId, incoming().conversationId);
+        allow update: if isSignedIn() && isValidId(userId) && request.auth.uid == userId &&
+                         isValidId(preferenceId) &&
+                         isValidConversationPreference(incoming(), existing().businessId, existing().conversationId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().businessId == existing().businessId &&
+                         incoming().conversationId == existing().conversationId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['isMuted', 'updatedAt']) &&
+                         canAccessConversationPreference(existing().businessId, existing().conversationId);
+        allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      }
+
       match /announcement_reads/{announcementId} {
         allow get, list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
         allow create, update: if isSignedIn() &&
