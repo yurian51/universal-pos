@@ -27,6 +27,8 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      - uses: gradle/actions/setup-gradle@v4
-      - name: Build and verify
-        run: gradle build --no-daemon
+      - name: Build and verify with Gradle 8.14.3
+        uses: gradle/gradle-build-action@v3
+        with:
+          gradle-version: 8.14.3
+          arguments: build --no-daemon
