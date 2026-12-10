@@ -49,6 +49,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.util.UUID
 import space.altavox.data.local.PaperProductEntity
 import space.altavox.data.local.ServiceOrderEntity
 import space.altavox.domain.finance.MoneyFormatter
@@ -369,6 +370,8 @@ private fun StationerySmartQuoterTab(
     val actorName = posState.userProfile?.displayName?.ifBlank { "Operator" } ?: "Operator"
     val canOperatePaper = posState.hasPermission(PosPermission.PAPER_CONSUMPTION_RECORD)
     val canViewCosts = posState.hasPermission(PosPermission.PAPER_COST_VIEW)
+    // Stable across retries/recomposition; rotate only after a successful quick-job stock deduction.
+    var quickConsumptionKey by remember { mutableStateOf(UUID.randomUUID().toString()) }
 
     var jobType by remember { mutableStateOf(StationeryJobType.PHOTOCOPY) }
     var paperMenuExpanded by remember { mutableStateOf(false) }
@@ -797,9 +800,12 @@ private fun StationerySmartQuoterTab(
                                     allocationStrategy = null,
                                     specificLotId = "",
                                     customerName = customerName,
-                                    notes = "${jobType.titleEn} quoted from Stationery Studio",
+                                    notes = "${jobType.titleEn} quick job from Stationery Studio",
                                     actorUid = actorUid,
-                                    actorName = actorName
+                                    actorName = actorName,
+                                    jobNumberInput = "STNQ-${quickConsumptionKey.take(8).uppercase()}",
+                                    idempotencyKey = "STN_QUICK_${quickConsumptionKey}",
+                                    onSuccess = { quickConsumptionKey = UUID.randomUUID().toString() }
                                 )
                             },
                             enabled = canOperatePaper && !paperState.isBusy && !quote.insufficientStockWarning && quote.totalPhysicalSheets > 0L,
