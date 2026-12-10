@@ -49,6 +49,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.util.UUID
 import space.altavox.data.local.PaperProductEntity
 import space.altavox.data.local.ServiceOrderEntity
 import space.altavox.domain.finance.MoneyFormatter
@@ -62,6 +63,31 @@ import space.altavox.domain.paper.StationeryStudioEngine
 import space.altavox.domain.paper.UniqueStationeryServicePreset
 import space.altavox.ui.PosUiState
 import space.altavox.ui.theme.LocalPosColors
+
+@Composable
+private fun CostBreakdownRow(
+    label: String,
+    amount: String,
+    emphasized: Boolean = false
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            label,
+            style = if (emphasized) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
+            fontWeight = if (emphasized) FontWeight.Bold else FontWeight.Normal,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            amount,
+            style = if (emphasized) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
+            fontWeight = if (emphasized) FontWeight.Bold else FontWeight.Normal
+        )
+    }
+}
 
 @Composable
 fun StationeryHubScreen(
@@ -344,6 +370,8 @@ private fun StationerySmartQuoterTab(
     val actorName = posState.userProfile?.displayName?.ifBlank { "Operator" } ?: "Operator"
     val canOperatePaper = posState.hasPermission(PosPermission.PAPER_CONSUMPTION_RECORD)
     val canViewCosts = posState.hasPermission(PosPermission.PAPER_COST_VIEW)
+    // Stable across retries/recomposition; rotate only after a successful quick-job stock deduction.
+    var quickConsumptionKey by remember { mutableStateOf(UUID.randomUUID().toString()) }
 
     var jobType by remember { mutableStateOf(StationeryJobType.PHOTOCOPY) }
     var paperMenuExpanded by remember { mutableStateOf(false) }
@@ -353,6 +381,9 @@ private fun StationerySmartQuoterTab(
     var wastedInput by remember { mutableStateOf("0") }
     var rateInput by remember { mutableStateOf("") }
     var finishingCostInput by remember { mutableStateOf("0") }
+    var consumablesCostInput by remember { mutableStateOf("0") }
+    var machineCostInput by remember { mutableStateOf("0") }
+    var labourCostInput by remember { mutableStateOf("0") }
     var applyVolumeTier by remember { mutableStateOf(true) }
     var customerName by remember { mutableStateOf("") }
 
@@ -369,6 +400,9 @@ private fun StationerySmartQuoterTab(
         wastedInput,
         rateInput,
         finishingCostInput,
+        consumablesCostInput,
+        machineCostInput,
+        labourCostInput,
         applyVolumeTier,
         selectedLots,
         currency
@@ -383,6 +417,9 @@ private fun StationerySmartQuoterTab(
                 wastedSheets = wastedInput.toLongOrNull()?.coerceAtLeast(0L) ?: 0L,
                 finishingUnitCostMinor = MoneyFormatter.parseInputToMinor(finishingCostInput, currency),
                 chargePerImpressionOrUnitMinor = MoneyFormatter.parseInputToMinor(rateInput, currency),
+                consumablesCostPerBillableUnitMinor = MoneyFormatter.parseInputToMinor(consumablesCostInput, currency),
+                machineCostPerBillableUnitMinor = MoneyFormatter.parseInputToMinor(machineCostInput, currency),
+                labourCostPerJobMinor = MoneyFormatter.parseInputToMinor(labourCostInput, currency),
                 applyVolumeDiscount = applyVolumeTier
             ),
             paperLots = selectedLots
@@ -546,6 +583,37 @@ private fun StationerySmartQuoterTab(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = consumablesCostInput,
+                        onValueChange = { consumablesCostInput = it },
+                        label = { Text(if (isSwahili) "Toner/Ink kwa unit ($currency)" else "Ink/Toner per unit ($currency)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("stationery_quoter_consumables_cost")
+                    )
+                    OutlinedTextField(
+                        value = machineCostInput,
+                        onValueChange = { machineCostInput = it },
+                        label = { Text(if (isSwahili) "Mashine/Umeme kwa unit ($currency)" else "Machine/Electricity per unit ($currency)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("stationery_quoter_machine_cost")
+                    )
+                }
+
+                OutlinedTextField(
+                    value = labourCostInput,
+                    onValueChange = { labourCostInput = it },
+                    label = { Text(if (isSwahili) "Gharama ya kazi kwa job ($currency)" else "Labour cost per job ($currency)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("stationery_quoter_labour_cost")
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -626,12 +694,41 @@ private fun StationerySmartQuoterTab(
                     )
                 }
                 if (canViewCosts) {
+                    CostBreakdownRow(
+                        label = if (isSwahili) "Karatasi (FIFO)" else "Paper (FIFO)",
+                        amount = MoneyFormatter.format(quote.estimatedPaperCostMinor, currency)
+                    )
+                    CostBreakdownRow(
+                        label = if (isSwahili) "Finishing" else "Finishing",
+                        amount = MoneyFormatter.format(quote.totalFinishingCostMinor, currency)
+                    )
+                    CostBreakdownRow(
+                        label = if (isSwahili) "Toner/Ink & consumables" else "Ink/Toner & consumables",
+                        amount = MoneyFormatter.format(quote.estimatedConsumablesCostMinor, currency)
+                    )
+                    CostBreakdownRow(
+                        label = if (isSwahili) "Mashine & umeme" else "Machine & electricity",
+                        amount = MoneyFormatter.format(quote.estimatedMachineCostMinor, currency)
+                    )
+                    CostBreakdownRow(
+                        label = if (isSwahili) "Kazi (Labour)" else "Labour",
+                        amount = MoneyFormatter.format(quote.estimatedLabourCostMinor, currency)
+                    )
+                    HorizontalDivider(color = posColors.border)
+                    CostBreakdownRow(
+                        label = if (isSwahili) "Jumla ya gharama za moja kwa moja" else "Total modeled direct costs",
+                        amount = MoneyFormatter.format(quote.totalCostMinor, currency),
+                        emphasized = true
+                    )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(if (isSwahili) "Gharama ya karatasi + finishing" else "Paper FIFO + Finishing cost")
-                        Text(MoneyFormatter.format(quote.totalCostMinor, currency))
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(if (isSwahili) "Faida Halisi (Margin)" else "Estimated Gross Margin")
+                        Column(Modifier.weight(1f)) {
+                            Text(if (isSwahili) "Mchango unaokadiriwa" else "Estimated contribution")
+                            Text(
+                                if (isSwahili) "Baada ya gharama zilizoingizwa, kabla ya gharama zisizokadiriwa" else "After entered direct costs; excludes costs not modeled",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = posColors.mutedText
+                            )
+                        }
                         Text(
                             "${MoneyFormatter.format(quote.estimatedProfitMinor, currency)} (${quote.marginPct}%)",
                             fontWeight = FontWeight.Bold,
@@ -703,9 +800,12 @@ private fun StationerySmartQuoterTab(
                                     allocationStrategy = null,
                                     specificLotId = "",
                                     customerName = customerName,
-                                    notes = "${jobType.titleEn} quoted from Stationery Studio",
+                                    notes = "${jobType.titleEn} quick job from Stationery Studio",
                                     actorUid = actorUid,
-                                    actorName = actorName
+                                    actorName = actorName,
+                                    jobNumberInput = "STNQ-${quickConsumptionKey.take(8).uppercase()}",
+                                    idempotencyKey = "STN_QUICK_${quickConsumptionKey}",
+                                    onSuccess = { quickConsumptionKey = UUID.randomUUID().toString() }
                                 )
                             },
                             enabled = canOperatePaper && !paperState.isBusy && !quote.insufficientStockWarning && quote.totalPhysicalSheets > 0L,

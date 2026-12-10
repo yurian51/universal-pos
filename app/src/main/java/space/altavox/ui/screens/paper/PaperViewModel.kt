@@ -36,6 +36,8 @@ import space.altavox.domain.paper.PaperReportTable
 import space.altavox.domain.paper.PaperReportType
 import space.altavox.domain.paper.PaperUnit
 import space.altavox.domain.paper.PrintSides
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 
 data class PaperWorkspaceUiState(
@@ -69,6 +71,8 @@ class PaperViewModel @Inject constructor(
 
     private val activeBusinessId = MutableStateFlow("")
     private val actionState = MutableStateFlow(PaperActionMeta())
+    /** Synchronous admission gate: rapid double taps must not launch two stock mutations. */
+    private val mutationInFlight = AtomicBoolean(false)
 
     private data class PaperActionMeta(
         val isBusy: Boolean = false,
@@ -299,6 +303,9 @@ class PaperViewModel @Inject constructor(
         notes: String,
         actorUid: String,
         actorName: String,
+        serviceOrderId: String = "",
+        jobNumberInput: String = "",
+        idempotencyKey: String = UUID.randomUUID().toString(),
         onSuccess: () -> Unit = {}
     ) {
         runMutation("Paper consumption recorded.") {
@@ -316,13 +323,20 @@ class PaperViewModel @Inject constructor(
                 revenueMinor = revenueMinor,
                 allocationStrategyOverride = allocationStrategy,
                 specificLotId = specificLotId,
+                serviceOrderId = serviceOrderId,
+                jobNumberInput = jobNumberInput,
+                idempotencyKey = idempotencyKey,
                 customerName = customerName,
                 notes = notes,
                 actorUid = actorUid,
                 actorName = actorName
             ).getOrThrow()
             onSuccess()
-            "Deducted ${outcome.consumption.actualSheetsConsumed} sheets (${outcome.allocations.size} lot(s))."
+            if (outcome.deduplicated) {
+                "This paper job was already recorded; no additional stock was deducted."
+            } else {
+                "Deducted ${outcome.consumption.actualSheetsConsumed} sheets (${outcome.allocations.size} lot(s))."
+            }
         }
     }
 
@@ -438,22 +452,36 @@ class PaperViewModel @Inject constructor(
     }
 
     private fun runMutation(defaultSuccessMessage: String, block: suspend () -> Any?) {
+        if (!mutationInFlight.compareAndSet(false, true)) {
+            actionState.update {
+                it.copy(
+                    feedbackMessage = "Another paper operation is already running. Wait for it to finish.",
+                    isErrorFeedback = true
+                )
+            }
+            return
+        }
         viewModelScope.launch {
             actionState.update { it.copy(isBusy = true, feedbackMessage = null, isErrorFeedback = false) }
-            runCatching { block() }
-                .onSuccess { res ->
-                    val msg = (res as? String)?.takeIf { it.isNotBlank() } ?: defaultSuccessMessage
-                    actionState.update { it.copy(isBusy = false, feedbackMessage = msg, isErrorFeedback = false) }
-                }
-                .onFailure { err ->
-                    actionState.update {
-                        it.copy(
-                            isBusy = false,
-                            feedbackMessage = err.message ?: "Operation failed.",
-                            isErrorFeedback = true
-                        )
+            try {
+                runCatching { block() }
+                    .onSuccess { res ->
+                        val msg = (res as? String)?.takeIf { it.isNotBlank() } ?: defaultSuccessMessage
+                        actionState.update { it.copy(isBusy = false, feedbackMessage = msg, isErrorFeedback = false) }
                     }
-                }
+                    .onFailure { err ->
+                        actionState.update {
+                            it.copy(
+                                isBusy = false,
+                                feedbackMessage = err.message ?: "Operation failed.",
+                                isErrorFeedback = true
+                            )
+                        }
+                    }
+            } finally {
+                mutationInFlight.set(false)
+                actionState.update { it.copy(isBusy = false) }
+            }
         }
     }
 }

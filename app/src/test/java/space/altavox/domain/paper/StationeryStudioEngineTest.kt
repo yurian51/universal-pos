@@ -117,6 +117,9 @@ class StationeryStudioEngineTest {
                 printSides = PrintSides.DOUBLE,
                 finishingUnitCostMinor = 500L,
                 chargePerImpressionOrUnitMinor = 100L,
+                consumablesCostPerBillableUnitMinor = 4L,
+                machineCostPerBillableUnitMinor = 2L,
+                labourCostPerJobMinor = 1_500L,
                 applyVolumeDiscount = true
             ),
             paperLots = lots
@@ -134,9 +137,59 @@ class StationeryStudioEngineTest {
         assertEquals(2_400L, quote.estimatedPaperCostMinor)
         // Finishing cost: 2 copies * 500 = 1000
         assertEquals(1_000L, quote.totalFinishingCostMinor)
-        assertEquals(3_400L, quote.totalCostMinor)
-        assertEquals(13_000L, quote.estimatedProfitMinor)
+        // 200 billable impressions: consumables 800 + machine 400; labour is job-level 1500.
+        assertEquals(800L, quote.estimatedConsumablesCostMinor)
+        assertEquals(400L, quote.estimatedMachineCostMinor)
+        assertEquals(1_500L, quote.estimatedLabourCostMinor)
+        assertEquals(6_100L, quote.totalCostMinor)
+        assertEquals(10_300L, quote.estimatedProfitMinor)
+        assertEquals(62, quote.marginPct)
         assertFalse(quote.insufficientStockWarning)
+    }
+
+    @Test
+    fun smartQuoterReportsNegativeContributionForLossMakingJobs() {
+        val quote = StationeryStudioEngine.quoteStationeryJob(
+            input = StationeryQuoteInput(
+                jobType = StationeryJobType.LAMINATION_BATCH,
+                originalPages = 1L,
+                copyCount = 1L,
+                printSides = PrintSides.SINGLE,
+                chargePerImpressionOrUnitMinor = 100L,
+                consumablesCostPerBillableUnitMinor = 500L,
+                machineCostPerBillableUnitMinor = 100L,
+                labourCostPerJobMinor = 50L,
+                applyVolumeDiscount = false
+            ),
+            paperLots = emptyList()
+        )
+
+        assertEquals(650L, quote.totalCostMinor)
+        assertEquals(-550L, quote.estimatedProfitMinor)
+        assertEquals(-550, quote.marginPct)
+    }
+
+    @Test
+    fun smartQuoterClampsNegativeDirectCostInputsInsteadOfCreatingArtificialProfitLoss() {
+        val quote = StationeryStudioEngine.quoteStationeryJob(
+            input = StationeryQuoteInput(
+                jobType = StationeryJobType.LAMINATION_BATCH,
+                originalPages = 1L,
+                copyCount = 1L,
+                printSides = PrintSides.SINGLE,
+                finishingUnitCostMinor = -300L,
+                chargePerImpressionOrUnitMinor = 100L,
+                consumablesCostPerBillableUnitMinor = -500L,
+                machineCostPerBillableUnitMinor = -200L,
+                labourCostPerJobMinor = -100L,
+                applyVolumeDiscount = false
+            ),
+            paperLots = emptyList()
+        )
+
+        assertEquals(0L, quote.totalCostMinor)
+        assertEquals(100L, quote.estimatedProfitMinor)
+        assertEquals(100, quote.marginPct)
     }
 
     @Test
@@ -218,6 +271,16 @@ class StationeryStudioEngineTest {
         // 5% discount = 1030 -> net = 19570
         assertEquals(1_030L, eval.discountMinor)
         assertEquals(19_570L, eval.bundleNetMinor)
+
+        // A line must not be marked cart-ready when available stock is below the requested quantity.
+        val oversizedKit = StationeryStudioEngine.evaluateKitTemplate(
+            primaryKit,
+            products,
+            qtyOverrides = mapOf(0 to 25L)
+        )
+        assertFalse(oversizedKit.lines[0].isAvailableForCart)
+        assertEquals(20L, oversizedKit.lines[0].availableQty)
+        assertEquals(25L, oversizedKit.lines[0].qty)
     }
 
     @Test

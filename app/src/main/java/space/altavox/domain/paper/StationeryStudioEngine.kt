@@ -45,6 +45,12 @@ data class StationeryQuoteInput(
     val includeCoverSheet: Boolean = false,
     val finishingUnitCostMinor: Long = 0L,
     val chargePerImpressionOrUnitMinor: Long = 0L,
+    /** Ink/toner and other consumables consumed per billable impression/unit. */
+    val consumablesCostPerBillableUnitMinor: Long = 0L,
+    /** Machine wear, maintenance and electricity allocation per billable unit. */
+    val machineCostPerBillableUnitMinor: Long = 0L,
+    /** Labour allocation for the whole production job, not per copy. */
+    val labourCostPerJobMinor: Long = 0L,
     val applyVolumeDiscount: Boolean = true,
     val manualDiscountBps: Long? = null
 )
@@ -68,8 +74,13 @@ data class StationeryJobQuote(
     val netQuotedMinor: Long,
     val estimatedPaperCostMinor: Long,
     val totalFinishingCostMinor: Long,
+    val estimatedConsumablesCostMinor: Long,
+    val estimatedMachineCostMinor: Long,
+    val estimatedLabourCostMinor: Long,
+    /** Sum of modeled direct costs; excludes any costs not entered by the operator. */
     val totalCostMinor: Long,
     val estimatedProfitMinor: Long,
+    /** Estimated contribution margin as percent of quote; may be negative for loss-making jobs. */
     val marginPct: Int,
     val hasLivePaperLotStock: Boolean,
     val insufficientStockWarning: Boolean,
@@ -634,14 +645,34 @@ object StationeryStudioEngine {
             } else 0L
         }
 
-        val totalCost = Math.addExact(estimatedPaperCost, finishingCost)
+        fun unitCost(totalUnits: Long, perUnitMinor: Long): Long =
+            BigInteger.valueOf(totalUnits)
+                .multiply(BigInteger.valueOf(perUnitMinor.coerceAtLeast(0L)))
+                .longValueExact()
+
+        val estimatedConsumablesCost = unitCost(
+            billableUnits,
+            input.consumablesCostPerBillableUnitMinor
+        )
+        val estimatedMachineCost = unitCost(
+            billableUnits,
+            input.machineCostPerBillableUnitMinor
+        )
+        val estimatedLabourCost = input.labourCostPerJobMinor.coerceAtLeast(0L)
+        val totalCost = listOf(
+            estimatedPaperCost,
+            finishingCost,
+            estimatedConsumablesCost,
+            estimatedMachineCost,
+            estimatedLabourCost
+        ).fold(0L) { runningTotal, component -> Math.addExact(runningTotal, component) }
         val estimatedProfit = netQuoted - totalCost
-        val marginPct = if (netQuoted > 0L && estimatedProfit > 0L) {
+        val marginPct = if (netQuoted > 0L) {
             BigInteger.valueOf(estimatedProfit)
                 .multiply(BigInteger.valueOf(100L))
                 .divide(BigInteger.valueOf(netQuoted))
                 .toLong()
-                .coerceIn(0L, 100L)
+                .coerceIn(-10_000L, 100L)
                 .toInt()
         } else 0
 
@@ -662,6 +693,9 @@ object StationeryStudioEngine {
             netQuotedMinor = netQuoted,
             estimatedPaperCostMinor = estimatedPaperCost,
             totalFinishingCostMinor = finishingCost,
+            estimatedConsumablesCostMinor = estimatedConsumablesCost,
+            estimatedMachineCostMinor = estimatedMachineCost,
+            estimatedLabourCostMinor = estimatedLabourCost,
             totalCostMinor = totalCost,
             estimatedProfitMinor = estimatedProfit,
             marginPct = marginPct,
@@ -683,7 +717,7 @@ object StationeryStudioEngine {
             val qty = (qtyOverrides[idx] ?: spec.defaultQty).coerceAtLeast(1L)
             val unitPrice = matched?.sellingPriceMinor?.coerceAtLeast(0L) ?: 0L
             val gross = BigInteger.valueOf(qty).multiply(BigInteger.valueOf(unitPrice)).longValueExact()
-            val canSell = matched != null && !matched.isQuarantined && matched.sellingPriceMinor > 0L && matched.stockQty > 0L
+            val canSell = matched != null && !matched.isQuarantined && matched.sellingPriceMinor > 0L && matched.stockQty >= qty
             MatchedKitLine(
                 spec = spec,
                 matchedProduct = matched,
