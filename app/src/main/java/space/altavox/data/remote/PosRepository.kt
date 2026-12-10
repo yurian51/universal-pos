@@ -2607,6 +2607,7 @@ class PosRepository(
                         "manufacturer" to product.manufacturer.take(120),
                         "registrationRef" to product.registrationRef.take(80),
                         "isQuarantined" to product.isQuarantined,
+                        "imageUrl" to product.imageUrl.trim().take(2048),
                         "isActive" to true,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
@@ -2681,6 +2682,7 @@ class PosRepository(
                         "manufacturer" to product.manufacturer.take(120),
                         "registrationRef" to product.registrationRef.take(80),
                         "isQuarantined" to product.isQuarantined,
+                        "imageUrl" to product.imageUrl.trim().take(2048),
                         "isActive" to product.isActive,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
