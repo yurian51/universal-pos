@@ -191,6 +191,22 @@ class EngineRepository(
         }
     }
 
+    fun observeMutedConversationIds(businessId: String): Flow<List<String>> {
+        val path = "users/${auth.currentUser?.uid.orEmpty()}/conversation_preferences"
+        return safeFlow(path) { uid ->
+            db.collection("users").document(uid).collection("conversation_preferences")
+                .whereEqualTo("businessId", businessId)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.documents.mapNotNull { document ->
+                        document.getBoolean("isMuted")
+                            ?.takeIf { it }
+                            ?.let { document.getString("conversationId") }
+                    }
+                }
+        }
+    }
+
     fun observeHealthSnapshots(businessId: String): Flow<List<BusinessHealthSnapshot>> {
         val path = "businesses/$businessId/health_snapshots"
         return safeFlow(path) { uid ->
@@ -1075,6 +1091,34 @@ class EngineRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, "businesses/${business.id}/team_messages")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setConversationMuted(businessId: String, conversationId: String, muted: Boolean): Result<Unit> {
+        return try {
+            val uid = requireUid()
+            require(businessId.isNotBlank() && conversationId.isNotBlank()) { "A business and conversation are required." }
+            val preferenceKey = "$businessId|$conversationId"
+            val preferenceId = "mute_${CommerceIdentityEngine.sha256Hex(preferenceKey)}"
+            db.collection("users").document(uid)
+                .collection("conversation_preferences").document(preferenceId)
+                .set(
+                    mapOf(
+                        "userId" to uid,
+                        "businessId" to businessId,
+                        "conversationId" to conversationId,
+                        "isMuted" to muted,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ),
+                    SetOptions.merge()
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users/conversation_preferences")
             Result.failure(e)
         }
     }

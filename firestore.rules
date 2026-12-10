@@ -270,6 +270,21 @@ service cloud.firestore {
              nextReads.size() <= existingData.memberUids.size();
     }
 
+    function canChangeOwnConversationMute(existingData, incomingData) {
+      let previousMuted = existingData.get('mutedByUids', []);
+      let nextMuted = incomingData.get('mutedByUids', []);
+      return previousMuted is list && nextMuted is list && (
+        (request.auth.uid in previousMuted &&
+         !(request.auth.uid in nextMuted) &&
+         previousMuted.size() == nextMuted.size() + 1 &&
+         previousMuted.hasAll(nextMuted)) ||
+        (!(request.auth.uid in previousMuted) &&
+         request.auth.uid in nextMuted &&
+         nextMuted.size() == previousMuted.size() + 1 &&
+         nextMuted.hasAll(previousMuted))
+      );
+    }
+
     function hasBusinessTenantFields(data, businessId) {
       return data.businessId == businessId &&
              isValidId(data.ownerId) &&
@@ -1322,6 +1337,23 @@ service cloud.firestore {
         allow create, update: if isSignedIn() && request.auth.uid == userId && isValidId(businessId) &&
                                  incoming().keys().hasOnly(['businessId']) && incoming().businessId == businessId;
         allow delete: if isSignedIn() && request.auth.uid == userId && isValidId(businessId);
+      }
+
+      match /conversation_preferences/{preferenceId} {
+        allow get, list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+        allow create: if isSignedIn() && isValidId(userId) && request.auth.uid == userId &&
+                         isValidId(preferenceId) &&
+                         isValidConversationPreference(incoming(), incoming().businessId, incoming().conversationId) &&
+                         canAccessConversationPreference(incoming().businessId, incoming().conversationId);
+        allow update: if isSignedIn() && isValidId(userId) && request.auth.uid == userId &&
+                         isValidId(preferenceId) &&
+                         isValidConversationPreference(incoming(), existing().businessId, existing().conversationId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().businessId == existing().businessId &&
+                         incoming().conversationId == existing().conversationId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['isMuted', 'updatedAt']) &&
+                         canAccessConversationPreference(existing().businessId, existing().conversationId);
+        allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
       }
 
       match /announcement_reads/{announcementId} {
@@ -2470,6 +2502,8 @@ service cloud.firestore {
         allow create: if isSignedIn() && isValidId(businessId) && isValidId(conversationId) &&
                          incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 100 &&
                          incoming().channelType in ['DM', 'GROUP', 'BRANCH', 'CHANNEL', 'ALERTS'] &&
+                         incoming().get('mutedByUids', []) is list &&
+                         incoming().get('mutedByUids', []).size() == 0 &&
                          isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
                          hasPermission(businessId, 'USE_COMMAND_CENTER') &&
                          (incoming().channelType == 'DM'
@@ -2479,7 +2513,10 @@ service cloud.firestore {
                          canReadConversation(businessId, existing()) && immutableTenantFields() &&
                          hasPermission(businessId, 'USE_COMMAND_CENTER') &&
                          incoming().memberUids == existing().memberUids &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['topic', 'pinnedMessagePreview', 'lastMessagePreview', 'updatedAt']);
+                         ((incoming().diff(existing()).affectedKeys().hasOnly(['mutedByUids']) &&
+                           (canChangeOwnConversationMute(existing(), incoming()) ||
+                            incoming().get('mutedByUids', []) == existing().get('mutedByUids', []))) ||
+                          incoming().diff(existing()).affectedKeys().hasOnly(['topic', 'pinnedMessagePreview', 'lastMessagePreview', 'updatedAt']));
         allow delete: if isSignedIn() && isValidId(businessId) && isValidId(conversationId) &&
                          isBusinessOwner(businessId) && !isPrivateDirectConversation(existing());
       }
