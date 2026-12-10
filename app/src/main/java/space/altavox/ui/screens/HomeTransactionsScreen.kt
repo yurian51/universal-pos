@@ -962,6 +962,7 @@ private fun SaleTransactionCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onPrint) { Icon(Icons.Filled.Print, contentDescription = "Print invoice") }
                     Box {
