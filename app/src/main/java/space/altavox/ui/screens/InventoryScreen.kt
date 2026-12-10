@@ -1,20 +1,32 @@
 package space.altavox.ui.screens
 
 import android.Manifest
+import android.net.Uri
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.clickable
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,6 +34,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -29,6 +42,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Download
@@ -79,6 +93,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -91,12 +107,21 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.storage.FirebaseStorage
+import com.google.firebase.storage.StorageMetadata
+import com.google.firebase.storage.StorageReference
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import space.altavox.data.security.PosLocalPreferences
 import space.altavox.data.security.PosPreferencesStore
 import space.altavox.nativebridge.services.InventoryAlertEvaluator
 import space.altavox.nativebridge.services.InventoryMonitorScheduler
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
 import java.time.LocalDate
+import java.util.UUID
 import space.altavox.domain.engines.BusinessDnaEngine
 import space.altavox.domain.engines.CommerceIdentityEngine
 import space.altavox.domain.engines.ScannedCodeParser
@@ -108,6 +133,7 @@ import space.altavox.domain.inventory.InventoryExpiryStatus
 import space.altavox.domain.inventory.ProductImportValidationEngine
 import space.altavox.domain.inventory.ProductImportValidationResult
 import space.altavox.domain.model.Business
+import space.altavox.domain.model.BusinessCategoryCatalog
 import space.altavox.domain.model.BusinessServiceCatalog
 import space.altavox.domain.model.IndustryProfile
 import space.altavox.domain.model.PosPermission
@@ -317,8 +343,8 @@ fun InventoryScreen(
             }
         }
     ) { pad ->
-        Column(modifier = Modifier.fillMaxSize().padding(pad).padding(18.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(modifier = Modifier.fillMaxSize().padding(pad).padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("OPERATIONS", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold)
                 PosPageHeader(
                     title = state.strings.inventory,
@@ -568,6 +594,7 @@ fun InventoryScreen(
                                         val parsedOverride = customThresholdInput.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
                                         scope.launch {
                                             prefsStore?.setLowStockAlerts(checked, parsedOverride)
+                                            if (checked) prefsStore?.markNotificationsPermissionPrompted()
                                         }
                                         if (checked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                             val granted = ContextCompat.checkSelfPermission(
@@ -612,6 +639,7 @@ fun InventoryScreen(
                                         val biz = state.activeBusiness
                                         scope.launch {
                                             prefsStore?.setLowStockAlerts(alertsEnabled, parsedOverride)
+                                            prefsStore?.markNotificationsPermissionPrompted()
                                         }
                                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                             val granted = ContextCompat.checkSelfPermission(
@@ -728,10 +756,11 @@ fun InventoryScreen(
                 val units = remember(state.products) {
                     state.products.filterNot { it.isService }.map { it.unit.trim() }.filter { it.isNotBlank() }.distinct().sorted()
                 }
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                var unitFilterExpanded by remember { mutableStateOf(false) }
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     listOf("ACTIVE", "ARCHIVED", "ALL").forEach { status ->
                         val count = when (status) {
@@ -755,53 +784,24 @@ fun InventoryScreen(
                                         "ARCHIVED" -> "Archived ($count)"
                                         else -> "All ($count)"
                                     },
+                                    maxLines = 1,
                                     style = MaterialTheme.typography.labelSmall
                                 )
                             }
                         )
                     }
-                    if (
-                        search.isNotBlank() || selectedCategory != "ALL" || selectedUnit != "ALL" || selectedWarehouseId != "ALL" ||
-                        selectedProductStatus != "ACTIVE" || stockHealthFilter != "ALL" || expiryFilter != "ALL"
-                    ) {
-                        FilterChip(
-                            selected = false,
-                            onClick = {
-                                search = ""
-                                selectedCategory = "ALL"
-                                selectedUnit = "ALL"
-                                selectedWarehouseId = "ALL"
-                                selectedProductStatus = "ACTIVE"
-                                stockHealthFilter = "ALL"
-                                expiryFilter = "ALL"
-                            },
-                            label = {
-                                Text(
-                                    if (state.language == "sw") "Safisha vichujio" else "Clear filters",
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                            },
-                            modifier = Modifier.testTag("inventory_clear_filters_chip")
-                        )
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
                     if (branchWarehouses.isNotEmpty()) {
-                        Box(Modifier.weight(1f)) {
+                        Box {
                             FilterChip(
                                 selected = selectedWarehouseId != "ALL",
                                 onClick = { warehouseFilterExpanded = true },
                                 label = {
                                     Text(
                                         if (selectedWarehouseId == "ALL") {
-                                            if (state.language == "sw") "Maghala yote" else "All warehouses"
+                                            if (state.language == "sw") "Maghala yote" else "Warehouses"
                                         } else {
                                             branchWarehouses.firstOrNull { it.id == selectedWarehouseId }?.name
-                                                ?: if (state.language == "sw") "Maghala yote" else "All warehouses"
+                                                ?: if (state.language == "sw") "Maghala yote" else "Warehouses"
                                         },
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -811,7 +811,7 @@ fun InventoryScreen(
                                 trailingIcon = {
                                     Icon(Icons.Filled.ArrowDropDown, contentDescription = null, modifier = Modifier.size(16.dp))
                                 },
-                                modifier = Modifier.fillMaxWidth().testTag("inventory_warehouse_filter")
+                                modifier = Modifier.testTag("inventory_warehouse_filter")
                             )
                             DropdownMenu(
                                 expanded = warehouseFilterExpanded,
@@ -836,7 +836,7 @@ fun InventoryScreen(
                             }
                         }
                     }
-                    Box(Modifier.weight(1f)) {
+                    Box {
                         val selectedCategoryCount = categories.firstOrNull { it.equals(selectedCategory, ignoreCase = true) }
                             ?.let { categoryName -> state.products.count { !it.isService && it.category.equals(categoryName, ignoreCase = true) } }
                         FilterChip(
@@ -845,9 +845,9 @@ fun InventoryScreen(
                             label = {
                                 Text(
                                     if (selectedCategory == "ALL") {
-                                        "All categories (${categories.size})"
+                                        if (state.language == "sw") "Makundi (${categories.size})" else "Categories (${categories.size})"
                                     } else {
-                                        "${selectedCategory} (${selectedCategoryCount ?: 0})"
+                                        "$selectedCategory (${selectedCategoryCount ?: 0})"
                                     },
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -857,7 +857,7 @@ fun InventoryScreen(
                             trailingIcon = {
                                 Icon(Icons.Filled.ArrowDropDown, contentDescription = null, modifier = Modifier.size(16.dp))
                             },
-                            modifier = Modifier.fillMaxWidth().testTag("inventory_category_filter")
+                            modifier = Modifier.testTag("inventory_category_filter")
                         )
                         DropdownMenu(
                             expanded = categoryFilterExpanded,
@@ -882,25 +882,73 @@ fun InventoryScreen(
                             }
                         }
                     }
-                }
-                if (units.size > 1) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    if (units.size > 1) {
+                        Box {
+                            FilterChip(
+                                selected = selectedUnit != "ALL",
+                                onClick = { unitFilterExpanded = true },
+                                label = {
+                                    Text(
+                                        if (selectedUnit == "ALL") {
+                                            if (state.language == "sw") "Vipimo" else "Units"
+                                        } else {
+                                            selectedUnit
+                                        },
+                                        maxLines = 1,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                },
+                                trailingIcon = {
+                                    Icon(Icons.Filled.ArrowDropDown, contentDescription = null, modifier = Modifier.size(16.dp))
+                                }
+                            )
+                            DropdownMenu(
+                                expanded = unitFilterExpanded,
+                                onDismissRequest = { unitFilterExpanded = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("All units") },
+                                    onClick = {
+                                        selectedUnit = "ALL"
+                                        unitFilterExpanded = false
+                                    }
+                                )
+                                units.forEach { unitName ->
+                                    DropdownMenuItem(
+                                        text = { Text(unitName) },
+                                        onClick = {
+                                            selectedUnit = if (selectedUnit.equals(unitName, true)) "ALL" else unitName
+                                            unitFilterExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (
+                        search.isNotBlank() || selectedCategory != "ALL" || selectedUnit != "ALL" || selectedWarehouseId != "ALL" ||
+                        selectedProductStatus != "ACTIVE" || stockHealthFilter != "ALL" || expiryFilter != "ALL"
                     ) {
                         FilterChip(
-                            selected = selectedUnit == "ALL",
-                            onClick = { selectedUnit = "ALL" },
-                            label = { Text("All units", maxLines = 1) }
+                            selected = false,
+                            onClick = {
+                                search = ""
+                                selectedCategory = "ALL"
+                                selectedUnit = "ALL"
+                                selectedWarehouseId = "ALL"
+                                selectedProductStatus = "ACTIVE"
+                                stockHealthFilter = "ALL"
+                                expiryFilter = "ALL"
+                            },
+                            label = {
+                                Text(
+                                    if (state.language == "sw") "Safisha" else "Clear",
+                                    maxLines = 1,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
+                            modifier = Modifier.testTag("inventory_clear_filters_chip")
                         )
-                        units.forEach { unitName ->
-                            FilterChip(
-                                selected = selectedUnit.equals(unitName, ignoreCase = true),
-                                onClick = { selectedUnit = if (selectedUnit.equals(unitName, true)) "ALL" else unitName },
-                                label = { Text(unitName, maxLines = 1) }
-                            )
-                        }
                     }
                 }
                 val filtered = state.products.filter { product ->
@@ -1049,11 +1097,12 @@ fun InventoryScreen(
                             Card(
                             shape = RoundedCornerShape(18.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                             border = BorderStroke(1.dp, posColors.border)
                         ) {
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(
                                             prod.name,
                                             style = MaterialTheme.typography.titleMedium,
@@ -1074,11 +1123,22 @@ fun InventoryScreen(
                                             Text("Warehouse: $productWarehouseName", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue)
                                         }
                                     }
-                                    PosStatusBadge(
-                                        label = "${formatQuantity(prod.stockQty)} ${prod.unit}",
-                                        foreground = if (prod.stockQty <= 0) posColors.danger else if (prod.stockQty <= prod.minStockLevel) posColors.warning else posColors.success,
-                                        container = if (prod.stockQty <= 0) posColors.dangerContainer else if (prod.stockQty <= prod.minStockLevel) posColors.warningContainer else posColors.successContainer
-                                    )
+                                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        PosStatusBadge(
+                                            label = "${formatQuantity(prod.stockQty)} ${prod.unit}",
+                                            foreground = if (prod.stockQty <= 0) posColors.danger else if (prod.stockQty <= prod.minStockLevel) posColors.warning else posColors.success,
+                                            container = if (prod.stockQty <= 0) posColors.dangerContainer else if (prod.stockQty <= prod.minStockLevel) posColors.warningContainer else posColors.successContainer
+                                        )
+                                        if (prod.sellingPriceMinor > 0L) {
+                                            Text(
+                                                text = MoneyFormatter.format(prod.sellingPriceMinor, currency),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontFamily = JetBrainsMonoFamily,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
                                 }
                                 if (canManage && prod.stockQty <= prod.minStockLevel) {
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1480,11 +1540,13 @@ fun InventoryScreen(
             prefillDraft = prefillDraft,
             initialItemType = editingProduct?.itemType ?: prefillDraft?.itemType ?: addingItemType,
             branchId = state.activeBranch?.id ?: "",
+            businessId = state.activeBusiness?.id.orEmpty(),
             currency = currency,
             isSwahili = state.language == "sw",
             defaultTaxBps = state.activeBusiness?.taxRateBps ?: 1800L,
             pharmacyEnabled = state.activeBusiness?.enablePharmacyModule == true,
             industryProfiles = BusinessDnaEngine.activeProfiles(state.activeBusiness),
+            businessCategory = state.activeBusiness?.businessCategory.orEmpty(),
             categoryOptions = state.products.map { it.category.trim() }.filter { it.isNotBlank() }.distinct().sorted(),
             unitOptions = state.products.map { it.unit.trim() }.filter { it.isNotBlank() }.distinct().sorted(),
             existingProducts = state.products,
@@ -2152,6 +2214,8 @@ private fun ProductQrPreviewDialog(
                 QrMatrixCanvas(
                     content = payload,
                     sizeDp = 156.dp,
+                    showBrandLogo = business?.showLogoOnQr == true,
+                    logoBase64 = business?.logoBase64.orEmpty(),
                     modifier = Modifier.testTag("product_qr_preview_canvas")
                 )
                 Text(
@@ -2210,11 +2274,13 @@ private fun ProductEditorDialog(
     prefillDraft: Product? = null,
     initialItemType: String = "PRODUCT",
     branchId: String,
+    businessId: String,
     currency: String,
     isSwahili: Boolean = false,
     defaultTaxBps: Long,
     pharmacyEnabled: Boolean,
     industryProfiles: Set<IndustryProfile>,
+    businessCategory: String,
     categoryOptions: List<String>,
     unitOptions: List<String>,
     existingProducts: List<Product>,
@@ -2223,6 +2289,16 @@ private fun ProductEditorDialog(
     onSave: (Product) -> Unit
 ) {
     val seed = existing ?: prefillDraft
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    var selectedImageUri by remember(seed?.id) { mutableStateOf<Uri?>(null) }
+    var catalogImageUrl by remember(seed?.id) { mutableStateOf(seed?.imageUrl.orEmpty()) }
+    var imageUploadError by remember(seed?.id) { mutableStateOf<String?>(null) }
+    var isSaving by remember { mutableStateOf(false) }
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        selectedImageUri = uri
+        imageUploadError = null
+    }
     fun minorToInputOrBlank(minor: Long?): String =
         minor?.takeIf { it > 0L }?.let { MoneyFormatter.minorToPlainInput(it, currency) } ?: ""
 
@@ -2337,6 +2413,53 @@ private fun ProductEditorDialog(
         },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth().testTag("catalog_image_editor")
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val previewModel: Any? = selectedImageUri ?: catalogImageUrl.takeIf { it.isNotBlank() }
+                        if (previewModel != null) {
+                            AsyncImage(
+                                model = previewModel,
+                                contentDescription = if (itemType == "SERVICE") "Service catalog image preview" else "Product catalog image preview",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxWidth().height(136.dp)
+                            )
+                        } else {
+                            Box(
+                                Modifier.fillMaxWidth().height(104.dp).background(MaterialTheme.colorScheme.surfaceVariant),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(34.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(if (itemType == "SERVICE") "Add a photo that represents this service" else "Add a photo of this product", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedButton(
+                                onClick = { imagePicker.launch("image/*") },
+                                modifier = Modifier.weight(1f).testTag("catalog_image_pick_button")
+                            ) {
+                                Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (selectedImageUri != null || catalogImageUrl.isNotBlank()) "Change image" else "Choose image")
+                            }
+                            if (selectedImageUri != null || catalogImageUrl.isNotBlank()) {
+                                TextButton(
+                                    onClick = { selectedImageUri = null; catalogImageUrl = ""; imageUploadError = null },
+                                    modifier = Modifier.testTag("catalog_image_remove_button")
+                                ) { Text("Remove") }
+                            }
+                        }
+                        Text("JPEG or PNG · up to 2 MB. The image is uploaded securely and saved with this catalog item.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (imageUploadError != null) {
+                            Text(imageUploadError.orEmpty(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("catalog_image_error"))
+                        }
+                    }
+                }
                 if (itemType == "PRODUCT") OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Product Name*") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("product_name_input"))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = itemType == "PRODUCT", enabled = existing == null, onClick = { itemType = "PRODUCT" }, label = { Text("Product") }, modifier = Modifier.testTag("item_type_product"))
@@ -2594,11 +2717,27 @@ private fun ProductEditorDialog(
                     OutlinedTextField(value = description, onValueChange = { description = it.take(500) }, label = { Text("Service description (optional)") }, minLines = 2, modifier = Modifier.fillMaxWidth().testTag("service_description_input"))
                     OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Service category") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Text("Service unit", style = MaterialTheme.typography.labelSmall)
+                    val profileServiceUnits = remember(industryProfiles, businessCategory) {
+                        (BusinessServiceCatalog.supportedUnitsForProfiles(industryProfiles) +
+                            BusinessCategoryCatalog.supportedUnits(businessCategory)).distinct()
+                    }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        listOf("Job", "Page", "Copy", "Print", "Set", "Book", "Photo", "File", "Application", "Design", "Hour", "Day", "Visit", "Service").forEach { option ->
-                            FilterChip(selected = serviceUnit == option, onClick = { serviceUnit = option }, label = { Text(option) })
+                        profileServiceUnits.forEach { option ->
+                            FilterChip(
+                                selected = serviceUnit.equals(option, ignoreCase = true),
+                                onClick = { serviceUnit = option },
+                                label = { Text(option) }
+                            )
                         }
                     }
+                    OutlinedTextField(
+                        value = serviceUnit,
+                        onValueChange = { serviceUnit = it.take(40) },
+                        label = { Text(if (isSwahili) "Chaguo maalum / kifaa cha huduma" else "Custom service unit") },
+                        supportingText = { Text(if (isSwahili) "Mfano: matibabu, tunda, mzunguko, mteja" else "Example: visit, prescription, test, project") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("service_unit_input")
+                    )
                     OutlinedTextField(value = sellPrice, onValueChange = { sellPrice = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } }, label = { Text("Service charge / unit ($currency)*") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth().testTag("service_charge_input"))
                     Text("Service tax", style = MaterialTheme.typography.labelLarge)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2910,10 +3049,33 @@ private fun ProductEditorDialog(
             Button(
                 enabled = name.isNotBlank() && (itemType == "SERVICE" || sku.isNotBlank()) && !duplicateSku && !duplicateBarcode &&
                     (itemType == "SERVICE" || validExpiry) &&
-                    (itemType != "SERVICE" || MoneyFormatter.parseInputToMinor(sellPrice, currency) > 0L),
+                    (itemType != "SERVICE" || MoneyFormatter.parseInputToMinor(sellPrice, currency) > 0L) && !isSaving,
                 modifier = Modifier.testTag("save_product_button"),
                 onClick = {
-                    val sell = MoneyFormatter.parseInputToMinor(sellPrice, currency)
+                    coroutineScope.launch {
+                        isSaving = true
+                        imageUploadError = null
+                        try {
+                            val uploadedImageUrl = selectedImageUri?.let { imageUri ->
+                                val uid = FirebaseAuth.getInstance().currentUser?.uid
+                                    ?: throw IllegalStateException("Sign in again before uploading a catalog image.")
+                                require(businessId.isNotBlank()) { "Select an active business before uploading an image." }
+                                val mimeType = context.contentResolver.getType(imageUri)?.lowercase()
+                                val selectedSizeBytes = context.contentResolver
+                                    .openAssetFileDescriptor(imageUri, "r")?.use { it.length } ?: -1L
+                                require(selectedSizeBytes <= 2_097_152L || selectedSizeBytes < 0L) {
+                                    "Image is larger than 2 MB. Choose a smaller/compressed JPEG or PNG."
+                                }
+                                require(mimeType == "image/jpeg" || mimeType == "image/png") {
+                                    "Please choose a JPEG or PNG image. Other image formats are not accepted yet."
+                                }
+                                val extension = if (mimeType == "image/png") "png" else "jpg"
+                                val imageRef = FirebaseStorage.getInstance().reference.child(
+                                    "users/$uid/businesses/$businessId/catalog/${UUID.randomUUID()}.$extension"
+                                )
+                                uploadCatalogImage(imageRef, imageUri, mimeType)
+                            } ?: catalogImageUrl
+                            val sell = MoneyFormatter.parseInputToMinor(sellPrice, currency)
                     val qty = (existing?.stockQty ?: stockQty.toLongOrNull() ?: 0L).coerceAtLeast(0L)
                     val buy = PurchaseCostCalculator.resolveUnitCostMinor(
                         enteredAmountMinor = MoneyFormatter.parseInputToMinor(buyPrice, currency),
@@ -2934,7 +3096,12 @@ private fun ProductEditorDialog(
                             mrpMinor = MoneyFormatter.parseInputToMinor(mrpPrice, currency).coerceAtLeast(0L),
                             category = category.trim().ifBlank { "General" },
                             brand = brand.trim(),
-                            unit = if (itemType == "SERVICE") serviceUnit else unit.trim().ifBlank { "Pcs" },
+                            unit = if (itemType == "SERVICE") {
+                                val normalized = BusinessServiceCatalog.normalizeServiceUnit(serviceUnit, industryProfiles)
+                                if (normalized == "Service" && serviceUnit.isNotBlank()) {
+                                    serviceUnit.trim().take(40)
+                                } else normalized
+                            } else unit.trim().ifBlank { "Pcs" },
                             purchasePriceMinor = if (itemType == "SERVICE") 0L else buy,
                             sellingPriceMinor = sell,
                             wholesalePriceMinor = whole,
@@ -2952,14 +3119,46 @@ private fun ProductEditorDialog(
                             color = colorAttr.trim(),
                             weightOrMeasure = weightAttr.trim(),
                             warrantyMonths = warrantyMonths.toLongOrNull() ?: 0L,
-                            isActive = true
+                            isActive = true,
+                            imageUrl = uploadedImageUrl
                         )
                     )
+                        } catch (error: Exception) {
+                            imageUploadError = error.message ?: "Catalog image upload failed. Check connection and Storage permissions."
+                        } finally {
+                            isSaving = false
+                        }
+                    }
                 }
-            ) { Text("Save") }
+            ) { Text(if (isSaving) "Uploading / saving…" else "Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
+}
+
+private suspend fun uploadCatalogImage(
+    storageReference: StorageReference,
+    imageUri: Uri,
+    mimeType: String
+): String = suspendCancellableCoroutine { continuation ->
+    val uploadTask = storageReference.putFile(
+        imageUri,
+        StorageMetadata.Builder().setContentType(mimeType).build()
+    )
+    continuation.invokeOnCancellation { uploadTask.cancel() }
+    uploadTask.addOnSuccessListener {
+        storageReference.downloadUrl
+            .addOnSuccessListener { downloadUri ->
+                if (continuation.isActive) continuation.resume(downloadUri.toString())
+            }
+            .addOnFailureListener { error ->
+                if (continuation.isActive) continuation.resumeWith(Result.failure(error))
+            }
+    }.addOnFailureListener { error ->
+        if (continuation.isActive) continuation.resumeWith(Result.failure(error))
+    }.addOnCanceledListener {
+        if (continuation.isActive) continuation.cancel()
+    }
 }
 
 @Composable
@@ -2977,7 +3176,7 @@ private fun InventoryHealthMetricCard(
     val posColors = LocalPosColors.current
     Card(
         modifier = Modifier
-            .width(116.dp)
+            .width(106.dp)
             .clickable(
                 enabled = enabled,
                 role = Role.Button,
@@ -2985,7 +3184,7 @@ private fun InventoryHealthMetricCard(
                 onClick = onClick
             )
             .testTag(testTag),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(
             containerColor = if (selected) {
                 accentColor.copy(alpha = 0.12f)
@@ -2994,12 +3193,21 @@ private fun InventoryHealthMetricCard(
             }
         ),
         border = BorderStroke(
-            1.dp,
-            if (selected) accentColor.copy(alpha = 0.65f) else posColors.border
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) accentColor.copy(alpha = 0.72f) else posColors.border
         )
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .drawBehind {
+                    drawCircle(
+                        color = accentColor.copy(alpha = if (selected) 0.12f else 0.06f),
+                        radius = size.width * 0.4f,
+                        center = Offset(size.width * 0.9f, 0f)
+                    )
+                }
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
@@ -3011,13 +3219,14 @@ private fun InventoryHealthMetricCard(
             )
             Text(
                 value,
-                style = MaterialTheme.typography.titleLarge,
+                style = MaterialTheme.typography.titleMedium,
+                fontFamily = JetBrainsMonoFamily,
                 fontWeight = FontWeight.Bold,
                 color = accentColor
             )
             Text(
                 detail,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.labelSmall,
                 color = posColors.mutedText,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis

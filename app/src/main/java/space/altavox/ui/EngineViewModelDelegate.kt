@@ -47,6 +47,7 @@ import space.altavox.domain.model.VoiceActionType
 import space.altavox.domain.model.VoiceIntentResult
 import space.altavox.domain.model.WarrantyRecord
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -58,6 +59,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -99,6 +101,12 @@ data class EngineRemoteBundle(
     val mutedConversationIds: List<String> = emptyList()
 )
 
+private val EMPTY_BUSINESS_HEALTH_EVALUATION: BusinessHealthEvaluation by lazy {
+    BusinessHealthEngine.evaluate(
+        null, BiSnapshot(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), 0
+    )
+}
+
 data class EngineUiState(
     val activeProfiles: Set<IndustryProfile> = setOf(IndustryProfile.RETAIL),
     val biSnapshot: BiSnapshot = BiSnapshot(),
@@ -122,9 +130,7 @@ data class EngineUiState(
     val activeConversationId: String = "ch_general",
     val teamMessages: List<TeamMessage> = emptyList(),
     val mutedConversationIds: Set<String> = emptySet(),
-    val healthEvaluation: BusinessHealthEvaluation = BusinessHealthEngine.evaluate(
-        null, BiSnapshot(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), 0
-    ),
+    val healthEvaluation: BusinessHealthEvaluation = EMPTY_BUSINESS_HEALTH_EVALUATION,
     val healthSnapshots: List<BusinessHealthSnapshot> = emptyList(),
     val marketplaceCatalog: List<MarketplaceAppSpec> = MarketplaceCatalogEngine.catalog,
     val integrationConnections: List<IntegrationConnection> = emptyList(),
@@ -297,7 +303,7 @@ class EngineViewModelDelegate(
             analystRemoteEnvironmentId = loc.analystRemoteEnvironmentId,
             analystActivityLog = loc.analystActivityLog
         )
-    }.stateIn(scope, SharingStarted.WhileSubscribed(5000L), EngineUiState())
+    }.flowOn(Dispatchers.Default).stateIn(scope, SharingStarted.WhileSubscribed(5000L), EngineUiState())
 
     fun reportQhseEvent(draft: QhseEvent) {
         val pos = baseStateFlow.value
@@ -387,7 +393,7 @@ class EngineViewModelDelegate(
                 },
                 onFailure = { err ->
                     localEngineState.update {
-                        it.copy(lastBiError = err.localizedMessage ?: "AI unreachable; showing deterministic metrics.")
+                        it.copy(lastBiError = AiOrchestrator.toFriendlyUserNotice(err, pos.language))
                     }
                     BusinessIntelligenceEngine.answerDeterministically(
                         question = clean,
@@ -437,7 +443,7 @@ class EngineViewModelDelegate(
                 },
                 onFailure = { err ->
                     localEngineState.update {
-                        it.copy(lastBiError = err.localizedMessage ?: "AI unreachable; showing deterministic executive brief.")
+                        it.copy(lastBiError = AiOrchestrator.toFriendlyUserNotice(err, pos.language))
                     }
                     BusinessIntelligenceEngine.answerDeterministically(
                         question = "profit margin revenue",
@@ -542,6 +548,36 @@ class EngineViewModelDelegate(
             engineRepo.createAndCompleteProductionOrder(biz, bom, branch.id, batches, map)
                 .onSuccess { ord -> notifyFn("Completed production order $ord (+${bom.outputQtyPerBatch * batches} units)") }
                 .onFailure { notifyFn(it.message ?: "Production failed") }
+        }
+    }
+
+    fun startWorkOrder(bom: ProductionBom, batches: Long) {
+        val pos = baseStateFlow.value
+        val biz = pos.activeBusiness ?: return
+        val branch = pos.activeBranch ?: return
+        if (!pos.hasPermission(PosPermission.MANAGE_PRODUCTION)) {
+            notifyFn("Permission denied: MANAGE_PRODUCTION required")
+            return
+        }
+        scope.launch {
+            val map = pos.products.associateBy { it.id }
+            engineRepo.startProductionWorkOrder(biz, bom, branch.id, batches, map)
+                .onSuccess { ord -> notifyFn("Started WIP work order $ord (raw stock issued)") }
+                .onFailure { notifyFn(it.message ?: "Failed to start WIP work order") }
+        }
+    }
+
+    fun completeWorkOrder(order: ProductionOrder, producedQty: Long, wasteQty: Long) {
+        val pos = baseStateFlow.value
+        val biz = pos.activeBusiness ?: return
+        if (!pos.hasPermission(PosPermission.MANAGE_PRODUCTION)) {
+            notifyFn("Permission denied: MANAGE_PRODUCTION required")
+            return
+        }
+        scope.launch {
+            engineRepo.completeProductionWorkOrder(biz, order, producedQty, wasteQty)
+                .onSuccess { notifyFn("Completed ${order.orderNumber} (+$producedQty good, $wasteQty waste)") }
+                .onFailure { notifyFn(it.message ?: "Failed to complete work order") }
         }
     }
 
@@ -1168,7 +1204,7 @@ class EngineViewModelDelegate(
                 onFailure = { err ->
                     bundle.fallbackReport.copy(
                         isAiGenerated = false,
-                        fallbackNotice = "Deterministic statistical report shown (${err.message ?: "AI model unavailable"})."
+                        fallbackNotice = AiOrchestrator.toFriendlyUserNotice(err, pos.language)
                     )
                 }
             )
@@ -1179,11 +1215,11 @@ class EngineViewModelDelegate(
                     analystReport = finalReport,
                     analystHistory = (listOf(finalReport) + st.analystHistory).take(12),
                     analystActivityLog = (st.analystActivityLog + AnalystActivityEntry("complete", "${if (finalReport.isAiGenerated) "AI" else "Deterministic"} report ready: ${finalReport.title}")).takeLast(80),
-                    analystError = aiRes.exceptionOrNull()?.message,
+                    analystError = null,
                     analystStatusMessage = if (finalReport.isAiGenerated) {
-                        "Gemini AI synthesized grounded report."
+                        if (pos.language == "sw") "Ripoti ya Gemini AI iko tayari." else "Gemini AI synthesized grounded report."
                     } else {
-                        "Deterministic statistical report ready."
+                        if (pos.language == "sw") "Ripoti ya hesabu za ndani iko tayari." else "Deterministic statistical report ready."
                     }
                 )
             }

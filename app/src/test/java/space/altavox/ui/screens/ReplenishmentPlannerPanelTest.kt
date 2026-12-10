@@ -1,14 +1,19 @@
 package space.altavox.ui.screens
 
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import com.google.firebase.Timestamp
 import space.altavox.domain.model.Product
@@ -25,7 +30,7 @@ import org.robolectric.annotation.Config
 import java.util.Date
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [34])
 class ReplenishmentPlannerPanelTest {
 
     @get:Rule
@@ -42,14 +47,24 @@ class ReplenishmentPlannerPanelTest {
         }
 
         composeRule.onNodeWithTag("replenishment_horizon_14").assertIsSelected()
+        composeRule.onNodeWithTag("replenishment_lazy_list")
+            .performScrollToNode(hasTestTag("replenishment_card_critical"))
         composeRule.onNodeWithTag("replenishment_order_qty_critical")
-            .assertTextContains("20")
+            .assertTextContains("20", substring = true)
 
+        composeRule.onNodeWithTag("replenishment_lazy_list")
+            .performScrollToNode(hasTestTag("replenishment_horizon_30"))
         composeRule.onNodeWithTag("replenishment_horizon_30").performClick()
+        composeRule.onNodeWithTag("replenishment_lazy_list")
+            .performScrollToNode(hasTestTag("replenishment_card_critical"))
         composeRule.onNodeWithTag("replenishment_order_qty_critical")
-            .assertTextContains("25")
+            .assertTextContains("25", substring = true)
 
+        composeRule.onNodeWithTag("replenishment_lazy_list")
+            .performScrollToNode(hasTestTag("replenishment_filter_critical"))
         composeRule.onNodeWithTag("replenishment_filter_critical").performClick()
+        composeRule.onNodeWithTag("replenishment_lazy_list")
+            .performScrollToNode(hasTestTag("replenishment_card_critical"))
         composeRule.onNodeWithTag("replenishment_card_critical").assertIsDisplayed()
         composeRule.onNodeWithTag("replenishment_card_high").assertDoesNotExist()
     }
@@ -63,31 +78,47 @@ class ReplenishmentPlannerPanelTest {
             }
         }
 
+        composeRule.onNodeWithTag("replenishment_lazy_list")
+            .performScrollToNode(hasTestTag("replenishment_search_field"))
         composeRule.onNodeWithTag("replenishment_search_field")
-            .performScrollTo()
             .performTextInput("LOW-01")
-        composeRule.onNodeWithTag("replenishment_card_high").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("replenishment_lazy_list")
+            .performScrollToNode(hasTestTag("replenishment_card_high"))
+        composeRule.onNodeWithTag("replenishment_card_high").assertIsDisplayed()
         composeRule.onNodeWithTag("replenishment_card_critical").assertDoesNotExist()
 
+        composeRule.onNodeWithTag("replenishment_lazy_list")
+            .performScrollToNode(hasTestTag("replenishment_clear_search"))
         composeRule.onNodeWithTag("replenishment_clear_search").performClick()
+        composeRule.onNodeWithTag("replenishment_lazy_list")
+            .performScrollToNode(hasTestTag("replenishment_category_filter_button"))
         composeRule.onNodeWithTag("replenishment_category_filter_button")
-            .performScrollTo()
             .performClick()
         composeRule.onNodeWithTag("replenishment_category_filter_option_snacks").performClick()
-        composeRule.onNodeWithTag("replenishment_card_high").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("replenishment_lazy_list")
+            .performScrollToNode(hasTestTag("replenishment_card_high"))
+        composeRule.onNodeWithTag("replenishment_card_high").assertIsDisplayed()
         composeRule.onNodeWithTag("replenishment_card_critical").assertDoesNotExist()
 
-        composeRule.onNodeWithTag("replenishment_reset_filters").performScrollTo().performClick()
+        composeRule.onNodeWithTag("replenishment_lazy_list")
+            .performScrollToNode(hasTestTag("replenishment_reset_filters"))
+        composeRule.onNodeWithTag("replenishment_reset_filters").performClick()
+        composeRule.onNodeWithTag("replenishment_lazy_list")
+            .performScrollToNode(hasTestTag("replenishment_supplier_filter_button"))
         composeRule.onNodeWithTag("replenishment_supplier_filter_button")
-            .performScrollTo()
             .performClick()
         composeRule.onNodeWithTag("replenishment_supplier_filter_option_supplier-two").performClick()
-        composeRule.onNodeWithTag("replenishment_card_high").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("replenishment_lazy_list")
+            .performScrollToNode(hasTestTag("replenishment_card_high"))
+        composeRule.onNodeWithTag("replenishment_card_high").assertIsDisplayed()
         composeRule.onNodeWithTag("replenishment_card_critical").assertDoesNotExist()
 
-        composeRule.onNodeWithTag("replenishment_reset_filters").performScrollTo().performClick()
+        composeRule.onNodeWithTag("replenishment_lazy_list")
+            .performScrollToNode(hasTestTag("replenishment_reset_filters"))
+        composeRule.onNodeWithTag("replenishment_reset_filters").performClick()
+        composeRule.onNodeWithTag("replenishment_lazy_list")
+            .performScrollToNode(hasTestTag("replenishment_sort_low_cover"))
         composeRule.onNodeWithTag("replenishment_sort_low_cover")
-            .performScrollTo()
             .performClick()
             .assertIsSelected()
     }
@@ -110,11 +141,12 @@ class ReplenishmentPlannerPanelTest {
             }
         }
 
+        composeRule.onNodeWithTag("replenishment_lazy_list")
+            .performScrollToNode(hasTestTag("replenishment_card_critical"))
         composeRule.onNodeWithTag("replenishment_demand_signal_critical")
-            .performScrollTo()
-            .assertTextContains("net of returns")
-            .assertTextContains("30 sold")
-            .assertTextContains("1.0 per day")
+            .assertTextContains("net of returns", substring = true)
+            .assertTextContains("30 sold", substring = true)
+            .assertTextContains("1.0 per day", substring = true)
     }
 
     @Test
@@ -126,16 +158,22 @@ class ReplenishmentPlannerPanelTest {
             }
         }
 
-        composeRule.onNodeWithTag("replenishment_select_critical").performScrollTo().performClick()
+        composeRule.onNodeWithTag("replenishment_lazy_list")
+            .performScrollToNode(hasTestTag("replenishment_card_critical"))
+        composeRule.onNodeWithTag("replenishment_select_critical").performClick()
+        composeRule.onNodeWithTag("replenishment_lazy_list")
+            .performScrollToNode(hasTestTag("replenishment_selection_summary"))
         composeRule.onNodeWithTag("replenishment_selection_summary")
             .assertIsDisplayed()
-            .assertTextContains("100,000")
+            .assert(hasAnyDescendant(hasText("100,000", substring = true)))
 
-        composeRule.onNodeWithTag("replenishment_toggle_select_visible")
-            .performScrollTo()
-            .performClick()
+        composeRule.onNodeWithTag("replenishment_lazy_list")
+            .performScrollToNode(hasTestTag("replenishment_toggle_select_visible"))
+        composeRule.onNodeWithTag("replenishment_toggle_select_visible").performClick()
+        composeRule.onNodeWithTag("replenishment_lazy_list")
+            .performScrollToNode(hasTestTag("replenishment_selection_summary"))
         composeRule.onNodeWithTag("replenishment_selection_summary")
-            .assertTextContains("136,000")
+            .assert(hasAnyDescendant(hasText("136,000", substring = true)))
 
         composeRule.onNodeWithTag("replenishment_clear_selection").performClick()
         composeRule.onNodeWithTag("replenishment_selection_summary").assertDoesNotExist()

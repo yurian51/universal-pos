@@ -55,6 +55,27 @@ object BusinessDefaults {
     )
 }
 
+enum class PromoCodeType { PERCENT, FIXED }
+
+@Keep
+@IgnoreExtraProperties
+data class BusinessPromoCode(
+    val code: String = "",
+    val type: PromoCodeType = PromoCodeType.PERCENT,
+    val value: Long = 0L,
+    val validFrom: String = "",
+    val validTo: String = "",
+    val maxUses: Long = 0L
+)
+
+object BusinessPromoDefaults {
+    val codes = listOf(
+        BusinessPromoCode(code = "SAVE5", type = PromoCodeType.PERCENT, value = 5L),
+        BusinessPromoCode(code = "VIP10", type = PromoCodeType.PERCENT, value = 10L),
+        BusinessPromoCode(code = "FLAT1000", type = PromoCodeType.FIXED, value = 1000L)
+    )
+}
+
 @Keep
 @IgnoreExtraProperties
 data class Business(
@@ -78,6 +99,8 @@ data class Business(
     val tinNumber: String = "",
     val vatNumber: String = "",
     val address: String = "",
+    val latitude: Double? = null,
+    val longitude: Double? = null,
     val pincode: String = "",
     val phone: String = "",
     val secondaryPhone: String = "",
@@ -107,6 +130,7 @@ data class Business(
     val receiptFooter: String = "Thank you for your business! Karibu tena.",
     val showLogoOnReceipt: Boolean = true,
     val showQrOnReceipt: Boolean = true,
+    val showLogoOnQr: Boolean = false,
     val receiptQrSize: String = "COMPACT",
     val printerWidthMm: Long = 80L,
     val invoiceTemplateStyle: String = "MODERN_ACCENT",
@@ -117,8 +141,16 @@ data class Business(
     val invoiceShowTaxTable: Boolean = true,
     val invoiceShowAmountInWords: Boolean = true,
     val invoiceShowPartyBalance: Boolean = true,
+    val invoicePrintSettingsJson: String = "{}",
     val enableRestaurantModule: Boolean = false,
     val enablePharmacyModule: Boolean = false,
+    val enableHrPayroll: Boolean = false,
+    val enableAssets: Boolean = false,
+    val enableFleet: Boolean = false,
+    val enableProjects: Boolean = false,
+    val enableQuality: Boolean = false,
+    val subscriptionTier: String = "STANDARD", // FREE, STANDARD, ENTERPRISE
+    val isSuspended: Boolean = false,
     val taxInclusivePricing: Boolean = false,
     val allowNegativeStock: Boolean = false,
     val requireMobileMoneyRef: Boolean = false,
@@ -127,10 +159,21 @@ data class Business(
     val managerOverridePin: String = "1234",
     val cashierMaxDiscountPct: Long = 5L,
     val managerMaxDiscountPct: Long = 20L,
+    val promoCodes: List<BusinessPromoCode> = BusinessPromoDefaults.codes,
+    val loyaltyPointValueMinor: Long = 100L,
+    val repeatVisitCouponEveryN: Long = 5L,
+    val repeatVisitCouponPercent: Long = 5L,
+    val couponValidityDays: Long = 30L,
     val offlineConflictPolicy: String = "RECONCILE", // RECONCILE or ACCEPT_NEGATIVE
     val profitAlertMaxDiscountPct: Long = 20L,
     val profitAlertMinMarginPct: Long = 10L,
     val profitAlertCashVarianceMinor: Long = 500000L,
+    val lipaNumber: String = "",
+    val lipaNetwork: String = "MPESA", // MPESA, AIRTEL_MONEY, MIXX_BY_YAS, HALOPESA
+    val lipaAccountName: String = "",
+    val paybillNumber: String = "",
+    val paybillAccount: String = "",
+    val mobileMoneyFloatTargetMinor: Long = 0L,
     val ownerId: String = "",
     val memberUids: List<String> = emptyList(),
     val initialSetupComplete: Boolean = true,
@@ -169,6 +212,9 @@ data class Branch(
     val name: String = "",
     val code: String = "",
     val address: String = "",
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val locationAccuracyMeters: Double? = null,
     val phone: String = "",
     val managerName: String = "",
     val isMain: Boolean = false,
@@ -187,6 +233,9 @@ data class Warehouse(
     val branchId: String = "",
     val name: String = "",
     val location: String = "",
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val locationAccuracyMeters: Double? = null,
     val isDefault: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -257,6 +306,8 @@ data class Product(
     val manufacturer: String = "",
     val registrationRef: String = "",
     val isQuarantined: Boolean = false,
+    /** Public or Firebase Storage download URL used for product/service catalog artwork. */
+    val imageUrl: String = "",
     val isActive: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -358,8 +409,27 @@ data class Customer(
     val outstandingBalanceMinor: Long = 0L,
     val loyaltyPoints: Long = 0L,
     val totalSpentMinor: Long = 0L,
+    val visitCount: Long = 0L,
+    val visitCountInitialized: Boolean = false,
+    val source: String = "CRM",
+    val marketingConsent: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class RepeatVisitCoupon(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val customerId: String = "",
+    val code: String = "",
+    val percent: Long = 0L,
+    val issuedVisitCount: Long = 0L,
+    val expiresAt: Timestamp? = null,
+    val usedAt: Timestamp? = null,
+    val usedBySaleId: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
 )
 
 @Keep
@@ -420,6 +490,11 @@ data class PurchaseOrder(
     val balanceMinor: Long = 0L,
     val invoiceNumber: String = "",
     val notes: String = "",
+    val qcStatus: String = "PENDING", // PENDING, PASSED, HOLD, FAILED
+    val qcNotes: String = "",
+    val approvedByUid: String = "",
+    val approvedByName: String = "",
+    val receivedByName: String = "",
     val items: List<Map<String, Any>> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -441,6 +516,8 @@ data class Sale(
     val cashierName: String = "",
     val customerId: String = "",
     val customerName: String = "",
+    val customerPhone: String = "",
+    val repeatVisitCouponCode: String = "",
     val status: String = "COMPLETED",
     val dueDateIso: String = "",
     val transactionTimeLabel: String = "",
@@ -453,7 +530,10 @@ data class Sale(
     val roundOffMinor: Long = 0L,
     val totalMinor: Long = 0L,
     val paidMinor: Long = 0L,
+    @Deprecated("Use balanceDueMinor or changeDueMinor for the specific receipt amount.")
     val balanceMinor: Long = 0L,
+    val balanceDueMinor: Long = 0L,
+    val changeDueMinor: Long = 0L,
     val dueAmountMinor: Long = 0L,
     val refundedMinor: Long = 0L,
     val costOfGoodsMinor: Long = 0L,
@@ -464,6 +544,8 @@ data class Sale(
     val prescriptionRef: String = "",
     val tableName: String = "",
     val discountAppliedBy: String = "",
+    val promoCode: String = "",
+    val discountSource: String = "NONE",
     val voidReason: String = "",
     val voidedByUid: String = "",
     val voidedByName: String = "",
@@ -605,6 +687,7 @@ data class JournalEntry(
     val memberUids: List<String> = emptyList(),
     val branchId: String = "",
     val entryNumber: String = "",
+    val cashSessionId: String = "",
     val sourceType: String = "", // SALE, REFUND, PURCHASE, EXPENSE, ADJUSTMENT
     val sourceId: String = "",
     val description: String = "",

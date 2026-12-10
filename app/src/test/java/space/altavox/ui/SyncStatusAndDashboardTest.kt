@@ -5,11 +5,13 @@ import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import space.altavox.domain.model.Branch
 import space.altavox.domain.model.Business
 import space.altavox.domain.model.Product
@@ -28,7 +30,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [34])
 class SyncStatusAndDashboardTest {
 
     @get:Rule
@@ -155,15 +157,23 @@ class SyncStatusAndDashboardTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("dashboard_lazy_list")
+            .performScrollToNode(hasTestTag("dashboard_refresh_firestore_button"))
+        composeRule.onNodeWithTag("dashboard_refresh_firestore_button").assertIsDisplayed().performClick()
+        assertTrue(refreshTapped)
+        composeRule.onNodeWithTag("dashboard_lazy_list")
+            .performScrollToNode(hasTestTag("dashboard_core_overview_grid"))
         composeRule.onNodeWithTag("dashboard_core_overview_grid").assertIsDisplayed()
         composeRule.onNodeWithTag("dashboard_kpi_daily_sales").assertIsDisplayed()
         composeRule.onNodeWithTag("dashboard_kpi_total_transactions").assertIsDisplayed()
         composeRule.onNodeWithTag("dashboard_kpi_low_stock_alerts").assertIsDisplayed()
-        composeRule.onNodeWithTag("dashboard_refresh_firestore_button").assertIsDisplayed().performClick()
-        assertTrue(refreshTapped)
-        composeRule.onNodeWithTag("dashboard_open_expenses_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("dashboard_lazy_list")
+            .performScrollToNode(hasTestTag("dashboard_open_expenses_button"))
+        composeRule.onNodeWithTag("dashboard_open_expenses_button").performClick()
         assertEquals("FINANCE:EXPENSES", navigatedRoute)
-        composeRule.onNodeWithTag("dashboard_quick_service_orders").performScrollTo().performClick()
+        composeRule.onNodeWithTag("dashboard_lazy_list")
+            .performScrollToNode(hasTestTag("dashboard_quick_service_orders"))
+        composeRule.onNodeWithTag("dashboard_quick_service_orders").performClick()
         assertEquals("SERVICE_ORDERS", navigatedRoute)
     }
 
@@ -186,8 +196,9 @@ class SyncStatusAndDashboardTest {
         }
 
         val expectedAmount = MoneyFormatter.format(35_000L, "TZS")
+        composeRule.onNodeWithTag("dashboard_lazy_list")
+            .performScrollToNode(hasTestTag("dashboard_peak_hours_card"))
         composeRule.onNodeWithTag("dashboard_peak_hours_chart")
-            .performScrollTo()
             .assertContentDescriptionEquals("Sales by hour. 09:00: $expectedAmount. Peak hour: 09:00")
     }
 
@@ -211,8 +222,9 @@ class SyncStatusAndDashboardTest {
         }
 
         val expectedAmount = MoneyFormatter.format(1_000L, "TZS")
+        composeRule.onNodeWithTag("dashboard_lazy_list")
+            .performScrollToNode(hasTestTag("dashboard_peak_hours_card"))
         composeRule.onNodeWithTag("dashboard_peak_hours_chart")
-            .performScrollTo()
             .assertContentDescriptionEquals("Mauzo kwa saa. 09:00: $expectedAmount. Saa yenye mauzo mengi: 09:00")
     }
 
@@ -234,8 +246,9 @@ class SyncStatusAndDashboardTest {
             }
         }
 
+        composeRule.onNodeWithTag("dashboard_lazy_list")
+            .performScrollToNode(hasTestTag("dashboard_peak_hours_card"))
         composeRule.onNodeWithTag("dashboard_peak_hours_chart")
-            .performScrollTo()
             .assertContentDescriptionEquals("Mauzo kwa saa. Hakuna mauzo yaliyorekodiwa.")
         composeRule.onNodeWithText("Hakuna mauzo yaliyorekodiwa leo")
             .assertIsDisplayed()

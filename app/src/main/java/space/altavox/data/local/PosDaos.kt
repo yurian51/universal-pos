@@ -80,11 +80,27 @@ interface OfflineSaleQueueDao {
     @Query("UPDATE offline_sale_queue SET syncStatus = :status, retryCount = :retryCount, lastError = :error WHERE localId = :localId")
     suspend fun updateSyncState(localId: String, status: String, retryCount: Int, error: String)
 
+    @Query("UPDATE offline_sale_queue SET syncStatus = :status, retryCount = :retryCount, lastError = :error WHERE localId = :localId AND businessId = :businessId")
+    suspend fun updateSyncState(localId: String, businessId: String, status: String, retryCount: Int, error: String)
+
     @Query("UPDATE offline_sale_queue SET syncStatus = 'SYNCHRONIZED', receiptNumber = :serverReceiptNumber, retryCount = :retryCount, lastError = '' WHERE localId = :localId")
     suspend fun markSynchronized(localId: String, serverReceiptNumber: String, retryCount: Int)
 
-    @Query("DELETE FROM offline_sale_queue WHERE localId = :localId")
-    suspend fun deleteById(localId: String)
+    @Query("UPDATE offline_sale_queue SET syncStatus = 'SYNCHRONIZED', receiptNumber = :serverReceiptNumber, retryCount = :retryCount, lastError = '' WHERE localId = :localId AND businessId = :businessId")
+    suspend fun markSynchronized(localId: String, businessId: String, serverReceiptNumber: String, retryCount: Int)
+
+    @Query(
+        "UPDATE offline_sale_queue SET syncStatus = 'QUEUED', retryCount = 0, lastError = 'Queued manually for retry' " +
+            "WHERE localId = :localId AND businessId = :businessId " +
+            "AND syncStatus IN ('QUEUED', 'PENDING', 'FAILED', 'FAILED_RETRYABLE')"
+    )
+    suspend fun requeueForRetry(localId: String, businessId: String): Int
+
+    @Query(
+        "DELETE FROM offline_sale_queue WHERE localId = :localId AND businessId = :businessId " +
+            "AND syncStatus IN ('SYNCHRONIZED', 'VERIFIED', 'FAILED')"
+    )
+    suspend fun dismissResolvedItem(localId: String, businessId: String): Int
 }
 
 @Dao
@@ -122,10 +138,14 @@ interface OutboxEventDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(event: OutboxEventEntity)
 
-    @Query("UPDATE outbox_events SET status = :status, retryCount = :retryCount, lastError = :error WHERE id = :id")
-    suspend fun updateStatus(id: String, status: String, retryCount: Int, error: String)
+    @Query("UPDATE outbox_events SET status = :status, retryCount = :retryCount, lastError = :error WHERE id = :id AND businessId = :businessId")
+    suspend fun updateStatus(id: String, businessId: String, status: String, retryCount: Int, error: String)
 
-    @Query("UPDATE outbox_events SET status = 'QUEUED', retryCount = 0, lastError = '', nextAttemptEpochMs = 0 WHERE id = :id AND businessId = :businessId")
+    @Query(
+        "UPDATE outbox_events SET status = 'QUEUED', retryCount = 0, lastError = '', nextAttemptEpochMs = 0 " +
+            "WHERE id = :id AND businessId = :businessId " +
+            "AND status IN ('DEAD_LETTER', 'FAILED_PERMANENT')"
+    )
     suspend fun replayForTenant(id: String, businessId: String): Int
 
     @Query("DELETE FROM outbox_events WHERE businessId = :businessId AND status = 'ACKED' AND createdEpochMs < :cutoffEpochMs")
@@ -156,11 +176,37 @@ interface OfflineExpenseQueueDao {
     )
     suspend fun getPendingExpenses(businessId: String): List<OfflineExpenseQueueEntity>
 
+    @Query("SELECT * FROM offline_expense_queue WHERE localId = :localId AND businessId = :businessId LIMIT 1")
+    suspend fun findForBusiness(localId: String, businessId: String): OfflineExpenseQueueEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(item: OfflineExpenseQueueEntity)
 
-    @Query("UPDATE offline_expense_queue SET syncStatus = :status, retryCount = :retryCount, lastError = :error WHERE localId = :localId")
-    suspend fun updateSyncState(localId: String, status: String, retryCount: Int, error: String)
+    @Query(
+        "UPDATE offline_expense_queue SET syncStatus = 'UPLOADING' " +
+            "WHERE localId = :localId AND businessId = :businessId " +
+            "AND syncStatus IN ('QUEUED', 'PENDING', 'FAILED', 'FAILED_RETRYABLE')"
+    )
+    suspend fun markSyncing(localId: String, businessId: String): Int
+
+    @Query(
+        "UPDATE offline_expense_queue SET syncStatus = 'FAILED_RETRYABLE', " +
+            "lastError = 'Previous expense sync was interrupted; safe retry is available.' " +
+            "WHERE businessId = :businessId AND syncStatus = 'UPLOADING'"
+    )
+    suspend fun recoverInterruptedUploads(businessId: String): Int
+
+    @Query(
+        "UPDATE offline_expense_queue SET syncStatus = :status, retryCount = :retryCount, lastError = :error " +
+            "WHERE localId = :localId AND businessId = :businessId"
+    )
+    suspend fun updateSyncState(
+        localId: String,
+        businessId: String,
+        status: String,
+        retryCount: Int,
+        error: String
+    ): Int
 
     @Query("DELETE FROM offline_expense_queue WHERE localId = :localId")
     suspend fun deleteById(localId: String)
@@ -199,4 +245,13 @@ interface ServiceOrderDao {
 
     @Query("DELETE FROM service_orders WHERE id = :id AND businessId = :businessId")
     suspend fun delete(id: String, businessId: String): Int
+}
+
+@Dao
+interface ProcessedPaymentCallbackDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(entity: ProcessedPaymentCallbackEntity): Long
+
+    @Query("SELECT * FROM processed_payment_callbacks WHERE dedupKey = :dedupKey LIMIT 1")
+    suspend fun findByDedupKey(dedupKey: String): ProcessedPaymentCallbackEntity?
 }

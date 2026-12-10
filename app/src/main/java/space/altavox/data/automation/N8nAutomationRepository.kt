@@ -4,6 +4,7 @@ import android.content.Context
 import space.altavox.data.local.OfflineSyncStates
 import space.altavox.data.local.OutboxEventDao
 import space.altavox.data.local.OutboxEventEntity
+import space.altavox.data.local.ProcessedPaymentCallbackDao
 import space.altavox.data.security.AndroidKeystoreVault
 import space.altavox.domain.automation.AutomationAnalyticsSummary
 import space.altavox.domain.automation.AutomationAuditEntry
@@ -62,14 +63,25 @@ class N8nAutomationRepository(
     private val context: Context,
     private val outboxEventDao: OutboxEventDao,
     private val apiClient: N8nApiClient = N8nApiClient(),
-    private val rateLimiter: AutomationRateLimiter = AutomationRateLimiter(maxRequestsPerWindow = 120)
+    private val rateLimiter: AutomationRateLimiter = AutomationRateLimiter(maxRequestsPerWindow = 120),
+    private val processedPaymentCallbackDao: ProcessedPaymentCallbackDao? = null
 ) {
     @Inject
     constructor(
         context: Context,
         outboxEventDao: OutboxEventDao,
-        apiClient: N8nApiClient
-    ) : this(context, outboxEventDao, apiClient, AutomationRateLimiter(maxRequestsPerWindow = 120))
+        apiClient: N8nApiClient,
+        processedPaymentCallbackDao: ProcessedPaymentCallbackDao
+    ) : this(
+        context = context,
+        outboxEventDao = outboxEventDao,
+        apiClient = apiClient,
+        rateLimiter = AutomationRateLimiter(maxRequestsPerWindow = 120),
+        processedPaymentCallbackDao = processedPaymentCallbackDao
+    )
+
+    private val callbackIdempotencyStore =
+        processedPaymentCallbackDao?.let { RoomPaymentCallbackIdempotencyStore(it) }
 
     private val encryptedSecretsByTenant = ConcurrentHashMap<String, MutableMap<String, String>>()
     private val connectionConfigs = ConcurrentHashMap<String, N8nConnectionConfig>()
@@ -426,18 +438,39 @@ class N8nAutomationRepository(
      * quarantines exhausted items to DEAD_LETTER, and records workflow.failed alerts.
      */
     suspend fun flushOutbox(
+        actor: BusinessMember?,
         orgId: String,
         isOffline: Boolean = false
-    ): OutboxFlushResult {
+    ): Result<OutboxFlushResult> {
+        requirePermission(actor, PosPermission.MANAGE_MARKETPLACE, orgId, "FLUSH_OUTBOX")
+            .onFailure { return Result.failure(it) }
         if (isOffline) {
             val pending = outboxEventDao.getPendingEvents(orgId)
-            return OutboxFlushResult(0, 0, 0, pending.size)
+            recordAudit(
+                orgId,
+                actor?.userId ?: "",
+                "FLUSH_OUTBOX",
+                "OUTBOX",
+                orgId,
+                "SKIPPED_OFFLINE",
+                "No events dispatched while offline"
+            )
+            return Result.success(OutboxFlushResult(0, 0, 0, pending.size))
         }
         val config = getConnectionConfig(orgId)
         val webhookSecret = loadSecret(orgId, "n8n_webhook_secret")
         if (config.baseUrl.isBlank()) {
             val pending = outboxEventDao.getPendingEvents(orgId)
-            return OutboxFlushResult(0, 0, 0, pending.size)
+            recordAudit(
+                orgId,
+                actor?.userId ?: "",
+                "FLUSH_OUTBOX",
+                "OUTBOX",
+                orgId,
+                "SKIPPED_UNCONFIGURED",
+                "No automation endpoint configured"
+            )
+            return Result.success(OutboxFlushResult(0, 0, 0, pending.size))
         }
 
         val pending = outboxEventDao.getPendingEvents(orgId)
@@ -470,23 +503,32 @@ class N8nAutomationRepository(
             )
             val sendRes = apiClient.dispatchSignedWebhook(config, webhookSecret, slug, event)
             if (sendRes.isSuccess) {
-                outboxEventDao.updateStatus(item.id, "ACKED", item.retryCount, "")
+                outboxEventDao.updateStatus(item.id, item.businessId, "ACKED", item.retryCount, "")
                 delivered++
             } else {
                 val nextRetries = item.retryCount + 1
                 val errMsg = sendRes.exceptionOrNull()?.message ?: "Webhook delivery failed"
                 if (nextRetries >= config.maxRetries) {
-                    outboxEventDao.updateStatus(item.id, "DEAD_LETTER", nextRetries, errMsg)
+                    outboxEventDao.updateStatus(item.id, item.businessId, "DEAD_LETTER", nextRetries, errMsg)
                     deadLettered++
                     recordAudit(orgId, "system", "OUTBOX_DEAD_LETTER", "EVENT", item.id, "DEAD_LETTER", errMsg)
                 } else {
-                    outboxEventDao.updateStatus(item.id, OfflineSyncStates.FAILED_RETRYABLE, nextRetries, errMsg)
+                    outboxEventDao.updateStatus(item.id, item.businessId, OfflineSyncStates.FAILED_RETRYABLE, nextRetries, errMsg)
                     retried++
                 }
             }
         }
         bump()
-        return OutboxFlushResult(delivered, retried, deadLettered, skipped)
+        recordAudit(
+            orgId,
+            actor?.userId ?: "",
+            "FLUSH_OUTBOX",
+            "OUTBOX",
+            orgId,
+            if (deadLettered == 0) "SUCCESS" else "PARTIAL",
+            "delivered=$delivered retried=$retried deadLettered=$deadLettered skipped=$skipped"
+        )
+        return Result.success(OutboxFlushResult(delivered, retried, deadLettered, skipped))
     }
 
     suspend fun replayDeadLetterEvent(actor: BusinessMember?, orgId: String, eventId: String): Result<Unit> {
@@ -494,7 +536,7 @@ class N8nAutomationRepository(
             .onFailure { return Result.failure(it) }
         val updatedRows = outboxEventDao.replayForTenant(eventId, orgId)
         if (updatedRows <= 0) {
-            return Result.failure(SecurityException("Event $eventId not found for tenant $orgId"))
+            return Result.failure(SecurityException("Event $eventId is not eligible for replay in tenant $orgId"))
         }
         recordAudit(orgId, actor?.userId ?: "", "REPLAY_DEAD_LETTER", "EVENT", eventId, "REQUEUED", "Manual dead-letter replay")
         bump()
@@ -836,7 +878,16 @@ class N8nAutomationRepository(
         val cfg = paymentConfigsByTenant[orgId]?.get(envelope.provider)
             ?: PaymentProviderConfig(provider = envelope.provider, organizationId = orgId)
         val secret = loadSecret(orgId, "pay_secret_${envelope.provider.name}")
-        val outcome = PaymentWebhookVerificationEngine.verifyAndProcessCallback(cfg, secret, envelope)
+        val outcome = if (callbackIdempotencyStore != null) {
+            PaymentWebhookVerificationEngine.verifyAndProcessCallback(
+                config = cfg,
+                webhookSecret = secret,
+                envelope = envelope,
+                idempotencyStore = callbackIdempotencyStore
+            )
+        } else {
+            PaymentWebhookVerificationEngine.verifyAndProcessCallback(cfg, secret, envelope)
+        }
         val entry = when (outcome) {
             is CallbackVerificationOutcome.VerifiedSuccess -> outcome.auditEntry
             is CallbackVerificationOutcome.DuplicateIgnored -> outcome.auditEntry

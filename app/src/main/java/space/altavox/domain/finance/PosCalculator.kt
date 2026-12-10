@@ -5,6 +5,7 @@ import java.math.MathContext
 import java.math.RoundingMode
 import kotlin.math.max
 import kotlin.math.min
+import space.altavox.domain.model.RefundRecord
 
 private val CALC_MC: MathContext = MathContext.DECIMAL128
 private val BD_TEN_THOUSAND: BigDecimal = BigDecimal(10_000L)
@@ -98,6 +99,34 @@ data class CartItem(
             .toSafeMinor()
 }
 
+data class DiscountBreakdown(
+    val manualMinor: Long = 0L,
+    val manualPercent: Int = 0,
+    val promoCode: String = "",
+    val promoMinor: Long = 0L,
+    val promoPercent: Int = 0,
+    val loyaltyPointsUsed: Long = 0L,
+    val loyaltyMinor: Long = 0L
+)
+
+object DiscountEngine {
+    fun totalMinor(baseMinor: Long, breakdown: DiscountBreakdown): Long {
+        val base = baseMinor.coerceAtLeast(0L)
+        fun percent(amount: Long, percent: Int): Long = BigDecimal.valueOf(amount.coerceAtLeast(0L))
+            .multiply(BigDecimal.valueOf(percent.coerceIn(0, 100).toLong()))
+            .divide(BD_ONE_HUNDRED, 0, RoundingMode.HALF_UP)
+            .toSafeMinor()
+        val requested = listOf(
+            breakdown.manualMinor.coerceAtLeast(0L),
+            percent(base, breakdown.manualPercent),
+            breakdown.promoMinor.coerceAtLeast(0L),
+            percent(base, breakdown.promoPercent),
+            breakdown.loyaltyMinor.coerceAtLeast(0L)
+        ).fold(BigDecimal.ZERO) { total, value -> total.add(BigDecimal.valueOf(value)) }
+        return requested.min(BigDecimal.valueOf(base)).toLong()
+    }
+}
+
 data class SaleTotals(
     val subtotalMinor: Long,
     val lineDiscountsMinor: Long,
@@ -141,6 +170,12 @@ data class PaymentAllocationResult(
  * 6. Explicit round-off to configured step (nearest 1, 10, 50, 100 TZS — never silent)
  * 7. Grand total = preRoundTotal + roundOffMinor
  */
+sealed interface SecondaryStockDeductionResult {
+    data class Ok(val newPrimaryQty: Long, val newSecondaryRemainder: Long) : SecondaryStockDeductionResult
+    data class InsufficientStock(val availableSecondaryQty: Long, val requestedSecondaryQty: Long) : SecondaryStockDeductionResult
+    data class InvalidInput(val reason: String) : SecondaryStockDeductionResult
+}
+
 object PosCalculator {
 
     fun calculateSaleTotals(
@@ -203,28 +238,29 @@ object PosCalculator {
             taxableAmount = max(0L, afterAllDiscounts - taxMinor)
             baseTotalMinor = afterAllDiscounts
         } else {
-            // Proportional tax across taxable items after cart-level discount using exact decimal ratio
-            var rawExclusiveTaxSum = BigDecimal.ZERO
-            for (item in items) {
-                if (item.taxEnabled && item.netLineMinor > 0L) {
-                    val lineTax = when (item.taxCalculationType) {
-                        TaxCalculationType.PERCENTAGE -> if (item.taxRateBps <= 0L) BigDecimal.ZERO else BigDecimal.valueOf(item.netLineMinor)
-                            .multiply(BigDecimal.valueOf(item.taxRateBps), CALC_MC).divide(BD_TEN_THOUSAND, CALC_MC)
+            // Exclusive tax is rounded HALF_UP per line, then summed. This matches line-tax
+            // receipts without cart discounts and keeps cart totals consistent with the line breakdown.
+            val exclusiveLineTaxes = items.map { item ->
+                if (!item.taxEnabled || item.netLineMinor <= 0L || afterLineDiscounts <= 0L) {
+                    0L
+                } else {
+                    val unroundedLineTax = when (item.taxCalculationType) {
+                        TaxCalculationType.PERCENTAGE -> if (item.taxRateBps <= 0L) BigDecimal.ZERO else {
+                            BigDecimal.valueOf(item.netLineMinor)
+                                .multiply(BigDecimal.valueOf(item.taxRateBps), CALC_MC)
+                                .divide(BD_TEN_THOUSAND, CALC_MC)
+                        }
                         TaxCalculationType.FIXED_AMOUNT -> BigDecimal.valueOf(item.fixedTaxMinorPerUnit.coerceAtLeast(0L))
                             .multiply(item.effectiveQty, CALC_MC)
                     }
-                    rawExclusiveTaxSum = rawExclusiveTaxSum.add(lineTax, CALC_MC)
+                    unroundedLineTax
+                        .multiply(ratioBd, CALC_MC)
+                        .setScale(0, RoundingMode.HALF_UP)
+                        .toSafeMinor()
+                        .coerceAtLeast(0L)
                 }
             }
-            taxMinor = if (afterLineDiscounts <= 0L) {
-                0L
-            } else {
-                rawExclusiveTaxSum
-                    .multiply(ratioBd, CALC_MC)
-                    .setScale(0, RoundingMode.HALF_UP)
-                    .toSafeMinor()
-                    .coerceAtLeast(0L)
-            }
+            taxMinor = safeSum(exclusiveLineTaxes)
             taxableAmount = afterAllDiscounts
             baseTotalMinor = safeAdd(taxableAmount, taxMinor)
         }
@@ -308,31 +344,63 @@ object PosCalculator {
         return reconciliation.expectedClosingMinor to reconciliation.varianceMinor
     }
 
-    fun grossProfit(revenueMinor: Long, cogsMinor: Long, refundedMinor: Long): Long {
-        return (revenueMinor - refundedMinor) - cogsMinor
+    fun grossProfit(
+        revenueMinor: Long,
+        cogsMinor: Long,
+        refundedMinor: Long,
+        cogsReturnedMinor: Long = 0L
+    ): Long {
+        val adjustedCogs = (cogsMinor.coerceAtLeast(0L) - cogsReturnedMinor.coerceAtLeast(0L)).coerceAtLeast(0L)
+        return (revenueMinor - refundedMinor) - adjustedCogs
     }
+
+    fun cogsReturnedMinor(refunds: Iterable<RefundRecord>, saleIds: Set<String>? = null): Long = safeSum(
+        refunds.asSequence()
+            .filter { saleIds == null || it.saleId in saleIds }
+            .flatMap { it.returnedItems.asSequence() }
+            .filter { (it["disposition"] as? String)?.equals("SELLABLE", ignoreCase = true) == true }
+            .map { item ->
+                val unitCostMinor = (item["unitCostMinor"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+                val returnedQty = (item["returnedQty"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+                safeMultiply(unitCostMinor, returnedQty)
+            }
+            .asIterable()
+    )
 
     fun netProfit(grossProfitMinor: Long, expensesMinor: Long): Long {
         return grossProfitMinor - expensesMinor
     }
 
     /**
-     * Exact integer secondary-unit stock deduction:
-     * totalAvailable = currentPrimaryQty * factor + currentRemainder
-     * remaining = totalAvailable - deductSecondaryQty
-     * Returns Pair(newPrimaryQty, newSecondaryRemainder).
+     * Calculates an exact secondary-unit deduction without mutating or clamping stock.
+     * Invalid quantities/factors are reported as InvalidInput; an otherwise valid request
+     * larger than available stock is reported as InsufficientStock for the caller to handle.
      */
     fun calculateSecondaryStockDeduction(
         currentPrimaryQty: Long,
         currentRemainder: Long,
         factor: Long,
         deductSecondaryQty: Long
-    ): Pair<Long, Long> {
-        val safeFactor = factor.coerceAtLeast(1L)
-        val safeRemainder = currentRemainder.coerceIn(0L, safeFactor - 1L)
-        val totalUnits = (currentPrimaryQty.coerceAtLeast(0L) * safeFactor) + safeRemainder
-        val remainingUnits = (totalUnits - deductSecondaryQty.coerceAtLeast(0L)).coerceAtLeast(0L)
-        return (remainingUnits / safeFactor) to (remainingUnits % safeFactor)
+    ): SecondaryStockDeductionResult {
+        if (factor <= 0L) return SecondaryStockDeductionResult.InvalidInput("Unit conversion factor must be positive.")
+        if (currentPrimaryQty < 0L || currentRemainder < 0L || currentRemainder >= factor || deductSecondaryQty < 0L) {
+            return SecondaryStockDeductionResult.InvalidInput("Stock quantities and remainder must be non-negative and within the unit factor.")
+        }
+
+        val availableUnits = try {
+            Math.addExact(Math.multiplyExact(currentPrimaryQty, factor), currentRemainder)
+        } catch (_: ArithmeticException) {
+            return SecondaryStockDeductionResult.InvalidInput("Available stock exceeds the supported quantity range.")
+        }
+        if (deductSecondaryQty > availableUnits) {
+            return SecondaryStockDeductionResult.InsufficientStock(availableUnits, deductSecondaryQty)
+        }
+
+        val remainingUnits = availableUnits - deductSecondaryQty
+        return SecondaryStockDeductionResult.Ok(
+            newPrimaryQty = remainingUnits / factor,
+            newSecondaryRemainder = remainingUnits % factor
+        )
     }
 }
 
@@ -366,12 +434,16 @@ object LoanEmiEngine {
         tenureMonths: Int,
         startDateIso: String
     ): List<LoanInstallmentPlan> {
-        val safePrincipal = principalMinor.coerceAtLeast(0L)
-        val safeTenure = tenureMonths.coerceIn(1, 360)
-        if (safePrincipal == 0L) return emptyList()
+        require(tenureMonths in 1..360) { "Loan tenure must be between 1 and 360 months." }
+        val startDate = try {
+            java.time.LocalDate.parse(startDateIso)
+        } catch (exception: java.time.format.DateTimeParseException) {
+            throw IllegalArgumentException("Loan start date must be a valid ISO date (YYYY-MM-DD).", exception)
+        }
 
-        val startDate = runCatching { java.time.LocalDate.parse(startDateIso) }
-            .getOrElse { java.time.LocalDate.now() }
+        val safePrincipal = principalMinor.coerceAtLeast(0L)
+        val safeTenure = tenureMonths
+        if (safePrincipal == 0L) return emptyList()
 
         val monthlyRate = if (annualInterestBps <= 0L) {
             BigDecimal.ZERO

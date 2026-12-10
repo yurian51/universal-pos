@@ -95,13 +95,29 @@ object BusinessServiceCatalog {
             preset("Stationery Gift Wrapping", "Retail Services", "Item", "Wrap stationery or book purchases"),
             preset("School Supply Bundling", "School Services", "Set", "Bundle school supplies from a requested list"),
             preset("Book Covering", "Book Services", "Book", "Cover or label customer books"),
-            preset("Stationery Delivery", "Delivery", "Delivery", "Deliver stationery orders to schools or offices")
+            preset("Stationery Delivery", "Delivery", "Delivery", "Deliver stationery orders to schools or offices"),
+            preset("School Term Supply Kit Assembly", "School Services", "Set", "Assemble custom textbook, exercise book, and geometry kits per term list"),
+            preset("Corporate Monthly Stationery Retainer", "Office Retainers", "Month", "Scheduled monthly office stationery and paper ream replenishment"),
+            preset("Custom Rubber Seal & Stamp Engraving", "Card & Stamp Services", "Piece", "Engrave company seals, date stamps, and self-inking signatures"),
+            preset("Lanyard, Badge & Event Pass Finishing", "Event Printing", "Set", "Produce branded lanyards, conference badges, and laminated passes"),
+            preset("Thermal Mug & Corporate Merchandise Print", "Promotional Printing", "Piece", "Sublimation printing on corporate mugs, notebooks, and pens")
         ),
         IndustryProfile.STATIONERY_AND_SERVICES to listOf(
             preset("Document Scanning", "Digital Services", "Page", "Scan customer documents into digital files"),
             preset("Photocopying", "Copying & Printing", "Copy", "Make document photocopies to customer specifications"),
             preset("Document Binding", "Finishing", "Book", "Bind reports, projects, or other documents"),
-            preset("Online Form Assistance", "Digital Services", "Form", "Help customers complete online forms")
+            preset("Online Form Assistance", "Digital Services", "Form", "Help customers complete online forms"),
+            preset("Biometric Passport & Visa Photo Pack", "Photography", "Set", "Multi-country compliant biometric passport & visa photo sizing and print"),
+            preset("Thesis Hardcover & Gold Embossing", "Binding & Finishing", "Book", "University thesis hardcover binding with gold foil spine and cover lettering"),
+            preset("TRA / BRELA / NIDA / HESLB Portal Filing", "Government Portal Services", "Application", "End-to-end e-filing assistance for tax, business registration, NIDA, and loan portals"),
+            preset("Official Document Translation & Typesetting", "Typing & Documentation", "Page", "Bilingual document translation, certified formatting, and clean typesetting"),
+            preset("Bulk School Exam Typing & Duplication", "School Services", "Set", "Exam paper typesetting, stencil/duplex duplication, and sealed class packaging"),
+            preset("NCR Serial Numbered Book Printing", "NCR & Business Forms", "Book", "Sequential serial-numbered duplicate and triplicate carbonless receipt/LPO books"),
+            preset("Booklet & Pamphlet Signature Imposition", "Binding & Finishing", "Book", "4-up signature imposition, folding, and saddle-stitch finishing for booklets"),
+            preset("Architectural & Engineering Plan Plotting", "Large Format Printing", "Page", "High-precision A0/A1/A2 CAD architectural drawing and engineering blueprint plotting"),
+            preset("PVC Student & Staff Smart ID Batch", "Card & Stamp Services", "Card", "Batch PVC ID card layout, QR/barcode serialization, and dual-sided thermal print"),
+            preset("Document OCR & Digital Archiving", "Digital Services", "Document", "High-speed batch scanning, searchable PDF OCR conversion, and cloud archiving"),
+            preset("Academic Project & Research Makeover", "Typing & Documentation", "Document", "APA/Harvard citation formatting, table of contents automation, and print prep")
         ),
         IndustryProfile.SERVICES to listOf(
             preset("Professional Consultation", "Consulting", "Hour", "Provide a scheduled professional consultation"),
@@ -123,6 +139,29 @@ object BusinessServiceCatalog {
         profiles.flatMap { presetsByProfile[it].orEmpty() }.distinctBy { it.name }
 
     fun supportedProfiles(): Set<IndustryProfile> = presetsByProfile.keys
+
+    fun supportedUnitsForProfiles(profiles: Set<IndustryProfile>): List<String> {
+        val catalogUnits = forProfiles(profiles).map { it.unit }.distinct()
+        val baseUnits = when {
+            IndustryProfile.PHARMACY in profiles || IndustryProfile.HEALTHCARE in profiles ->
+                listOf("Prescription", "Visit", "Test", "Appointment", "Delivery", "Session", "Dose", "Package")
+            IndustryProfile.STATIONERY in profiles || IndustryProfile.STATIONERY_AND_SERVICES in profiles ->
+                listOf("Page", "Copy", "Print", "Set", "Book", "Photo", "File", "Application", "Design", "Job", "Piece", "Document", "Delivery")
+            IndustryProfile.RESTAURANT in profiles || IndustryProfile.HOSPITALITY in profiles ->
+                listOf("Order", "Plate", "Event", "Visit", "Load", "Hour", "Trip", "Table")
+            else -> listOf("Job", "Session", "Hour", "Day", "Visit", "Item", "Order", "Delivery", "Service")
+        }
+        return (catalogUnits + baseUnits).distinct().sortedWith(compareBy<String> { it.lowercase() })
+    }
+
+    fun normalizeServiceUnit(unit: String, profiles: Set<IndustryProfile>): String {
+        val clean = unit.trim().take(40)
+        if (clean.isBlank()) return "Service"
+        val allowed = supportedUnitsForProfiles(profiles).toSet()
+        return if (allowed.any { it.equals(clean, ignoreCase = true) }) {
+            allowed.first { it.equals(clean, ignoreCase = true) }
+        } else clean
+    }
 
     private fun preset(name: String, category: String, unit: String, description: String) =
         BusinessServicePreset(name, category, unit, description)

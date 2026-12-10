@@ -8,7 +8,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 /** Single source of truth for the Room schema version; backups validate against it. */
-const val APP_DATABASE_VERSION = 14
+const val APP_DATABASE_VERSION = 18
 
 @Database(
     entities = [
@@ -22,7 +22,16 @@ const val APP_DATABASE_VERSION = 14
         SimulationScenarioEntity::class,
         CsvDatasetEntity::class,
         ServiceOrderEntity::class,
-        DocumentSequenceEntity::class
+        DocumentSequenceEntity::class,
+        ProcessedPaymentCallbackEntity::class,
+        PaperProductEntity::class,
+        PaperLotEntity::class,
+        PaperMovementEntity::class,
+        PaperConsumptionEntity::class,
+        PaperAllocationEntity::class,
+        OfficeUsageEntity::class,
+        PaperAuditEntity::class,
+        PaperSettingsEntity::class
     ],
     version = APP_DATABASE_VERSION,
     exportSchema = false
@@ -40,6 +49,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun csvDatasetDao(): CsvDatasetDao
     abstract fun serviceOrderDao(): ServiceOrderDao
     abstract fun documentSequenceDao(): DocumentSequenceDao
+    abstract fun processedPaymentCallbackDao(): ProcessedPaymentCallbackDao
+    abstract fun paperDao(): PaperDao
 
     companion object {
         @Volatile
@@ -222,11 +233,307 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE offline_sale_queue ADD COLUMN promoCode TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE offline_sale_queue ADD COLUMN discountSource TEXT NOT NULL DEFAULT 'NONE'")
+            }
+        }
+
+        val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE offline_sale_queue ADD COLUMN customerPhone TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS processed_payment_callbacks (
+                        dedupKey TEXT NOT NULL PRIMARY KEY,
+                        organizationId TEXT NOT NULL,
+                        provider TEXT NOT NULL,
+                        providerTxId TEXT NOT NULL,
+                        idempotencyKey TEXT NOT NULL,
+                        paymentId TEXT NOT NULL,
+                        outcome TEXT NOT NULL,
+                        processedEpochMs INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS index_processed_payment_callbacks_org_provider_tx_idem " +
+                        "ON processed_payment_callbacks (organizationId, provider, providerTxId, idempotencyKey)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_processed_payment_callbacks_processedEpochMs " +
+                        "ON processed_payment_callbacks (processedEpochMs)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_offline_sale_queue_businessId_createdEpochMs " +
+                        "ON offline_sale_queue (businessId, createdEpochMs)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_offline_expense_queue_businessId_createdEpochMs " +
+                        "ON offline_expense_queue (businessId, createdEpochMs)"
+                )
+            }
+        }
+
+        val MIGRATION_17_18 = object : Migration(17, 18) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `paper_products` (
+                        `id` TEXT NOT NULL,
+                        `businessId` TEXT NOT NULL,
+                        `branchId` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `paperSize` TEXT NOT NULL,
+                        `gsmWeight` INTEGER NOT NULL,
+                        `paperType` TEXT NOT NULL,
+                        `brand` TEXT NOT NULL,
+                        `color` TEXT NOT NULL,
+                        `sku` TEXT NOT NULL,
+                        `barcode` TEXT NOT NULL,
+                        `sheetsPerReam` INTEGER NOT NULL,
+                        `sheetsPerBox` INTEGER NOT NULL,
+                        `defaultUnit` TEXT NOT NULL,
+                        `reorderThresholdSheets` INTEGER NOT NULL,
+                        `criticalThresholdSheets` INTEGER NOT NULL,
+                        `defaultLotId` TEXT NOT NULL,
+                        `isActive` INTEGER NOT NULL,
+                        `createdEpochMs` INTEGER NOT NULL,
+                        `updatedEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_paper_products_businessId_isActive` ON `paper_products` (`businessId`, `isActive`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_paper_products_businessId_sku` ON `paper_products` (`businessId`, `sku`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `paper_lots` (
+                        `id` TEXT NOT NULL,
+                        `businessId` TEXT NOT NULL,
+                        `branchId` TEXT NOT NULL,
+                        `productId` TEXT NOT NULL,
+                        `lotNumber` TEXT NOT NULL,
+                        `supplierId` TEXT NOT NULL,
+                        `supplierName` TEXT NOT NULL,
+                        `purchaseOrderRef` TEXT NOT NULL,
+                        `invoiceNumber` TEXT NOT NULL,
+                        `purchasedReams` INTEGER NOT NULL,
+                        `purchasedSheets` INTEGER NOT NULL,
+                        `remainingSheets` INTEGER NOT NULL,
+                        `consumedSheets` INTEGER NOT NULL,
+                        `wastedSheets` INTEGER NOT NULL,
+                        `totalCostMinor` INTEGER NOT NULL,
+                        `purchaseDateEpochMs` INTEGER NOT NULL,
+                        `expiryOrReviewEpochMs` INTEGER,
+                        `status` TEXT NOT NULL,
+                        `exhaustedEpochMs` INTEGER,
+                        `storageLocation` TEXT NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `createdEpochMs` INTEGER NOT NULL,
+                        `updatedEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`productId`) REFERENCES `paper_products`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_paper_lots_businessId_productId_status` ON `paper_lots` (`businessId`, `productId`, `status`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_paper_lots_businessId_status_purchaseDateEpochMs` ON `paper_lots` (`businessId`, `status`, `purchaseDateEpochMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_paper_lots_productId` ON `paper_lots` (`productId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `paper_movements` (
+                        `id` TEXT NOT NULL,
+                        `businessId` TEXT NOT NULL,
+                        `branchId` TEXT NOT NULL,
+                        `productId` TEXT NOT NULL,
+                        `lotId` TEXT NOT NULL,
+                        `movementType` TEXT NOT NULL,
+                        `sheetDelta` INTEGER NOT NULL,
+                        `balanceBeforeSheets` INTEGER NOT NULL,
+                        `balanceAfterSheets` INTEGER NOT NULL,
+                        `unitCostMinor` INTEGER NOT NULL,
+                        `totalCostMinor` INTEGER NOT NULL,
+                        `referenceType` TEXT NOT NULL,
+                        `referenceId` TEXT NOT NULL,
+                        `idempotencyKey` TEXT NOT NULL,
+                        `performerUid` TEXT NOT NULL,
+                        `performerName` TEXT NOT NULL,
+                        `approverUid` TEXT NOT NULL,
+                        `approverName` TEXT NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `createdEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`productId`) REFERENCES `paper_products`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT,
+                        FOREIGN KEY(`lotId`) REFERENCES `paper_lots`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_paper_movements_businessId_lotId_idempotencyKey` ON `paper_movements` (`businessId`, `lotId`, `idempotencyKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_paper_movements_businessId_createdEpochMs` ON `paper_movements` (`businessId`, `createdEpochMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_paper_movements_businessId_productId_createdEpochMs` ON `paper_movements` (`businessId`, `productId`, `createdEpochMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_paper_movements_businessId_movementType_createdEpochMs` ON `paper_movements` (`businessId`, `movementType`, `createdEpochMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_paper_movements_lotId` ON `paper_movements` (`lotId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `paper_consumptions` (
+                        `id` TEXT NOT NULL,
+                        `businessId` TEXT NOT NULL,
+                        `branchId` TEXT NOT NULL,
+                        `productId` TEXT NOT NULL,
+                        `consumptionType` TEXT NOT NULL,
+                        `jobNumber` TEXT NOT NULL,
+                        `serviceOrderId` TEXT NOT NULL,
+                        `originalPages` INTEGER NOT NULL,
+                        `copyCount` INTEGER NOT NULL,
+                        `printSides` TEXT NOT NULL,
+                        `pagesPerSheet` INTEGER NOT NULL,
+                        `theoreticalSheets` INTEGER NOT NULL,
+                        `wastedSheets` INTEGER NOT NULL,
+                        `actualSheetsConsumed` INTEGER NOT NULL,
+                        `operatorConfirmedActual` INTEGER NOT NULL,
+                        `revenueMinor` INTEGER NOT NULL,
+                        `paperCostMinor` INTEGER NOT NULL,
+                        `grossMarginMinor` INTEGER NOT NULL,
+                        `allocationStrategy` TEXT NOT NULL,
+                        `costingPolicy` TEXT NOT NULL,
+                        `idempotencyKey` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `reversedByConsumptionId` TEXT NOT NULL,
+                        `operatorUid` TEXT NOT NULL,
+                        `operatorName` TEXT NOT NULL,
+                        `customerName` TEXT NOT NULL,
+                        `department` TEXT NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `createdEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`productId`) REFERENCES `paper_products`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_paper_consumptions_businessId_idempotencyKey` ON `paper_consumptions` (`businessId`, `idempotencyKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_paper_consumptions_businessId_consumptionType_createdEpochMs` ON `paper_consumptions` (`businessId`, `consumptionType`, `createdEpochMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_paper_consumptions_businessId_productId_createdEpochMs` ON `paper_consumptions` (`businessId`, `productId`, `createdEpochMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_paper_consumptions_productId` ON `paper_consumptions` (`productId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `paper_allocations` (
+                        `id` TEXT NOT NULL,
+                        `businessId` TEXT NOT NULL,
+                        `consumptionId` TEXT NOT NULL,
+                        `productId` TEXT NOT NULL,
+                        `lotId` TEXT NOT NULL,
+                        `lotNumber` TEXT NOT NULL,
+                        `sheetsAllocated` INTEGER NOT NULL,
+                        `lotRemainingAfterSheets` INTEGER NOT NULL,
+                        `allocatedCostMinor` INTEGER NOT NULL,
+                        `createdEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`consumptionId`) REFERENCES `paper_consumptions`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT,
+                        FOREIGN KEY(`lotId`) REFERENCES `paper_lots`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT,
+                        FOREIGN KEY(`productId`) REFERENCES `paper_products`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_paper_allocations_consumptionId` ON `paper_allocations` (`consumptionId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_paper_allocations_lotId` ON `paper_allocations` (`lotId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_paper_allocations_productId` ON `paper_allocations` (`productId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_paper_allocations_businessId_createdEpochMs` ON `paper_allocations` (`businessId`, `createdEpochMs`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `office_paper_usage` (
+                        `id` TEXT NOT NULL,
+                        `businessId` TEXT NOT NULL,
+                        `branchId` TEXT NOT NULL,
+                        `productId` TEXT NOT NULL,
+                        `consumptionId` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `department` TEXT NOT NULL,
+                        `employeeUid` TEXT NOT NULL,
+                        `employeeName` TEXT NOT NULL,
+                        `sheetsUsed` INTEGER NOT NULL,
+                        `costMinor` INTEGER NOT NULL,
+                        `reason` TEXT NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `approvalStatus` TEXT NOT NULL,
+                        `approvedByUid` TEXT NOT NULL,
+                        `approvedByName` TEXT NOT NULL,
+                        `expenseQueueLocalId` TEXT NOT NULL,
+                        `usageEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`productId`) REFERENCES `paper_products`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT,
+                        FOREIGN KEY(`consumptionId`) REFERENCES `paper_consumptions`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_office_paper_usage_businessId_usageEpochMs` ON `office_paper_usage` (`businessId`, `usageEpochMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_office_paper_usage_businessId_category_usageEpochMs` ON `office_paper_usage` (`businessId`, `category`, `usageEpochMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_office_paper_usage_consumptionId` ON `office_paper_usage` (`consumptionId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_office_paper_usage_productId` ON `office_paper_usage` (`productId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `paper_audit_logs` (
+                        `id` TEXT NOT NULL,
+                        `businessId` TEXT NOT NULL,
+                        `branchId` TEXT NOT NULL,
+                        `action` TEXT NOT NULL,
+                        `entityType` TEXT NOT NULL,
+                        `entityId` TEXT NOT NULL,
+                        `actorUid` TEXT NOT NULL,
+                        `actorName` TEXT NOT NULL,
+                        `beforeSummary` TEXT NOT NULL,
+                        `afterSummary` TEXT NOT NULL,
+                        `reason` TEXT NOT NULL,
+                        `createdEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_paper_audit_logs_businessId_createdEpochMs` ON `paper_audit_logs` (`businessId`, `createdEpochMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_paper_audit_logs_businessId_entityType_entityId` ON `paper_audit_logs` (`businessId`, `entityType`, `entityId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `paper_settings` (
+                        `businessId` TEXT NOT NULL,
+                        `defaultSheetsPerReam` INTEGER NOT NULL,
+                        `defaultAllocationStrategy` TEXT NOT NULL,
+                        `defaultCostingPolicy` TEXT NOT NULL,
+                        `autoDeductPhotocopy` INTEGER NOT NULL,
+                        `autoDeductPrinting` INTEGER NOT NULL,
+                        `preventNegativeStock` INTEGER NOT NULL,
+                        `requireApprovalForManualAdjustment` INTEGER NOT NULL,
+                        `requireApprovalForOfficeUsageOverSheets` INTEGER NOT NULL,
+                        `lowStockAlertThresholdReams` INTEGER NOT NULL,
+                        `highWastageThresholdPct` INTEGER NOT NULL,
+                        `unexpectedConsumptionMultiplierPct` INTEGER NOT NULL,
+                        `updatedByUid` TEXT NOT NULL,
+                        `updatedEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`businessId`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         /** Ordered, contiguous chain of migrations; add new ones here when bumping [APP_DATABASE_VERSION]. */
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
             MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10,
-            MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14
+            MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14,
+            MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18
         )
 
         fun getInstance(context: Context): AppDatabase {

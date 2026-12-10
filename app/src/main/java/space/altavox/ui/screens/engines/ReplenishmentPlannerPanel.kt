@@ -159,7 +159,7 @@ fun ReplenishmentPlannerPanel(
     val highCount = urgencyCounts["HIGH"] ?: 0
 
     LazyColumn(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().testTag("replenishment_lazy_list"),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {

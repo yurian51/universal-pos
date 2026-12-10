@@ -48,6 +48,18 @@ data class BalanceSheetSummary(
 
 object AccountingEngine {
 
+    private fun safeLongSum(values: Iterable<Long>): Long {
+        var total = 0L
+        for (value in values) {
+            total = try {
+                Math.addExact(total, value)
+            } catch (_: ArithmeticException) {
+                throw IllegalArgumentException("Journal total exceeds the supported 64-bit range.")
+            }
+        }
+        return total
+    }
+
     data class AccountSpec(
         val code: String,
         val name: String,
@@ -84,8 +96,8 @@ object AccountingEngine {
                 "Journal line ${line.accountCode} cannot have both debit and credit."
             }
         }
-        val totalDebit = lines.sumOf { it.debitMinor }
-        val totalCredit = lines.sumOf { it.creditMinor }
+        val totalDebit = safeLongSum(lines.map { it.debitMinor })
+        val totalCredit = safeLongSum(lines.map { it.creditMinor })
         require(totalDebit > 0L && totalDebit == totalCredit) {
             "Double-entry invariant violated: TOTAL DEBITS ($totalDebit) != TOTAL CREDITS ($totalCredit)."
         }
@@ -624,6 +636,114 @@ object AccountingEngine {
             retainedEarningsMinor = retainedEarnings,
             totalLiabilitiesAndEquityMinor = totalLiabAndEq,
             isBalanced = assets == totalLiabAndEq
+        )
+    }
+
+    data class BankReconciliationSummary(
+        val bookBalanceMinor: Long,
+        val statementBalanceMinor: Long,
+        val totalCount: Int,
+        val reconciledCount: Int,
+        val unreconciledDepositsMinor: Long,
+        val unreconciledWithdrawalsMinor: Long,
+        val expectedStatementBalanceMinor: Long,
+        val differenceMinor: Long,
+        val isMatched: Boolean
+    )
+
+    fun summarizeBankReconciliation(
+        bookBalanceMinor: Long,
+        statementBalanceMinor: Long,
+        transactions: List<space.altavox.domain.model.BankTransaction>
+    ): BankReconciliationSummary {
+        val creditTypes = setOf("OPENING", "DEPOSIT", "TRANSFER_IN", "PAYMENT_IN", "CHEQUE_CLEAR")
+        var unreconciledDeposits = 0L
+        var unreconciledWithdrawals = 0L
+        for (tx in transactions) {
+            if (tx.reconciled) continue
+            if (tx.type in creditTypes) {
+                unreconciledDeposits += tx.amountMinor.coerceAtLeast(0L)
+            } else {
+                unreconciledWithdrawals += tx.amountMinor.coerceAtLeast(0L)
+            }
+        }
+        val expectedStatement = bookBalanceMinor - unreconciledDeposits + unreconciledWithdrawals
+        val diff = statementBalanceMinor - expectedStatement
+        return BankReconciliationSummary(
+            bookBalanceMinor = bookBalanceMinor,
+            statementBalanceMinor = statementBalanceMinor,
+            totalCount = transactions.size,
+            reconciledCount = transactions.count { it.reconciled },
+            unreconciledDepositsMinor = unreconciledDeposits,
+            unreconciledWithdrawalsMinor = unreconciledWithdrawals,
+            expectedStatementBalanceMinor = expectedStatement,
+            differenceMinor = diff,
+            isMatched = diff == 0L
+        )
+    }
+
+    data class PartialGrnPlan(
+        val updatedItems: List<Map<String, Any>>,
+        val receivedDeltaByProduct: List<Pair<String, Long>>,
+        val newlyReceivedValueMinor: Long,
+        val supplierPayableAddMinor: Long,
+        val prepaidOffsetUsedMinor: Long,
+        val nextStatus: String,
+        val allReceived: Boolean
+    )
+
+    fun planPartialGrn(
+        existingItems: List<Map<String, Any>>,
+        requestedReceiveQtyByProduct: Map<String, Long>,
+        totalCostMinor: Long,
+        paidAmountMinor: Long,
+        qcStatus: String
+    ): PartialGrnPlan {
+        var previouslyReceivedValue = 0L
+        var newlyReceivedValue = 0L
+        val deltas = mutableListOf<Pair<String, Long>>()
+
+        val updated = existingItems.map { item ->
+            val pid = item["productId"] as? String ?: ""
+            val ordered = (item["orderedQty"] as? Number)?.toLong() ?: 0L
+            val prevRec = (item["receivedQty"] as? Number)?.toLong() ?: 0L
+            val unitCost = (item["unitCostMinor"] as? Number)?.toLong() ?: 0L
+            previouslyReceivedValue += prevRec * unitCost
+
+            val remaining = (ordered - prevRec).coerceAtLeast(0L)
+            val requested = (requestedReceiveQtyByProduct[pid] ?: remaining).coerceIn(0L, remaining)
+            val acceptedNow = if (qcStatus == "FAILED") 0L else requested
+            if (acceptedNow > 0L && pid.isNotBlank()) {
+                deltas.add(pid to acceptedNow)
+                newlyReceivedValue += acceptedNow * unitCost
+            }
+            item.toMutableMap().apply {
+                put("receivedQty", prevRec + acceptedNow)
+            }
+        }
+
+        val allDone = updated.all { item ->
+            val ord = (item["orderedQty"] as? Number)?.toLong() ?: 0L
+            val rec = (item["receivedQty"] as? Number)?.toLong() ?: 0L
+            rec >= ord
+        }
+        val unappliedPaid = (paidAmountMinor - previouslyReceivedValue).coerceAtLeast(0L)
+        val paidCoveredNow = minOf(newlyReceivedValue, unappliedPaid)
+        val apAdd = (newlyReceivedValue - paidCoveredNow).coerceAtLeast(0L)
+        val hasAnyReceived = updated.any { ((it["receivedQty"] as? Number)?.toLong() ?: 0L) > 0L }
+        val nextStatus = when {
+            allDone -> "RECEIVED"
+            hasAnyReceived -> "PARTIAL"
+            else -> "ORDERED"
+        }
+        return PartialGrnPlan(
+            updatedItems = updated,
+            receivedDeltaByProduct = deltas,
+            newlyReceivedValueMinor = newlyReceivedValue,
+            supplierPayableAddMinor = apAdd,
+            prepaidOffsetUsedMinor = paidCoveredNow,
+            nextStatus = nextStatus,
+            allReceived = allDone
         )
     }
 }

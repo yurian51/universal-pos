@@ -18,9 +18,9 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -35,48 +35,67 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import space.altavox.ui.components.PosPageHeader
+import space.altavox.domain.erp.ErpOperationsEngine
+import space.altavox.domain.erp.QualityInspectionRecord
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.model.PosPermission
 import space.altavox.domain.model.Product
+import space.altavox.domain.model.ProductionOrder
 import space.altavox.ui.EngineUiState
 import space.altavox.ui.EngineViewModelDelegate
+import space.altavox.ui.ErpUiState
+import space.altavox.ui.ErpViewModelDelegate
 import space.altavox.ui.PosUiState
 import space.altavox.ui.PosViewModel
+import space.altavox.ui.components.PosPageHeader
 import space.altavox.ui.theme.LocalPosColors
 
 @Composable
 fun OperationsHubScreen(
     posState: PosUiState,
     engineState: EngineUiState,
+    erpState: ErpUiState,
     viewModel: PosViewModel,
-    engineDelegate: EngineViewModelDelegate
+    engineDelegate: EngineViewModelDelegate,
+    erpDelegate: ErpViewModelDelegate
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var showCreateBom by remember { mutableStateOf(false) }
+    var showAddQc by remember { mutableStateOf(false) }
+    var completingOrder by remember { mutableStateOf<ProductionOrder?>(null) }
     val currency = posState.activeBusiness?.currency ?: "TZS"
     val posColors = LocalPosColors.current
+    val sw = posState.language == "sw"
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         PosPageHeader(
-            title = if (posState.language == "sw") "Uendeshaji na Ugavi" else "Operations & Supply",
-            subtitle = if (posState.language == "sw") "Ujazaji upya, uhamishaji wa stoo na uzalishaji" else "Replenishment, stock rebalancing and production"
+            title = if (sw) "Uendeshaji, Uzalishaji & QC" else "Operations, Production & QC",
+            subtitle = if (sw) "Ujazaji stoo, uhamishaji, kazi za uzalishaji (WIP) & ukaguzi" else "Replenishment, rebalancing, BOM WIP & quality control"
         )
-        TabRow(selectedTabIndex = selectedTab) {
+        ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
             Tab(
                 selected = selectedTab == 0,
                 onClick = { selectedTab = 0 },
-                text = { Text(if (posState.language == "sw") "Jaza stoo" else "Restock") }
+                modifier = Modifier.testTag("ops_tab_restock"),
+                text = { Text(if (sw) "Jaza stoo" else "Restock") }
             )
             Tab(
                 selected = selectedTab == 1,
                 onClick = { selectedTab = 1 },
-                text = { Text(if (posState.language == "sw") "Hamisha" else "Transfers") }
+                modifier = Modifier.testTag("ops_tab_transfers"),
+                text = { Text(if (sw) "Hamisha" else "Transfers") }
             )
             Tab(
                 selected = selectedTab == 2,
                 onClick = { selectedTab = 2 },
-                text = { Text(if (posState.language == "sw") "Uzalishaji" else "Production") }
+                modifier = Modifier.testTag("ops_tab_production"),
+                text = { Text(if (sw) "Uzalishaji" else "Production WIP") }
+            )
+            Tab(
+                selected = selectedTab == 3,
+                onClick = { selectedTab = 3 },
+                modifier = Modifier.testTag("ops_tab_qc"),
+                text = { Text(if (sw) "Ubora (QC)" else "Quality QC (${erpState.qualityInspections.size})") }
             )
         }
 
@@ -104,7 +123,7 @@ fun OperationsHubScreen(
                 if (engineState.transferSuggestions.isEmpty()) {
                     Card(shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                         Text(
-                            "No cross-branch surplus/deficit rebalancing transfers suggested right now.",
+                            if (sw) "Hakuna mapendekezo ya uhamisho wa matawi sasa." else "No cross-branch surplus/deficit rebalancing transfers suggested right now.",
                             modifier = Modifier.padding(20.dp),
                             style = MaterialTheme.typography.bodyMedium
                         )
@@ -120,7 +139,7 @@ fun OperationsHubScreen(
                                     if (srcProd != null && posState.hasPermission(PosPermission.MANAGE_INVENTORY)) {
                                         OutlinedButton(onClick = {
                                             viewModel.transferStock(srcProd, tr.toBranchId, tr.suggestedTransferQty, "Autonomous rebalancing")
-                                        }) { Text("Execute Branch Transfer") }
+                                        }) { Text(if (sw) "Hamisha Tawi" else "Execute Branch Transfer") }
                                     }
                                 }
                             }
@@ -128,41 +147,205 @@ fun OperationsHubScreen(
                     }
                 }
             }
-            else -> {
+            2 -> {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Manufacturing BOMs & Production", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(if (sw) "BOM & Oda za Uzalishaji" else "Manufacturing BOMs & WIP Orders", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     if (posState.hasPermission(PosPermission.MANAGE_PRODUCTION) && posState.products.size >= 2) {
                         Button(onClick = { showCreateBom = true }, modifier = Modifier.testTag("create_bom_button")) { Text("+ BOM") }
                     }
                 }
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(engineState.boms, key = { it.id }) { bom ->
-                        Card(shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                            Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(bom.finishedProductName, fontWeight = FontWeight.Bold)
-                                    Text("Yield: ${bom.outputQtyPerBatch} units/batch • Est Unit Cost ${MoneyFormatter.format(bom.unitProductionCostMinor, currency)}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
-                                }
+                        Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                            Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(bom.finishedProductName, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "Yield: ${bom.outputQtyPerBatch} units/batch • Est Unit Cost ${MoneyFormatter.format(bom.unitProductionCostMinor, currency)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = posColors.mutedText
+                                )
                                 if (posState.hasPermission(PosPermission.MANAGE_PRODUCTION)) {
-                                    Button(onClick = { engineDelegate.runProductionOrder(bom, 1L) }) { Text("Produce 1 Batch") }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(
+                                            onClick = { engineDelegate.startWorkOrder(bom, 1L) },
+                                            modifier = Modifier.testTag("start_wip_${bom.id}")
+                                        ) { Text(if (sw) "Anza WIP" else "Start WIP Batch") }
+                                        Button(
+                                            onClick = { engineDelegate.runProductionOrder(bom, 1L) },
+                                            modifier = Modifier.testTag("quick_produce_${bom.id}")
+                                        ) { Text(if (sw) "Kamilisha Moja" else "Instant Produce") }
+                                    }
                                 }
                             }
                         }
                     }
                     if (engineState.productionOrders.isNotEmpty()) {
-                        item { Text("Recent Production Orders", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold) }
+                        item {
+                            Text(
+                                if (sw) "Oda za Uzalishaji (${engineState.productionOrders.size})" else "Production & WIP Orders (${engineState.productionOrders.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                         items(engineState.productionOrders, key = { it.id }) { ord ->
-                            Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
-                                Row(Modifier.padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("${ord.orderNumber} • ${ord.finishedProductName}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
-                                    Text("+${ord.producedQty} (${ord.status})", style = MaterialTheme.typography.labelSmall, color = posColors.success)
+                            Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text("${ord.orderNumber} • ${ord.finishedProductName}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                                        val detail = if (ord.status == "IN_PROGRESS") {
+                                            "Planned: ${ord.plannedQty} • Raw materials issued (WIP)"
+                                        } else {
+                                            "Produced: +${ord.producedQty} • Waste: ${ord.wasteQty} • ${ord.status}"
+                                        }
+                                        Text(detail, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                    }
+                                    if (ord.status == "IN_PROGRESS" && posState.hasPermission(PosPermission.MANAGE_PRODUCTION)) {
+                                        Button(
+                                            onClick = { completingOrder = ord },
+                                            modifier = Modifier.testTag("complete_wip_${ord.id}")
+                                        ) { Text(if (sw) "Kamilisha" else "Complete WIP") }
+                                    } else {
+                                        Text(
+                                            ord.status,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (ord.status == "COMPLETED") posColors.success else posColors.warning
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
+            else -> QualityControlTab(
+                sw = sw,
+                qcList = erpState.qualityInspections,
+                canEdit = posState.hasPermission(PosPermission.MANAGE_PRODUCTION) ||
+                    posState.hasPermission(PosPermission.MANAGE_INVENTORY) ||
+                    posState.hasPermission(PosPermission.MANAGE_SETTINGS),
+                onAddQc = { showAddQc = true }
+            )
         }
+    }
+
+    completingOrder?.let { ord ->
+        var producedStr by remember(ord.id) { mutableStateOf(ord.plannedQty.toString()) }
+        var wasteStr by remember(ord.id) { mutableStateOf("0") }
+        AlertDialog(
+            onDismissRequest = { completingOrder = null },
+            title = { Text(if (sw) "Kamilisha ${ord.orderNumber}" else "Complete WIP ${ord.orderNumber}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${ord.finishedProductName} (Planned: ${ord.plannedQty})", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(
+                        value = producedStr,
+                        onValueChange = { producedStr = it },
+                        label = { Text(if (sw) "Idadi Bora Zilizozalishwa" else "Good Finished Qty") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("wip_produced_input")
+                    )
+                    OutlinedTextField(
+                        value = wasteStr,
+                        onValueChange = { wasteStr = it },
+                        label = { Text(if (sw) "Hasara / Mabaki" else "Scrap / Waste Qty") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("wip_waste_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        engineDelegate.completeWorkOrder(
+                            order = ord,
+                            producedQty = (producedStr.toLongOrNull() ?: 0L).coerceAtLeast(0L),
+                            wasteQty = (wasteStr.toLongOrNull() ?: 0L).coerceAtLeast(0L)
+                        )
+                        completingOrder = null
+                    },
+                    modifier = Modifier.testTag("confirm_complete_wip_button")
+                ) { Text(if (sw) "Ongeza Stoo & Funga" else "Finish & Stock") }
+            },
+            dismissButton = { TextButton(onClick = { completingOrder = null }) { Text(if (sw) "Ghairi" else "Cancel") } }
+        )
+    }
+
+    if (showAddQc) {
+        var qcType by remember { mutableStateOf("PRODUCTION_WIP") }
+        var refNumber by remember { mutableStateOf("") }
+        var productName by remember { mutableStateOf(posState.products.firstOrNull()?.name.orEmpty()) }
+        var inspectedStr by remember { mutableStateOf("10") }
+        var defectStr by remember { mutableStateOf("0") }
+        var qcStatus by remember { mutableStateOf("PASSED") }
+        var findings by remember { mutableStateOf("") }
+
+        AlertDialog(
+            onDismissRequest = { showAddQc = false },
+            title = { Text(if (sw) "Rekodi Ukaguzi wa Ubora (QC)" else "Log Quality Inspection") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("INCOMING_GRN", "PRODUCTION_WIP", "FINISHED_GOODS").forEach { t ->
+                            FilterChip(selected = qcType == t, onClick = { qcType = t }, label = { Text(t.substringAfter('_')) })
+                        }
+                    }
+                    OutlinedTextField(value = refNumber, onValueChange = { refNumber = it }, label = { Text("Batch / GRN / Ref #") }, singleLine = true)
+                    OutlinedTextField(value = productName, onValueChange = { productName = it }, label = { Text("Item / Product Name") }, singleLine = true)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = inspectedStr,
+                            onValueChange = { inspectedStr = it },
+                            label = { Text("Sample Qty") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = defectStr,
+                            onValueChange = { defectStr = it },
+                            label = { Text("Defects") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("PASSED", "HOLD", "FAILED").forEach { st ->
+                            FilterChip(selected = qcStatus == st, onClick = { qcStatus = st }, label = { Text(st) })
+                        }
+                    }
+                    OutlinedTextField(value = findings, onValueChange = { findings = it }, label = { Text("Inspector Findings") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        erpDelegate.saveQualityInspection(
+                            QualityInspectionRecord(
+                                inspectionType = qcType,
+                                referenceNumber = refNumber.ifBlank { "QC-${System.currentTimeMillis() % 10000}" },
+                                productName = productName.ifBlank { "Batch Item" },
+                                inspectorName = posState.activeMember?.displayName ?: posState.userProfile?.displayName ?: "Inspector",
+                                inspectedQty = (inspectedStr.toLongOrNull() ?: 1L).coerceAtLeast(1L),
+                                defectQty = (defectStr.toLongOrNull() ?: 0L).coerceAtLeast(0L),
+                                status = qcStatus,
+                                findings = findings
+                            )
+                        )
+                        showAddQc = false
+                    },
+                    modifier = Modifier.testTag("save_qc_button")
+                ) { Text(if (sw) "Hifadhi QC" else "Save Inspection") }
+            },
+            dismissButton = { TextButton(onClick = { showAddQc = false }) { Text(if (sw) "Ghairi" else "Cancel") } }
+        )
     }
 
     if (showCreateBom && posState.products.size >= 2) {
@@ -208,5 +391,70 @@ fun OperationsHubScreen(
             },
             dismissButton = { TextButton(onClick = { showCreateBom = false }) { Text("Cancel") } }
         )
+    }
+}
+
+@Composable
+private fun QualityControlTab(
+    sw: Boolean,
+    qcList: List<QualityInspectionRecord>,
+    canEdit: Boolean,
+    onAddQc: () -> Unit
+) {
+    val summary = remember(qcList) { ErpOperationsEngine.summarizeQuality(qcList) }
+    val posColors = LocalPosColors.current
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column {
+                Text(if (sw) "Ukaguzi wa Ubora (QC)" else "Quality Control Register", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Pass rate: ${"%.1f".format(summary.passRatePct)}% • Defect rate: ${"%.2f".format(summary.defectRatePct)}% • Hold: ${summary.holdCount}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = posColors.mutedText
+                )
+            }
+            if (canEdit) {
+                Button(onClick = onAddQc, modifier = Modifier.testTag("add_qc_inspection_button")) {
+                    Text(if (sw) "+ Kagua" else "+ Inspect")
+                }
+            }
+        }
+        if (qcList.isEmpty()) {
+            Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Text(
+                    if (sw) "Hakuna ukaguzi wa ubora ulioandikwa bado." else "No quality control inspections logged yet.",
+                    modifier = Modifier.padding(16.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = posColors.mutedText
+                )
+            }
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(qcList, key = { it.id }) { qc ->
+                    val statusColor = when (qc.status) {
+                        "PASSED" -> posColors.success
+                        "FAILED" -> posColors.danger
+                        else -> posColors.warning
+                    }
+                    Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("${qc.referenceNumber} • ${qc.productName}", fontWeight = FontWeight.Bold)
+                                Text(qc.status, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = statusColor)
+                            }
+                            Text(
+                                "${qc.inspectionType} • Inspected: ${qc.inspectedQty}, Defects: ${qc.defectQty} • By ${qc.inspectorName}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = posColors.mutedText
+                            )
+                            if (qc.findings.isNotBlank()) {
+                                Text(qc.findings, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

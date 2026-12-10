@@ -1,16 +1,111 @@
 package space.altavox.domain.model
 
+import androidx.annotation.Keep
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+
+@Keep
+@IgnoreExtraProperties
+data class BusinessInvitation(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val businessName: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val inviteeEmail: String = "",
+    val inviteeEmailHash: String = "",
+    val inviteeName: String = "",
+    val role: String = PosRole.CASHIER.name,
+    val branchId: String = "",
+    val permissions: List<String> = emptyList(),
+    val status: String = "PENDING", // PENDING, ACCEPTED, DECLINED, REVOKED
+    val invitedByUid: String = "",
+    val invitedByName: String = "",
+    val acceptedByUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CustomRoleTemplate(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val name: String = "",
+    val description: String = "",
+    val baseRole: String = PosRole.CASHIER.name,
+    val permissions: List<String> = emptyList(),
+    val createdByUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class RegisteredDevice(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val deviceId: String = "",
+    val deviceName: String = "",
+    val osVersion: String = "",
+    val appVersion: String = "",
+    val userId: String = "",
+    val userName: String = "",
+    val branchId: String = "",
+    val status: String = "ACTIVE", // ACTIVE, REVOKED
+    val isRevoked: Boolean = false,
+    val revokedByUid: String = "",
+    val revokedReason: String = "",
+    val lastActiveEpochMs: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
 object PlatformAdminAccess {
-    private val allowedEmails = setOf(
-        "yurianarshad@gmail.com",
-        "altavoxtechnologies@gmail.com"
+    const val CLAIM_NAME = "platform_admin"
+
+    val ALLOWED_ADMIN_EMAILS: Set<String> = setOf(
+        "altavoxtechnologies@gmail.com",
+        "yurianarshad@gmail.com"
     )
 
-    fun isAdminEmail(email: String?): Boolean = email?.trim()?.lowercase()?.let(allowedEmails::contains) == true
+    fun isAllowedAdminEmail(email: String?): Boolean {
+        val normalized = email?.trim()?.lowercase(java.util.Locale.ROOT).orEmpty()
+        return normalized in ALLOWED_ADMIN_EMAILS
+    }
+
+    fun isVerifiedPlatformAdminUser(
+        email: String?,
+        isEmailVerified: Boolean,
+        signInProvider: String? = "google.com"
+    ): Boolean {
+        if (!isEmailVerified) return false
+        if (signInProvider != null && signInProvider != "google.com") return false
+        return isAllowedAdminEmail(email)
+    }
+
+    fun isPlatformAdminClaim(claims: Map<String, Any?>): Boolean {
+        val email = claims["email"] as? String
+        val emailVerified = claims["email_verified"] == true
+        val provider = ((claims["firebase"] as? Map<*, *>)?.get("sign_in_provider") as? String)
+        return isVerifiedPlatformAdminUser(
+            email = email,
+            isEmailVerified = emailVerified,
+            signInProvider = provider
+        )
+    }
 }
 
 enum class PosRole(val label: String) {
-    PLATFORM_SUPER_ADMIN("Platform Super Admin"),
+    /** Legacy serialized value only. Platform authority comes from trusted claims, never tenant RBAC. */
+    @Deprecated("Platform admin is not a tenant role; legacy values fail closed.")
+    PLATFORM_SUPER_ADMIN("Legacy Platform Admin"),
     ORGANIZATION_OWNER("Organization Owner"),
     BUSINESS_OWNER("Business Owner"),
     ADMIN("Admin"),
@@ -59,7 +154,7 @@ enum class CoreRolePreset(
 
     companion object {
         fun fromPosRole(role: PosRole?): CoreRolePreset = when (role) {
-            PosRole.PLATFORM_SUPER_ADMIN,
+            PosRole.PLATFORM_SUPER_ADMIN -> VIEWER
             PosRole.ORGANIZATION_OWNER,
             PosRole.BUSINESS_OWNER,
             PosRole.ADMIN,
@@ -105,12 +200,23 @@ enum class PosPermission(val label: String) {
     EDIT_POS_PRICE("Override Item Price at POS"),
     VOID_SALE("Void Completed Sales"),
     APPLY_CREDIT("Approve Customer Credit Sales"),
-    REOPEN_HELD_BILL("Reopen / Resume Held Bills")
+    REOPEN_HELD_BILL("Reopen / Resume Held Bills"),
+    PAPER_INVENTORY_VIEW("View Paper Inventory & Lots"),
+    PAPER_PURCHASE_CREATE("Record Paper Purchases & Reams"),
+    PAPER_CONSUMPTION_VIEW("View Paper Consumption Logs"),
+    PAPER_CONSUMPTION_RECORD("Record Photocopy & Print Paper Usage"),
+    PAPER_OFFICE_USAGE_CREATE("Record Internal Office Paper Usage"),
+    PAPER_ADJUSTMENT_CREATE("Create Paper Stock Adjustments & Wastage"),
+    PAPER_ADJUSTMENT_APPROVE("Approve Paper Adjustments & Lot Exhaustion"),
+    PAPER_COST_VIEW("View Paper Unit Cost & Margin Data"),
+    PAPER_REPORTS_VIEW("View & Export Paper Cost Reports"),
+    PAPER_AUDIT_VIEW("View Paper Movement Audit Trail"),
+    PAPER_SETTINGS_MANAGE("Manage Paper Ream & Allocation Settings")
 }
 
 object RolePermissionMatrix {
     fun defaultPermissionsFor(role: PosRole): Set<PosPermission> = when (role) {
-        PosRole.PLATFORM_SUPER_ADMIN,
+        PosRole.PLATFORM_SUPER_ADMIN -> emptySet()
         PosRole.ORGANIZATION_OWNER,
         PosRole.BUSINESS_OWNER,
         PosRole.ADMIN -> PosPermission.entries.toSet()
@@ -142,7 +248,17 @@ object RolePermissionMatrix {
             PosPermission.EDIT_POS_PRICE,
             PosPermission.VOID_SALE,
             PosPermission.APPLY_CREDIT,
-            PosPermission.REOPEN_HELD_BILL
+            PosPermission.REOPEN_HELD_BILL,
+            PosPermission.PAPER_INVENTORY_VIEW,
+            PosPermission.PAPER_PURCHASE_CREATE,
+            PosPermission.PAPER_CONSUMPTION_VIEW,
+            PosPermission.PAPER_CONSUMPTION_RECORD,
+            PosPermission.PAPER_OFFICE_USAGE_CREATE,
+            PosPermission.PAPER_ADJUSTMENT_CREATE,
+            PosPermission.PAPER_ADJUSTMENT_APPROVE,
+            PosPermission.PAPER_COST_VIEW,
+            PosPermission.PAPER_REPORTS_VIEW,
+            PosPermission.PAPER_AUDIT_VIEW
         )
 
         PosRole.FINANCE_MANAGER,
@@ -155,7 +271,12 @@ object RolePermissionMatrix {
             PosPermission.RUN_SIMULATIONS,
             PosPermission.MANAGE_RISK_ALERTS,
             PosPermission.VIEW_QHSE,
-            PosPermission.USE_COMMAND_CENTER
+            PosPermission.USE_COMMAND_CENTER,
+            PosPermission.PAPER_INVENTORY_VIEW,
+            PosPermission.PAPER_CONSUMPTION_VIEW,
+            PosPermission.PAPER_COST_VIEW,
+            PosPermission.PAPER_REPORTS_VIEW,
+            PosPermission.PAPER_AUDIT_VIEW
         )
 
         PosRole.INVENTORY_MANAGER,
@@ -168,7 +289,16 @@ object RolePermissionMatrix {
             PosPermission.MANAGE_QHSE,
             PosPermission.USE_COMMAND_CENTER,
             PosPermission.MANAGE_PRODUCTION,
-            PosPermission.APPROVE_REPLENISHMENT
+            PosPermission.APPROVE_REPLENISHMENT,
+            PosPermission.PAPER_INVENTORY_VIEW,
+            PosPermission.PAPER_PURCHASE_CREATE,
+            PosPermission.PAPER_CONSUMPTION_VIEW,
+            PosPermission.PAPER_CONSUMPTION_RECORD,
+            PosPermission.PAPER_OFFICE_USAGE_CREATE,
+            PosPermission.PAPER_ADJUSTMENT_CREATE,
+            PosPermission.PAPER_COST_VIEW,
+            PosPermission.PAPER_REPORTS_VIEW,
+            PosPermission.PAPER_AUDIT_VIEW
         )
 
         PosRole.PROCUREMENT_OFFICER -> setOf(
@@ -179,7 +309,11 @@ object RolePermissionMatrix {
             PosPermission.REPORT_QHSE,
             PosPermission.VIEW_QHSE,
             PosPermission.USE_COMMAND_CENTER,
-            PosPermission.APPROVE_REPLENISHMENT
+            PosPermission.APPROVE_REPLENISHMENT,
+            PosPermission.PAPER_INVENTORY_VIEW,
+            PosPermission.PAPER_PURCHASE_CREATE,
+            PosPermission.PAPER_COST_VIEW,
+            PosPermission.PAPER_REPORTS_VIEW
         )
 
         PosRole.CASHIER -> setOf(
@@ -189,7 +323,11 @@ object RolePermissionMatrix {
             PosPermission.ACCESS_FINANCIALS,
             PosPermission.USE_COMMAND_CENTER,
             PosPermission.APPLY_CREDIT,
-            PosPermission.REOPEN_HELD_BILL
+            PosPermission.REOPEN_HELD_BILL,
+            PosPermission.PAPER_INVENTORY_VIEW,
+            PosPermission.PAPER_CONSUMPTION_VIEW,
+            PosPermission.PAPER_CONSUMPTION_RECORD,
+            PosPermission.PAPER_OFFICE_USAGE_CREATE
         )
 
         PosRole.SALESPERSON -> setOf(
@@ -199,7 +337,10 @@ object RolePermissionMatrix {
             PosPermission.APPLY_DISCOUNTS,
             PosPermission.APPLY_CREDIT,
             PosPermission.REOPEN_HELD_BILL,
-            PosPermission.USE_COMMAND_CENTER
+            PosPermission.USE_COMMAND_CENTER,
+            PosPermission.PAPER_INVENTORY_VIEW,
+            PosPermission.PAPER_CONSUMPTION_VIEW,
+            PosPermission.PAPER_CONSUMPTION_RECORD
         )
 
         PosRole.AUDITOR -> setOf(
@@ -209,14 +350,21 @@ object RolePermissionMatrix {
             PosPermission.ACCESS_FINANCIALS,
             PosPermission.VIEW_INTELLIGENCE,
             PosPermission.MANAGE_RISK_ALERTS,
-            PosPermission.USE_COMMAND_CENTER
+            PosPermission.USE_COMMAND_CENTER,
+            PosPermission.PAPER_INVENTORY_VIEW,
+            PosPermission.PAPER_CONSUMPTION_VIEW,
+            PosPermission.PAPER_COST_VIEW,
+            PosPermission.PAPER_REPORTS_VIEW,
+            PosPermission.PAPER_AUDIT_VIEW
         )
 
         PosRole.CUSTOMER_SUPPORT -> setOf(
             PosPermission.VIEW_SALES,
             PosPermission.REPORT_QHSE,
             PosPermission.PROCESS_REFUNDS,
-            PosPermission.USE_COMMAND_CENTER
+            PosPermission.USE_COMMAND_CENTER,
+            PosPermission.PAPER_INVENTORY_VIEW,
+            PosPermission.PAPER_CONSUMPTION_VIEW
         )
     }
 
@@ -238,8 +386,9 @@ object RolePermissionMatrix {
     fun effectivePermissions(member: BusinessMember?): Set<PosPermission> {
         if (member == null || !member.isActive) return emptySet()
         val parsedRole = resolveRole(member.role)
-        if (parsedRole == PosRole.PLATFORM_SUPER_ADMIN ||
-            parsedRole == PosRole.ORGANIZATION_OWNER ||
+        // Legacy serialized platform role must never become tenant authority.
+        if (parsedRole == PosRole.PLATFORM_SUPER_ADMIN) return emptySet()
+        if (parsedRole == PosRole.ORGANIZATION_OWNER ||
             parsedRole == PosRole.BUSINESS_OWNER ||
             parsedRole == PosRole.ADMIN
         ) {
@@ -256,8 +405,9 @@ object RolePermissionMatrix {
     fun hasPermission(member: BusinessMember?, permission: PosPermission): Boolean {
         if (member == null || !member.isActive) return false
         val parsedRole = resolveRole(member.role)
-        if (parsedRole == PosRole.PLATFORM_SUPER_ADMIN ||
-            parsedRole == PosRole.ORGANIZATION_OWNER ||
+        // Platform authority is claim/session scoped and cannot authorize tenant RBAC.
+        if (parsedRole == PosRole.PLATFORM_SUPER_ADMIN) return false
+        if (parsedRole == PosRole.ORGANIZATION_OWNER ||
             parsedRole == PosRole.BUSINESS_OWNER ||
             parsedRole == PosRole.ADMIN
         ) {
@@ -283,7 +433,7 @@ object RolePermissionMatrix {
         val cashierCap = (business?.cashierMaxDiscountPct ?: 5L).toInt().coerceIn(0, 100)
         val managerCap = (business?.managerMaxDiscountPct ?: 20L).toInt().coerceIn(0, 100)
         return when (parsedRole) {
-            PosRole.PLATFORM_SUPER_ADMIN,
+            PosRole.PLATFORM_SUPER_ADMIN -> 0
             PosRole.ORGANIZATION_OWNER,
             PosRole.BUSINESS_OWNER,
             PosRole.ADMIN -> 100

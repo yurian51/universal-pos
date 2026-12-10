@@ -46,7 +46,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import space.altavox.domain.finance.CostEntryMode
+import space.altavox.domain.finance.AgedBill
+import space.altavox.domain.finance.CreditControlEngine
 import space.altavox.domain.finance.MoneyFormatter
+import space.altavox.domain.finance.OpenBill
 import space.altavox.domain.finance.PurchaseCostCalculator
 import android.content.Intent
 import android.net.Uri
@@ -63,9 +66,22 @@ import space.altavox.domain.model.PurchaseOrder
 import space.altavox.domain.model.PurchaseReturn
 import space.altavox.domain.model.Sale
 import space.altavox.domain.model.Supplier
-import space.altavox.domain.reports.UniversalReportBuilder
 import space.altavox.ui.export.ReceiptAndExportHelper
 import space.altavox.ui.theme.LocalPosColors
+import java.time.LocalDate
+import java.time.ZoneId
+
+private data class PaymentReminderRecipient(
+    val customer: Customer,
+    val overdueBills: List<AgedBill>,
+    val overdueMinor: Long
+)
+
+private fun List<AgedBill>.overdueBalanceMinorSaturated(): Long =
+    fold(0L) { total, bill ->
+        if (Long.MAX_VALUE - total < bill.bill.balanceMinor) Long.MAX_VALUE
+        else total + bill.bill.balanceMinor
+    }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -725,7 +741,8 @@ fun MultiItemPurchaseOrderDialog(
     isSwahili: Boolean,
     initialSupplier: Supplier? = null,
     onDismiss: () -> Unit,
-    onCreate: (supplier: Supplier, lines: List<PurchaseLineInput>, paidMinor: Long, invoice: String, notes: String, receiveNow: Boolean) -> Unit
+    onCreate: (supplier: Supplier, lines: List<PurchaseLineInput>, paidMinor: Long, invoice: String, notes: String, receiveNow: Boolean) -> Unit,
+    onCreateWithStage: ((supplier: Supplier, lines: List<PurchaseLineInput>, paidMinor: Long, invoice: String, notes: String, receiveNow: Boolean, initialStatus: String) -> Unit)? = null
 ) {
     var selectedSupplier by remember(suppliers, initialSupplier?.id) {
         mutableStateOf(suppliers.firstOrNull { it.id == initialSupplier?.id } ?: suppliers.firstOrNull())
@@ -744,13 +761,14 @@ fun MultiItemPurchaseOrderDialog(
     var paidStr by remember { mutableStateOf("0") }
     var invoice by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
-    var receiveNow by remember { mutableStateOf(true) }
+    var docStage by remember { mutableStateOf("RECEIVED") } // RECEIVED, ORDERED, REQUESTED
+    val receiveNow = docStage == "RECEIVED"
 
     val totalCostMinor = lines.sumOf { it.orderedQty * it.unitCostMinor }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (isSwahili) "Oda ya Manunuzi (PO / GRN)" else "Multi-Item Purchase Order / Bill") },
+        title = { Text(if (isSwahili) "Oda ya Manunuzi (PR / PO / GRN)" else "Procurement: PR / Purchase Order / GRN") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -927,9 +945,20 @@ fun MultiItemPurchaseOrderDialog(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = receiveNow, onCheckedChange = { receiveNow = it })
-                        Text("Receive inventory immediately (GRN)", style = MaterialTheme.typography.bodySmall)
+                    Text(if (isSwahili) "Hatua ya Manunuzi" else "Procurement Stage", style = MaterialTheme.typography.labelMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            "RECEIVED" to (if (isSwahili) "Pokea Sasa (GRN)" else "Receive Now (GRN)"),
+                            "ORDERED" to (if (isSwahili) "Oda (PO)" else "Purchase Order"),
+                            "REQUESTED" to (if (isSwahili) "Ombi (PR)" else "Purchase Request")
+                        ).forEach { (stage, label) ->
+                            FilterChip(
+                                selected = docStage == stage,
+                                onClick = { docStage = stage },
+                                label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.testTag("po_stage_${stage.lowercase()}")
+                            )
+                        }
                     }
                 }
             }
@@ -941,17 +970,22 @@ fun MultiItemPurchaseOrderDialog(
                 modifier = Modifier.testTag("confirm_create_po_button"),
                 onClick = {
                     if (sup != null) {
-                        onCreate(
-                            sup,
-                            lines.toList(),
-                            MoneyFormatter.parseInputToMinor(paidStr, currency),
-                            invoice.trim(),
-                            notes.trim(),
-                            receiveNow
-                        )
+                        val paid = if (docStage == "REQUESTED") 0L else MoneyFormatter.parseInputToMinor(paidStr, currency)
+                        if (onCreateWithStage != null) {
+                            onCreateWithStage(sup, lines.toList(), paid, invoice.trim(), notes.trim(), receiveNow, docStage)
+                        } else {
+                            onCreate(sup, lines.toList(), paid, invoice.trim(), notes.trim(), receiveNow)
+                        }
                     }
                 }
-            ) { Text(if (isSwahili) "Hifadhi PO" else "Create PO (${lines.size})") }
+            ) {
+                val actionLabel = when (docStage) {
+                    "REQUESTED" -> if (isSwahili) "Tuma PR (${lines.size})" else "Submit PR (${lines.size})"
+                    "ORDERED" -> if (isSwahili) "Hifadhi PO (${lines.size})" else "Create PO (${lines.size})"
+                    else -> if (isSwahili) "Pokea GRN (${lines.size})" else "Post GRN (${lines.size})"
+                }
+                Text(actionLabel)
+            }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(if (isSwahili) "Ghairi" else "Cancel") } }
     )
@@ -1073,12 +1107,45 @@ fun BulkPaymentRemindersDialog(
     businessName: String,
     currency: String,
     isSwahili: Boolean,
+    timezone: String,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val posColors = LocalPosColors.current
-    val debtors = remember(customers) {
-        customers.filter { it.outstandingBalanceMinor > 0L }.sortedByDescending { it.outstandingBalanceMinor }
+    val today = remember(timezone) {
+        runCatching { LocalDate.now(ZoneId.of(timezone)) }.getOrElse { LocalDate.now() }
+    }
+    var overdueOnly by remember { mutableStateOf(false) }
+    val openBillsByCustomer = remember(sales) {
+        sales.asSequence()
+            .filter { it.status in setOf("COMPLETED", "PARTIALLY_REFUNDED") }
+            .map { sale ->
+                OpenBill(
+                    partyId = sale.customerId,
+                    partyName = sale.customerName.ifBlank { "Walk-in" },
+                    reference = sale.receiptNumber,
+                    dueDateIso = sale.dueDateIso,
+                    balanceMinor = if (sale.balanceMinor > 0L) sale.balanceMinor else sale.dueAmountMinor
+                )
+            }
+            .groupBy { it.partyId }
+    }
+    val recipients = remember(customers, openBillsByCustomer, today) {
+        customers.mapNotNull { customer ->
+            if (customer.outstandingBalanceMinor <= 0L) return@mapNotNull null
+            val overdueBills = CreditControlEngine.overdueBills(openBillsByCustomer[customer.id].orEmpty(), today)
+            PaymentReminderRecipient(
+                customer = customer,
+                overdueBills = overdueBills,
+                overdueMinor = overdueBills.overdueBalanceMinorSaturated()
+            )
+        }.sortedWith(
+            compareByDescending<PaymentReminderRecipient> { it.overdueMinor }
+                .thenByDescending { it.customer.outstandingBalanceMinor }
+        )
+    }
+    val debtors = remember(recipients, overdueOnly) {
+        if (overdueOnly) recipients.filter { it.overdueBills.isNotEmpty() } else recipients
     }
 
     AlertDialog(
@@ -1094,11 +1161,31 @@ fun BulkPaymentRemindersDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = !overdueOnly,
+                        onClick = { overdueOnly = false },
+                        label = { Text(if (isSwahili) "Madeni yote" else "All balances") },
+                        modifier = Modifier.testTag("reminder_filter_all")
+                    )
+                    FilterChip(
+                        selected = overdueOnly,
+                        onClick = { overdueOnly = true },
+                        label = { Text(if (isSwahili) "Yaliyochelewa" else "Overdue only") },
+                        modifier = Modifier.testTag("reminder_filter_overdue")
+                    )
+                }
                 if (debtors.isEmpty()) {
-                    Text(if (isSwahili) "Hakuna wateja wenye madeni kwa sasa." else "No customers with outstanding receivable balances.")
+                    Text(
+                        if (isSwahili) {
+                            if (overdueOnly) "Hakuna ankara zilizochelewa kwa sasa." else "Hakuna wateja wenye madeni kwa sasa."
+                        } else {
+                            if (overdueOnly) "No overdue invoices right now." else "No customers with outstanding receivable balances."
+                        }
+                    )
                 } else {
-                    debtors.forEach { cust ->
-                        val ageing = UniversalReportBuilder.computeCustomerAgeing(cust, sales)
+                    debtors.forEach { recipient ->
+                        val cust = recipient.customer
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant,
@@ -1112,17 +1199,43 @@ fun BulkPaymentRemindersDialog(
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(cust.name, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
                                     Text(
-                                        "Due: ${MoneyFormatter.format(cust.outstandingBalanceMinor, currency)} • 61+d: ${MoneyFormatter.format(ageing.days61To90Minor + ageing.days90PlusMinor, currency)}",
+                                        if (isSwahili) {
+                                            "Jumla: ${MoneyFormatter.format(cust.outstandingBalanceMinor, currency)} • Yamechelewa ${recipient.overdueBills.size}: ${MoneyFormatter.format(recipient.overdueMinor, currency)}"
+                                        } else {
+                                            "Outstanding: ${MoneyFormatter.format(cust.outstandingBalanceMinor, currency)} • Overdue ${recipient.overdueBills.size}: ${MoneyFormatter.format(recipient.overdueMinor, currency)}"
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (ageing.days61To90Minor + ageing.days90PlusMinor > 0L) posColors.danger else posColors.warning
+                                        color = if (recipient.overdueBills.isNotEmpty()) posColors.danger else posColors.warning
                                     )
                                 }
                                 OutlinedButton(
                                     onClick = {
+                                        val invoiceLines = recipient.overdueBills.take(10).joinToString(separator = "\n") { agedBill ->
+                                            val bill = agedBill.bill
+                                            if (isSwahili) {
+                                                "- ${bill.reference.ifBlank { "Ankara" }}: ${MoneyFormatter.format(bill.balanceMinor, currency)}, tarehe ${bill.dueDateIso.take(10)} (${agedBill.daysOverdue} siku)"
+                                            } else {
+                                                "- ${bill.reference.ifBlank { "Invoice" }}: ${MoneyFormatter.format(bill.balanceMinor, currency)}, due ${bill.dueDateIso.take(10)} (${agedBill.daysOverdue} days overdue)"
+                                            }
+                                        } + if (recipient.overdueBills.size > 10) {
+                                            if (isSwahili) "\n...na ankara ${recipient.overdueBills.size - 10} zaidi." else "\n...and ${recipient.overdueBills.size - 10} more invoices."
+                                        } else ""
                                         val msg = if (isSwahili) {
-                                            "Habari ${cust.name}, huu ni ukumbusho kutoka $businessName kuwa salio lako la deni ni ${MoneyFormatter.format(cust.outstandingBalanceMinor, currency)}. Asante."
+                                            buildString {
+                                                append("Habari ${cust.name}, huu ni ukumbusho wa malipo kutoka $businessName. ")
+                                                append("Salio lote: ${MoneyFormatter.format(cust.outstandingBalanceMinor, currency)}. ")
+                                                append("Salio lililochelewa: ${MoneyFormatter.format(recipient.overdueMinor, currency)}.")
+                                                if (invoiceLines.isNotBlank()) append("\nAnkara zilizochelewa:\n$invoiceLines")
+                                                append("\nAsante.")
+                                            }
                                         } else {
-                                            "Hello ${cust.name}, friendly payment reminder from $businessName: your outstanding balance is ${MoneyFormatter.format(cust.outstandingBalanceMinor, currency)}. Thank you!"
+                                            buildString {
+                                                append("Hello ${cust.name}, friendly payment reminder from $businessName. ")
+                                                append("Total outstanding: ${MoneyFormatter.format(cust.outstandingBalanceMinor, currency)}. ")
+                                                append("Overdue balance: ${MoneyFormatter.format(recipient.overdueMinor, currency)}.")
+                                                if (invoiceLines.isNotBlank()) append("\nOverdue invoices:\n$invoiceLines")
+                                                append("\nThank you!")
+                                            }
                                         }
                                         ReceiptAndExportHelper.shareWhatsAppOrReminder(
                                             context = context,
@@ -1147,8 +1260,12 @@ fun BulkPaymentRemindersDialog(
                     onClick = {
                         val bulkText = buildString {
                             appendLine("$businessName — Accounts Receivable Reminders")
-                            debtors.forEach { c ->
-                                appendLine("- ${c.name} (${c.phone}): ${MoneyFormatter.format(c.outstandingBalanceMinor, currency)}")
+                            debtors.forEach { recipient ->
+                                val customer = recipient.customer
+                                appendLine("- ${customer.name} (${customer.phone}): ${MoneyFormatter.format(customer.outstandingBalanceMinor, currency)}")
+                                recipient.overdueBills.forEach { agedBill ->
+                                    appendLine("  ${agedBill.bill.reference.ifBlank { "Invoice" }}: ${MoneyFormatter.format(agedBill.bill.balanceMinor, currency)} — ${agedBill.daysOverdue} days overdue")
+                                }
                             }
                         }
                         ReceiptAndExportHelper.shareTextViaIntent(context, "Receivable Reminders", bulkText)

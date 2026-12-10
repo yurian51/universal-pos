@@ -335,7 +335,8 @@ object CommerceIdentityEngine {
     fun encodeQrSvg(
         content: String,
         modulePx: Int = 4,
-        quietZoneModules: Int = 2
+        quietZoneModules: Int = 2,
+        logoBase64: String? = null
     ): String {
         val matrix = encodeQrMatrix(content)
         val n = matrix.size
@@ -352,6 +353,17 @@ object CommerceIdentityEngine {
                     sb.append("<rect x=\"$x\" y=\"$y\" width=\"1\" height=\"1\" fill=\"#000000\"/>")
                 }
             }
+        }
+        val safeLogo = logoBase64
+            ?.takeIf { it.length <= 1_000_000 && it.matches(Regex("^[A-Za-z0-9+/=\\r\\n]+$")) }
+            ?.filterNot { it.isWhitespace() }
+        if (!safeLogo.isNullOrBlank()) {
+            val logoMime = if (safeLogo.startsWith("iVBOR")) "image/png" else "image/jpeg"
+            val logoSize = minOf(5, n - 14).coerceAtLeast(3)
+            val logoLeft = quietZoneModules + (n - logoSize) / 2
+            val logoTop = quietZoneModules + (n - logoSize) / 2
+            sb.append("<rect x=\"$logoLeft\" y=\"$logoTop\" width=\"$logoSize\" height=\"$logoSize\" rx=\"1\" fill=\"#FFFFFF\"/>")
+            sb.append("<image x=\"${logoLeft + 0.5}\" y=\"${logoTop + 0.5}\" width=\"${logoSize - 1}\" height=\"${logoSize - 1}\" preserveAspectRatio=\"xMidYMid meet\" href=\"data:$logoMime;base64,$safeLogo\"/>")
         }
         sb.append("</svg>")
         return sb.toString()

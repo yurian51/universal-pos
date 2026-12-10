@@ -7,12 +7,15 @@ import space.altavox.data.automation.N8nApiClient
 import space.altavox.data.automation.N8nAutomationRepository
 import space.altavox.data.automation.N8nClientManager
 import space.altavox.data.automation.OkHttpN8nTransport
+import space.altavox.data.automation.RoomPaymentCallbackIdempotencyStore
 import space.altavox.data.export.FirestoreDataExportService
 import space.altavox.data.local.EventDao
 import space.altavox.data.local.OutboxEventDao
 import space.altavox.data.local.PosDatabase
+import space.altavox.data.local.ProcessedPaymentCallbackDao
 import space.altavox.data.remote.EngineRepository
 import space.altavox.data.remote.PosRepository
+import space.altavox.domain.finance.PaymentGatewayRegistry
 import space.altavox.nativebridge.services.BackgroundSyncService
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -98,12 +101,19 @@ object AppModule {
     fun provideN8nAutomationRepository(
         @ApplicationContext context: Context,
         outboxEventDao: OutboxEventDao,
-        apiClient: N8nApiClient
-    ): N8nAutomationRepository = N8nAutomationRepository(
-        context = context,
-        outboxEventDao = outboxEventDao,
-        apiClient = apiClient
-    )
+        apiClient: N8nApiClient,
+        processedPaymentCallbackDao: ProcessedPaymentCallbackDao
+    ): N8nAutomationRepository {
+        PaymentGatewayRegistry.bindPersistentStore(
+            RoomPaymentCallbackIdempotencyStore(processedPaymentCallbackDao)
+        )
+        return N8nAutomationRepository(
+            context = context,
+            outboxEventDao = outboxEventDao,
+            apiClient = apiClient,
+            processedPaymentCallbackDao = processedPaymentCallbackDao
+        )
+    }
 
     @Provides
     @Singleton

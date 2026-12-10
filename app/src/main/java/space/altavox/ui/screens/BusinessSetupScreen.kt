@@ -57,8 +57,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -67,6 +66,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import space.altavox.domain.engines.BusinessDnaEngine
 import space.altavox.domain.model.Business
+import space.altavox.domain.settings.parseTaxRateBasisPoints
 import space.altavox.ui.theme.LocalPosColors
 
 private data class BusinessTypeChoice(
@@ -146,12 +146,19 @@ fun WorkspaceLoadingScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .scale(pulse),
+                .padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            Box(modifier = Modifier.size(112.dp), contentAlignment = Alignment.Center) {
+            Box(
+                modifier = Modifier
+                    .size(112.dp)
+                    .graphicsLayer {
+                        scaleX = pulse
+                        scaleY = pulse
+                    },
+                contentAlignment = Alignment.Center
+            ) {
                 Surface(
                     modifier = Modifier.size(104.dp),
                     shape = CircleShape,
@@ -159,7 +166,9 @@ fun WorkspaceLoadingScreen(
                     border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.18f))
                 ) {}
                 Box(
-                    modifier = Modifier.size(104.dp).rotate(orbitRotation),
+                    modifier = Modifier
+                        .size(104.dp)
+                        .graphicsLayer { rotationZ = orbitRotation },
                     contentAlignment = Alignment.TopCenter
                 ) {
                     Surface(
@@ -280,6 +289,7 @@ fun BusinessSetupScreen(
 ) {
     var businessName by remember(business.id) { mutableStateOf(business.name) }
     var selectedBusinessType by remember(business.id) { mutableStateOf("") }
+    var businessCategory by remember(business.id) { mutableStateOf("") }
     var selectedMarket by remember(business.id, business.country, business.currency) {
         mutableStateOf(setupMarkets.firstOrNull { it.currency == business.currency || it.country == business.country } ?: setupMarkets.first())
     }
@@ -298,8 +308,10 @@ fun BusinessSetupScreen(
         return
     }
 
-    val validTaxRate = taxRateInput.toDoubleOrNull()?.takeIf { it.isFinite() && it in 0.0..50.0 }
-    val canSave = businessName.isNotBlank() && selectedBusinessType.isNotBlank() && (!taxEnabled || validTaxRate != null)
+    val taxRateResult = remember(taxEnabled, taxRateInput) {
+        if (taxEnabled) parseTaxRateBasisPoints(taxRateInput) else Result.success(0L)
+    }
+    val canSave = businessName.isNotBlank() && selectedBusinessType.isNotBlank() && taxRateResult.isSuccess
     val posColors = LocalPosColors.current
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -382,6 +394,7 @@ fun BusinessSetupScreen(
                     label = { Text(if (isSwahili) "Jina la biashara *" else "Business name *") },
                     singleLine = true
                 )
+                BusinessCategoryField(value = businessCategory, onValueChange = { businessCategory = it }, isSwahili = isSwahili)
                 Text(
                     if (isSwahili) "Nchi na sarafu" else "Country and currency",
                     style = MaterialTheme.typography.labelLarge,
@@ -427,7 +440,10 @@ fun BusinessSetupScreen(
                         label = { Text(if (isSwahili) "Kiwango cha kodi (%)" else "Tax rate (%)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
-                        isError = validTaxRate == null
+                        isError = taxEnabled && taxRateResult.isFailure,
+                        supportingText = if (taxEnabled && taxRateResult.isFailure) {
+                            { Text(taxRateResult.exceptionOrNull()?.localizedMessage ?: if (isSwahili) "Kiwango cha kodi si sahihi." else "Enter a valid tax rate.") }
+                        } else null
                     )
                 }
                 SetupSwitchRow(
@@ -517,11 +533,15 @@ fun BusinessSetupScreen(
                 Button(
                     onClick = {
                         val profile = BusinessDnaEngine.findMatchingProfile(selectedBusinessType)
-                        val rateBps = if (taxEnabled) ((validTaxRate ?: 0.0) * 100.0).toLong() else 0L
+                        val rateBps = taxRateResult.getOrElse {
+                            errorMessage = it.localizedMessage
+                                ?: if (isSwahili) "Kiwango cha kodi si sahihi." else "Enter a valid tax rate."
+                            return@Button
+                        }
                         val updatedBusiness = business.copy(
                             name = businessName.trim(),
                             businessType = selectedBusinessType,
-                            businessCategory = selectedBusinessType,
+                            businessCategory = businessCategory.trim().ifBlank { selectedBusinessType },
                             industryProfiles = (business.industryProfiles + listOfNotNull(profile?.name)).distinct(),
                             country = selectedMarket.country,
                             currency = selectedMarket.currency,

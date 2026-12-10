@@ -8,7 +8,9 @@ import space.altavox.data.local.LocalProductRepository
 import space.altavox.data.local.OfflineExpenseQueueDao
 import space.altavox.data.local.OfflineSaleQueueDao
 import space.altavox.data.local.OutboxEventDao
+import space.altavox.data.local.PaperDao
 import space.altavox.data.local.ParkedCartDao
+import space.altavox.data.local.ProcessedPaymentCallbackDao
 import space.altavox.data.local.ProductCacheDao
 import space.altavox.data.local.ProductDao
 import space.altavox.data.local.ProductRepository
@@ -62,6 +64,13 @@ object DatabaseModule {
 
     @Provides
     fun provideSimulationScenarioDao(database: AppDatabase): SimulationScenarioDao = database.simulationScenarioDao()
+
+    @Provides
+    fun provideProcessedPaymentCallbackDao(database: AppDatabase): ProcessedPaymentCallbackDao =
+        database.processedPaymentCallbackDao()
+
+    @Provides
+    fun providePaperDao(database: AppDatabase): PaperDao = database.paperDao()
 
     @Provides
     @Singleton

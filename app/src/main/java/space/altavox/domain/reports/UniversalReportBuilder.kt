@@ -775,21 +775,22 @@ object UniversalReportBuilder {
             }
 
             BusinessReportType.STOCK_VALUATION -> {
-                val totalUnits = scopedProducts.sumOf { it.stockQty.coerceAtLeast(0L) }
-                val totalCostVal = scopedProducts.sumOf { it.stockQty.coerceAtLeast(0L) * it.purchasePriceMinor }
-                val totalRetailVal = scopedProducts.sumOf { it.stockQty.coerceAtLeast(0L) * it.sellingPriceMinor }
-                val flaggedCostCount = scopedProducts.count {
+                val stockScoped = scopedProducts.filter { !it.isService }
+                val totalUnits = stockScoped.sumOf { it.stockQty.coerceAtLeast(0L) }
+                val totalCostVal = stockScoped.sumOf { it.stockQty.coerceAtLeast(0L) * it.purchasePriceMinor }
+                val totalRetailVal = stockScoped.sumOf { it.stockQty.coerceAtLeast(0L) * it.sellingPriceMinor }
+                val flaggedCostCount = stockScoped.count {
                     PurchaseCostCalculator.isSuspiciousBatchTotalCost(it.purchasePriceMinor, it.sellingPriceMinor, it.stockQty.coerceAtLeast(0L))
                 }
-                val rows = scopedProducts.map { p ->
+                val rows = stockScoped.map { p ->
                     val safeQty = p.stockQty.coerceAtLeast(0L)
                     val cv = safeQty * p.purchasePriceMinor
                     val rv = safeQty * p.sellingPriceMinor
                     listOf(p.name, p.sku, "${p.stockQty} ${p.unit}", fmt(p.purchasePriceMinor), fmt(cv), fmt(rv))
                 }
-                val totals = listOf("TOTAL", "${scopedProducts.size} SKUs", "$totalUnits Units", "", fmt(totalCostVal), fmt(totalRetailVal))
+                val totals = listOf("TOTAL", "${stockScoped.size} SKUs", "$totalUnits Units", "", fmt(totalCostVal), fmt(totalRetailVal))
                 val subtitleText = buildString {
-                    append("${scopedProducts.size} active SKUs")
+                    append("${stockScoped.size} active SKUs")
                     if (flaggedCostCount > 0) {
                         append(" • Check Unit Buy Cost on $flaggedCostCount item(s) where unit cost > sell price")
                     }
@@ -839,7 +840,7 @@ object UniversalReportBuilder {
             }
 
             BusinessReportType.LOW_STOCK -> {
-                val low = scopedProducts.filter { it.stockQty <= it.minStockLevel }.sortedBy { it.stockQty }
+                val low = scopedProducts.filter { it.isActive && !it.isService && it.stockQty <= it.minStockLevel }.sortedBy { it.stockQty }
                 val rows = low.map { p ->
                     val status = if (p.stockQty <= 0L) "OUT OF STOCK" else "LOW"
                     val estReorder = ((p.minStockLevel * 2 - p.stockQty).coerceAtLeast(1L)) * p.purchasePriceMinor
@@ -862,7 +863,7 @@ object UniversalReportBuilder {
 
             BusinessReportType.BATCH_EXPIRY -> {
                 val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-                val batched = scopedProducts.filter { it.batchNumber.isNotBlank() || it.expiryDateIso.isNotBlank() }
+                val batched = scopedProducts.filter { !it.isService && (it.batchNumber.isNotBlank() || it.expiryDateIso.isNotBlank()) }
                     .sortedBy { it.expiryDateIso.ifBlank { "9999-12-31" } }
                 val expiredCount = batched.count { it.expiryDateIso.isNotBlank() && it.expiryDateIso <= todayStr }
                 val rows = batched.map { p ->
@@ -1072,14 +1073,16 @@ object UniversalReportBuilder {
                 val totalRev = completedSales.sumOf { it.totalMinor }
                 val totalRefunded = completedSales.sumOf { it.refundedMinor }
                 val totalCogs = completedSales.sumOf { it.costOfGoodsMinor }
-                val grossProfit = PosCalculator.grossProfit(totalRev, totalCogs, totalRefunded)
+                val cogsReturned = PosCalculator.cogsReturnedMinor(state.refunds, completedSales.mapTo(mutableSetOf()) { it.id })
+                val adjustedCogs = (totalCogs - cogsReturned).coerceAtLeast(0L)
+                val grossProfit = PosCalculator.grossProfit(totalRev, totalCogs, totalRefunded, cogsReturned)
                 val otherIncomeMinor = suite.otherIncomes.sumOf { it.amountMinor }
                 val expenseTotal = scopedExpenses.sumOf { it.amountMinor }
                 val netProfit = PosCalculator.netProfit(grossProfit + otherIncomeMinor, expenseTotal)
                 val plRows = listOf(
                     listOf("4000", "Gross Sales Revenue", "Income", "-", fmt(totalRev)),
                     listOf("4050", "Less: Sales Returns & Refunds", "Contra-Income", fmt(totalRefunded), "-"),
-                    listOf("5000", "Less: Cost of Goods Sold (COGS)", "Direct Cost", fmt(totalCogs), "-"),
+                    listOf("5000", "Less: Cost of Goods Sold (COGS)", "Direct Cost", fmt(adjustedCogs), "-"),
                     listOf("—", "Gross Profit", "Subtotal", "-", fmt(grossProfit)),
                     listOf("4200", "Add: Other Non-Sales Income", "Income", "-", fmt(otherIncomeMinor)),
                     listOf("6000", "Less: Operating Expenses (${scopedExpenses.size})", "Expense", fmt(expenseTotal), "-"),
@@ -1092,7 +1095,7 @@ object UniversalReportBuilder {
                     kpis = listOf("Net Sales" to fmt(totalRev - totalRefunded), "Gross Profit" to fmt(grossProfit), "Expenses" to fmt(expenseTotal), "Net Profit" to fmt(netProfit)),
                     headers = listOf("Code", "Particulars", "Classification", "Debit / Outflow", "Credit / Inflow"),
                     rows = plRows,
-                    totalsRow = listOf("NET P&L", "Net Profit / (Loss)", if (netProfit >= 0) "PROFIT" else "LOSS", fmt(totalCogs + totalRefunded + expenseTotal), fmt(netProfit)),
+                    totalsRow = listOf("NET P&L", "Net Profit / (Loss)", if (netProfit >= 0) "PROFIT" else "LOSS", fmt(adjustedCogs + totalRefunded + expenseTotal), fmt(netProfit)),
                     rightAlignedColumns = setOf(3, 4),
                     printableLines = plRows.map { it.joinToString(" | ") }
                 )
@@ -1237,7 +1240,9 @@ object UniversalReportBuilder {
                 val totalRev = completedSales.sumOf { it.totalMinor }
                 val totalRefunded = completedSales.sumOf { it.refundedMinor }
                 val totalCogs = completedSales.sumOf { it.costOfGoodsMinor }
-                val grossProfit = PosCalculator.grossProfit(totalRev, totalCogs, totalRefunded)
+                val cogsReturned = PosCalculator.cogsReturnedMinor(state.refunds, completedSales.mapTo(mutableSetOf()) { it.id })
+                val adjustedCogs = (totalCogs - cogsReturned).coerceAtLeast(0L)
+                val grossProfit = PosCalculator.grossProfit(totalRev, totalCogs, totalRefunded, cogsReturned)
                 val netProfit = PosCalculator.netProfit(
                     grossProfit + suite.otherIncomes.sumOf { it.amountMinor },
                     scopedExpenses.sumOf { it.amountMinor }
@@ -1254,7 +1259,7 @@ object UniversalReportBuilder {
                         taxPayableMinor = completedSales.sumOf { it.taxMinor },
                         loansMinor = suite.loanAccounts.sumOf { it.outstandingMinor },
                         netSalesMinor = totalRev - totalRefunded,
-                        cogsMinor = totalCogs,
+                        cogsMinor = adjustedCogs,
                         grossProfitMinor = grossProfit,
                         netProfitMinor = netProfit,
                         periodDays = periodDays
@@ -1399,8 +1404,11 @@ object UniversalReportBuilder {
         val totalRev = state.sales.filter { it.status != "QUOTATION" }.sumOf { it.totalMinor }
         val totalRefunded = state.sales.sumOf { it.refundedMinor }
         val totalTax = state.sales.filter { it.status != "QUOTATION" }.sumOf { it.taxMinor }
-        val totalCogs = state.sales.filter { it.status != "QUOTATION" }.sumOf { it.costOfGoodsMinor }
-        val grossProfit = PosCalculator.grossProfit(totalRev, totalCogs, totalRefunded)
+        val profitSales = state.sales.filter { it.status != "QUOTATION" }
+        val totalCogs = profitSales.sumOf { it.costOfGoodsMinor }
+        val cogsReturned = PosCalculator.cogsReturnedMinor(state.refunds, profitSales.mapTo(mutableSetOf()) { it.id })
+        val adjustedCogs = (totalCogs - cogsReturned).coerceAtLeast(0L)
+        val grossProfit = PosCalculator.grossProfit(totalRev, totalCogs, totalRefunded, cogsReturned)
         val otherIncomeMinor = suiteState.otherIncomes.sumOf { it.amountMinor }
         val expenseTotal = state.dashboard.totalExpensesMinor
         val netProfit = PosCalculator.netProfit(grossProfit + otherIncomeMinor, expenseTotal)
@@ -1411,7 +1419,7 @@ object UniversalReportBuilder {
         val rows = listOf(
             listOf("4000", "Gross Sales Revenue", "Income", "-", fmt(totalRev)),
             listOf("4050", "Less: Sales Returns & Credit Notes", "Contra-Income", fmt(totalRefunded), "-"),
-            listOf("5000", "Less: Cost of Goods Sold (COGS)", "Direct Cost", fmt(totalCogs), "-"),
+            listOf("5000", "Less: Cost of Goods Sold (COGS)", "Direct Cost", fmt(adjustedCogs), "-"),
             listOf("—", "Gross Profit", "Subtotal", "", fmt(grossProfit)),
             listOf("4200", "Add: Other Non-Sales Income", "Income", "-", fmt(otherIncomeMinor)),
             listOf("6000", "Less: Operating Expenses", "Expense", fmt(expenseTotal), "-"),
@@ -1431,7 +1439,7 @@ object UniversalReportBuilder {
             ),
             headers = listOf("Code", "Particulars", "Classification", "Debit / Outflow", "Credit / Inflow"),
             rows = rows,
-            totalsRow = listOf("NET P&L", "Net Profit / (Loss)", if (netProfit >= 0) "PROFIT" else "LOSS", fmt(expenseTotal + totalCogs + totalRefunded), fmt(netProfit)),
+            totalsRow = listOf("NET P&L", "Net Profit / (Loss)", if (netProfit >= 0) "PROFIT" else "LOSS", fmt(expenseTotal + adjustedCogs + totalRefunded), fmt(netProfit)),
             rightAlignedColumns = setOf(3, 4)
         )
     }

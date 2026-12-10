@@ -3,7 +3,7 @@
 **Developed by Altavox Tech**  
 Website: [https://altavox.space](https://altavox.space)
 
-**Universal POS** (`space.altavox.universalpos`) is a multi-tenant, offline-first Android Point of Sale and Business Operating Platform engineered with **Kotlin + Jetpack Compose (Material 3)**, **Hilt DI**, **Room SQLite v8 (`AppDatabase`)**, **WorkManager**, **Android Keystore AES-256-GCM**, **DataStore**, **CameraX + ML Kit Barcode Scanning**, **Bluetooth SPP / USB ESC-POS Thermal Printing**, **OkHttp n8n Automation**, and **Firebase Authentication + Cloud Firestore + Firebase AI Logic**, configured initially for **Tanzania & East Africa** (`TZS`, 18% VAT, Swahili `sw` + English `en`, and Tanzania Mobile Money rails).
+**Universal POS** (`space.altavox.universalpos`) is a multi-tenant Android Point of Sale and Business Operating Platform engineered with **Kotlin + Jetpack Compose (Material 3)**, **Hilt DI**, **Room SQLite v16 (`AppDatabase`)**, **WorkManager**, **Android Keystore AES-256-GCM**, **DataStore**, **CameraX + ML Kit Barcode Scanning and on-device receipt OCR**, **Bluetooth SPP / USB ESC-POS Thermal Printing**, **OkHttp n8n Automation**, and **Firebase Authentication + Cloud Firestore + Firebase AI Logic**, configured initially for **Tanzania & East Africa** (`TZS`, 18% VAT, Swahili `sw` + English `en`, and Tanzania Mobile Money rails).
 
 ---
 
@@ -22,7 +22,7 @@ Website: [https://altavox.space](https://altavox.space)
 
 ### What Runs Live in This Android Application
 1. **Authentication, Security & Account Lifecycle**:
-   - Google Sign-In via Jetpack `CredentialManager` (`GetSignInWithGoogleOption`) -> Firebase Authentication, paired with `AppCheckInit`.
+   - Email/password sign-in and sign-up with verified-email gating, password reset, and Google Sign-In via Jetpack `CredentialManager` (`GetSignInWithGoogleOption`) -> Firebase Authentication, paired with `AppCheckInit`.
    - Hardware-backed **Android Keystore (`AndroidKeyStore`) AES-256-GCM** encryption (`AndroidKeystoreVault`) with SHA-256 encrypted backup envelopes (`sealBackupEnvelope` / `unsealBackupEnvelope`) and **DataStore** preferences (`PosPreferencesStore`).
    - Multi-tenant workspace bootstrap (`businesses`, `branches`, `warehouses`, `members`, `accounts`, `audit_logs`) with Fail-Closed Firestore Security Rules (`firestore.rules`) and a re-authenticated **Delete Account** flow cascading across Firestore and local Room tables.
 2. **POS Terminal, Barcode Scanning & Customized Printing**:
@@ -35,10 +35,11 @@ Website: [https://altavox.space](https://altavox.space)
    - Real-time Chart of Accounts posting balanced immutable `JournalEntry` records enforcing **`TOTAL DEBITS == TOTAL CREDITS`** in both Kotlin (`AccountingEngine`) and `firestore.rules`.
    - Live **Trial Balance**, **Balance Sheet (`Assets = Liabilities + Retained Earnings`)**, Cash Drawer Reconciliation, and **P&L**.
    - Country fiscalization readiness (`TraFiscalEngine`) supporting Tanzania TRA VFD, Kenya KRA eTIMS, Uganda URA eFRIS, and International VAT with deterministic SHA-256 digests and honest `NOT_CONFIGURED` / `PENDING_SUBMISSION` status gating.
-4. **Offline-First Room v8, n8n Automation Outbox & 10 Innovation Engines**:
-   - Room SQLite v8 (`AppDatabase`, `MIGRATION_2_3`..`MIGRATION_4_5`, `ProductDao`, `EventDao`) offline queueing with idempotency keys (`offline_sale_queue`, `outbox_events`, `local_events`, `simulation_scenarios`), WorkManager `BackgroundSyncService`, and interactive **Retry** / **Acknowledge & Clear** recovery controls inside `SyncAndOutboxDialog`.
+4. **Local persistence, n8n Automation Outbox & Business Intelligence Engines**:
+   - Room SQLite v16 (`AppDatabase`) persists offline sales, expenses, parked carts, and outbox events with migration steps and idempotency metadata. WorkManager retries configured n8n outbox events; foreground sync commits queued sales through the repository, but the scheduled worker does not yet invoke that sale-sync path. The UI exposes **Retry** / **Acknowledge & Clear** controls in `SyncAndOutboxDialog`.
    - Secure OkHttp **`N8nClientManager`** + transactional **`LocalEventBus`** + **Automation Center** (22 workflow templates, JSON import/export, webhook & credential management).
-   - 10 domain & AI engines: Business Intelligence (with grounded **AI Daily Brief**), Digital Twin, Profit Protection, Business DNA & Manufacturing BOM, Voice Commerce (Swahili/English), Commerce Identity QR & Warranties, Autonomous Replenishment, Command Center Chat (grounded `@PosBot` via `AiOrchestrator` with deterministic fallback), Business Health Score, and Marketplace Integration Catalog.
+   - Domain & AI engines: Business Intelligence (with grounded **AI Daily Brief**), Digital Twin, Profit Protection, Business DNA & Manufacturing BOM, Voice Commerce (Swahili/English), Commerce Identity QR & Warranties, Autonomous Replenishment, Command Center Chat (grounded `@PosBot` via `AiOrchestrator` with deterministic fallback), Business Health Score, and Marketplace Integration Catalog.
+   - **Business Autopilot** ranks open risk alerts and stock replenishment actions on the dashboard with their source evidence, suggested next step, priority, and financial exposure/order estimate. Authorized users can confirm a purchase order after reviewing quantity, supplier, branch, and cost; the order is recorded as `ORDERED` but never sent to the supplier, paid, or received automatically. Missing purchase costs require review instead of a zero-cost order. Existing risk and purchase records provide the follow-up trail.
 5. **14-Role Enterprise RBAC**:
    - 14 roles mapped to 19 granular permissions across UI (`RbacModels.kt`) and Cloud Firestore rules (`firestore.rules`).
 
@@ -105,7 +106,7 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`SECURITY.md`](SECURITY.md).
 
 ## Project Structure
 - `app/src/main/java/space/altavox/domain/` — `AppBrand`, models, RBAC matrix, `PosCalculator`, `MoneyFormatter`, `AccountingEngine`, `CurrencyExchangeEngine`, `TraFiscalEngine`, `PaymentGatewayRegistry`, `AiOrchestrator`, and 10 engines
-- `app/src/main/java/space/altavox/data/` — Room v8 `AppDatabase` (`ProductDao`, `EventDao`, `ProductRepository`, `BackgroundSyncService`), `AndroidKeystoreVault` + `PosPreferencesStore`, `PosRepository`, `EngineRepository`
+- `app/src/main/java/space/altavox/data/` — Room v16 `AppDatabase` (`ProductDao`, `EventDao`, `ProductRepository`, `BackgroundSyncService`), `AndroidKeystoreVault` + `PosPreferencesStore`, `PosRepository`, `EngineRepository`
 - `app/src/main/java/space/altavox/automation/` — `LocalEventBus`, `N8nClientManager` (OkHttp), n8n models & catalog templates
 - `app/src/main/java/space/altavox/ui/` — Splash, Auth, `PosViewModel`, `EngineViewModelDelegate`, M3 themes, `PosScaffold`, `ThermalPrinterManager`, `BarcodeScannerDialog`, `ReceiptAndExportHelper`, Settings/About/Engine screens
 - `.github/workflows/android-release.yml` & `build_release.sh` — CI/CD and release build/checksum scripts
@@ -127,3 +128,8 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`SECURITY.md`](SECURITY.md).
 - Detailed behavior and boundaries: [docs/CASH_DRAWER_RECONCILIATION.md](docs/CASH_DRAWER_RECONCILIATION.md).
 - Expense posting now validates and normalizes input, writes the expense and double-entry journal atomically, and appends a cashier-attributed immutable audit event in the same Firestore transaction.
 - Detailed behavior and boundaries: [docs/EXPENSE_POSTING_CONTROLS.md](docs/EXPENSE_POSTING_CONTROLS.md).
+- Receivable reminders can be filtered to overdue customers and include overdue invoice references, due dates, day counts, and balances in bilingual message drafts.
+- Invoice, statement, reminder, and catalog text sharing opens Android's app chooser, with an optional prefilled WhatsApp chat for international phone numbers and other compatible installed apps (such as Telegram, Facebook/Messenger, email, and SMS). Sharing is user-initiated; it does not post to social feeds or send messages through unconfigured third-party APIs.
+- Barcode sticker sheets provide machine-readable Code 39 and product-provenance QR labels; tenants can optionally embed their business logo in generated QR artwork.
+- Vyapar public-feature comparison, regional boundaries, and follow-up gaps: [docs/VYAPAR_PARITY_AND_CHANNEL_SHARING.md](docs/VYAPAR_PARITY_AND_CHANNEL_SHARING.md).
+- Email/password accounts must verify their email before tenant access. Firebase Console must enable Email/Password and Google providers; Google release sign-in also depends on the configured OAuth client in `GOOGLE_SERVICES_JSON_BASE64`.

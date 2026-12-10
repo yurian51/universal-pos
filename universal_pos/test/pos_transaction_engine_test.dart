@@ -1,0 +1,147 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:universal_pos/domain/engines/transaction_engine.dart';
+import 'package:universal_pos/domain/models/pos_models.dart';
+import 'package:universal_pos/core/security/rbac_guard.dart';
+import 'package:universal_pos/integrations/pigeon_generated/universal_pos_bridges.g.dart';
+
+class _ConfirmedPaymentBridge implements PaymentTerminalBridge {
+  @override
+  Future<TerminalTransactionResponse> getTerminalStatus(
+    String operationId,
+    String paymentMethodCode,
+  ) async =>
+      TerminalTransactionResponse(
+        operationId: operationId,
+        idempotencyKey: '',
+        confirmed: true,
+        status: 'CONFIRMED',
+        gatewayConfigured: true,
+      );
+
+  @override
+  Future<TerminalTransactionResponse> initiateCharge(
+    TerminalChargeRequest request,
+  ) async =>
+      TerminalTransactionResponse(
+        operationId: request.operationId,
+        idempotencyKey: request.idempotencyKey,
+        confirmed: true,
+        status: 'CONFIRMED',
+        gatewayConfigured: true,
+        externalReference: 'TEST-PAYMENT',
+      );
+
+  @override
+  Future<TerminalTransactionResponse> initiateRefund(
+    String operationId,
+    String idempotencyKey,
+    String originalTransactionRef,
+    int amountMinor,
+    String currency,
+    String reason,
+  ) async =>
+      TerminalTransactionResponse(
+        operationId: operationId,
+        idempotencyKey: idempotencyKey,
+        confirmed: true,
+        status: 'CONFIRMED',
+        gatewayConfigured: true,
+      );
+
+  @override
+  bool cancel(String operationId) => true;
+}
+
+void main() {
+  const shift = CashShiftModel(
+    id: 'shift-1',
+    businessId: 'business-1',
+    branchId: 'branch-1',
+    cashierId: 'cashier-1',
+    openingFloatMinor: 50000,
+    status: 'OPEN',
+  );
+
+  const product = ProductModel(
+    id: 'product-1',
+    businessId: 'business-1',
+    branchId: 'branch-1',
+    sku: 'SKU-1',
+    name: 'Test product',
+    costMinor: 400,
+    priceMinor: 1000,
+    taxRateBps: 1800,
+    stockQty: 2,
+  );
+
+  test('blocks checkout when requested quantity exceeds stock', () async {
+    final engine = PosTransactionEngine();
+
+    await expectLater(
+      engine.executeSale(
+        transactionId: 'tx-stock',
+        idempotencyKey: 'idem-stock',
+        businessId: 'business-1',
+        branchId: 'branch-1',
+        activeShift: shift,
+        actorRole: PosRole.owner,
+        items: const [CartLineItem(product: product, quantity: 3)],
+        payments: const [
+          PaymentSplitRequest(
+            idempotencyKey: 'pay-stock',
+            methodCode: 'CASH',
+            amountMinor: 3540,
+          ),
+        ],
+        currency: 'TZS',
+        paymentBridge: _ConfirmedPaymentBridge(),
+        isOnline: true,
+      ),
+      throwsA(
+        isA<PosTransactionException>().having(
+          (error) => error.code,
+          'code',
+          'INSUFFICIENT_STOCK',
+        ),
+      ),
+    );
+  });
+
+  test('calculates tax-inclusive line total and balanced sale', () async {
+    final engine = PosTransactionEngine();
+    final result = await engine.executeSale(
+      transactionId: 'tx-balanced',
+      idempotencyKey: 'idem-balanced',
+      businessId: 'business-1',
+      branchId: 'branch-1',
+      activeShift: shift,
+      actorRole: PosRole.owner,
+      items: const [CartLineItem(product: product, quantity: 1)],
+      payments: const [
+        PaymentSplitRequest(
+          idempotencyKey: 'pay-balanced',
+          methodCode: 'CASH',
+          amountMinor: 1180,
+        ),
+      ],
+      currency: 'TZS',
+      paymentBridge: _ConfirmedPaymentBridge(),
+      isOnline: true,
+    );
+
+    expect(result.subtotalMinor, 1000);
+    expect(result.taxMinor, 180);
+    expect(result.totalMinor, 1180);
+    expect(result.balanceDueMinor, 0);
+
+    final debits = result.journalPostings.fold<int>(
+      0,
+      (sum, posting) => sum + posting.debitMinor,
+    );
+    final credits = result.journalPostings.fold<int>(
+      0,
+      (sum, posting) => sum + posting.creditMinor,
+    );
+    expect(debits, credits);
+  });
+}

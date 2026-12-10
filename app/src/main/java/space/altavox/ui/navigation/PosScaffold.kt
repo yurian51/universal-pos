@@ -3,10 +3,13 @@ package space.altavox.ui.navigation
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
-import androidx.compose.animation.AnimatedVisibility
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
@@ -40,6 +43,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Business
@@ -49,11 +53,13 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Factory
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Home
@@ -63,10 +69,12 @@ import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.QrCode2
@@ -78,6 +86,7 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Store
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerValue
@@ -90,6 +99,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -103,6 +113,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -125,15 +136,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import space.altavox.data.local.OfflineSyncStates
 import space.altavox.data.security.PosLocalPreferences
 import space.altavox.data.security.PosPreferencesStore
 import space.altavox.domain.engines.ScannedCodeKind
 import space.altavox.domain.engines.ScannedCodeParser
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.model.NotificationSeverity
+import space.altavox.domain.model.PosPermission
+import space.altavox.domain.model.RolePermissionMatrix
 import space.altavox.ui.PosUiState
 import space.altavox.ui.PosViewModel
+import space.altavox.ui.automation.AutomationViewModel
 import space.altavox.ui.components.BusinessLogoBadge
 import space.altavox.ui.components.SyncStatusBar
 import space.altavox.ui.components.SyncStatusKind
@@ -154,6 +170,7 @@ import space.altavox.ui.screens.InventoryScreen
 import space.altavox.ui.screens.InvoiceTemplateSelectionScreen
 import space.altavox.ui.screens.MenuHubScreen
 import space.altavox.ui.screens.OnlineStoreScreen
+import space.altavox.ui.screens.PlatformAdminScreen
 import space.altavox.ui.screens.PosTerminalScreen
 import space.altavox.ui.screens.ReceiptPreviewDialog
 import space.altavox.ui.screens.ReportsScreen
@@ -170,18 +187,34 @@ import space.altavox.ui.screens.engines.IntelligenceScreen
 import space.altavox.ui.screens.engines.OperationsHubScreen
 import space.altavox.ui.screens.engines.QhseCenterScreen
 import space.altavox.ui.screens.engines.ProfitProtectionScreen
+import space.altavox.ui.screens.engines.PulseStudioScreen
+import space.altavox.BuildConfig
+import space.altavox.ui.screens.engines.TreasuryCommandScreen
+import space.altavox.ui.screens.engines.UniversalCreativeStudioScreen
+import space.altavox.ui.screens.engines.CertificateStudioScreen
 import space.altavox.ui.screens.engines.VoiceCommerceDialog
+import space.altavox.ui.screens.paper.PaperManagementScreen
+import space.altavox.ui.screens.paper.PaperViewModel
+import space.altavox.ui.screens.paper.StationeryHubScreen
 import space.altavox.ui.theme.LocalPosColors
+import space.altavox.ui.update.AppUpdateCoordinator
+import space.altavox.ui.update.PlayUpdateStatus
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-enum class NavGroup(val title: String) {
-    WORKSPACE("WORKSPACE"),
-    COMMERCE("COMMERCE"),
-    OPERATIONS("OPERATIONS"),
-    FINANCE("FINANCE"),
-    INTELLIGENCE("INTELLIGENCE"),
-    COMMUNICATION("COMMUNICATION"),
-    PLATFORM("PLATFORM")
+enum class NavGroup(val titleEn: String, val titleSw: String) {
+    ADMIN("SUPER ADMIN", "ADMIN MKUU"),
+    WORKSPACE("WORKSPACE", "BIASHARA"),
+    COMMERCE("COMMERCE", "BIASHARA NA MAUZO"),
+    OPERATIONS("OPERATIONS", "SHUGHULI"),
+    FINANCE("FINANCE", "FEDHA"),
+    INTELLIGENCE("INTELLIGENCE", "UCHAMBUZI"),
+    COMMUNICATION("COMMUNICATION", "MAWASILIANO"),
+    PLATFORM("PLATFORM", "JUKWAA");
+
+    fun localizedTitle(language: String): String = if (language == "sw") titleSw else titleEn
 }
 
 enum class PosNavDestination(
@@ -189,6 +222,7 @@ enum class PosNavDestination(
     val group: NavGroup,
     val shortTitle: String
 ) {
+    PLATFORM_ADMIN(Icons.Filled.AdminPanelSettings, NavGroup.ADMIN, "Admin Console"),
     HOME(Icons.Filled.Home, NavGroup.WORKSPACE, "Home"),
     DASHBOARD(Icons.Filled.Dashboard, NavGroup.WORKSPACE, "Dashboard"),
     MENU(Icons.Filled.Menu, NavGroup.WORKSPACE, "Menu"),
@@ -199,18 +233,24 @@ enum class PosNavDestination(
     ONLINE_STORE(Icons.Filled.Storefront, NavGroup.COMMERCE, "Online Store"),
     INVENTORY(Icons.Filled.Inventory2, NavGroup.OPERATIONS, "Items"),
     SERVICE_ORDERS(Icons.Filled.Print, NavGroup.OPERATIONS, "Service Orders"),
+    STATIONERY_STUDIO(Icons.Filled.MenuBook, NavGroup.OPERATIONS, "Stationery Hub"),
+    PAPER_MANAGEMENT(Icons.Filled.Description, NavGroup.OPERATIONS, "Paper & Reams"),
     OPERATIONS_HUB(Icons.Filled.Factory, NavGroup.OPERATIONS, "BOM & Restock"),
     QHSE_CENTER(Icons.Filled.Shield, NavGroup.OPERATIONS, "QHSE & Safety"),
     CRM_SUPPLY(Icons.Filled.Groups, NavGroup.OPERATIONS, "CRM & Supply"),
     FINANCE(Icons.Filled.AccountBalance, NavGroup.FINANCE, "Finance"),
+    TREASURY(Icons.Filled.Payments, NavGroup.FINANCE, "Treasury 30d"),
     EXPENSE_TEMPLATES(Icons.Filled.TableChart, NavGroup.FINANCE, "Expense Templates"),
     REPORTS(Icons.Filled.Assessment, NavGroup.FINANCE, "Reports"),
     INTELLIGENCE(Icons.Filled.AutoAwesome, NavGroup.INTELLIGENCE, "Intel"),
+    PULSE_STUDIO(Icons.Filled.Flag, NavGroup.INTELLIGENCE, "Pulse Studio"),
     DIGITAL_TWIN(Icons.Filled.Science, NavGroup.INTELLIGENCE, "Digital Twin"),
     PROFIT_PROTECTION(Icons.Filled.Shield, NavGroup.INTELLIGENCE, "Risk Guard"),
     COMMAND_CENTER(Icons.Filled.Forum, NavGroup.COMMUNICATION, "Chat"),
     HEALTH_MARKET(Icons.Filled.Favorite, NavGroup.PLATFORM, "Health & Apps"),
     IDENTITY_HUB(Icons.Filled.QrCode2, NavGroup.PLATFORM, "QR & Warranty"),
+    CREATIVE_STUDIO(Icons.Filled.AutoAwesome, NavGroup.PLATFORM, "Creative Studio"),
+    CERTIFICATE_STUDIO(Icons.Filled.CheckCircle, NavGroup.PLATFORM, "Certificate Studio"),
     AUTOMATION(Icons.Filled.Hub, NavGroup.PLATFORM, "n8n Automation"),
     BUSINESS_PROFILE(Icons.Filled.Business, NavGroup.PLATFORM, "Business Profile"),
     SETTINGS(Icons.Filled.Settings, NavGroup.PLATFORM, "Settings"),
@@ -243,11 +283,11 @@ fun PosAppScaffold(
     var settingsInitialSection by remember { mutableIntStateOf(0) }
     var requestedReportKey by remember { mutableStateOf<String?>(null) }
     var requestedFinanceTab by remember { mutableIntStateOf(0) }
+    var requestedPaymentDirection by remember { mutableStateOf<String?>(null) }
     var showWorkspaceMenu by remember { mutableStateOf(false) }
     var showHeaderMoreMenu by remember { mutableStateOf(false) }
     var showSyncQueueDialog by remember { mutableStateOf(false) }
     var showNotificationsDialog by remember { mutableStateOf(false) }
-    var showWhatsNewDialog by remember { mutableStateOf(false) }
     var showVoiceDialog by remember { mutableStateOf(false) }
     var showSearchDialog by remember { mutableStateOf(false) }
     var showGlobalScanner by remember { mutableStateOf(false) }
@@ -264,13 +304,33 @@ fun PosAppScaffold(
     )
 
     val engineState by viewModel.engines.state.collectAsStateWithLifecycle()
+    val erpState by viewModel.erp.state.collectAsStateWithLifecycle()
     val serviceOrders by viewModel.serviceOrders.collectAsStateWithLifecycle()
     val suiteState by viewModel.suite.state.collectAsStateWithLifecycle()
+    val paperViewModel: PaperViewModel = hiltViewModel()
+    LaunchedEffect(state.activeBusiness?.id) {
+        state.activeBusiness?.id?.takeIf { it.isNotBlank() }?.let(paperViewModel::bindBusiness)
+    }
+    val paperState by paperViewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val posColors = LocalPosColors.current
+    var playUpdateStatus by remember { mutableStateOf(PlayUpdateStatus()) }
+    var dismissedUpdateVersion by remember { mutableStateOf(0L) }
+    val playUpdateLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            scope.launch {
+                playUpdateStatus = AppUpdateCoordinator.queryPlayUpdateStatus(context)
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
+        playUpdateStatus = AppUpdateCoordinator.queryPlayUpdateStatus(context)
+    }
     // Let the global workspace bar collapse while a screen's scroll container moves.
     // This returns vertical space to inventory/settings lists without removing navigation.
     val topAppBarScrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
@@ -280,15 +340,6 @@ fun PosAppScaffold(
     val inventoryMonitorScheduler = remember(context) {
         space.altavox.nativebridge.services.InventoryMonitorScheduler(context.applicationContext)
     }
-    var askedNotifPerm by remember { mutableStateOf(false) }
-    val notifPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (!granted) {
-            viewModel.notify("Notification permission denied — low-stock alerts will still show inside Inventory.")
-        }
-    }
-
     LaunchedEffect(
         state.activeBusiness?.id,
         state.activeBusiness?.name,
@@ -296,24 +347,25 @@ fun PosAppScaffold(
         prefs.lowStockThresholdOverride
     ) {
         val biz = state.activeBusiness ?: return@LaunchedEffect
-        if (prefs.lowStockNotificationsEnabled) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !askedNotifPerm) {
-                val granted = ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.POST_NOTIFICATIONS
-                ) == PackageManager.PERMISSION_GRANTED
-                if (!granted) {
-                    askedNotifPerm = true
-                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        val canPostNotifications = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        if (prefs.lowStockNotificationsEnabled && canPostNotifications) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    inventoryMonitorScheduler.schedulePeriodicMonitor(
+                        businessId = biz.id,
+                        businessName = biz.name,
+                        thresholdOverride = prefs.lowStockThresholdOverride
+                    )
                 }
             }
-            inventoryMonitorScheduler.schedulePeriodicMonitor(
-                businessId = biz.id,
-                businessName = biz.name,
-                thresholdOverride = prefs.lowStockThresholdOverride
-            )
         } else {
-            inventoryMonitorScheduler.cancelMonitor(biz.id)
+            withContext(Dispatchers.IO) {
+                runCatching { inventoryMonitorScheduler.cancelMonitor(biz.id) }
+            }
         }
     }
 
@@ -330,6 +382,7 @@ fun PosAppScaffold(
     }
 
     fun labelFor(dest: PosNavDestination): String = when (dest) {
+        PosNavDestination.PLATFORM_ADMIN -> if (state.language == "sw") "Utawala Mkuu" else "Admin Console"
         PosNavDestination.HOME -> "Home"
         PosNavDestination.DASHBOARD -> state.strings.dashboard
         PosNavDestination.MENU -> "Menu"
@@ -339,11 +392,15 @@ fun PosAppScaffold(
         PosNavDestination.ONLINE_STORE -> state.strings.onlineStore
         PosNavDestination.INVENTORY -> state.strings.inventory
         PosNavDestination.SERVICE_ORDERS -> if (state.language == "sw") "Oda za Huduma" else "Service Orders"
+        PosNavDestination.STATIONERY_STUDIO -> if (state.language == "sw") "Kituo cha Stationary" else "Stationery Hub"
+        PosNavDestination.PAPER_MANAGEMENT -> if (state.language == "sw") "Karatasi & Rimu" else "Paper & Reams"
         PosNavDestination.CRM_SUPPLY -> state.strings.contacts
         PosNavDestination.QHSE_CENTER -> if (state.language == "sw") "QHSE na Usalama" else "QHSE & Safety"
         PosNavDestination.FINANCE -> state.strings.finance
+        PosNavDestination.TREASURY -> if (state.language == "sw") "Hazina & Kodi 30d" else "Treasury & Audit"
         PosNavDestination.EXPENSE_TEMPLATES -> if (state.language == "sw") "Template za Matumizi" else "Expense Templates"
         PosNavDestination.REPORTS -> state.strings.reports
+        PosNavDestination.PULSE_STUDIO -> if (state.language == "sw") "Mdundo wa Biashara" else "Pulse Studio"
         PosNavDestination.SETTINGS -> state.strings.settings
         PosNavDestination.INVOICE_TEMPLATES -> if (state.language == "sw") "Muundo wa Ankara" else "Invoice Themes"
         else -> dest.shortTitle
@@ -355,9 +412,22 @@ fun PosAppScaffold(
         val param = parts.getOrNull(1)
         if (base == "REPORTS") requestedReportKey = param
         if (base == "FINANCE") {
-            requestedFinanceTab = if (param?.equals("EXPENSES", ignoreCase = true) == true) 1 else 0
+            val financeSection = param?.uppercase()
+            requestedFinanceTab = when (financeSection) {
+                "EXPENSES" -> 1
+                "PAYMENTS", "PAYMENT_IN", "PAYMENT_OUT" -> 2
+                else -> 0
+            }
+            requestedPaymentDirection = when (financeSection) {
+                "PAYMENT_IN" -> "IN"
+                "PAYMENT_OUT" -> "OUT"
+                else -> null
+            }
         }
         activeDest = when (base) {
+            "PLATFORM_ADMIN", "SUPER_ADMIN", "ADMIN_CONSOLE" -> {
+                if (state.isPlatformAdmin) PosNavDestination.PLATFORM_ADMIN else PosNavDestination.DASHBOARD
+            }
             "HOME" -> PosNavDestination.HOME
             "DASHBOARD" -> PosNavDestination.DASHBOARD
             "MENU" -> PosNavDestination.MENU
@@ -369,18 +439,24 @@ fun PosAppScaffold(
             "ONLINE_STORE", "STORE" -> PosNavDestination.ONLINE_STORE
             "INVENTORY", "ITEMS" -> PosNavDestination.INVENTORY
             "SERVICE_ORDERS", "PRINT_ORDERS", "SERVICE_JOBS" -> PosNavDestination.SERVICE_ORDERS
+            "STATIONERY_STUDIO", "STATIONERY_HUB", "STATIONERY" -> PosNavDestination.STATIONERY_STUDIO
+            "PAPER_MANAGEMENT", "PAPER", "REAMS", "PAPER_USAGE" -> PosNavDestination.PAPER_MANAGEMENT
             "OPERATIONS_HUB" -> PosNavDestination.OPERATIONS_HUB
             "QHSE_CENTER", "FIELD_SAFETY" -> PosNavDestination.QHSE_CENTER
             "CRM_SUPPLY" -> PosNavDestination.CRM_SUPPLY
             "FINANCE" -> PosNavDestination.FINANCE
+            "TREASURY", "RUNWAY", "CASHFLOW_AUDIT" -> PosNavDestination.TREASURY
             "EXPENSE_TEMPLATES", "EXPENSE_BULK" -> PosNavDestination.EXPENSE_TEMPLATES
             "REPORTS" -> PosNavDestination.REPORTS
             "INTELLIGENCE" -> PosNavDestination.INTELLIGENCE
+            "PULSE_STUDIO", "SMART_PULSE", "GOALS" -> PosNavDestination.PULSE_STUDIO
             "DIGITAL_TWIN" -> PosNavDestination.DIGITAL_TWIN
             "PROFIT_PROTECTION" -> PosNavDestination.PROFIT_PROTECTION
             "COMMAND_CENTER" -> PosNavDestination.COMMAND_CENTER
             "HEALTH_SCORE", "MARKETPLACE", "HEALTH_MARKET" -> PosNavDestination.HEALTH_MARKET
             "IDENTITY_HUB" -> PosNavDestination.IDENTITY_HUB
+            "CREATIVE_STUDIO", "UNIVERSAL_CREATIVE_STUDIO" -> PosNavDestination.CREATIVE_STUDIO
+            "CERTIFICATE_STUDIO", "CERTIFICATES" -> PosNavDestination.CERTIFICATE_STUDIO
             "AUTOMATION", "N8N" -> PosNavDestination.AUTOMATION
             "SETTINGS" -> PosNavDestination.SETTINGS
             "INVOICE_TEMPLATES", "TEMPLATES", "INVOICE_THEMES" -> PosNavDestination.INVOICE_TEMPLATES
@@ -553,7 +629,13 @@ fun PosAppScaffold(
             ModalDrawerSheet {
                 GroupedNavigationSidebar(
                     activeDest = activeDest,
+                    isPlatformAdmin = state.isPlatformAdmin,
                     labelFor = ::labelFor,
+                    language = state.language,
+                    workspaceName = state.activeBusiness?.name ?: "Universal POS",
+                    branchName = state.activeBranch?.name.orEmpty(),
+                    workspaceLogoBase64 = state.activeBusiness?.logoBase64.orEmpty(),
+                    workspaceLogoUrl = state.activeBusiness?.logoUrl.orEmpty(),
                     onSelect = { dest ->
                         activeDest = dest
                         scope.launch { drawerState.close() }
@@ -638,7 +720,7 @@ fun PosAppScaffold(
                                 shape = RoundedCornerShape(12.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant,
                                 border = BorderStroke(1.dp, posColors.border),
-                                modifier = Modifier.testTag("workspace_switcher_button")
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("workspace_switcher_button")
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -686,16 +768,24 @@ fun PosAppScaffold(
                                 onDismissRequest = { showWorkspaceMenu = false }
                             ) {
                                 Text(
-                                    text = "BUSINESSES",
+                                    text = if (state.isPlatformAdmin) {
+                                        "ALL PLATFORM BUSINESSES (${state.businesses.size})"
+                                    } else {
+                                        "BUSINESSES"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = posColors.mutedText,
                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                                 )
+                                val currentUid = state.userProfile?.userId.orEmpty()
                                 state.businesses.forEach { b ->
+                                    val roleTag = if (state.isPlatformAdmin) {
+                                        if (b.ownerId == currentUid || currentUid in b.memberUids) " · Yours" else " · Tenant"
+                                    } else ""
                                     DropdownMenuItem(
                                         text = {
                                             Text(
-                                                "${b.name} (${b.currency})",
+                                                "${b.name} (${b.currency})$roleTag",
                                                 fontWeight = if (b.id == state.activeBusiness?.id) FontWeight.Bold else FontWeight.Normal
                                             )
                                         },
@@ -734,21 +824,80 @@ fun PosAppScaffold(
                         }
                     },
                     actions = {
-                        IconButton(
+                        if (state.isPlatformAdmin) {
+                            val onAdminScreen = activeDest == PosNavDestination.PLATFORM_ADMIN
+                            Surface(
+                                onClick = { activeDest = PosNavDestination.PLATFORM_ADMIN },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (onAdminScreen) {
+                                    MaterialTheme.colorScheme.tertiary
+                                } else {
+                                    MaterialTheme.colorScheme.tertiaryContainer
+                                },
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("admin_console_header_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.AdminPanelSettings,
+                                        contentDescription = "Super Admin Console",
+                                        tint = if (onAdminScreen) {
+                                            MaterialTheme.colorScheme.onTertiary
+                                        } else {
+                                            MaterialTheme.colorScheme.onTertiaryContainer
+                                        },
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "ADMIN",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (onAdminScreen) {
+                                            MaterialTheme.colorScheme.onTertiary
+                                        } else {
+                                            MaterialTheme.colorScheme.onTertiaryContainer
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        Surface(
                             onClick = { showSearchDialog = true },
-                            modifier = Modifier.testTag("global_search_button")
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("global_search_button")
                         ) {
-                            Icon(Icons.Filled.Search, contentDescription = "Global command search")
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.Search,
+                                    contentDescription = "Global Go-To command search",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Go",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
                         }
                         Surface(
                             onClick = { showNotificationsDialog = true },
-                            shape = RoundedCornerShape(8.dp),
+                            shape = RoundedCornerShape(10.dp),
                             color = if (state.notifications.any { it.severity == NotificationSeverity.CRITICAL }) {
                                 posColors.dangerContainer
                             } else {
                                 MaterialTheme.colorScheme.surface
                             },
-                            modifier = Modifier.testTag("notifications_button")
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("notifications_button")
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
@@ -851,15 +1000,6 @@ fun PosAppScaffold(
                                     },
                                     modifier = Modifier.testTag("theme_toggle_button")
                                 )
-                                DropdownMenuItem(
-                                    text = { Text("What's New") },
-                                    leadingIcon = { Icon(Icons.Filled.NewReleases, contentDescription = null) },
-                                    onClick = {
-                                        showHeaderMoreMenu = false
-                                        showWhatsNewDialog = true
-                                    },
-                                    modifier = Modifier.testTag("whats_new_menu_button")
-                                )
                                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                                 DropdownMenuItem(
                                     text = {
@@ -929,6 +1069,127 @@ fun PosAppScaffold(
                                         }
                                     )
                 }
+                if (state.isInspectingExternalTenant) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        modifier = Modifier.fillMaxWidth().testTag("admin_inspection_mode_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.AdminPanelSettings,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (state.language == "sw") {
+                                        "UKAGUZI WA ADMIN · ${state.activeBusiness?.name.orEmpty()}"
+                                    } else {
+                                        "ADMIN INSPECTION MODE · ${state.activeBusiness?.name.orEmpty()}"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            TextButton(
+                                onClick = { viewModel.returnToOwnWorkspace() },
+                                modifier = Modifier.testTag("admin_return_workspace_button")
+                            ) {
+                                Text(
+                                    text = if (state.language == "sw") "Rudi Yangu" else "My Workspace",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        }
+                    }
+                }
+                val manifestRelease = state.androidRelease
+                val hasManifestUpdate = manifestRelease?.isNewerThan(BuildConfig.VERSION_CODE) == true
+                val hasPlayUpdate = playUpdateStatus.isPlayUpdateAvailable || playUpdateStatus.isDownloadedReadyToInstall
+                val availableVersionCode = maxOf(
+                    manifestRelease?.latestVersionCode ?: 0L,
+                    playUpdateStatus.availableVersionCode.toLong()
+                )
+                val forceRequired = manifestRelease?.isBelowMinimum(BuildConfig.VERSION_CODE) == true
+                AnimatedVisibility(
+                    visible = (hasManifestUpdate || hasPlayUpdate) && (forceRequired || availableVersionCode > dismissedUpdateVersion)
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.fillMaxWidth().testTag("app_update_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.SystemUpdate,
+                                contentDescription = if (state.language == "sw") "Sasisho jipya linapatikana" else "New version available",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            val verName = manifestRelease?.latestVersionName?.takeIf { it.isNotBlank() }
+                            Text(
+                                text = when {
+                                    playUpdateStatus.isDownloadedReadyToInstall ->
+                                        if (state.language == "sw") "Sasisho liko tayari · Anzisha upya" else "Update downloaded · Restart to install"
+                                    verName != null ->
+                                        if (state.language == "sw") "Toleo jipya v$verName linapatikana" else "New update v$verName available"
+                                    else ->
+                                        if (state.language == "sw") "Toleo jipya linapatikana" else "New app update available"
+                                },
+                                modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            TextButton(
+                                onClick = {
+                                    AppUpdateCoordinator.triggerUpdateAction(
+                                        context = context,
+                                        releaseInfo = manifestRelease,
+                                        playStatus = playUpdateStatus,
+                                        playUpdateLauncher = playUpdateLauncher,
+                                        onStatusMessage = viewModel::notify
+                                    )
+                                },
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("app_update_banner_button")
+                            ) {
+                                Text(
+                                    text = if (state.language == "sw") "Sasisha" else "Update",
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            if (!forceRequired) {
+                                IconButton(
+                                    onClick = { dismissedUpdateVersion = availableVersionCode },
+                                    modifier = Modifier.minimumInteractiveComponentSize().testTag("app_update_dismiss_button")
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Close,
+                                        contentDescription = if (state.language == "sw") "Funga arifa ya sasisho" else "Dismiss update banner",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 HorizontalDivider(color = posColors.border)
                 }
             },
@@ -963,6 +1224,16 @@ fun PosAppScaffold(
                                 ) {
                                     primaryBottomTabs.forEach { dest ->
                                         val selected = activeDest == dest
+                                        val pillWidth by animateDpAsState(
+                                            targetValue = if (selected) 48.dp else 32.dp,
+                                            animationSpec = tween(durationMillis = 200),
+                                            label = "bottom_tab_pill_width"
+                                        )
+                                        val pillColor by animateColorAsState(
+                                            targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f) else Color.Transparent,
+                                            animationSpec = tween(durationMillis = 200),
+                                            label = "bottom_tab_pill_color"
+                                        )
                                         Column(
                                             modifier = Modifier
                                                 .weight(1f)
@@ -980,9 +1251,9 @@ fun PosAppScaffold(
                                         ) {
                                             Box(
                                                 modifier = Modifier
-                                                    .size(width = 38.dp, height = 26.dp)
+                                                    .size(width = pillWidth, height = 26.dp)
                                                     .background(
-                                                        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f) else Color.Transparent,
+                                                        color = pillColor,
                                                         shape = RoundedCornerShape(14.dp)
                                                     ),
                                                 contentAlignment = Alignment.Center
@@ -1043,7 +1314,13 @@ fun PosAppScaffold(
                     if (isWide) {
                         GroupedNavigationSidebar(
                             activeDest = activeDest,
+                            isPlatformAdmin = state.isPlatformAdmin,
                             labelFor = ::labelFor,
+                            language = state.language,
+                            workspaceName = state.activeBusiness?.name ?: "Universal POS",
+                            branchName = state.activeBranch?.name.orEmpty(),
+                            workspaceLogoBase64 = state.activeBusiness?.logoBase64.orEmpty(),
+                            workspaceLogoUrl = state.activeBusiness?.logoUrl.orEmpty(),
                             onSelect = { activeDest = it },
                             modifier = Modifier.width(224.dp).fillMaxHeight()
                         )
@@ -1057,6 +1334,11 @@ fun PosAppScaffold(
 
                     Box(modifier = Modifier.weight(1f).fillMaxSize()) {
                         when (activeDest) {
+                            PosNavDestination.PLATFORM_ADMIN -> PlatformAdminScreen(
+                                state = state,
+                                viewModel = viewModel,
+                                onOpenWorkspaceDashboard = { activeDest = PosNavDestination.DASHBOARD }
+                            )
                             PosNavDestination.HOME -> HomeTransactionsScreen(
                                 state = state,
                                 suiteState = suiteState,
@@ -1068,21 +1350,43 @@ fun PosAppScaffold(
                             )
                             PosNavDestination.DASHBOARD -> DashboardScreen(
                                 state = state,
+                                engineState = engineState,
                                 suiteState = suiteState,
+                                prefs = prefs,
                                 hasInternet = hasInternet,
                                 onNavigateToPos = { activeDest = PosNavDestination.POS },
                                 onNavigateToInventory = { activeDest = PosNavDestination.INVENTORY },
                                 onViewReceipt = { viewModel.showReceiptPreview(it) },
                                 onOpenQrScanner = launchGlobalScanner,
                                 onNavigateRoute = ::navigateByRouteName,
-                                onRefreshDashboard = { viewModel.refreshDashboardFromFirestore() }
+                                onRefreshDashboard = { viewModel.refreshDashboardFromFirestore() },
+                                onMarkAnnouncementRead = { viewModel.markGlobalAnnouncementRead(it) },
+                                onCreatePurchaseOrder = { recommendation ->
+                                    val product = state.products.firstOrNull { it.id == recommendation.productId }
+                                    val supplier = state.suppliers.firstOrNull {
+                                        it.id == recommendation.recommendedSupplierId
+                                    }
+                                    if (product != null && supplier != null) {
+                                        viewModel.createPurchaseOrder(
+                                            supplier = supplier,
+                                            product = product,
+                                            qty = recommendation.suggestedOrderQty,
+                                            unitCostMinor = recommendation.estimatedUnitCostMinor,
+                                            paidMinor = 0L,
+                                            invoiceNumber = "AUTO-${recommendation.sku.take(6)}",
+                                            receiveImmediately = false,
+                                            targetBranchId = recommendation.branchId
+                                        )
+                                    } else {
+                                        navigateByRouteName("OPERATIONS_HUB")
+                                    }
+                                }
                             )
                             PosNavDestination.MENU -> MenuHubScreen(
                                 state = state,
                                 unreadNotifications = state.notifications.size + suiteState.appNotifications.count { !it.isRead },
                                 onNavigateRoute = ::navigateByRouteName,
-                                onOpenNotifications = { showNotificationsDialog = true },
-                                onOpenWhatsNew = { showWhatsNewDialog = true }
+                                onOpenNotifications = { showNotificationsDialog = true }
                             )
                             PosNavDestination.DESKTOP_APP -> DesktopAppScreen(
                                 state = state,
@@ -1127,7 +1431,27 @@ fun PosAppScaffold(
                                 currency = state.activeBusiness?.currency ?: "TZS",
                                 onCreateOrder = viewModel::createServiceOrder,
                                 onUpdateStatus = viewModel::updateServiceOrderStatus,
-                                onOpenServiceCatalog = { activeDest = PosNavDestination.INVENTORY }
+                                onOpenServiceCatalog = { activeDest = PosNavDestination.INVENTORY },
+                                paperProducts = paperState.products,
+                                onRecordOrderPaper = viewModel::recordPaperForServiceOrder,
+                                onOpenPaperManagement = { activeDest = PosNavDestination.PAPER_MANAGEMENT }
+                            )
+                            PosNavDestination.STATIONERY_STUDIO -> StationeryHubScreen(
+                                posState = state,
+                                serviceOrders = serviceOrders,
+                                paperViewModel = paperViewModel,
+                                onSaveServicePreset = viewModel::saveProduct,
+                                onCreateServiceOrder = viewModel::createServiceOrder,
+                                onAddKitToCart = { items ->
+                                    items.forEach { (product, qty) -> viewModel.addProductQtyToCart(product, qty) }
+                                    activeDest = PosNavDestination.POS
+                                },
+                                onNotify = viewModel::notify,
+                                onNavigateRoute = ::navigateByRouteName
+                            )
+                            PosNavDestination.PAPER_MANAGEMENT -> PaperManagementScreen(
+                                posState = state,
+                                viewModel = paperViewModel
                             )
                             PosNavDestination.INVENTORY -> InventoryScreen(
                                 state = state,
@@ -1139,8 +1463,10 @@ fun PosAppScaffold(
                             PosNavDestination.OPERATIONS_HUB -> OperationsHubScreen(
                                 posState = state,
                                 engineState = engineState,
+                                erpState = erpState,
                                 viewModel = viewModel,
-                                engineDelegate = viewModel.engines
+                                engineDelegate = viewModel.engines,
+                                erpDelegate = viewModel.erp
                             )
                             PosNavDestination.QHSE_CENTER -> QhseCenterScreen(
                                 posState = state,
@@ -1153,7 +1479,29 @@ fun PosAppScaffold(
                                 state = state,
                                 viewModel = viewModel,
                                 initialTab = requestedFinanceTab,
+                                initialPaymentDirection = requestedPaymentDirection,
+                                onPaymentDirectionConsumed = { requestedPaymentDirection = null },
                                 onOpenExpenseTemplates = { activeDest = PosNavDestination.EXPENSE_TEMPLATES }
+                            )
+                            PosNavDestination.TREASURY -> TreasuryCommandScreen(
+                                state = state,
+                                suiteState = suiteState,
+                                onCollectCustomerPayment = { cust, amtMinor, method, notes ->
+                                    viewModel.suite.recordPartyPayment(
+                                        direction = "IN",
+                                        partyType = "CUSTOMER",
+                                        partyId = cust.id,
+                                        partyName = cust.name,
+                                        amountMinor = amtMinor,
+                                        method = method,
+                                        notes = notes
+                                    )
+                                },
+                                onAddDeadStockToPos = { prod ->
+                                    viewModel.addProductToCart(prod)
+                                    activeDest = PosNavDestination.POS
+                                },
+                                onNavigateRoute = ::navigateByRouteName
                             )
                             PosNavDestination.EXPENSE_TEMPLATES -> ExpenseTemplateStudioScreen(
                                 state = state,
@@ -1177,6 +1525,12 @@ fun PosAppScaffold(
                                 engineState = engineState,
                                 engineDelegate = viewModel.engines,
                                 bankAccounts = suiteState.bankAccounts
+                            )
+                            PosNavDestination.PULSE_STUDIO -> PulseStudioScreen(
+                                state = state,
+                                prefs = prefs,
+                                prefsStore = prefsStore,
+                                onNavigateToPos = { activeDest = PosNavDestination.POS }
                             )
                             PosNavDestination.DIGITAL_TWIN -> DigitalTwinScreen(
                                 posState = state,
@@ -1208,6 +1562,8 @@ fun PosAppScaffold(
                                 engineState = engineState,
                                 engineDelegate = viewModel.engines
                             )
+                            PosNavDestination.CREATIVE_STUDIO -> UniversalCreativeStudioScreen(state = state)
+                            PosNavDestination.CERTIFICATE_STUDIO -> CertificateStudioScreen(state = state)
                             PosNavDestination.IDENTITY_HUB -> IdentityHubScreen(
                                 posState = state,
                                 engineState = engineState,
@@ -1226,7 +1582,10 @@ fun PosAppScaffold(
                                 prefs = prefs,
                                 prefsStore = prefsStore,
                                 onOpenAbout = { activeDest = PosNavDestination.ABOUT },
-                                onOpenInvoiceTemplates = { activeDest = PosNavDestination.INVOICE_TEMPLATES }
+                                onOpenInvoiceTemplates = { activeDest = PosNavDestination.INVOICE_TEMPLATES },
+                                onOpenCreativeStudio = { activeDest = PosNavDestination.CREATIVE_STUDIO },
+                                onOpenCertificateStudio = { activeDest = PosNavDestination.CERTIFICATE_STUDIO },
+                                onOpenBusinessProfile = { activeDest = PosNavDestination.BUSINESS_PROFILE }
                             )
                             PosNavDestination.INVOICE_TEMPLATES -> InvoiceTemplateSelectionScreen(
                                 state = state,
@@ -1236,7 +1595,36 @@ fun PosAppScaffold(
                             )
                             PosNavDestination.ABOUT -> AboutScreen(
                                 deviceSessionId = prefs.deviceSessionId,
-                                preferredPrinterName = prefs.preferredPrinterName
+                                preferredPrinterName = prefs.preferredPrinterName,
+                                androidRelease = state.androidRelease,
+                                isPlayUpdateAvailable = playUpdateStatus.isPlayUpdateAvailable,
+                                isPlayUpdateDownloaded = playUpdateStatus.isDownloadedReadyToInstall,
+                                isSwahili = state.language == "sw",
+                                onTriggerUpdate = {
+                                    AppUpdateCoordinator.triggerUpdateAction(
+                                        context = context,
+                                        releaseInfo = state.androidRelease,
+                                        playStatus = playUpdateStatus,
+                                        playUpdateLauncher = playUpdateLauncher,
+                                        onStatusMessage = viewModel::notify
+                                    )
+                                },
+                                onCheckUpdate = {
+                                    scope.launch {
+                                        playUpdateStatus = AppUpdateCoordinator.queryPlayUpdateStatus(context)
+                                        val newer = state.androidRelease?.isNewerThan(BuildConfig.VERSION_CODE) == true ||
+                                            playUpdateStatus.isPlayUpdateAvailable
+                                        if (!newer) {
+                                            viewModel.notify(
+                                                if (state.language == "sw") {
+                                                    "Una toleo la hivi karibuni (v${BuildConfig.VERSION_NAME})."
+                                                } else {
+                                                    "You're on the latest version (v${BuildConfig.VERSION_NAME})."
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
                             )
                         }
                     }
@@ -1256,6 +1644,7 @@ fun PosAppScaffold(
             prefsStore = prefsStore,
             onDismiss = { viewModel.dismissLastReceipt() },
             pendingSyncCount = totalPendingSync,
+            isSwahili = state.language == "sw",
             onNewSale = {
                 viewModel.dismissLastReceipt()
                 activeDest = PosNavDestination.POS
@@ -1280,6 +1669,7 @@ fun PosAppScaffold(
             onJumpToRoute = ::navigateByRouteName,
             onAddProductToCart = { viewModel.addProductToCart(it) },
             onOpenScanner = launchGlobalScanner,
+            onShowReceipt = { viewModel.showReceiptPreview(it) },
             onDismiss = { showSearchDialog = false }
         )
     }
@@ -1328,6 +1718,7 @@ fun PosAppScaffold(
             outboxEvents = engineState.outboxEvents,
             onToggleOffline = { viewModel.toggleOfflineMode(it) },
             onSyncNow = { viewModel.syncOfflineQueueNow() },
+            onRetryExpense = { viewModel.retryOfflineExpense(it) },
             onRetryQueueItem = { viewModel.requeueOfflineSale(it) },
             onDismissQueueItem = { viewModel.dismissOfflineQueueItem(it) },
             onDismiss = { showSyncQueueDialog = false }
@@ -1444,45 +1835,43 @@ fun PosAppScaffold(
             }
         )
     }
-
-    if (showWhatsNewDialog) {
-        AlertDialog(
-            onDismissRequest = { showWhatsNewDialog = false },
-            title = { Text("What's New in Universal POS") },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("• Home Transactions Feed with Sale, Purchase, Expense & Overdue badges", style = MaterialTheme.typography.bodySmall)
-                    Text("• Dashboard with You'll Get / You'll Give cards, MoM growth & Expense breakdown", style = MaterialTheme.typography.bodySmall)
-                    Text("• Per-transaction Tax toggle, Additional Charges, Round-Off & Save & New", style = MaterialTheme.typography.bodySmall)
-                    Text("• Primary + Secondary item units, Service items & Custom item fields", style = MaterialTheme.typography.bodySmall)
-                    Text("• Party-wise item rates, Party Statements, Invites & Party-to-Party transfers", style = MaterialTheme.typography.bodySmall)
-                    Text("• Bank Reconciliation, Loan EMI schedules & Multi-Invoice Payment allocation", style = MaterialTheme.typography.bodySmall)
-                    Text("• 4 Core RBAC Presets + 14 Granular Roles & Workspace Sync ID pairing", style = MaterialTheme.typography.bodySmall)
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showWhatsNewDialog = false }) { Text("Got It") }
-            }
-        )
-    }
     }
 }
 
 @Composable
 private fun GroupedNavigationSidebar(
     activeDest: PosNavDestination,
+    isPlatformAdmin: Boolean,
     labelFor: (PosNavDestination) -> String,
+    language: String,
+    workspaceName: String,
+    branchName: String,
+    workspaceLogoBase64: String,
+    workspaceLogoUrl: String,
     onSelect: (PosNavDestination) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val posColors = LocalPosColors.current
-    var expandedGroups by remember(activeDest.group) {
+    var navigationSearch by remember { mutableStateOf("") }
+    val normalizedSearch = navigationSearch.trim()
+    var expandedGroups by remember(activeDest.group, isPlatformAdmin) {
         mutableStateOf(
             NavGroup.entries.associateWith { group ->
-                group == NavGroup.WORKSPACE || group == activeDest.group
+                group == NavGroup.ADMIN || group == NavGroup.WORKSPACE || group == activeDest.group
             }
         )
     }
+    val visibleGroups = NavGroup.entries
+        .filter { it != NavGroup.ADMIN || isPlatformAdmin }
+        .mapNotNull { group ->
+            val items = PosNavDestination.entries.filter { destination ->
+                destination.group == group &&
+                    (normalizedSearch.isBlank() ||
+                        labelFor(destination).contains(normalizedSearch, ignoreCase = true) ||
+                        destination.shortTitle.contains(normalizedSearch, ignoreCase = true))
+            }
+            group.takeIf { items.isNotEmpty() }?.let { it to items }
+        }
     Column(
         modifier = modifier
             .background(MaterialTheme.colorScheme.surface)
@@ -1492,7 +1881,7 @@ private fun GroupedNavigationSidebar(
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
                 text = "UNIVERSAL POS",
@@ -1500,29 +1889,101 @@ private fun GroupedNavigationSidebar(
                 fontWeight = FontWeight.ExtraBold,
                 color = MaterialTheme.colorScheme.onSurface
             )
-            Text(
-                text = "BUSINESS WORKSPACE",
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                color = posColors.mutedText
-            )
+            Surface(
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant
+            ) {
+                Row(
+                    modifier = Modifier.padding(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    BusinessLogoBadge(
+                        logoBase64 = workspaceLogoBase64,
+                        logoUrl = workspaceLogoUrl,
+                        businessName = workspaceName,
+                        sizeDp = 38.dp
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            workspaceName,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            branchName.ifBlank { if (language == "sw") "Hakuna tawi" else "No branch selected" },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+            if (isPlatformAdmin) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                    modifier = Modifier.testTag("drawer_super_admin_badge")
+                ) {
+                    Text(
+                        text = "SUPER ADMIN MODE",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
         }
         HorizontalDivider(color = posColors.border, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
-        NavGroup.entries.forEach { group ->
-            val items = PosNavDestination.entries.filter { it.group == group }
-            if (items.isNotEmpty()) {
-                val isExpanded = expandedGroups[group] ?: true
+        OutlinedTextField(
+            value = navigationSearch,
+            onValueChange = { navigationSearch = it },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp).testTag("navigation_drawer_search"),
+            singleLine = true,
+            label = { Text(if (language == "sw") "Tafuta sehemu" else "Search navigation") },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            trailingIcon = {
+                if (navigationSearch.isNotBlank()) {
+                    IconButton(onClick = { navigationSearch = "" }) {
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = if (language == "sw") "Futa utafutaji" else "Clear search"
+                        )
+                    }
+                }
+            }
+        )
+        if (normalizedSearch.isNotBlank() && visibleGroups.isEmpty()) {
+            Text(
+                if (language == "sw") "Hakuna sehemu iliyopatikana." else "No matching destinations.",
+                style = MaterialTheme.typography.bodySmall,
+                color = posColors.mutedText,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp).testTag("navigation_drawer_empty")
+            )
+        }
+        visibleGroups.forEach { (group, items) ->
+                val isExpanded = normalizedSearch.isNotBlank() || (expandedGroups[group] ?: true)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
-                        .clickable { expandedGroups = expandedGroups + (group to !isExpanded) }
+                        .clickable(enabled = normalizedSearch.isBlank(), role = Role.Button) {
+                            expandedGroups = expandedGroups + (group to !isExpanded)
+                        }
                         .testTag("nav_group_${group.name.lowercase()}"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = group.title,
+                        text = group.localizedTitle(language),
                         style = MaterialTheme.typography.labelSmall,
                         color = if (items.any { it == activeDest }) MaterialTheme.colorScheme.primary else posColors.mutedText,
                         fontWeight = FontWeight.Bold,
@@ -1530,7 +1991,11 @@ private fun GroupedNavigationSidebar(
                     )
                     Icon(
                         imageVector = if (isExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                        contentDescription = if (isExpanded) "Collapse ${group.title}" else "Expand ${group.title}",
+                        contentDescription = if (language == "sw") {
+                            if (isExpanded) "Funga ${group.localizedTitle(language)}" else "Panua ${group.localizedTitle(language)}"
+                        } else {
+                            if (isExpanded) "Collapse ${group.localizedTitle(language)}" else "Expand ${group.localizedTitle(language)}"
+                        },
                         tint = posColors.mutedText,
                         modifier = Modifier.padding(end = 6.dp).size(18.dp)
                     )
@@ -1538,19 +2003,27 @@ private fun GroupedNavigationSidebar(
                 if (isExpanded) items.forEach { dest ->
                     val selected = activeDest == dest
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(12.dp),
                         color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                        border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)) else null,
+                        border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)) else null,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onSelect(dest) }
+                            .selectable(selected = selected, onClick = { onSelect(dest) }, role = Role.Button)
+                            .heightIn(min = 48.dp)
                             .testTag("nav_dest_${dest.name}")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .height(24.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
+                            )
                             Icon(
                                 imageVector = dest.icon,
                                 contentDescription = labelFor(dest),
@@ -1566,7 +2039,6 @@ private fun GroupedNavigationSidebar(
                         }
                     }
                 }
-            }
         }
     }
 }
@@ -1577,13 +2049,43 @@ private fun SyncAndOutboxDialog(
     outboxEvents: List<space.altavox.data.local.OutboxEventEntity>,
     onToggleOffline: (Boolean) -> Unit,
     onSyncNow: () -> Unit,
+    onRetryExpense: (String) -> Unit,
     onRetryQueueItem: (String) -> Unit,
     onDismissQueueItem: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     var syncTab by remember { mutableIntStateOf(0) }
+    var failedQueueItemToClear by remember { mutableStateOf<String?>(null) }
+    var outboxEventToReplay by remember { mutableStateOf<space.altavox.data.local.OutboxEventEntity?>(null) }
+    val automationViewModel: AutomationViewModel = hiltViewModel()
     val posColors = LocalPosColors.current
     val currency = state.activeBusiness?.currency ?: "TZS"
+    val canManageAutomation = RolePermissionMatrix.hasPermission(
+        state.activeMember,
+        PosPermission.MANAGE_MARKETPLACE
+    )
+    val pendingOutboxEvents = remember(outboxEvents) {
+        outboxEvents.filter { it.status != "ACKED" }
+    }
+    val offlineExpensesByPriority = remember(state.offlineExpenses) {
+        state.offlineExpenses.sortedBy {
+            it.syncStatus == space.altavox.data.local.OfflineSyncStates.SYNCHRONIZED ||
+                it.syncStatus == space.altavox.data.local.OfflineSyncStates.VERIFIED
+        }
+    }
+    val offlineSalesByPriority = remember(state.offlineQueue) {
+        state.offlineQueue.sortedBy {
+            it.syncStatus == space.altavox.data.local.OfflineSyncStates.SYNCHRONIZED ||
+                it.syncStatus == space.altavox.data.local.OfflineSyncStates.VERIFIED
+        }
+    }
+    LaunchedEffect(state.activeBusiness?.id, state.activeBranch?.id, outboxEvents) {
+        automationViewModel.bindTenant(
+            state.activeBusiness?.id.orEmpty(),
+            state.activeBranch?.id.orEmpty(),
+            outboxEvents
+        )
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1599,23 +2101,52 @@ private fun SyncAndOutboxDialog(
                     Switch(checked = state.isOfflineMode, onCheckedChange = onToggleOffline)
                 }
                 TabRow(selectedTabIndex = syncTab) {
-                    val queueCount = state.offlineQueue.size + state.offlineExpenses.size
+                    val queueCount = offlineSalesByPriority.count {
+                        it.syncStatus != OfflineSyncStates.SYNCHRONIZED && it.syncStatus != OfflineSyncStates.VERIFIED
+                    } + if (state.hasPermission(PosPermission.ACCESS_FINANCIALS)) {
+                        offlineExpensesByPriority.count {
+                            it.syncStatus != OfflineSyncStates.SYNCHRONIZED && it.syncStatus != OfflineSyncStates.VERIFIED
+                        }
+                    } else 0
                     Tab(selected = syncTab == 0, onClick = { syncTab = 0 }, text = { Text("Queue ($queueCount)") })
-                    Tab(selected = syncTab == 1, onClick = { syncTab = 1 }, text = { Text("Outbox (${outboxEvents.size})") })
+                    Tab(
+                        selected = syncTab == 1,
+                        onClick = { syncTab = 1 },
+                        text = { Text("Outbox (${if (canManageAutomation) pendingOutboxEvents.size else 0})") }
+                    )
                 }
                 if (syncTab == 0) {
                     if (state.offlineQueue.isEmpty() && state.offlineExpenses.isEmpty()) {
                         Text("All offline sales & expenses are synchronized.", style = MaterialTheme.typography.bodySmall)
                     } else {
-                        state.offlineExpenses.take(6).forEach { exp ->
-                            Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text("${exp.expenseNumber} • Expense: ${exp.title}", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
-                                    Text("${MoneyFormatter.format(exp.amountMinor, currency)} • State: ${exp.syncStatus}", style = MaterialTheme.typography.labelSmall)
+                        if (state.hasPermission(PosPermission.ACCESS_FINANCIALS)) {
+                            offlineExpensesByPriority.take(6).forEach { exp ->
+                                Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
+                                    Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text("${exp.expenseNumber} • Expense: ${exp.title}", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+                                        Text("${MoneyFormatter.format(exp.amountMinor, currency)} • State: ${exp.syncStatus}", style = MaterialTheme.typography.labelSmall)
+                                        if (exp.lastError.isNotBlank()) {
+                                            Text(exp.lastError, style = MaterialTheme.typography.labelSmall, color = posColors.warning)
+                                        }
+                                        if (space.altavox.data.local.OfflineSyncStates.canManuallyRetryExpense(exp.syncStatus)) {
+                                            TextButton(
+                                                onClick = { onRetryExpense(exp.localId) },
+                                                enabled = !state.isOfflineMode && !state.isSyncingQueue,
+                                                modifier = Modifier.testTag("retry_offline_expense_${exp.localId}")
+                                            ) {
+                                                Text("Retry expense")
+                                            }
+                                        }
+                                    }
                                 }
                             }
+                        } else if (state.offlineExpenses.isNotEmpty()) {
+                            Text(
+                                "Expense recovery requires the ACCESS_FINANCIALS permission.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
                         }
-                        state.offlineQueue.take(12).forEach { q ->
+                        offlineSalesByPriority.take(12).forEach { q ->
                             Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text("${q.receiptNumber} • ${MoneyFormatter.format(q.totalMinor, currency)}", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
@@ -1623,8 +2154,15 @@ private fun SyncAndOutboxDialog(
                                     if (q.lastError.isNotBlank()) {
                                         Text(q.lastError, style = MaterialTheme.typography.labelSmall, color = posColors.warning)
                                     }
+                                    if (q.syncStatus == space.altavox.data.local.OfflineSyncStates.RECONCILIATION_REQUIRED) {
+                                        Text(
+                                            "Reconciliation required. Verify transaction, payment, stock, and server records before taking further action. This item is retained.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = posColors.warning
+                                        )
+                                    }
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        if (q.syncStatus != "SYNCHRONIZED") {
+                                        if (space.altavox.data.local.OfflineSyncStates.canManuallyRetrySale(q.syncStatus)) {
                                             TextButton(
                                                 onClick = { onRetryQueueItem(q.localId) },
                                                 modifier = Modifier.testTag("retry_offline_${q.localId}")
@@ -1632,12 +2170,18 @@ private fun SyncAndOutboxDialog(
                                                 Text("Retry")
                                             }
                                         }
-                                        if (q.syncStatus == "SYNCHRONIZED" || q.syncStatus == "RECONCILIATION_REQUIRED" || q.syncStatus == "FAILED") {
+                                        if (space.altavox.data.local.OfflineSyncStates.canDismissSale(q.syncStatus)) {
                                             TextButton(
-                                                onClick = { onDismissQueueItem(q.localId) },
+                                                onClick = {
+                                                    if (q.syncStatus == "FAILED") {
+                                                        failedQueueItemToClear = q.localId
+                                                    } else {
+                                                        onDismissQueueItem(q.localId)
+                                                    }
+                                                },
                                                 modifier = Modifier.testTag("dismiss_offline_${q.localId}")
                                             ) {
-                                                Text(if (q.syncStatus == "SYNCHRONIZED") "Clear" else "Acknowledge")
+                                                Text(if (q.syncStatus == "FAILED") "Remove" else "Clear")
                                             }
                                         }
                                     }
@@ -1646,14 +2190,30 @@ private fun SyncAndOutboxDialog(
                         }
                     }
                 } else {
-                    if (outboxEvents.isEmpty()) {
-                        Text("No local outbox events logged.", style = MaterialTheme.typography.bodySmall)
+                    if (!canManageAutomation) {
+                        Text(
+                            "Automation recovery requires the MANAGE_MARKETPLACE permission.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    } else if (pendingOutboxEvents.isEmpty()) {
+                        Text("No pending or failed automation events.", style = MaterialTheme.typography.bodySmall)
                     } else {
-                        outboxEvents.take(10).forEach { ev ->
+                        pendingOutboxEvents.take(12).forEach { ev ->
                             Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(8.dp)) {
                                     Text("${ev.eventType} • ${ev.status}", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
                                     Text("Corr: ${ev.correlationId} • v${ev.payloadVersion} • Retries: ${ev.retryCount}", style = MaterialTheme.typography.labelSmall)
+                                    if (ev.lastError.isNotBlank()) {
+                                        Text(ev.lastError, style = MaterialTheme.typography.labelSmall, color = posColors.warning)
+                                    }
+                                    if (OfflineSyncStates.canReplayOutbox(ev.status)) {
+                                        TextButton(
+                                            onClick = { outboxEventToReplay = ev },
+                                            modifier = Modifier.testTag("replay_outbox_${ev.id}")
+                                        ) {
+                                            Text("Review & replay")
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1662,14 +2222,72 @@ private fun SyncAndOutboxDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onSyncNow) {
+            TextButton(
+                onClick = {
+                    if (syncTab == 0) onSyncNow() else automationViewModel.flushOutbox(state.activeMember, state.isOfflineMode)
+                },
+                enabled = syncTab == 0 || canManageAutomation
+            ) {
                 Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("Sync Now")
+                Text(if (syncTab == 0) "Sync Now" else "Flush Outbox")
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Close") }
         }
     )
+
+    failedQueueItemToClear?.let { localId ->
+        AlertDialog(
+            onDismissRequest = { failedQueueItemToClear = null },
+            title = { Text("Remove failed offline sale?") },
+            text = {
+                Text("This permanently removes the failed sale from this device's recovery queue. It cannot be removed while reconciliation is required.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDismissQueueItem(localId)
+                        failedQueueItemToClear = null
+                    }
+                ) {
+                    Text("Remove")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { failedQueueItemToClear = null }) {
+                    Text("Keep")
+                }
+            }
+        )
+    }
+
+    outboxEventToReplay?.let { event ->
+        AlertDialog(
+            onDismissRequest = { outboxEventToReplay = null },
+            title = { Text("Replay failed business event?") },
+            text = {
+                Text(
+                    "${event.eventType} (${event.status}) will be sent again to the configured automation endpoint. " +
+                        "Confirm that the downstream workflow can safely process correlation ${event.correlationId}."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        automationViewModel.replayDeadLetter(state.activeMember, event.id)
+                        outboxEventToReplay = null
+                    }
+                ) {
+                    Text("Replay")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { outboxEventToReplay = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 }

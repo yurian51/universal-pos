@@ -17,7 +17,12 @@ internal enum class SettingsSection(
     SECURITY_DEVICES(5, "Security & Devices", setOf("security", "usalama", "printer", "print", "kichapishi", "printa", "device", "devices", "vifaa", "backup", "json", "excel", "xlsx", "csv", "import", "export", "nakala", "restore", "rejesha", "keystore", "session", "diagnostics", "scanner", "skana", "bluetooth", "nfc", "biometric", "account", "delete", "deletion", "password", "cash drawer", "sync", "synchronization", "offline queue")),
     INVOICE_TEMPLATES(6, "Invoice Templates", setOf("invoice", "invoices", "ankara", "template", "templates", "muundo", "receipt design", "receipt template", "paper width", "thermal", "a4", "risiti", "printer layout", "qr", "footer")),
     INTEGRATIONS(7, "Integrations", setOf("integration", "integrations", "miunganisho", "muunganisho", "provider", "mtoa huduma", "payment", "payments", "malipo", "payment gateway", "mpesa", "airtel money", "mixx", "yas", "halopesa", "azampesa", "vault", "credential reference", "connection status", "api")),
-    GENERAL(8, "General Preferences", setOf("general", "preferences", "language", "lugha", "theme", "appearance", "muonekano", "light", "dark", "system", "font", "date", "currency"));
+    GENERAL(8, "General Preferences", setOf("general", "preferences", "language", "lugha", "theme", "appearance", "muonekano", "light", "dark", "system", "font", "date", "currency")),
+    RECYCLE_BIN(9, "Recycle Bin", setOf("recycle bin", "recycle", "trash", "archived products", "restore product", "rejesha bidhaa")),
+    FINANCIAL_YEAR_CLOSE(10, "Financial Year Close", setOf("financial year", "year end", "closing", "close books", "funga mwaka", "mwaka wa fedha")),
+    DATA_VERIFICATION(11, "Data Verification", setOf("data verification", "verify data", "integrity", "reconciliation", "uhakiki wa data", "uhakiki", "makosa ya data")),
+    TALLY_XML_EXPORT(12, "Tally XML Export", setOf("tally", "xml export", "tally export", "journal export")),
+    DESIGN_IDENTITY(13, "Design & Identity", setOf("design", "identity", "branding", "brand", "template", "templates", "certificate", "certificates", "cheti", "vyeti", "business card", "business cards", "kadi ya biashara", "qr", "creative studio", "invoice design", "document design"));
 
     companion object {
         fun search(query: String): List<SettingsSection> {
@@ -25,17 +30,20 @@ internal enum class SettingsSection(
             if (normalized.isBlank()) return entries.toList()
             val queryTokens = normalized.split(Regex("\\s+")).filter { it.isNotBlank() }
             return entries.filter { section ->
-                val searchableFields = listOf(section.title.lowercase()) + section.keywords.map { it.lowercase() }
-                searchableFields.any { field ->
-                    field.split(Regex("\\s+")).any { word -> word.startsWith(normalized) }
-                } ||
-                    (queryTokens.isNotEmpty() && queryTokens.all { token ->
-                        searchableFields.any { field ->
-                            field.split(Regex("\\s+")).any { word ->
-                                word.startsWith(token) || (word.length >= 3 && token.startsWith(word))
-                            }
+                val searchableFields = (listOf(section.title) + section.keywords)
+                    .map { it.lowercase().trim() }
+                    .toSet()
+                if (searchableFields.any { field ->
+                        field == normalized || (queryTokens.size > 1 && field.contains(normalized))
+                    }
+                ) return@filter true
+                queryTokens.isNotEmpty() && queryTokens.all { token ->
+                    searchableFields.any { field ->
+                        field == token || field.split(Regex("\\s+")).any { word ->
+                            word.startsWith(token) || (word.length >= 3 && token.startsWith(word))
                         }
-                    })
+                    }
+                }
             }
         }
     }

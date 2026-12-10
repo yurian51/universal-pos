@@ -13,14 +13,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
@@ -85,6 +91,7 @@ import space.altavox.ui.export.InvoiceShareFormat
 import space.altavox.ui.export.ReceiptAndExportHelper
 import space.altavox.ui.export.UniversalInvoiceTemplateStyle
 import space.altavox.ui.hardware.rememberSeamlessReceiptPrinter
+import space.altavox.ui.theme.JetBrainsMonoFamily
 import space.altavox.ui.theme.LocalPosColors
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -267,20 +274,35 @@ fun HomeTransactionsScreen(
                             unfocusedBorderColor = posColors.border
                         )
                     )
+                    val filterCounts = remember(unifiedRows) {
+                        var salesCount = 0
+                        var purchaseCount = 0
+                        var expenseCount = 0
+                        var overdueCount = 0
+                        unifiedRows.forEach { row ->
+                            when (row) {
+                                is UnifiedTxRow.SaleRow -> {
+                                    salesCount++
+                                    if (row.isOverdue) overdueCount++
+                                }
+                                is UnifiedTxRow.PurchaseRow -> {
+                                    purchaseCount++
+                                    if (row.isOverdue) overdueCount++
+                                }
+                                is UnifiedTxRow.ExpenseRow -> expenseCount++
+                            }
+                        }
+                        mapOf(
+                            HomeTxFilter.ALL to unifiedRows.size,
+                            HomeTxFilter.SALE to salesCount,
+                            HomeTxFilter.PURCHASE to purchaseCount,
+                            HomeTxFilter.EXPENSE to expenseCount,
+                            HomeTxFilter.OVERDUE to overdueCount
+                        )
+                    }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(HomeTxFilter.entries) { f ->
-                            val chipCount = remember(unifiedRows, f) {
-                                when (f) {
-                                    HomeTxFilter.ALL -> unifiedRows.size
-                                    HomeTxFilter.SALE -> unifiedRows.count { it is UnifiedTxRow.SaleRow }
-                                    HomeTxFilter.PURCHASE -> unifiedRows.count { it is UnifiedTxRow.PurchaseRow }
-                                    HomeTxFilter.EXPENSE -> unifiedRows.count { it is UnifiedTxRow.ExpenseRow }
-                                    HomeTxFilter.OVERDUE -> unifiedRows.count {
-                                        (it is UnifiedTxRow.SaleRow && it.isOverdue) ||
-                                            (it is UnifiedTxRow.PurchaseRow && it.isOverdue)
-                                    }
-                                }
-                            }
+                            val chipCount = filterCounts[f] ?: 0
                             FilterChip(
                                 selected = typeFilter == f,
                                 onClick = { typeFilter = f },
@@ -296,19 +318,99 @@ fun HomeTransactionsScreen(
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 92.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    if (state.incomingInvitations.isNotEmpty()) {
+                        item(key = "incoming_staff_invitations_card") {
+                            val sw = state.language == "sw"
+                            Card(
+                                modifier = Modifier.fillMaxWidth().testTag("home_incoming_invitations_card"),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                            ) {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = if (sw) {
+                                            "Mialiko ya Biashara (${state.incomingInvitations.size})"
+                                        } else {
+                                            "Pending Workspace Invitations (${state.incomingInvitations.size})"
+                                        },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    state.incomingInvitations.forEach { inv ->
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.surface,
+                                            border = BorderStroke(1.dp, posColors.border),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Text(inv.businessName.ifBlank { inv.businessId }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                                    Text(
+                                                        if (sw) "Nafasi: ${inv.role} · Kutoka kwa ${inv.invitedByName}" else "Role: ${inv.role} · Invited by ${inv.invitedByName}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = posColors.mutedText
+                                                    )
+                                                }
+                                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    OutlinedButton(
+                                                        onClick = { viewModel.declineIncomingInvitation(inv) },
+                                                        modifier = Modifier.testTag("decline_invite_${inv.id}")
+                                                    ) {
+                                                        Text(if (sw) "Kataa" else "Decline")
+                                                    }
+                                                    Button(
+                                                        onClick = { viewModel.acceptIncomingInvitation(inv) },
+                                                        modifier = Modifier.testTag("accept_invite_${inv.id}")
+                                                    ) {
+                                                        Text(if (sw) "Kubali" else "Accept")
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if (filteredRows.isEmpty()) {
                         item {
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(18.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                                 border = BorderStroke(1.dp, posColors.border)
                             ) {
-                                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(22.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                Icons.AutoMirrored.Filled.ReceiptLong,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(24.dp)
+                                            )
+                                        }
+                                    }
                                     Text("No matching transactions", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                     Text(
                                         "Tap Add New Sale below or Add Transaction above to record an invoice, purchase, expense, or payment.",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = posColors.mutedText
+                                        color = posColors.mutedText,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
                                     )
                                 }
                             }
@@ -417,9 +519,10 @@ fun HomeTransactionsScreen(
         ExtendedFloatingActionButton(
             onClick = onNavigateToPos,
             icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-            text = { Text("Add New Sale") },
+            text = { Text("Add New Sale", fontWeight = FontWeight.SemiBold) },
             modifier = Modifier
                 .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
                 .padding(16.dp)
                 .testTag("home_fab_add_new_sale")
         )
@@ -430,9 +533,9 @@ fun HomeTransactionsScreen(
             onDismissRequest = { showAddTxMenu = false },
             title = { Text("Create Transaction") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = { showAddTxMenu = false; onNavigateToPos() },
+            Column(modifier = Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { showAddTxMenu = false; onNavigateToPos() },
                         modifier = Modifier.fillMaxWidth().testTag("home_add_tx_sale")
                     ) {
                         Icon(Icons.Filled.PointOfSale, contentDescription = null)
@@ -463,14 +566,22 @@ fun HomeTransactionsScreen(
                         Spacer(Modifier.width(8.dp))
                         Text("Business Expense")
                     }
-                    OutlinedButton(
-                        onClick = { showAddTxMenu = false; onNavigateRoute("FINANCE") },
-                        modifier = Modifier.fillMaxWidth().testTag("home_add_tx_payment")
-                    ) {
-                        Icon(Icons.Filled.Payments, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Payment-In / Payment-Out")
-                    }
+                OutlinedButton(
+                    onClick = { showAddTxMenu = false; onNavigateRoute("FINANCE:PAYMENT_IN") },
+                    modifier = Modifier.fillMaxWidth().testTag("home_add_tx_payment_in")
+                ) {
+                    Icon(Icons.Filled.Payments, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(state.strings.paymentIn)
+                }
+                OutlinedButton(
+                    onClick = { showAddTxMenu = false; onNavigateRoute("FINANCE:PAYMENT_OUT") },
+                    modifier = Modifier.fillMaxWidth().testTag("home_add_tx_payment_out")
+                ) {
+                    Icon(Icons.Filled.Payments, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(state.strings.paymentOut)
+                }
                 }
             },
             confirmButton = {
@@ -672,13 +783,14 @@ private fun SaleTransactionCard(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Column {
                     Text("Total", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
-                    Text(MoneyFormatter.format(sale.totalMinor, currency), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(MoneyFormatter.format(sale.totalMinor, currency), style = MaterialTheme.typography.titleMedium, fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold)
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     Text("Balance Due", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                     Text(
                         MoneyFormatter.format(balanceDueMinor, currency),
                         style = MaterialTheme.typography.titleSmall,
+                        fontFamily = JetBrainsMonoFamily,
                         fontWeight = FontWeight.Bold,
                         color = if (balanceDueMinor > 0L) posColors.danger else posColors.success
                     )
@@ -722,13 +834,22 @@ private fun SaleTransactionCard(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(if (isSwahili) "Chagua muonekano wa risiti kwanza" else "Choose the receipt layout first")
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        if (isSwahili) "Gusa muundo wa kuona chini, kisha chagua PDF, PNG au JPG." else "Tap a visual layout below, then choose PDF, PNG or JPG.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = LocalPosColors.current.mutedText
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         UniversalInvoiceTemplateStyle.entries.forEach { style ->
-                            FilterChip(
+                            TemplateWireframeCard(
+                                style = style,
                                 selected = selectedTemplateStyle == style,
+                                accentColor = MaterialTheme.colorScheme.primary,
+                                isSw = isSwahili,
                                 onClick = { selectedTemplateStyle = style },
-                                label = { Text(if (isSwahili) style.swahiliName else style.displayName) },
-                                modifier = Modifier.testTag("share_template_${style.code}")
                             )
                         }
                     }
@@ -798,13 +919,14 @@ private fun PurchaseTransactionCard(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Column {
                     Text("Total", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
-                    Text(MoneyFormatter.format(po.totalCostMinor, currency), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(MoneyFormatter.format(po.totalCostMinor, currency), style = MaterialTheme.typography.titleMedium, fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold)
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     Text("Payable Balance", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                     Text(
                         MoneyFormatter.format(po.balanceMinor, currency),
                         style = MaterialTheme.typography.titleSmall,
+                        fontFamily = JetBrainsMonoFamily,
                         fontWeight = FontWeight.Bold,
                         color = if (po.balanceMinor > 0L) posColors.warning else posColors.success
                     )
@@ -876,7 +998,7 @@ private fun ExpenseTransactionCard(
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(expense.title, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                Text(MoneyFormatter.format(expense.amountMinor, currency), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(MoneyFormatter.format(expense.amountMinor, currency), style = MaterialTheme.typography.titleMedium, fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("${expense.paymentMethod}${if (expense.taxEnabled) " · Tax Incl." else ""}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)

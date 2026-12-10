@@ -6,6 +6,8 @@ import space.altavox.domain.model.AppNotificationRecord
 import space.altavox.domain.model.BankAccount
 import space.altavox.domain.model.BankTransaction
 import space.altavox.domain.model.Business
+import space.altavox.domain.model.BusinessVaultGoal
+import space.altavox.domain.model.GrnReceiveLineInput
 import space.altavox.domain.model.InventoryStocktake
 import space.altavox.domain.model.InventoryStocktakeLine
 import space.altavox.domain.model.ChequeEntry
@@ -15,6 +17,7 @@ import space.altavox.domain.model.PartyItemRate
 import space.altavox.domain.model.PartyPayment
 import space.altavox.domain.model.PartyTransfer
 import space.altavox.domain.model.PurchaseLineInput
+import space.altavox.domain.model.PurchaseOrder
 import space.altavox.domain.model.PurchaseReturn
 import space.altavox.domain.model.SaleDocument
 import space.altavox.domain.model.StockCountLineInput
@@ -47,7 +50,8 @@ import java.util.UUID
  */
 class BusinessSuiteRepository(
     private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth
+    private val auth: FirebaseAuth,
+    private val onAdminRulesFallback: () -> Unit = {}
 ) {
     private fun requireUid(): String =
         auth.currentUser?.uid ?: throw IllegalStateException("Authentication required.")
@@ -55,7 +59,7 @@ class BusinessSuiteRepository(
     private fun requireUserId(): String = requireUid()
 
     private val platformAdminAllowed: Boolean
-        get() = auth.isVerifiedPlatformAdmin()
+        get() = PlatformAdminSession.isPlatformAdminFor(auth.currentUser?.uid)
 
     private fun newDocId(prefix: String): String =
         "${prefix}_${UUID.randomUUID().toString().replace("-", "").take(16)}"
@@ -111,135 +115,144 @@ class BusinessSuiteRepository(
     fun observeInventoryStocktakes(businessId: String): Flow<List<InventoryStocktake>> {
         return safeFlow("businesses/$businessId/stocktakes") { uid ->
             db.collection("businesses").document(businessId).collection("stocktakes")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(InventoryStocktake::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(InventoryStocktake::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+        }
+    }
+
+    fun observeVaultGoals(businessId: String): Flow<List<BusinessVaultGoal>> {
+        return safeFlow("businesses/$businessId/vault_goals") { uid ->
+            db.collection("businesses").document(businessId).collection("vault_goals")
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(BusinessVaultGoal::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
     fun observeSaleDocuments(businessId: String): Flow<List<SaleDocument>> {
         return safeFlow("businesses/$businessId/sale_documents") { uid ->
             db.collection("businesses").document(businessId).collection("sale_documents")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(SaleDocument::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(SaleDocument::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
     fun observePartyPayments(businessId: String): Flow<List<PartyPayment>> {
         return safeFlow("businesses/$businessId/party_payments") { uid ->
             db.collection("businesses").document(businessId).collection("party_payments")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(PartyPayment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(PartyPayment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
     fun observePurchaseReturns(businessId: String): Flow<List<PurchaseReturn>> {
         return safeFlow("businesses/$businessId/purchase_returns") { uid ->
             db.collection("businesses").document(businessId).collection("purchase_returns")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(PurchaseReturn::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(PurchaseReturn::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
     fun observeBankAccounts(businessId: String): Flow<List<BankAccount>> {
         return safeFlow("businesses/$businessId/bank_accounts") { uid ->
             db.collection("businesses").document(businessId).collection("bank_accounts")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(BankAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(BankAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
     fun observeChequeEntries(businessId: String): Flow<List<ChequeEntry>> {
         return safeFlow("businesses/$businessId/cheque_entries") { uid ->
             db.collection("businesses").document(businessId).collection("cheque_entries")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(ChequeEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(ChequeEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
     fun observeOtherIncomes(businessId: String): Flow<List<OtherIncome>> {
         return safeFlow("businesses/$businessId/other_incomes") { uid ->
             db.collection("businesses").document(businessId).collection("other_incomes")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(OtherIncome::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(OtherIncome::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
     fun observeStoreOrders(businessId: String): Flow<List<StoreOrder>> {
         return safeFlow("businesses/$businessId/store_orders") { uid ->
             db.collection("businesses").document(businessId).collection("store_orders")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(StoreOrder::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(StoreOrder::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
     fun observeLoanAccounts(businessId: String): Flow<List<LoanAccount>> {
         return safeFlow("businesses/$businessId/loan_accounts") { uid ->
             db.collection("businesses").document(businessId).collection("loan_accounts")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(LoanAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(LoanAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
     fun observeBankTransactions(businessId: String): Flow<List<BankTransaction>> {
         return safeFlow("businesses/$businessId/bank_transactions") { uid ->
             db.collection("businesses").document(businessId).collection("bank_transactions")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(BankTransaction::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(BankTransaction::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
     fun observePartyItemRates(businessId: String): Flow<List<PartyItemRate>> {
         return safeFlow("businesses/$businessId/party_item_rates") { uid ->
             db.collection("businesses").document(businessId).collection("party_item_rates")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(PartyItemRate::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(PartyItemRate::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
     fun observePartyTransfers(businessId: String): Flow<List<PartyTransfer>> {
         return safeFlow("businesses/$businessId/party_transfers") { uid ->
             db.collection("businesses").document(businessId).collection("party_transfers")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(PartyTransfer::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(PartyTransfer::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
     fun observeTaxRates(businessId: String): Flow<List<TaxRate>> {
         return safeFlow("businesses/$businessId/tax_rates") { uid ->
             db.collection("businesses").document(businessId).collection("tax_rates")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(TaxRate::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(TaxRate::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
     fun observeTaxGroups(businessId: String): Flow<List<TaxGroup>> {
         return safeFlow("businesses/$businessId/tax_groups") { uid ->
             db.collection("businesses").document(businessId).collection("tax_groups")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(TaxGroup::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(TaxGroup::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
     fun observeAppNotifications(businessId: String): Flow<List<AppNotificationRecord>> {
         return safeFlow("businesses/$businessId/notifications") { uid ->
             db.collection("businesses").document(businessId).collection("notifications")
-                .memberScopedQuery(uid, platformAdminAllowed)
-                .snapshots()
-                .map { it.toObjects(AppNotificationRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) {
+                    it.toObjects(AppNotificationRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
         }
     }
 
@@ -378,7 +391,8 @@ class BusinessSuiteRepository(
         notes: String,
         receiveImmediately: Boolean,
         actorName: String,
-        actorRole: String
+        actorRole: String,
+        initialStatus: String = if (receiveImmediately) "RECEIVED" else "ORDERED"
     ): Result<String> {
         return try {
             val uid = requireUserId()
@@ -386,10 +400,16 @@ class BusinessSuiteRepository(
             require(lines.all { it.orderedQty > 0L && it.unitCostMinor >= 0L }) {
                 "Each purchase line must have positive quantity and valid cost."
             }
+            val effectiveStatus = when {
+                receiveImmediately -> "RECEIVED"
+                initialStatus in setOf("REQUESTED", "APPROVED", "ORDERED") -> initialStatus
+                else -> "ORDERED"
+            }
             val totalCost = lines.sumOf { it.orderedQty * it.unitCostMinor }
-            val cappedPaid = paidMinor.coerceIn(0L, totalCost)
+            val cappedPaid = if (effectiveStatus == "REQUESTED") 0L else paidMinor.coerceIn(0L, totalCost)
             val poId = newDocId("po")
-            val poNum = "PO-${System.currentTimeMillis().toString().takeLast(6)}"
+            val poPrefix = if (effectiveStatus == "REQUESTED") "PR" else "PO"
+            val poNum = "$poPrefix-${System.currentTimeMillis().toString().takeLast(6)}"
             val bizRef = db.collection("businesses").document(business.id)
             val poRef = bizRef.collection("purchases").document(poId)
             val supRef = bizRef.collection("suppliers").document(supplier.id)
@@ -403,7 +423,7 @@ class BusinessSuiteRepository(
                 }
 
                 // 2. Updates if GRN / immediate Purchase Bill
-                if (receiveImmediately) {
+                if (effectiveStatus == "RECEIVED") {
                     for ((line, pair) in prodReads) {
                         val (pRef, snap) = pair
                         if (!snap.exists()) {
@@ -448,11 +468,11 @@ class BusinessSuiteRepository(
                 if (supSnap.exists()) {
                     val curTotal = supSnap.getLong("totalPurchasedMinor") ?: 0L
                     val curBal = supSnap.getLong("outstandingBalanceMinor") ?: 0L
-                    val balanceAdd = if (receiveImmediately) (totalCost - cappedPaid) else 0L
+                    val balanceAdd = if (effectiveStatus == "RECEIVED") (totalCost - cappedPaid) else 0L
                     tx.update(
                         supRef,
                         mapOf(
-                            "totalPurchasedMinor" to (curTotal + if (receiveImmediately) totalCost else 0L),
+                            "totalPurchasedMinor" to (curTotal + if (effectiveStatus == "RECEIVED") totalCost else 0L),
                             "outstandingBalanceMinor" to (curBal + balanceAdd),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
@@ -460,7 +480,7 @@ class BusinessSuiteRepository(
                 }
 
                 val itemMaps = lines.map { line ->
-                    val recQty = if (receiveImmediately) line.orderedQty else 0L
+                    val recQty = if (effectiveStatus == "RECEIVED") line.orderedQty else 0L
                     mapOf(
                         "productId" to line.product.id,
                         "productName" to line.product.name,
@@ -481,9 +501,15 @@ class BusinessSuiteRepository(
                         "supplierName" to supplier.name.take(120),
                         "branchId" to branchId,
                         "warehouseId" to (lines.firstOrNull()?.product?.warehouseId ?: ""),
-                        "status" to if (receiveImmediately) "RECEIVED" else "ORDERED",
+                        "status" to effectiveStatus,
+                        "qcStatus" to if (effectiveStatus == "RECEIVED") "PASSED" else "PENDING",
+                        "qcNotes" to "",
+                        "approvedByUid" to if (effectiveStatus != "REQUESTED") uid else "",
+                        "approvedByName" to if (effectiveStatus != "REQUESTED") actorName.take(100) else "",
+                        "receivedByName" to if (effectiveStatus == "RECEIVED") actorName.take(100) else "",
                         "totalCostMinor" to totalCost,
                         "paidAmountMinor" to cappedPaid,
+                        "balanceMinor" to (totalCost - cappedPaid).coerceAtLeast(0L),
                         "invoiceNumber" to invoiceNumber.take(80),
                         "notes" to notes.take(300),
                         "items" to itemMaps,
@@ -492,7 +518,7 @@ class BusinessSuiteRepository(
                     )
                 )
 
-                if (receiveImmediately && totalCost > 0L) {
+                if (effectiveStatus == "RECEIVED" && totalCost > 0L) {
                     val jrn = AccountingEngine.buildPurchaseReceiveJournal(
                         purchaseId = poId,
                         poNumber = poNum,
@@ -524,7 +550,7 @@ class BusinessSuiteRepository(
                     auditMap(
                         business, uid, actorName, actorRole,
                         "CREATE_PURCHASE", "PURCHASE", poId,
-                        "$poNum (${lines.size} items) from ${supplier.name}, total=$totalCost",
+                        "$poNum [$effectiveStatus] (${lines.size} items) from ${supplier.name}, total=$totalCost",
                         branchId
                     )
                 )
@@ -534,6 +560,194 @@ class BusinessSuiteRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/purchases")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun approvePurchaseOrderAtomic(
+        business: Business,
+        purchase: PurchaseOrder,
+        actorName: String,
+        actorRole: String
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val bizRef = db.collection("businesses").document(business.id)
+            val poRef = bizRef.collection("purchases").document(purchase.id)
+            db.runTransaction { tx ->
+                val snap = tx.get(poRef)
+                val status = snap.getString("status") ?: "ORDERED"
+                if (status != "REQUESTED") {
+                    throw IllegalStateException("Only REQUESTED purchase requests can be approved (current: $status).")
+                }
+                tx.update(
+                    poRef,
+                    mapOf(
+                        "status" to "ORDERED",
+                        "approvedByUid" to uid,
+                        "approvedByName" to actorName.take(100),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    bizRef.collection("audit_logs").document(newDocId("aud")),
+                    auditMap(
+                        business, uid, actorName, actorRole,
+                        "APPROVE_PURCHASE", "PURCHASE", purchase.id,
+                        "Approved ${purchase.poNumber} -> ORDERED",
+                        purchase.branchId
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/purchases/${purchase.id}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun receivePurchasePartialAtomic(
+        business: Business,
+        purchase: PurchaseOrder,
+        receiveLines: List<GrnReceiveLineInput>,
+        qcStatus: String,
+        qcNotes: String,
+        actorName: String,
+        actorRole: String
+    ): Result<String> {
+        return try {
+            val uid = requireUserId()
+            val cleanQc = qcStatus.takeIf { it in setOf("PASSED", "HOLD", "FAILED") } ?: "PASSED"
+            val bizRef = db.collection("businesses").document(business.id)
+            val poRef = bizRef.collection("purchases").document(purchase.id)
+            val supRef = bizRef.collection("suppliers").document(purchase.supplierId)
+            val requestedByProd = receiveLines.associate { it.productId to it.receiveNowQty }
+
+            val nextStatusResult = db.runTransaction { tx ->
+                val poSnap = tx.get(poRef)
+                val status = poSnap.getString("status") ?: "ORDERED"
+                if (status == "RECEIVED" || status == "CANCELLED" || status == "RETURNED") {
+                    throw IllegalStateException("Purchase order is already $status.")
+                }
+                val plan = AccountingEngine.planPartialGrn(
+                    existingItems = purchase.items,
+                    requestedReceiveQtyByProduct = requestedByProd,
+                    totalCostMinor = purchase.totalCostMinor,
+                    paidAmountMinor = purchase.paidAmountMinor,
+                    qcStatus = cleanQc
+                )
+                if (cleanQc != "FAILED" && plan.receivedDeltaByProduct.isEmpty()) {
+                    throw IllegalStateException("Enter at least one quantity greater than zero to receive.")
+                }
+                val prodReads = plan.receivedDeltaByProduct.map { (pid, delta) ->
+                    val pRef = bizRef.collection("products").document(pid)
+                    Triple(pRef, delta, pid) to tx.get(pRef)
+                }
+                val supSnap = tx.get(supRef)
+
+                tx.update(
+                    poRef,
+                    mapOf(
+                        "status" to if (cleanQc == "FAILED") status else plan.nextStatus,
+                        "qcStatus" to cleanQc,
+                        "qcNotes" to qcNotes.take(300),
+                        "receivedByName" to actorName.take(100),
+                        "items" to plan.updatedItems,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                for ((triple, prodSnap) in prodReads) {
+                    val (pRef, delta, pid) = triple
+                    if (prodSnap.exists() && delta > 0L) {
+                        val prevQty = prodSnap.getLong("stockQty") ?: 0L
+                        val nextQty = prevQty + delta
+                        val pname = prodSnap.getString("name") ?: pid
+                        tx.update(pRef, mapOf("stockQty" to nextQty, "updatedAt" to FieldValue.serverTimestamp()))
+                        tx.set(
+                            bizRef.collection("stock_movements").document(newDocId("mov")),
+                            mapOf(
+                                "businessId" to business.id,
+                                "ownerId" to business.ownerId,
+                                "memberUids" to business.memberUids,
+                                "productId" to pid,
+                                "productName" to pname.take(160),
+                                "branchId" to purchase.branchId,
+                                "warehouseId" to purchase.warehouseId,
+                                "targetBranchId" to "",
+                                "type" to "PURCHASE_RECEIVE",
+                                "quantityDelta" to delta,
+                                "previousQty" to prevQty,
+                                "newQty" to nextQty,
+                                "reason" to "GRN ${purchase.poNumber} (QC: $cleanQc)".take(240),
+                                "referenceId" to purchase.id,
+                                "batchNumber" to "",
+                                "performedByUid" to uid,
+                                "performedByName" to actorName.take(100),
+                                "createdAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                }
+
+                if (supSnap.exists() && plan.newlyReceivedValueMinor > 0L) {
+                    val curTotal = supSnap.getLong("totalPurchasedMinor") ?: 0L
+                    val curBal = supSnap.getLong("outstandingBalanceMinor") ?: 0L
+                    tx.update(
+                        supRef,
+                        mapOf(
+                            "totalPurchasedMinor" to (curTotal + plan.newlyReceivedValueMinor),
+                            "outstandingBalanceMinor" to (curBal + plan.supplierPayableAddMinor),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+
+                if (plan.newlyReceivedValueMinor > 0L) {
+                    val poJournal = AccountingEngine.buildPurchaseReceiveJournal(
+                        purchaseId = purchase.id,
+                        poNumber = purchase.poNumber,
+                        totalCostMinor = plan.newlyReceivedValueMinor,
+                        paidMinor = plan.prepaidOffsetUsedMinor
+                    )
+                    tx.set(
+                        bizRef.collection("journal_entries").document(newDocId("jrn")),
+                        mapOf(
+                            "businessId" to business.id,
+                            "ownerId" to business.ownerId,
+                            "memberUids" to business.memberUids,
+                            "branchId" to purchase.branchId,
+                            "entryNumber" to poJournal.entryNumber,
+                            "sourceType" to poJournal.sourceType,
+                            "sourceId" to poJournal.sourceId,
+                            "description" to "${poJournal.description} (QC: $cleanQc)".take(240),
+                            "totalDebitMinor" to poJournal.totalDebitMinor,
+                            "totalCreditMinor" to poJournal.totalCreditMinor,
+                            "lines" to poJournal.lines,
+                            "createdByUid" to uid,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+
+                tx.set(
+                    bizRef.collection("audit_logs").document(newDocId("aud")),
+                    auditMap(
+                        business, uid, actorName, actorRole,
+                        "GRN_RECEIVE", "PURCHASE", purchase.id,
+                        "GRN ${purchase.poNumber} status=${plan.nextStatus} qc=$cleanQc value=${plan.newlyReceivedValueMinor}",
+                        purchase.branchId
+                    )
+                )
+                if (cleanQc == "FAILED") "QC_FAILED" else plan.nextStatus
+            }.await()
+            Result.success(nextStatusResult)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/purchases/${purchase.id}")
             Result.failure(e)
         }
     }
@@ -1855,8 +2069,19 @@ class BusinessSuiteRepository(
             require(loan.principalMinor > 0L) { "Loan principal must be greater than zero." }
             val loanId = if (loan.id.isBlank()) newDocId("loan") else sanitizeId(loan.id)
             val direction = if (loan.direction == "GIVEN") "GIVEN" else "TAKEN"
-            val tenure = loan.tenureMonths.coerceIn(1L, 360L)
-            val startIso = loan.startDateIso.ifBlank { java.time.LocalDate.now().toString() }
+            require(loan.tenureMonths in 1L..360L) {
+                "Loan tenure must be between 1 and 360 months."
+            }
+            val tenure = loan.tenureMonths.toInt()
+            val startIso = loan.startDateIso
+            try {
+                java.time.LocalDate.parse(startIso)
+            } catch (exception: java.time.format.DateTimeParseException) {
+                throw IllegalArgumentException(
+                    "Loan start date must be a valid ISO date (YYYY-MM-DD).",
+                    exception
+                )
+            }
             val generatedSchedule = if (loan.installments.isEmpty()) {
                 LoanEmiEngine.generateSchedule(
                     principalMinor = loan.principalMinor,
@@ -2418,6 +2643,142 @@ class BusinessSuiteRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // PesaLock Business Vault Goals (Tax, Rent, Restock, Payroll Lockbox)
+    // -------------------------------------------------------------------------
+    suspend fun saveVaultGoal(business: Business, goal: BusinessVaultGoal): Result<String> {
+        return try {
+            requireUid()
+            val cleanTitle = goal.title.trim().take(100)
+            require(cleanTitle.length >= 2) { "Vault goal title must be at least 2 characters." }
+            val cleanCategory = goal.category.trim().uppercase()
+                .takeIf { it in setOf("TAX_RESERVE", "RESTOCK", "RENT", "PAYROLL", "EMERGENCY", "CUSTOM") }
+                ?: "CUSTOM"
+            val docId = if (goal.id.isBlank()) newDocId("vault") else sanitizeId(goal.id)
+            val ref = db.collection("businesses").document(business.id).collection("vault_goals").document(docId)
+            val cleanTarget = goal.targetAmountMinor.coerceAtLeast(0L)
+            val cleanSaved = goal.savedAmountMinor.coerceAtLeast(0L)
+            val resolvedStatus = when {
+                goal.status in setOf("ACTIVE", "COMPLETED", "UNLOCKED") -> goal.status
+                cleanTarget > 0L && cleanSaved >= cleanTarget -> "COMPLETED"
+                else -> "ACTIVE"
+            }
+            val payload = mapOf(
+                "businessId" to business.id,
+                "ownerId" to business.ownerId,
+                "memberUids" to business.memberUids,
+                "title" to cleanTitle,
+                "category" to cleanCategory,
+                "targetAmountMinor" to cleanTarget,
+                "savedAmountMinor" to cleanSaved,
+                "unlockDateIso" to goal.unlockDateIso.trim().take(20),
+                "lockedUntilGoal" to goal.lockedUntilGoal,
+                "status" to resolvedStatus,
+                "lastContributionMethod" to goal.lastContributionMethod.ifBlank { "MPESA" }.take(40),
+                "notes" to goal.notes.trim().take(300),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (goal.id.isBlank()) {
+                ref.set(payload + ("createdAt" to FieldValue.serverTimestamp())).await()
+            } else {
+                ref.update(payload).await()
+            }
+            Result.success(docId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/vault_goals")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adjustVaultGoalBalanceAtomic(
+        business: Business,
+        goalId: String,
+        amountMinor: Long,
+        isWithdraw: Boolean,
+        method: String,
+        forceUnlock: Boolean,
+        actorName: String,
+        actorRole: String
+    ): Result<Long> {
+        return try {
+            val uid = requireUid()
+            require(amountMinor > 0L) { "Amount must be greater than zero." }
+            val cleanId = sanitizeId(goalId)
+            val bizRef = db.collection("businesses").document(business.id)
+            val goalRef = bizRef.collection("vault_goals").document(cleanId)
+            val newBalance = db.runTransaction { tx ->
+                val snap = tx.get(goalRef)
+                if (!snap.exists()) throw IllegalStateException("Vault goal not found.")
+                val curSaved = snap.getLong("savedAmountMinor") ?: 0L
+                val target = snap.getLong("targetAmountMinor") ?: 0L
+                val lockedUntilGoal = snap.getBoolean("lockedUntilGoal") == true
+                val title = snap.getString("title").orEmpty()
+                val updated = if (isWithdraw) {
+                    if (lockedUntilGoal && target > 0L && curSaved < target && !forceUnlock) {
+                        throw IllegalStateException("Vault '$title' is locked until target is reached.")
+                    }
+                    if (amountMinor > curSaved) {
+                        throw IllegalStateException("Withdrawal exceeds saved vault balance.")
+                    }
+                    curSaved - amountMinor
+                } else {
+                    curSaved + amountMinor
+                }
+                val nextStatus = when {
+                    isWithdraw && forceUnlock -> "UNLOCKED"
+                    target > 0L && updated >= target -> "COMPLETED"
+                    else -> "ACTIVE"
+                }
+                tx.update(
+                    goalRef,
+                    mapOf(
+                        "savedAmountMinor" to updated,
+                        "status" to nextStatus,
+                        "lastContributionMethod" to method.ifBlank { "MPESA" }.take(40),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    bizRef.collection("audit_logs").document(newDocId("aud")),
+                    auditMap(
+                        business = business,
+                        actorUid = uid,
+                        actorName = actorName,
+                        actorRole = actorRole,
+                        action = if (isWithdraw) "VAULT_WITHDRAW" else "VAULT_DEPOSIT",
+                        entityType = "VAULT_GOAL",
+                        entityId = cleanId,
+                        details = "${if (isWithdraw) "Withdrew" else "Deposited"} $amountMinor via $method (${title.take(60)})",
+                        branchId = ""
+                    )
+                )
+                updated
+            }.await()
+            Result.success(newBalance)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "businesses/${business.id}/vault_goals/$goalId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteVaultGoal(businessId: String, goalId: String): Result<Unit> {
+        return try {
+            requireUid()
+            db.collection("businesses").document(businessId)
+                .collection("vault_goals").document(sanitizeId(goalId))
+                .delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

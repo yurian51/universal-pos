@@ -15,7 +15,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [34])
 class TraFiscalAndFxTests {
 
     @Test
@@ -172,7 +172,7 @@ class TraFiscalAndFxTests {
         val orchestrator = AiOrchestrator(fakeAdapter)
         val res = orchestrator.answerCommandCenterBot(
             staffPrompt = "@PosBot How is our margin today?",
-            groundedDataContext = "Revenue: TZS 500,000; Net Profit: TZS 100,000",
+            groundedDataContext = "totalRevenueMinor: TZS 500,000; Net Profit: TZS 100,000; netMarginPct: 20%",
             language = "en"
         ).getOrThrow()
 
@@ -181,7 +181,10 @@ class TraFiscalAndFxTests {
         assertFalse(capturedPrompt.contains("@PosBot"))
         assertTrue(capturedPrompt.contains("How is our margin today?"))
 
-        val brief = orchestrator.generateExecutiveBrief("Revenue: TZS 500,000", "sw").getOrThrow()
+        val brief = orchestrator.generateExecutiveBrief(
+            "totalRevenueMinor: TZS 500,000; netMarginPct: 20%",
+            "sw"
+        ).getOrThrow()
         assertTrue(capturedPrompt.contains("Swahili"))
         assertEquals(2, brief.sourceRefs.size)
     }

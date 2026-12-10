@@ -62,7 +62,7 @@ private class RecordingMockN8nTransport : N8nHttpTransport {
 }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [34])
 class AutomationIntegrationRobolectricTest {
 
     private lateinit var context: Context
@@ -286,7 +286,13 @@ class AutomationIntegrationRobolectricTest {
         // Duplicate correlationId rejected cleanly
         assertTrue(repo.enqueueDomainEvent(evt).isFailure)
 
-        val testFlush = repo.flushOutbox("org_a", isOffline = false)
+        val deniedFlush = repo.flushOutbox(cashierOrgA, "org_a", isOffline = false)
+        assertTrue(deniedFlush.isFailure)
+        val crossTenantFlush = repo.flushOutbox(ownerOrgB, "org_a", isOffline = false)
+        assertTrue(crossTenantFlush.isFailure)
+        assertTrue(transport.requests.isEmpty())
+
+        val testFlush = repo.flushOutbox(ownerOrgA, "org_a", isOffline = false).getOrThrow()
         assertEquals(1, testFlush.deliveredCount)
         val capturedTestReq = transport.requests.last()
         assertEquals("http://localhost:5678/webhook-test/upos-sale-completed", capturedTestReq.url)
@@ -316,7 +322,7 @@ class AutomationIntegrationRobolectricTest {
             entityId = "inv_101"
         )
         assertTrue(repo.enqueueDomainEvent(evt2).isSuccess)
-        val prodFlush = repo.flushOutbox("org_a", isOffline = false)
+        val prodFlush = repo.flushOutbox(ownerOrgA, "org_a", isOffline = false).getOrThrow()
         assertEquals(1, prodFlush.deliveredCount)
         assertEquals("https://n8n.altavox.example/webhook/upos-invoice-generate", transport.requests.last().url)
     }
@@ -346,18 +352,18 @@ class AutomationIntegrationRobolectricTest {
         repo.enqueueDomainEvent(evt).getOrThrow()
 
         // Offline mode skips dispatch without dropping queued events
-        val offlineFlush = repo.flushOutbox("org_a", isOffline = true)
+        val offlineFlush = repo.flushOutbox(ownerOrgA, "org_a", isOffline = true).getOrThrow()
         assertEquals(0, offlineFlush.deliveredCount)
         assertEquals(1, offlineFlush.skippedOfflineOrRateLimit)
 
         // Retry 1 fails -> FAILED_RETRYABLE
         transport.handler = { _, _, _, _ -> N8nHttpResponse(503, "", "Service Unavailable") }
-        val r1 = repo.flushOutbox("org_a", isOffline = false)
+        val r1 = repo.flushOutbox(ownerOrgA, "org_a", isOffline = false).getOrThrow()
         assertEquals(1, r1.retriedCount)
         assertEquals(0, r1.deadLetteredCount)
 
         // Retry 2 reaches maxRetries=2 -> DEAD_LETTER
-        val r2 = repo.flushOutbox("org_a", isOffline = false)
+        val r2 = repo.flushOutbox(ownerOrgA, "org_a", isOffline = false).getOrThrow()
         assertEquals(1, r2.deadLetteredCount)
         val dead = db.outboxEventDao().getDeadLetterEvents("org_a")
         assertEquals(1, dead.size)
@@ -370,7 +376,7 @@ class AutomationIntegrationRobolectricTest {
         // Owner replays & recovers once n8n comes back online
         assertTrue(repo.replayDeadLetterEvent(ownerOrgA, "org_a", evt.eventId).isSuccess)
         transport.handler = { _, _, _, _ -> N8nHttpResponse(200, """{"ok":true}""") }
-        val recovered = repo.flushOutbox("org_a", isOffline = false)
+        val recovered = repo.flushOutbox(ownerOrgA, "org_a", isOffline = false).getOrThrow()
         assertEquals(1, recovered.deliveredCount)
         assertEquals(0, db.outboxEventDao().getPendingEvents("org_a").size)
     }
@@ -451,7 +457,7 @@ class AutomationIntegrationRobolectricTest {
             ).getOrThrow()
         }
 
-        val res = repo.flushOutbox("org_a", isOffline = false)
+        val res = repo.flushOutbox(ownerOrgA, "org_a", isOffline = false).getOrThrow()
         assertEquals(120, res.deliveredCount)
 
         val vm = AutomationViewModel(repo)

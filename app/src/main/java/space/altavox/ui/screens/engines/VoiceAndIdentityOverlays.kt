@@ -11,8 +11,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -70,6 +74,7 @@ import androidx.core.content.ContextCompat
 import space.altavox.domain.engines.CommerceIdentityEngine
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.model.Product
+import space.altavox.domain.model.PosPermission
 import space.altavox.domain.model.QrVerificationResult
 import space.altavox.domain.model.Sale
 import space.altavox.domain.model.VoiceActionType
@@ -79,6 +84,7 @@ import space.altavox.ui.PosUiState
 import space.altavox.ui.PosViewModel
 import space.altavox.ui.hardware.BarcodeScannerDialog
 import space.altavox.ui.hardware.rememberCameraPermissionForScanner
+import space.altavox.ui.components.BusinessLogoUtils
 import space.altavox.ui.theme.JetBrainsMonoFamily
 import space.altavox.ui.theme.LocalPosColors
 
@@ -86,29 +92,50 @@ import space.altavox.ui.theme.LocalPosColors
 fun QrMatrixCanvas(
     content: String,
     modifier: Modifier = Modifier,
-    sizeDp: Dp = 156.dp
+    sizeDp: Dp = 156.dp,
+    showBrandLogo: Boolean = false,
+    logoBase64: String = ""
 ) {
     val matrix = remember(content) { CommerceIdentityEngine.encodeQrMatrix(content) }
+    val logoBitmap = remember(showBrandLogo, logoBase64) {
+        if (showBrandLogo) BusinessLogoUtils.decodeImageBitmap(logoBase64) else null
+    }
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = Color.White,
         border = BorderStroke(1.dp, LocalPosColors.current.border),
         modifier = modifier.size(sizeDp)
     ) {
-        Canvas(modifier = Modifier.fillMaxSize().padding(10.dp)) {
-            val n = matrix.size
-            if (n <= 0) return@Canvas
-            val cellW = size.width / n.toFloat()
-            val cellH = size.height / n.toFloat()
-            for (r in 0 until n) {
-                for (c in 0 until n) {
-                    if (matrix[r][c]) {
-                        drawRect(
-                            color = Color.Black,
-                            topLeft = Offset(c * cellW, r * cellH),
-                            size = Size(cellW + 0.5f, cellH + 0.5f)
-                        )
+        Box(contentAlignment = Alignment.Center) {
+            Canvas(modifier = Modifier.fillMaxSize().padding(10.dp)) {
+                val n = matrix.size
+                if (n <= 0) return@Canvas
+                val cellW = size.width / n.toFloat()
+                val cellH = size.height / n.toFloat()
+                for (r in 0 until n) {
+                    for (c in 0 until n) {
+                        if (matrix[r][c]) {
+                            drawRect(
+                                color = Color.Black,
+                                topLeft = Offset(c * cellW, r * cellH),
+                                size = Size(cellW + 0.5f, cellH + 0.5f)
+                            )
+                        }
                     }
+                }
+            }
+            if (logoBitmap != null) {
+                Surface(
+                    shape = RoundedCornerShape(4.dp),
+                    color = Color.White,
+                    modifier = Modifier.size(sizeDp * 0.19f)
+                ) {
+                    Image(
+                        bitmap = logoBitmap,
+                        contentDescription = "Business logo in QR code",
+                        contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize().padding(2.dp)
+                    )
                 }
             }
         }
@@ -620,6 +647,49 @@ fun IdentityHubScreen(
     }
 }
 
+internal fun PosUiState.canAccessCommandRoute(route: String): Boolean {
+    val base = route.substringBefore(':').uppercase()
+    return when (base) {
+        "PLATFORM_ADMIN" -> isPlatformAdmin
+        "POS", "SCAN_CHECKOUT", "BARCODE_CHECKOUT" -> hasPermission(PosPermission.CREATE_SALES)
+        "FINANCE" -> hasPermission(PosPermission.ACCESS_FINANCIALS)
+        "TREASURY" -> hasPermission(PosPermission.ACCESS_FINANCIALS) || hasPermission(PosPermission.VIEW_REPORTS)
+        "REPORTS" -> hasPermission(PosPermission.VIEW_REPORTS)
+        "PULSE_STUDIO", "INTELLIGENCE" -> hasPermission(PosPermission.VIEW_INTELLIGENCE)
+        "DIGITAL_TWIN" -> hasPermission(PosPermission.RUN_SIMULATIONS) || hasPermission(PosPermission.VIEW_INTELLIGENCE)
+        "PROFIT_PROTECTION" ->
+            hasPermission(PosPermission.MANAGE_RISK_ALERTS) || hasPermission(PosPermission.VIEW_INTELLIGENCE)
+        "CRM_SUPPLY" ->
+            hasPermission(PosPermission.VIEW_SALES) ||
+                hasPermission(PosPermission.ACCESS_FINANCIALS) ||
+                hasPermission(PosPermission.MANAGE_INVENTORY)
+        "INVENTORY", "ITEMS" -> hasPermission(PosPermission.MANAGE_INVENTORY)
+        "SETTINGS" -> hasPermission(PosPermission.MANAGE_SETTINGS)
+        "AUTOMATION" -> hasPermission(PosPermission.MANAGE_MARKETPLACE)
+        "COMMAND_CENTER" -> hasPermission(PosPermission.USE_COMMAND_CENTER)
+        "QHSE_CENTER" -> hasPermission(PosPermission.VIEW_QHSE) ||
+            hasPermission(PosPermission.REPORT_QHSE) ||
+            hasPermission(PosPermission.MANAGE_QHSE)
+        else -> false
+    }
+}
+
+internal fun PosUiState.canSearchProducts(): Boolean =
+    hasPermission(PosPermission.CREATE_SALES)
+
+internal fun PosUiState.canSearchSales(): Boolean =
+    hasPermission(PosPermission.VIEW_SALES)
+
+internal fun PosUiState.canSearchCustomers(): Boolean =
+    hasPermission(PosPermission.VIEW_SALES) || hasPermission(PosPermission.ACCESS_FINANCIALS)
+
+internal fun PosUiState.canSearchSuppliers(): Boolean =
+    hasPermission(PosPermission.ACCESS_FINANCIALS) || hasPermission(PosPermission.MANAGE_INVENTORY)
+
+internal fun PosUiState.canSearchRiskAlerts(): Boolean =
+    hasPermission(PosPermission.VIEW_INTELLIGENCE) || hasPermission(PosPermission.MANAGE_RISK_ALERTS)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun GlobalCommandSearchDialog(
     posState: PosUiState,
@@ -627,24 +697,61 @@ fun GlobalCommandSearchDialog(
     onJumpToRoute: (String) -> Unit,
     onAddProductToCart: (Product) -> Unit,
     onOpenScanner: () -> Unit = {},
+    onShowReceipt: (Sale) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     var query by remember { mutableStateOf("") }
     val posColors = LocalPosColors.current
     val currency = posState.activeBusiness?.currency ?: "TZS"
+    val isSw = posState.language == "sw"
+    val canCreateSales = posState.canSearchProducts()
+    val canViewSales = posState.canSearchSales()
+    val canViewFinancials = posState.hasPermission(PosPermission.ACCESS_FINANCIALS)
+    val canViewCustomers = posState.canSearchCustomers()
+    val canViewSuppliers = posState.canSearchSuppliers()
+    val canViewRiskAlerts = posState.canSearchRiskAlerts()
 
-    val matchedProducts = posState.products.filter {
+    val quickCommands = remember(isSw, posState.isPlatformAdmin) {
+        buildList {
+            if (posState.isPlatformAdmin) {
+                add(Triple(if (isSw) "Utawala Mkuu (Admin)" else "Admin Console", "PLATFORM_ADMIN", true))
+            }
+            add(Triple(if (isSw) "POS Mauzo" else "POS (F8)", "POS", true))
+            add(Triple(if (isSw) "Hazina 30d" else "Treasury 30d", "TREASURY", true))
+            add(Triple(if (isSw) "Malengo 7×4" else "Pulse Studio", "PULSE_STUDIO", true))
+            add(Triple(if (isSw) "Matumizi" else "Expenses (F7)", "FINANCE:EXPENSES", false))
+            add(Triple(if (isSw) "Pande/Madeni" else "Parties (F6)", "CRM_SUPPLY", false))
+            add(Triple(if (isSw) "Kitabu cha Siku" else "Day Book", "REPORTS:DAY_BOOK", false))
+            add(Triple(if (isSw) "Faida/Hasara" else "P&L", "REPORTS:PROFIT_AND_LOSS", false))
+            add(Triple(if (isSw) "Mizania" else "Balance Sheet", "REPORTS:BALANCE_SHEET", false))
+            add(Triple(if (isSw) "Trial Balance" else "Trial Balance", "REPORTS:TRIAL_BALANCE", false))
+            add(Triple(if (isSw) "VAT Return" else "VAT Return", "REPORTS:VAT_TAX_SUMMARY", false))
+            add(Triple(if (isSw) "Madeni Bili" else "Bills Due", "REPORTS:BILLS_OUTSTANDING", false))
+            add(Triple(if (isSw) "Stoo" else "Stock Summary", "REPORTS:STOCK_VALUATION", false))
+        }
+    }
+
+    val accessibleCommands = quickCommands.filter { posState.canAccessCommandRoute(it.second) }
+    val matchedCommands = if (query.isBlank()) {
+        accessibleCommands.take(8)
+    } else {
+        accessibleCommands.filter { it.first.contains(query, true) || it.second.contains(query, true) }
+    }
+    val matchedProducts = if (canCreateSales) posState.products.filter {
         query.isBlank() || it.name.contains(query, true) || it.sku.contains(query, true) || it.barcode.contains(query, true)
-    }.take(5)
-    val matchedSales = posState.sales.filter {
+    }.take(4) else emptyList()
+    val matchedSales = if (canViewSales) posState.sales.filter {
         query.isBlank() || it.receiptNumber.contains(query, true) || it.customerName.contains(query, true)
-    }.take(4)
-    val matchedCustomers = posState.customers.filter {
+    }.take(4) else emptyList()
+    val matchedCustomers = if (canViewCustomers) posState.customers.filter {
         query.isBlank() || it.name.contains(query, true) || it.phone.contains(query, true)
-    }.take(4)
-    val matchedAlerts = engineState.evaluatedRiskAlerts.filter {
+    }.take(4) else emptyList()
+    val matchedSuppliers = if (canViewSuppliers) posState.suppliers.filter {
+        query.isNotBlank() && (it.name.contains(query, true) || it.phone.contains(query, true))
+    }.take(3) else emptyList()
+    val matchedAlerts = if (canViewRiskAlerts) engineState.evaluatedRiskAlerts.filter {
         query.isBlank() || it.title.contains(query, true) || it.explanation.contains(query, true)
-    }.take(3)
+    }.take(3) else emptyList()
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -656,7 +763,7 @@ fun GlobalCommandSearchDialog(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Filled.Search, contentDescription = null, tint = posColors.accentBlue)
-                    Text("Global Command Search")
+                    Text(if (isSw) "Nenda Popote (Go To)" else "Go-To Command Palette")
                 }
                 OutlinedButton(
                     onClick = {
@@ -667,7 +774,7 @@ fun GlobalCommandSearchDialog(
                 ) {
                     Icon(Icons.Filled.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Scan QR")
+                    Text(if (isSw) "Skena QR" else "Scan QR")
                 }
             }
         },
@@ -676,18 +783,36 @@ fun GlobalCommandSearchDialog(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("Search products, SKU, receipts, customers, alerts...") },
+                    placeholder = {
+                        Text(
+                            if (isSw) "Tafuta bidhaa, risiti, wateja, VAT, P&L..." else "Jump to Day Book, VAT, products, receipts, parties..."
+                        )
+                    },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("global_search_input")
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(selected = false, onClick = { onJumpToRoute("DOCUMENTS"); onDismiss() }, label = { Text("Bills") })
-                    FilterChip(selected = false, onClick = { onJumpToRoute("ONLINE_STORE"); onDismiss() }, label = { Text("Store") })
-                    FilterChip(selected = false, onClick = { onJumpToRoute("INTELLIGENCE"); onDismiss() }, label = { Text("BI Intel") })
-                    FilterChip(selected = false, onClick = { onJumpToRoute("PROFIT_PROTECTION"); onDismiss() }, label = { Text("Risks") })
+                if (matchedCommands.isNotEmpty()) {
+                    Text(
+                        if (isSw) "Njia za Haraka & Ripoti" else "Instant Jump & Reports",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        matchedCommands.forEach { (label, route, highlighted) ->
+                            FilterChip(
+                                selected = highlighted,
+                                onClick = { onJumpToRoute(route); onDismiss() },
+                                label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
                 }
                 if (matchedProducts.isNotEmpty()) {
-                    Text("Products", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    Text(if (isSw) "Bidhaa (+ POS)" else "Products (Tap to add to POS)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                     matchedProducts.forEach { p ->
                         Surface(
                             onClick = { onAddProductToCart(p); onJumpToRoute("POS"); onDismiss() },
@@ -696,36 +821,80 @@ fun GlobalCommandSearchDialog(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("${p.name} (${p.sku})", style = MaterialTheme.typography.bodySmall)
-                                Text(MoneyFormatter.format(p.sellingPriceMinor, currency), style = MaterialTheme.typography.labelSmall)
+                                Text("${p.name} (${p.sku})", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                Text(MoneyFormatter.format(p.sellingPriceMinor, currency), style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
                 }
                 if (matchedSales.isNotEmpty()) {
-                    Text("Receipts", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    Text(if (isSw) "Risiti (Bonyeza kuona)" else "Receipts (Tap to preview)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                     matchedSales.forEach { s ->
                         Surface(
-                            onClick = { onJumpToRoute("IDENTITY_HUB"); onDismiss() },
+                            onClick = {
+                                onShowReceipt(s)
+                                onDismiss()
+                            },
                             shape = RoundedCornerShape(8.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("${s.receiptNumber} • ${s.customerName}", style = MaterialTheme.typography.bodySmall)
-                                Text(MoneyFormatter.format(s.totalMinor, currency), style = MaterialTheme.typography.labelSmall)
+                                Text("${s.receiptNumber} • ${s.customerName.ifBlank { "Walk-in" }}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                Text(MoneyFormatter.format(s.totalMinor, currency), style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
                 }
                 if (matchedCustomers.isNotEmpty()) {
-                    Text("Customers", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    Text(if (isSw) "Wateja" else "Customers", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                     matchedCustomers.forEach { c ->
-                        Text("• ${c.name} (${c.phone})", style = MaterialTheme.typography.bodySmall)
+                        Surface(
+                            onClick = {
+                                onJumpToRoute(
+                                    if (canViewFinancials && c.outstandingBalanceMinor > 0L) "TREASURY" else "CRM_SUPPLY"
+                                )
+                                onDismiss()
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("${c.name} ${if (c.phone.isNotBlank()) "(${c.phone})" else ""}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                if (canViewFinancials) {
+                                    Text(
+                                        if (c.outstandingBalanceMinor > 0L) MoneyFormatter.format(c.outstandingBalanceMinor, currency) else "OK",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = JetBrainsMonoFamily,
+                                        color = if (c.outstandingBalanceMinor > 0L) posColors.warning else posColors.success,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                if (matchedSuppliers.isNotEmpty()) {
+                    Text(if (isSw) "Wasambazaji" else "Suppliers", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    matchedSuppliers.forEach { sup ->
+                        Surface(
+                            onClick = { onJumpToRoute("CRM_SUPPLY"); onDismiss() },
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(sup.name, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                if (canViewFinancials) {
+                                    Text(MoneyFormatter.format(sup.outstandingBalanceMinor, currency), style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFamily)
+                                }
+                            }
+                        }
                     }
                 }
                 if (matchedAlerts.isNotEmpty()) {
-                    Text("Risk Alerts", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = posColors.warning)
+                    Text(if (isSw) "Tahadhari za Hatari" else "Risk Alerts", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = posColors.warning)
                     matchedAlerts.forEach { a ->
                         Surface(
                             onClick = { onJumpToRoute("PROFIT_PROTECTION"); onDismiss() },
@@ -740,7 +909,7 @@ fun GlobalCommandSearchDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
+            TextButton(onClick = onDismiss) { Text(if (isSw) "Funga" else "Close") }
         }
     )
 }

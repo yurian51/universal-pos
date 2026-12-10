@@ -1,7 +1,6 @@
 package space.altavox.ui.screens.engines
 
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -23,7 +22,7 @@ import org.robolectric.annotation.Config
 import java.util.Date
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [34])
 class CommandCenterUiTest {
 
     @get:Rule
@@ -139,13 +138,39 @@ class CommandCenterUiTest {
         }
 
         composeRule.onNodeWithTag("chat_create_channel_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("channel_unread_badge_safety").assertTextContains("1")
+        composeRule.onNodeWithTag("channel_unread_badge_safety", useUnmergedTree = true).assertTextContains("1")
         composeRule.onNodeWithTag("chat_filter_unread").performClick()
         composeRule.onNodeWithTag("channel_row_safety").assertIsDisplayed()
         composeRule.onNodeWithTag("channel_row_warehouse").assertDoesNotExist()
 
-        composeRule.onNodeWithTag("chat_search_field").performScrollTo().performTextInput("loading bay")
-        composeRule.onNodeWithTag("channel_row_safety").performScrollTo().performClick()
+        composeRule.onNodeWithTag("chat_search_field").performTextInput("loading bay")
+        composeRule.onNodeWithTag("channel_row_safety").performClick()
         assertEquals("safety", openedConversation)
+    }
+
+    @Test
+    fun `conversation row can mute notifications from its menu`() {
+        val channel = ConversationChannel(id = "operations", name = "Operations")
+        var mutedConversation = ""
+        composeRule.setContent {
+            MaterialTheme {
+                ConversationListPane(
+                    channels = listOf(channel),
+                    messages = emptyList(),
+                    currentUid = "viewer-1",
+                    activeId = channel.id,
+                    isSw = false,
+                    canChat = true,
+                    onSelect = {},
+                    onNewChannel = {},
+                    onToggleMute = { mutedConversation = it.id }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("channel_menu_operations").performClick()
+        composeRule.onNodeWithText("Mute notifications").performClick()
+
+        assertEquals("operations", mutedConversation)
     }
 }

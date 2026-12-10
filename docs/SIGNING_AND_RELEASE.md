@@ -61,12 +61,20 @@ $env:KEY_PASSWORD = "<your-key-password>"
 ```
 
 
-### GitHub Actions Secrets
-Configure these repository secrets for `.github/workflows/android-release.yml`:
-- `GOOGLE_SERVICES_JSON_BASE64`: base64-encoded Firebase Android client config (`google-services.json`)
-- `KEYSTORE_BASE64`: base64-encoded upload keystore
+### GitHub Actions Secrets (Automated CI/CD on `main`)
+Configure these repository secrets in **GitHub -> Settings -> Secrets and variables -> Actions** for `.github/workflows/android-release.yml`:
+
+**Core Build & Signing (Required for signed APK/AAB):**
+- `GOOGLE_SERVICES_JSON_BASE64`: base64-encoded Firebase Android client config (`app/google-services.json`)
+- `KEYSTORE_BASE64`: base64-encoded upload keystore (`.jks`)
 - `STORE_PASSWORD`: upload keystore password
 - `KEY_PASSWORD`: `upload` key password
+
+**Automated Firebase & Update Delivery on `main` (Optional, enabled automatically when set):**
+- `FIREBASE_SERVICE_ACCOUNT`: JSON content of a Firebase/GCP Service Account with Cloud Functions Developer, Firebase Rules Admin, App Distribution Admin, and Cloud Datastore User roles. Automatically deploys `firestore.rules`, `firestore.indexes.json`, `functions`, and updates Firestore `/platform_releases/android` so installed apps detect new `main` releases immediately.
+- `FIREBASE_APP_ID`: `1:754456491575:android:38e2a0915e85a90a85b1b2` (pushes new APK builds directly to tester devices via Firebase App Distribution).
+- `FIREBASE_TESTER_GROUPS`: Comma-separated tester group aliases (defaults to `testers`).
+- `PLAY_SERVICE_ACCOUNT_JSON`: Google Play Console API service account JSON (uploads signed `.aab` builds directly to the `internal` track for Google Play In-App Updates).
 
 ---
 

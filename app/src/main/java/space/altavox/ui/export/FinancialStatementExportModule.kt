@@ -20,6 +20,7 @@ import space.altavox.domain.model.LedgerAccount
 import space.altavox.domain.model.OtherIncome
 import space.altavox.domain.model.Product
 import space.altavox.domain.model.PurchaseOrder
+import space.altavox.domain.model.RefundRecord
 import space.altavox.domain.model.Sale
 import space.altavox.domain.model.StockMovement
 import space.altavox.domain.model.Supplier
@@ -51,6 +52,7 @@ data class StoredTransactionsSnapshot(
     val branchName: String = "All Branches",
     val branchFilterId: String? = null,
     val sales: List<Sale> = emptyList(),
+    val refunds: List<RefundRecord> = emptyList(),
     val products: List<Product> = emptyList(),
     val stockMovements: List<StockMovement> = emptyList(),
     val journalEntries: List<JournalEntry> = emptyList(),
@@ -152,6 +154,8 @@ object FinancialStatementExportModule {
         val branchScopedExpenses = snapshot.expenses.filter {
             snapshot.branchFilterId.isNullOrBlank() || it.branchId == snapshot.branchFilterId
         }
+        val branchSaleIds = branchScopedSales.mapTo(mutableSetOf()) { it.id }
+        val branchScopedRefunds = snapshot.refunds.filter { it.saleId in branchSaleIds }
         val branchScopedProducts = snapshot.products.filter {
             snapshot.branchFilterId.isNullOrBlank() || it.branchId.isBlank() || it.branchId == snapshot.branchFilterId
         }
@@ -169,6 +173,7 @@ object FinancialStatementExportModule {
         if (selection == ExportReportSelection.ALL || selection == ExportReportSelection.FINANCIAL_STATEMENTS) {
             sections += buildIncomeStatementSection(
                 sales = branchScopedSales,
+                refunds = branchScopedRefunds,
                 expenses = branchScopedExpenses,
                 otherIncomes = snapshot.otherIncomes,
                 currency = currency,
@@ -238,6 +243,7 @@ object FinancialStatementExportModule {
 
     private fun buildIncomeStatementSection(
         sales: List<Sale>,
+        refunds: List<RefundRecord>,
         expenses: List<Expense>,
         otherIncomes: List<OtherIncome>,
         currency: String,
@@ -251,7 +257,9 @@ object FinancialStatementExportModule {
         val returnsMinor = completed.sumOf { it.refundedMinor }
         val netSalesExTax = (grossSales - returnsMinor - salesTax).coerceAtLeast(0L)
         val cogs = completed.sumOf { it.costOfGoodsMinor }
-        val grossProfit = PosCalculator.grossProfit(grossSales, cogs, returnsMinor)
+        val cogsReturned = PosCalculator.cogsReturnedMinor(refunds)
+        val adjustedCogs = (cogs - cogsReturned).coerceAtLeast(0L)
+        val grossProfit = PosCalculator.grossProfit(grossSales, cogs, returnsMinor, cogsReturned)
         val grossMarginPct = if (grossSales > 0L) (grossProfit * 100.0 / grossSales) else 0.0
         val otherIncomeTotal = otherIncomes.sumOf { it.amountMinor }
         val totalOperatingExpense = expenses.sumOf { it.amountMinor }
@@ -273,7 +281,7 @@ object FinancialStatementExportModule {
         rows += listOf("", "Net Sales Revenue (Excl. Tax)", "Subtotal", "", fmt(netSalesExTax))
 
         addHeading("5000", "COST OF GOODS SOLD")
-        rows += listOf("5010", "Direct Cost of Merchandise Sold (COGS)", "Direct Cost", "(${fmt(cogs)})", "")
+        rows += listOf("5010", "Direct Cost of Merchandise Sold (COGS)", "Direct Cost", "(${fmt(adjustedCogs)})", "")
         rows += listOf("", "Gross Profit (${String.format(Locale.US, "%.1f%%", grossMarginPct)} Margin)", "Subtotal", "", fmt(grossProfit))
 
         if (otherIncomeTotal > 0L || otherIncomes.isNotEmpty()) {
@@ -384,7 +392,10 @@ object FinancialStatementExportModule {
                 PosCalculator.grossProfit(
                     completed.sumOf { it.totalMinor },
                     completed.sumOf { it.costOfGoodsMinor },
-                    completed.sumOf { it.refundedMinor }
+                    completed.sumOf { it.refundedMinor },
+                    PosCalculator.cogsReturnedMinor(
+                        snapshot.refunds.filter { refund -> completed.any { it.id == refund.saleId } }
+                    )
                 ) + snapshot.otherIncomes.sumOf { it.amountMinor },
                 expenses.sumOf { it.amountMinor }
             )

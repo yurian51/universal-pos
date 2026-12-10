@@ -1,5 +1,7 @@
 # Universal POS — Architecture & Implementation Audit Report
 
+> Historical snapshot: this report predates the current Room v16 schema and recent repository changes. For current implementation status, test results, and open findings, use [the current audit](./audit/ARCHITECTURE_AUDIT.md).
+
 **Developed by Altavox Tech** · [https://altavox.space](https://altavox.space)  
 **Audit Scope:** Full codebase (`space.altavox.universalpos`, minSdk 26 / targetSdk 36), Gradle dependencies, Adaptive Jetpack Compose UI, Splash & About attribution, CameraX + ML Kit Barcode Scanner, Bluetooth/USB ESC-POS Thermal Printer, Android Keystore AES-256-GCM + DataStore, Room `AppDatabase` v5 (`MIGRATION_2_3`, `MIGRATION_3_4`, `MIGRATION_4_5`), `BigDecimal` financial math, `CurrencyExchangeEngine`, `TraFiscalEngine`, 10 Innovation Engines, Firebase AI Logic (`AiOrchestrator` + App Check), Cloud Firestore blueprint & Security Rules (`AZAMPESA` + 14-role RBAC), OkHttp `N8nClientManager` & `LocalEventBus`, GitHub Actions APK CI/CD workflow, OpenAPI 3.0.3 contract, and `/infra/postgres` DDL blueprints.
 

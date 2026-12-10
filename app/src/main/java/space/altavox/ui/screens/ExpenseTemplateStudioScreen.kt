@@ -536,10 +536,28 @@ fun ExpenseTemplateStudioScreen(
                 ) {
                     Column(
                         modifier = Modifier
-                            .horizontalScroll(rememberScrollState())
                             .padding(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(biz.name.ifBlank { "Universal POS" }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text(if (isSw) "MCHANGANUO WA MATUMIZI • ONYESHO HALISI" else "EXPENSE REGISTER • REAL FORMAT PREVIEW", style = MaterialTheme.typography.labelSmall, color = brandAccentColor)
+                            }
+                            Surface(shape = RoundedCornerShape(6.dp), color = brandAccentColor.copy(alpha = 0.12f)) {
+                                Text(biz.currency.ifBlank { "TZS" }, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = brandAccentColor)
+                            }
+                        }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
                         Row(
                             modifier = Modifier
                                 .background(brandAccentColor, RoundedCornerShape(6.dp))
@@ -577,48 +595,51 @@ fun ExpenseTemplateStudioScreen(
                         }
                     }
                 }
+            }
+        }
+        }
 
-                if (showCategoriesGuide) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("expense_categories_guide_panel")
+        if (showCategoriesGuide) {
+            item(key = "expense_categories_guide") {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("expense_categories_guide_panel")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        Text(
+                            text = if (isSw) {
+                                "Bofya kundi ili kulichagua kwenye fomu ya kuongeza safu (au tumia msimbo huu kwenye Excel/CSV):"
+                            } else {
+                                "Tap a category below to select it in the row builder (or enter its code/name in Excel/CSV):"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = posColors.mutedText
+                        )
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text(
-                                text = if (isSw) {
-                                    "Bofya kundi ili kulichagua kwenye fomu ya kuongeza safu (au tumia msimbo huu kwenye Excel/CSV):"
-                                } else {
-                                    "Tap a category below to select it in the row builder (or enter its code/name in Excel/CSV):"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = posColors.mutedText
-                            )
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                ExpenseCategoryCatalog.options.forEach { opt ->
-                                    FilterChip(
-                                        selected = rowCategoryCode == opt.code,
-                                        onClick = { rowCategoryCode = opt.code },
-                                        label = { Text("${opt.code} · ${opt.label(isSw)}") },
-                                        modifier = Modifier.testTag("guide_cat_${opt.code}")
-                                    )
-                                }
+                            ExpenseCategoryCatalog.options.forEach { opt ->
+                                FilterChip(
+                                    selected = rowCategoryCode == opt.code,
+                                    onClick = { rowCategoryCode = opt.code },
+                                    label = { Text("${opt.code} · ${opt.label(isSw)}") },
+                                    modifier = Modifier.testTag("guide_cat_${opt.code}")
+                                )
                             }
-                            Text(
-                                text = "Accepted Payment Methods: CASH, MPESA, AIRTEL_MONEY, MIXX_BY_YAS, HALOPESA, BANK_TRANSFER, CARD",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = posColors.mutedText
-                            )
                         }
+                        Text(
+                            text = "Accepted Payment Methods: CASH, MPESA, AIRTEL_MONEY, MIXX_BY_YAS, HALOPESA, BANK_TRANSFER, CARD",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = posColors.mutedText
+                        )
                     }
                 }
             }

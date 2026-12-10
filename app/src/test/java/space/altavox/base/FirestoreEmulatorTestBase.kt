@@ -15,6 +15,7 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.After
+import org.junit.Assume
 import org.junit.Before
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -22,7 +23,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 
 @RunWith(RobolectricTestRunner::class)
-@Config(manifest = Config.NONE)
+@Config(sdk = [34], manifest = Config.NONE)
 @LooperMode(LooperMode.Mode.INSTRUMENTATION_TEST)
 abstract class FirestoreEmulatorTestBase {
 
@@ -32,12 +33,16 @@ abstract class FirestoreEmulatorTestBase {
 
     @Before
     open fun setUpFirebase() {
+        Assume.assumeTrue(
+            "Firebase Auth/Firestore emulator not running on 127.0.0.1:$FIRESTORE_PORT & :$AUTH_PORT",
+            isEmulatorPortOpen(FIRESTORE_PORT) && isEmulatorPortOpen(AUTH_PORT)
+        )
         val context = ApplicationProvider.getApplicationContext<Context>()
         val resId = context.resources.getIdentifier("firestore_database_id", "string", context.packageName)
         databaseId = if (resId != 0) {
             context.getString(resId)
         } else {
-            "ai-studio-android-universa-d0ae9c0b-36a0-436b-a415-82a818a9e605"
+            "ai-studio-android-universa-faa3f273-73f6-4e4b-835b-a5c998f61f48"
         }
 
         val app = if (FirebaseApp.getApps(context).isEmpty()) {
@@ -66,9 +71,18 @@ abstract class FirestoreEmulatorTestBase {
         auth = FirebaseAuth.getInstance(app)
     }
 
+    private fun isEmulatorPortOpen(port: Int): Boolean = runCatching {
+        java.net.Socket().use { socket ->
+            socket.connect(java.net.InetSocketAddress(EMULATOR_HOST, port), 250)
+            true
+        }
+    }.getOrDefault(false)
+
     @After
     open fun tearDownFirebase() {
-        auth.signOut()
+        if (::auth.isInitialized) {
+            auth.signOut()
+        }
     }
 
     protected suspend fun signInTestUser(email: String): String = withContext(Dispatchers.IO) {

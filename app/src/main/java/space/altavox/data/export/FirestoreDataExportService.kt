@@ -14,6 +14,7 @@ import space.altavox.domain.model.LedgerAccount
 import space.altavox.domain.model.OtherIncome
 import space.altavox.domain.model.Product
 import space.altavox.domain.model.PurchaseOrder
+import space.altavox.domain.model.RefundRecord
 import space.altavox.domain.model.Sale
 import space.altavox.domain.model.StockMovement
 import space.altavox.domain.model.Supplier
@@ -73,6 +74,7 @@ class FirestoreDataExportService @Inject constructor(
                 ?: Business(id = businessId, name = "Universal POS")
 
             val sales = fetchCollection(bizRef, "sales", uid, Sale::class.java)
+            val refunds = fetchCollection(bizRef, "refunds", uid, RefundRecord::class.java)
             val products = fetchCollection(bizRef, "products", uid, Product::class.java)
             val movements = fetchCollection(bizRef, "stock_movements", uid, StockMovement::class.java)
             val journals = fetchCollection(bizRef, "journal_entries", uid, JournalEntry::class.java)
@@ -97,6 +99,7 @@ class FirestoreDataExportService @Inject constructor(
                     branchName = branchName,
                     branchFilterId = branchFilterId,
                     sales = sales,
+                    refunds = refunds,
                     products = products,
                     stockMovements = movements,
                     journalEntries = journals,
@@ -129,6 +132,7 @@ class FirestoreDataExportService @Inject constructor(
                         branchName = if (branchFilterId.isNullOrBlank()) "All Branches" else (fallbackState.activeBranch?.name ?: branchFilterId),
                         branchFilterId = branchFilterId,
                         sales = fallbackState.sales,
+                        refunds = fallbackState.refunds,
                         products = fallbackState.products,
                         stockMovements = fallbackState.stockMovements,
                         journalEntries = fallbackState.journalEntries,

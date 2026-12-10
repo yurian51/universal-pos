@@ -10,9 +10,6 @@ import android.net.NetworkRequest
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,12 +21,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -37,8 +32,8 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -48,41 +43,55 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import space.altavox.data.export.FirestoreDataExportService
+import space.altavox.data.local.AppDatabase
+import space.altavox.data.remote.PosRepository
 import space.altavox.data.security.PosLocalPreferences
 import space.altavox.data.security.PosPreferencesStore
 import space.altavox.domain.model.AppBrand
 import space.altavox.ui.PosViewModel
+import space.altavox.ui.auth.AppCheckCoordinator
 import space.altavox.ui.auth.AuthScreen
+import space.altavox.ui.auth.AuthUiStatus
 import space.altavox.ui.auth.AuthViewModel
-import space.altavox.ui.auth.configureAppCheck
 import space.altavox.ui.navigation.PosAppScaffold
 import space.altavox.ui.screens.BusinessSetupScreen
 import space.altavox.ui.screens.WorkspaceLoadingScreen
 import space.altavox.ui.theme.LocalPosColors
 import space.altavox.ui.theme.UniversalPosTheme
-import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
-import com.google.firebase.auth.auth
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
+import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+
+    @Inject
+    lateinit var lazyFirebaseAuth: Lazy<FirebaseAuth>
+
+    @Inject
+    lateinit var lazyPosRepository: Lazy<PosRepository>
+
+    @Inject
+    lateinit var lazyFirestoreExportService: Lazy<FirestoreDataExportService>
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Dispatch App Check + SharedPreferences debug secret persistence on IO so MainActivity
+        // does not stall initial SurfaceSyncGroup frame commits while Auth/Firestore await readiness.
+        AppCheckCoordinator.configureAppCheckAsync(this, intent)
         enableEdgeToEdge()
-
-        // Configure Firebase App Check before Firebase calls execute
-        configureAppCheck(this, intent)
 
         setContent {
             val context = LocalContext.current
@@ -90,52 +99,25 @@ class MainActivity : ComponentActivity() {
             val prefsStore = remember(context) { PosPreferencesStore(context.applicationContext) }
             val prefs by prefsStore.preferencesFlow.collectAsStateWithLifecycle(initialValue = PosLocalPreferences())
             val systemDark = isSystemInDarkTheme()
-            val hasInternet by remember(context) { context.networkConnectivityFlow() }.collectAsStateWithLifecycle(initialValue = false)
             val isDarkTheme = prefs.darkTheme ?: systemDark
-            var showSplash by rememberSaveable {
-                mutableStateOf(
-                    FirebaseApp.getApps(context).isEmpty() ||
-                        runCatching { Firebase.auth.currentUser == null }.getOrDefault(true)
-                )
-            }
-
-            LaunchedEffect(Unit) {
-                if (showSplash) {
-                    androidx.compose.runtime.withFrameNanos { }
-                    withTimeoutOrNull(1500L) {
-                        withContext(Dispatchers.IO) {
-                            runCatching { prefsStore.ensureDeviceSessionId() }
-                        }
-                    }
-                    delay(180L)
-                    showSplash = false
-                }
-            }
 
             UniversalPosTheme(darkTheme = isDarkTheme) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    Crossfade(
-                        targetState = showSplash,
-                        animationSpec = tween(durationMillis = 200),
-                        label = "root_splash_crossfade"
-                    ) { splashing ->
-                        if (splashing) {
-                            SplashScreenView(onDismiss = { showSplash = false })
-                        } else {
-                            AppNavigation(
-                                isDarkTheme = isDarkTheme,
-                                hasInternet = hasInternet,
-                                prefs = prefs,
-                                prefsStore = prefsStore,
-                                onToggleDarkTheme = {
-                                    scope.launch { prefsStore.setDarkTheme(!isDarkTheme) }
-                                }
-                            )
+                    AppNavigation(
+                        isDarkTheme = isDarkTheme,
+                        prefs = prefs,
+                        prefsStore = prefsStore,
+                        onWarmWorkspaceServices = {
+                            lazyPosRepository.get()
+                            lazyFirestoreExportService.get()
+                        },
+                        onToggleDarkTheme = {
+                            scope.launch { prefsStore.setDarkTheme(!isDarkTheme) }
                         }
-                    }
+                    )
                 }
             }
         }
@@ -144,38 +126,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        configureAppCheck(this, intent)
-    }
-}
-
-@Composable
-private fun SplashScreenView(onDismiss: () -> Unit) {
-    val posColors = LocalPosColors.current
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(posColors.headerNavy)
-            .safeDrawingPadding()
-            .padding(24.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(
-                text = AppBrand.APP_NAME,
-                style = MaterialTheme.typography.headlineLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.testTag("splash_app_title")
-            )
-            Spacer(Modifier.height(16.dp))
-            CircularProgressIndicator(color = posColors.accentBlue)
-            TextButton(onClick = onDismiss) {
-                Text("Continue", color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f))
-            }
-        }
+        AppCheckCoordinator.configureAppCheckAsync(this, intent)
     }
 }
 
@@ -185,74 +136,157 @@ fun AppNavigation(
     prefs: PosLocalPreferences = PosLocalPreferences(),
     prefsStore: PosPreferencesStore? = null,
     onToggleDarkTheme: () -> Unit = {},
-    hasInternet: Boolean = false
+    hasInternet: Boolean = false,
+    isFirebaseInitialized: Boolean? = null,
+    onWarmWorkspaceServices: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    val isFirebaseInitialized = remember(context) { FirebaseApp.getApps(context).isNotEmpty() }
-    if (!isFirebaseInitialized) {
-        MissingFirebaseConfigScreen()
-        return
+    var firebaseReady by remember(isFirebaseInitialized, context) {
+        mutableStateOf(
+            isFirebaseInitialized ?: runCatching {
+                FirebaseApp.getApps(context.applicationContext).isNotEmpty()
+            }.getOrDefault(false).let { if (it) true else null }
+        )
+    }
+    LaunchedEffect(isFirebaseInitialized, context) {
+        if (isFirebaseInitialized != null) {
+            firebaseReady = isFirebaseInitialized
+            return@LaunchedEffect
+        }
+        if (firebaseReady == true) return@LaunchedEffect
+        kotlinx.coroutines.withTimeoutOrNull(4_000L) { AppCheckCoordinator.awaitAppCheckReady() }
+        firebaseReady = withContext(Dispatchers.IO) {
+            runCatching {
+                FirebaseApp.getApps(context.applicationContext).isNotEmpty() ||
+                    FirebaseApp.initializeApp(context.applicationContext) != null
+            }.getOrDefault(false)
+        }
+    }
+    when (firebaseReady) {
+        null -> {
+            SessionCheckPlaceholder()
+            return
+        }
+        false -> {
+            MissingFirebaseConfigScreen()
+            return
+        }
+        true -> Unit
     }
     val authViewModel: AuthViewModel = hiltViewModel()
     val authState by authViewModel.uiState.collectAsStateWithLifecycle()
 
     val signedInUser = authState.currentUser
-    if (signedInUser == null) {
+    if (authState.status is AuthUiStatus.CheckingSession) {
+        SessionCheckPlaceholder()
+    } else if (signedInUser == null) {
         AuthScreen(authViewModel = authViewModel)
     } else {
         key(signedInUser.uid) {
-            val viewModel = hiltViewModel<PosViewModel, PosViewModel.Factory>(
-                key = signedInUser.uid
-            ) { factory ->
-                factory.create(
-                    currentUserId = signedInUser.uid,
-                    userDisplayName = signedInUser.displayName ?: "Store Manager",
-                    userEmail = signedInUser.email ?: ""
-                )
-            }
-            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-            val activeBusiness = uiState.activeBusiness
-            val hasActiveBusinessId = !uiState.userProfile?.activeBusinessId.isNullOrBlank()
-            when {
-                uiState.isBootstrapping -> {
-                    WorkspaceLoadingScreen(isSwahili = uiState.language == "sw")
-                }
-                activeBusiness == null && (uiState.errorMessage != null || !hasActiveBusinessId) -> {
-                    BootstrapRecoveryScreen(
-                        errorMessage = uiState.errorMessage ?: "Workspace setup did not finish. Check internet access and retry.",
-                        onRetry = { viewModel.retryWorkspaceBootstrap() },
-                        onSignOut = {
-                            authViewModel.signOut(credentialManager = CredentialManager.create(context))
+            val activeInternet by remember(context, hasInternet) {
+                if (hasInternet) kotlinx.coroutines.flow.flowOf(true) else context.networkConnectivityFlow()
+            }.collectAsStateWithLifecycle(initialValue = hasInternet)
+            var workspaceWarm by remember(signedInUser.uid) { mutableStateOf(false) }
+            LaunchedEffect(signedInUser.uid) {
+                if (!workspaceWarm) {
+                    withFrameNanos { }
+                    withFrameNanos { }
+                    kotlinx.coroutines.withTimeoutOrNull(4_000L) { AppCheckCoordinator.awaitAppCheckReady() }
+                    withContext(Dispatchers.IO) {
+                        val appCtx = context.applicationContext
+                        runCatching { AppDatabase.getInstance(appCtx) }
+                        runCatching {
+                            val dbId = appCtx.getString(R.string.firestore_database_id)
+                            FirebaseFirestore.getInstance(dbId)
                         }
-                    )
-                }
-                activeBusiness == null -> {
-                    WorkspaceLoadingScreen(isSwahili = uiState.language == "sw")
-                }
-                !activeBusiness.initialSetupComplete -> {
-                    BusinessSetupScreen(
-                        business = activeBusiness,
-                        isSwahili = uiState.language == "sw",
-                        onSaveBusiness = { business, onResult ->
-                            viewModel.updateBusinessSettings(business, onResult)
-                        }
-                    )
-                }
-                else -> {
-                    PosAppScaffold(
-                        state = uiState,
-                        viewModel = viewModel,
-                        isDarkTheme = isDarkTheme,
-                        hasInternet = hasInternet,
-                        onToggleDarkTheme = onToggleDarkTheme,
-                        prefs = prefs,
-                        prefsStore = prefsStore,
-                        onSignOut = {
-                            authViewModel.signOut(credentialManager = CredentialManager.create(context))
-                        }
-                    )
+                        runCatching { onWarmWorkspaceServices() }
+                    }
+                    workspaceWarm = true
                 }
             }
+            if (!workspaceWarm) {
+                WorkspaceLoadingScreen(isSwahili = prefs.preferredLanguage == "sw")
+            } else {
+                val resolvedName = signedInUser.displayName?.takeIf { it.isNotBlank() }
+                    ?: signedInUser.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
+                    ?: signedInUser.phoneNumber?.takeIf { it.isNotBlank() }
+                    ?: "Store Manager"
+                val viewModel = hiltViewModel<PosViewModel, PosViewModel.Factory>(
+                    key = signedInUser.uid
+                ) { factory ->
+                    factory.create(
+                        currentUserId = signedInUser.uid,
+                        userDisplayName = resolvedName,
+                        userEmail = signedInUser.email ?: ""
+                    )
+                }
+                val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+                val activeBusiness = uiState.activeBusiness
+                val hasActiveBusinessId = !uiState.userProfile?.activeBusinessId.isNullOrBlank()
+                when {
+                    uiState.isBootstrapping -> {
+                        WorkspaceLoadingScreen(isSwahili = uiState.language == "sw")
+                    }
+                    activeBusiness == null && (uiState.errorMessage != null || !hasActiveBusinessId) -> {
+                        BootstrapRecoveryScreen(
+                            errorMessage = uiState.errorMessage ?: "Workspace setup did not finish. Check internet access and retry.",
+                            onRetry = { viewModel.retryWorkspaceBootstrap() },
+                            onSignOut = {
+                                authViewModel.signOut(credentialManager = CredentialManager.create(context))
+                            }
+                        )
+                    }
+                    activeBusiness == null -> {
+                        WorkspaceLoadingScreen(isSwahili = uiState.language == "sw")
+                    }
+                    !activeBusiness.initialSetupComplete -> {
+                        BusinessSetupScreen(
+                            business = activeBusiness,
+                            isSwahili = uiState.language == "sw",
+                            onSaveBusiness = { business, onResult ->
+                                viewModel.updateBusinessSettings(business, onResult)
+                            }
+                        )
+                    }
+                    else -> {
+                        PosAppScaffold(
+                            state = uiState,
+                            viewModel = viewModel,
+                            isDarkTheme = isDarkTheme,
+                            hasInternet = activeInternet,
+                            onToggleDarkTheme = onToggleDarkTheme,
+                            prefs = prefs,
+                            prefsStore = prefsStore,
+                            onSignOut = {
+                                authViewModel.signOut(credentialManager = CredentialManager.create(context))
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SessionCheckPlaceholder() {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .safeDrawingPadding()
+            .testTag("session_check_placeholder"),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = AppBrand.APP_NAME,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+            androidx.compose.material3.CircularProgressIndicator()
         }
     }
 }

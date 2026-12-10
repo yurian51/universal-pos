@@ -19,14 +19,17 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -59,6 +62,7 @@ internal fun GeneralPreferencesTab(
     val supportedLanguages = remember(state.language) { OnDeviceUiTranslator.supportedLanguages(state.language) }
     var selectedLanguage by remember(state.language) { mutableStateOf(state.language) }
     var languageMenuExpanded by remember { mutableStateOf(false) }
+    var languageSearch by remember { mutableStateOf("") }
     var isApplyingLanguage by remember { mutableStateOf(false) }
     var languageMessage by remember { mutableStateOf<String?>(null) }
     val selectedLanguageName = supportedLanguages.firstOrNull { it.languageTag.equals(selectedLanguage, true) }
@@ -97,7 +101,20 @@ internal fun GeneralPreferencesTab(
                             modifier = Modifier.heightIn(max = 360.dp)
                         ) {
                             Column(Modifier.verticalScroll(rememberScrollState())) {
-                                supportedLanguages.forEach { language ->
+                                OutlinedTextField(
+                                    value = languageSearch,
+                                    onValueChange = { languageSearch = it },
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).testTag("general_language_search"),
+                                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                                    placeholder = { Text("English, Kiswahili, Français...") },
+                                    singleLine = true
+                                )
+                                val filteredLanguages = supportedLanguages.filter { language ->
+                                    languageSearch.trim().isBlank() ||
+                                        language.displayName.contains(languageSearch.trim(), ignoreCase = true) ||
+                                        language.languageTag.contains(languageSearch.trim(), ignoreCase = true)
+                                }
+                                filteredLanguages.forEach { language ->
                                     DropdownMenuItem(
                                         text = { Text("${language.displayName} (${language.languageTag})") },
                                         onClick = {
@@ -208,13 +225,42 @@ internal fun GeneralPreferencesTab(
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 PreferenceSectionHeading(Icons.Filled.Security, state.strings.dataProtection)
                 Text(
                     state.strings.dataProtectionHelp,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = if (state.language == "sw") "Takwimu za matumizi (Hiari)" else "Opt-in product telemetry",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (state.language == "sw") {
+                                "Zimezimwa kwa chaguo-msingi. Hakuna namba za siri, simu, TIN, au kiasi cha fedha kinachokusanywa."
+                            } else {
+                                "Off by default. Strictly non-PII session actions; never captures emails, phones, TINs, tokens, or monetary amounts."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = prefs.analyticsConsentEnabled,
+                        onCheckedChange = { enabled ->
+                            scope.launch { prefsStore?.setAnalyticsConsent(enabled) }
+                        },
+                        modifier = Modifier.testTag("general_analytics_consent_switch")
+                    )
+                }
             }
         }
     }

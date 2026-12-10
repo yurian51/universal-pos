@@ -126,7 +126,12 @@ fun OnlineStoreScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                QrMatrixCanvas(content = storefrontPayload, sizeDp = 96.dp)
+                QrMatrixCanvas(
+                    content = storefrontPayload,
+                    sizeDp = 96.dp,
+                    showBrandLogo = biz?.showLogoOnQr == true,
+                    logoBase64 = biz?.logoBase64.orEmpty()
+                )
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = "${biz?.name ?: "My Store"} — ${if (isSw) "Katalogi ya Dijitali" else "Digital Catalog"}",

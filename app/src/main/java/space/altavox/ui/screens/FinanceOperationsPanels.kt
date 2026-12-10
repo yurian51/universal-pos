@@ -1,6 +1,7 @@
 package space.altavox.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -39,6 +40,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -50,9 +52,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import space.altavox.domain.finance.AccountingEngine
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.model.BankAccount
 import space.altavox.domain.model.ChequeEntry
+import space.altavox.domain.model.Customer
+import space.altavox.domain.model.Supplier
 import space.altavox.domain.model.LoanAccount
 import space.altavox.domain.model.OtherIncome
 import space.altavox.ui.PosUiState
@@ -68,12 +73,17 @@ fun PartyPaymentsRegisterTab(
     suiteState: BusinessSuiteUiState,
     currency: String,
     tz: String,
-    viewModel: PosViewModel
+    viewModel: PosViewModel,
+    initialPaymentDirection: String? = null,
+    onPaymentDirectionConsumed: () -> Unit = {}
 ) {
     val posColors = LocalPosColors.current
     val isSwahili = state.language == "sw"
     var filterDir by remember { mutableStateOf("ALL") }
-    var showNewPaymentDir by remember { mutableStateOf<String?>(null) }
+    var showNewPaymentDir by remember { mutableStateOf(initialPaymentDirection?.takeIf { it == "IN" || it == "OUT" }) }
+    LaunchedEffect(Unit) {
+        if (initialPaymentDirection != null) onPaymentDirectionConsumed()
+    }
 
     val filtered = remember(suiteState.partyPayments, filterDir) {
         suiteState.partyPayments.filter { filterDir == "ALL" || it.direction == filterDir }
@@ -148,8 +158,10 @@ fun PartyPaymentsRegisterTab(
     showNewPaymentDir?.let { dir ->
         val customers = state.customers
         val suppliers = state.suppliers
-        var selectedCust by remember { mutableStateOf(customers.firstOrNull()) }
-        var selectedSup by remember { mutableStateOf(suppliers.firstOrNull()) }
+        var selectedCust by remember { mutableStateOf<Customer?>(null) }
+        var selectedSup by remember { mutableStateOf<Supplier?>(null) }
+        var partyQuery by remember { mutableStateOf("") }
+        var documentQuery by remember { mutableStateOf("") }
         var amtStr by remember { mutableStateOf("") }
         var method by remember { mutableStateOf("CASH") }
         var bankId by remember { mutableStateOf(suiteState.bankAccounts.firstOrNull()?.id.orEmpty()) }
@@ -171,9 +183,17 @@ fun PartyPaymentsRegisterTab(
                 Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (dir == "IN") {
                         Text(if (isSwahili) "Chagua Mteja" else "Select Customer", style = MaterialTheme.typography.labelMedium)
-                        if (customers.isEmpty()) Text("No customers found.")
+                        if (customers.isEmpty()) Text(if (isSwahili) "Hakuna wateja." else "No customers found.")
+                        selectedCust?.let { Text("${if (isSwahili) "Aliyechaguliwa" else "Selected"}: ${it.name}", style = MaterialTheme.typography.bodySmall) }
+                        OutlinedTextField(
+                            value = partyQuery,
+                            onValueChange = { partyQuery = it },
+                            label = { Text(if (isSwahili) "Tafuta mteja" else "Search customers") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("payment_party_search")
+                        )
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            customers.take(10).forEach { c ->
+                            customers.filter { it.name.contains(partyQuery.trim(), ignoreCase = true) }.forEach { c ->
                                 FilterChip(
                                     selected = selectedCust?.id == c.id,
                                     onClick = { selectedCust = c },
@@ -183,7 +203,14 @@ fun PartyPaymentsRegisterTab(
                         }
                         if (openCustSales.isNotEmpty()) {
                             Text("Link Open Invoices", style = MaterialTheme.typography.labelMedium)
-                            openCustSales.take(6).forEach { sale ->
+                            OutlinedTextField(
+                                value = documentQuery,
+                                onValueChange = { documentQuery = it },
+                                label = { Text(if (isSwahili) "Tafuta ankara" else "Search invoices") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("payment_document_search")
+                            )
+                            openCustSales.filter { it.receiptNumber.contains(documentQuery.trim(), ignoreCase = true) }.forEach { sale ->
                                 val checked = sale.id in selectedSaleIds
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
@@ -203,9 +230,17 @@ fun PartyPaymentsRegisterTab(
                         }
                     } else {
                         Text(if (isSwahili) "Chagua Msambazaji" else "Select Supplier", style = MaterialTheme.typography.labelMedium)
-                        if (suppliers.isEmpty()) Text("No suppliers found.")
+                        if (suppliers.isEmpty()) Text(if (isSwahili) "Hakuna wasambazaji." else "No suppliers found.")
+                        selectedSup?.let { Text("${if (isSwahili) "Aliyechaguliwa" else "Selected"}: ${it.name}", style = MaterialTheme.typography.bodySmall) }
+                        OutlinedTextField(
+                            value = partyQuery,
+                            onValueChange = { partyQuery = it },
+                            label = { Text(if (isSwahili) "Tafuta msambazaji" else "Search suppliers") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("payment_party_search")
+                        )
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            suppliers.take(10).forEach { s ->
+                            suppliers.filter { it.name.contains(partyQuery.trim(), ignoreCase = true) }.forEach { s ->
                                 FilterChip(
                                     selected = selectedSup?.id == s.id,
                                     onClick = { selectedSup = s },
@@ -215,7 +250,14 @@ fun PartyPaymentsRegisterTab(
                         }
                         if (openSupPos.isNotEmpty()) {
                             Text("Link Unpaid Purchase Bills", style = MaterialTheme.typography.labelMedium)
-                            openSupPos.take(6).forEach { po ->
+                            OutlinedTextField(
+                                value = documentQuery,
+                                onValueChange = { documentQuery = it },
+                                label = { Text(if (isSwahili) "Tafuta bili" else "Search purchase bills") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("payment_document_search")
+                            )
+                            openSupPos.filter { it.poNumber.contains(documentQuery.trim(), ignoreCase = true) || it.invoiceNumber.contains(documentQuery.trim(), ignoreCase = true) }.forEach { po ->
                                 val checked = po.id in selectedPoIds
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
@@ -389,6 +431,67 @@ fun BankAndContraTab(
                         }
                         if (expanded) {
                             HorizontalDivider()
+                            var stmtBalanceInput by remember(bank.id) {
+                                mutableStateOf(MoneyFormatter.minorToPlainInput(bank.balanceMinor, currency))
+                            }
+                            val stmtBalanceMinor = MoneyFormatter.parseInputToMinor(stmtBalanceInput, currency)
+                            val recon = AccountingEngine.summarizeBankReconciliation(
+                                bookBalanceMinor = bank.balanceMinor,
+                                statementBalanceMinor = stmtBalanceMinor,
+                                transactions = bankTxs
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            if (isSwahili) "Uoanishaji wa Taarifa ya Benki" else "Statement Reconciliation",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Box(modifier = Modifier.testTag("bank_reconcile_matched_badge_${bank.id}")) {
+                                            PosStatusBadge(
+                                                label = if (recon.isMatched) "MATCHED" else "DIFF ${MoneyFormatter.format(recon.differenceMinor, currency)}",
+                                                foreground = if (recon.isMatched) posColors.success else posColors.warning,
+                                                container = if (recon.isMatched) posColors.successContainer else posColors.warningContainer
+                                            )
+                                        }
+                                    }
+                                    OutlinedTextField(
+                                        value = stmtBalanceInput,
+                                        onValueChange = { stmtBalanceInput = it.filter { ch -> ch.isDigit() || ch == '.' || ch == '-' } },
+                                        label = { Text(if (isSwahili) "Salio la Taarifa ya Benki ($currency)" else "Bank Statement Closing Balance ($currency)") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth().testTag("bank_statement_balance_input_${bank.id}")
+                                    )
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text(
+                                            "Unrec. Deposits: -${MoneyFormatter.format(recon.unreconciledDepositsMinor, currency)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = posColors.mutedText
+                                        )
+                                        Text(
+                                            "Unrec. Withdrawals: +${MoneyFormatter.format(recon.unreconciledWithdrawalsMinor, currency)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = posColors.mutedText
+                                        )
+                                    }
+                                    Text(
+                                        "Cleared Expect: ${MoneyFormatter.format(recon.expectedStatementBalanceMinor, currency)} • Variance: ${MoneyFormatter.format(recon.differenceMinor, currency)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (recon.isMatched) posColors.success else posColors.danger
+                                    )
+                                }
+                            }
                             if (bankTxs.isEmpty()) {
                                 Text("No bank transactions recorded yet for ${bank.bankName}.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
                             } else {
@@ -404,7 +507,8 @@ fun BankAndContraTab(
                                                 checked = tx.reconciled,
                                                 onCheckedChange = { checked ->
                                                     viewModel.suite.toggleBankTransactionReconciled(tx.id, checked)
-                                                }
+                                                },
+                                                modifier = Modifier.testTag("bank_tx_reconcile_checkbox_${tx.id}")
                                             )
                                             Column {
                                                 Text("${tx.type} ${if (tx.referenceNo.isNotBlank()) "• ${tx.referenceNo}" else ""}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)

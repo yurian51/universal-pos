@@ -22,7 +22,7 @@ import java.io.ByteArrayOutputStream
 import java.util.zip.ZipInputStream
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [34])
 class CsvAnalystEngineTest {
 
     @Test
@@ -261,5 +261,24 @@ class CsvAnalystEngineTest {
         AnalystPdfExporter.write(output, "Shop", report)
 
         assertTrue(output.toByteArray().copyOfRange(0, 4).contentEquals("%PDF".toByteArray()))
+    }
+
+    @Test
+    fun buildCsvForAnalysisAndAnalystTable_escapesSpecialCharsAndIncludesAllRows() {
+        val rows = (1..25).map { idx ->
+            listOf("Item \"$idx\", Special", (idx * 100).toString())
+        }
+        val spec = AnalysisTableSpec(
+            title = "Top Products / 2026!",
+            headers = listOf("Product, Name", "Revenue"),
+            rows = rows
+        )
+        val csv = CsvAndGcsLoader.buildCsvForAnalysisTable(spec)
+        val lines = csv.trimEnd().lines()
+        assertEquals(26, lines.size)
+        assertEquals("\"Product, Name\",Revenue", lines.first())
+        assertEquals("\"Item \"\"1\"\", Special\",100", lines[1])
+        assertEquals("\"Item \"\"25\"\", Special\",2500", lines.last())
+        assertEquals("top_products_2026.csv", CsvAndGcsLoader.buildSafeCsvFileName(spec.title))
     }
 }

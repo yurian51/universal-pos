@@ -32,7 +32,7 @@ import org.robolectric.annotation.Config
 import java.math.BigDecimal
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [34])
 class PosTerminalSpecUnitTest {
 
     private lateinit var db: AppDatabase
@@ -312,7 +312,7 @@ class PosTerminalSpecUnitTest {
         // Simulate reconnect sync replacing local OFF- IDs with sequential INV- numbers once
         pending.forEachIndexed { idx, entry ->
             val serverNo = "INV-${(idx + 1).toString().padStart(6, '0')}"
-            dao.markSynchronized(entry.localId, serverNo, entry.retryCount + 1)
+            dao.markSynchronized(entry.localId, "biz_1", serverNo, entry.retryCount + 1)
         }
 
         assertTrue(dao.getPendingItems("biz_1").isEmpty())

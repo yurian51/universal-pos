@@ -4,7 +4,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -57,13 +59,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import coil.compose.AsyncImagePainter
+import coil.compose.rememberAsyncImagePainter
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.json.JSONObject
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.model.Business
 import space.altavox.domain.model.PosPermission
@@ -141,11 +147,14 @@ fun InvoiceTemplateSelectionScreen(
     var footerNote by remember(baseBiz.id, baseBiz.receiptFooter) {
         mutableStateOf(baseBiz.receiptFooter)
     }
+    var printOptions by remember(baseBiz.id, baseBiz.invoicePrintSettingsJson) {
+        mutableStateOf(parseInvoicePrintOptions(baseBiz.invoicePrintSettingsJson))
+    }
     var actionFeedback by remember { mutableStateOf<String?>(null) }
 
     val draftBusiness = remember(
         baseBiz, selectedStyle, accentHex, showLogo, showQr, qrSize, printerWidthMm,
-        showTaxTable, showAmountInWords, showPartyBalance, bankDetails, termsText, signatureLabel, headerNote, footerNote
+        showTaxTable, showAmountInWords, showPartyBalance, bankDetails, termsText, signatureLabel, headerNote, footerNote, printOptions
     ) {
         val cleanHex = accentHex.trim().let {
             if (Regex("^#[0-9A-Fa-f]{6}$").matches(it)) it else selectedStyle.defaultAccentHex
@@ -164,7 +173,8 @@ fun InvoiceTemplateSelectionScreen(
             invoiceTermsAndConditions = termsText.trim(),
             invoiceSignatureLabel = signatureLabel.trim().ifBlank { "Authorized Signatory" },
             receiptHeaderNote = headerNote.trim().take(180),
-            receiptFooter = footerNote.trim()
+            receiptFooter = footerNote.trim(),
+            invoicePrintSettingsJson = JSONObject().apply { printOptions.forEach { (key, value) -> put(key, value) } }.toString()
         )
     }
 
@@ -268,9 +278,9 @@ fun InvoiceTemplateSelectionScreen(
                     )
                     Text(
                         text = if (isSw) {
-                            "Chagua kati ya miundo 13 ya Kitaalamu, Rahisi na Klasiki"
+                            "Chagua kati ya miundo 18 ya Kitaalamu, Kodi, Bora Zaidi na Rahisi"
                         } else {
-                            "Choose from 13 professional, minimal and classic invoice layouts"
+                            "Choose from 18 professional, tax, premium and compact invoice layouts"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = posColors.mutedText,
@@ -300,6 +310,7 @@ fun InvoiceTemplateSelectionScreen(
                         signatureLabel = baseBiz.invoiceSignatureLabel.ifBlank { "Authorized Signatory" }
                         headerNote = baseBiz.receiptHeaderNote
                         footerNote = baseBiz.receiptFooter
+                        printOptions = defaultInvoicePrintOptions
                         actionFeedback = if (isSw) "Imerejeshwa kwenye mipangilio iliyohifadhiwa" else "Reset to saved configuration"
                     },
                     modifier = Modifier.testTag("invoice_templates_reset_button")
@@ -332,7 +343,7 @@ fun InvoiceTemplateSelectionScreen(
                             context = context,
                             jobName = "${draftBusiness.name} - ${selectedStyle.displayName}",
                             html = html,
-                            isA4 = selectedStyle != UniversalInvoiceTemplateStyle.THERMAL_80MM
+                            isA4 = selectedStyle != UniversalInvoiceTemplateStyle.THERMAL_80MM && selectedStyle != UniversalInvoiceTemplateStyle.THERMAL_58MM
                         )
                     },
                     modifier = Modifier.testTag("invoice_templates_print_button")
@@ -472,6 +483,8 @@ fun InvoiceTemplateSelectionScreen(
                                 onHeaderNoteChange = { headerNote = it },
                                 footerNote = footerNote,
                                 onFooterNoteChange = { footerNote = it },
+                                printOptions = printOptions,
+                                onPrintOptionsChange = { printOptions = it },
                                 isSw = isSw
                             )
                         }
@@ -597,6 +610,8 @@ fun InvoiceTemplateSelectionScreen(
                         onHeaderNoteChange = { headerNote = it },
                         footerNote = footerNote,
                         onFooterNoteChange = { footerNote = it },
+                        printOptions = printOptions,
+                        onPrintOptionsChange = { printOptions = it },
                         isSw = isSw
                     )
                 }
@@ -606,7 +621,7 @@ fun InvoiceTemplateSelectionScreen(
 }
 
 @Composable
-private fun TemplateWireframeCard(
+internal fun TemplateWireframeCard(
     style: UniversalInvoiceTemplateStyle,
     selected: Boolean,
     accentColor: Color,
@@ -689,7 +704,7 @@ private fun TemplateWireframeCard(
                             Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFCBD5E1)))
                         }
                     }
-                    UniversalInvoiceTemplateStyle.THERMAL_80MM -> {
+                    UniversalInvoiceTemplateStyle.THERMAL_80MM, UniversalInvoiceTemplateStyle.THERMAL_58MM -> {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Surface(
                                 shape = RoundedCornerShape(3.dp),
@@ -739,7 +754,8 @@ private fun TemplateWireframeCard(
                             Box(
                                 Modifier.fillMaxWidth().height(
                                     if (style == UniversalInvoiceTemplateStyle.PREMIUM_GRADIENT ||
-                                        style == UniversalInvoiceTemplateStyle.EXECUTIVE_DARK) 20.dp else 7.dp
+                                        style == UniversalInvoiceTemplateStyle.EXECUTIVE_DARK ||
+                                        style == UniversalInvoiceTemplateStyle.PREMIUM_ACK) 20.dp else 7.dp
                                 ).background(effectiveAccent, RoundedCornerShape(3.dp))
                             )
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -759,7 +775,7 @@ private fun TemplateWireframeCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = style.category.label.uppercase(),
+                        text = if (style.category == InvoiceTemplateCategory.PREMIUM) "♛ PREMIUM" else style.category.label.uppercase(),
                         style = MaterialTheme.typography.labelSmall,
                         fontSize = 9.sp,
                         color = effectiveAccent,
@@ -823,6 +839,8 @@ private fun TemplateCustomizationPanel(
     onHeaderNoteChange: (String) -> Unit,
     footerNote: String,
     onFooterNoteChange: (String) -> Unit,
+    printOptions: Map<String, Boolean>,
+    onPrintOptionsChange: (Map<String, Boolean>) -> Unit,
     isSw: Boolean
 ) {
     val posColors = LocalPosColors.current
@@ -961,6 +979,14 @@ private fun TemplateCustomizationPanel(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
+            HorizontalDivider()
+            Text(if (isSw) "Mipangilio ya Uchapishaji" else "Advanced Print Options", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            val optionLabels = if (isSw) mapOf("showAddress" to "Anwani", "showEmail" to "Barua pepe", "showPhone" to "Simu", "showTaxId" to "TIN / VRN", "showSerial" to "Namba za bidhaa", "showItemTax" to "Kodi kwa bidhaa", "showItemDiscount" to "Punguzo kwa bidhaa", "showReceived" to "Kiasi kilichopokelewa", "showBalance" to "Salio", "showPaymentMode" to "Njia ya malipo", "repeatHeader" to "Rudia kichwa cha jedwali", "pageNumbers" to "Namba za kurasa", "acknowledgement" to "Hati ya uthibitisho") else mapOf("showAddress" to "Business address", "showEmail" to "Email address", "showPhone" to "Phone number", "showTaxId" to "TIN / VRN", "showSerial" to "Item serial numbers", "showItemTax" to "Per-item tax column", "showItemDiscount" to "Per-item discount column", "showReceived" to "Received amount", "showBalance" to "Balance due", "showPaymentMode" to "Payment mode", "repeatHeader" to "Repeat table header", "pageNumbers" to "Page numbers", "acknowledgement" to "Acknowledgement slip")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                optionLabels.forEach { (key, label) ->
+                    FilterChip(selected = printOptions[key] ?: true, onClick = { onPrintOptionsChange(printOptions + (key to !(printOptions[key] ?: true))) }, label = { Text(label, style = MaterialTheme.typography.labelSmall) }, modifier = Modifier.testTag("print_option_$key"))
+                }
+            }
         }
     }
 }
@@ -976,8 +1002,9 @@ private fun LiveInvoicePaperPreview(
     isSw: Boolean
 ) {
     val currency = business.currency.ifBlank { "TZS" }
+    val printOptions = parseInvoicePrintOptions(business.invoicePrintSettingsJson)
     val posColors = LocalPosColors.current
-    val isThermal = style == UniversalInvoiceTemplateStyle.THERMAL_80MM
+    val isThermal = style == UniversalInvoiceTemplateStyle.THERMAL_80MM || style == UniversalInvoiceTemplateStyle.THERMAL_58MM
     val qrSizeDp = BusinessLogoUtils.resolveReceiptQrSizeDp(business.receiptQrSize)
         .let { if (isThermal) (it * 0.85f).coerceAtLeast(48.dp) else it }
 
@@ -1005,10 +1032,12 @@ private fun LiveInvoicePaperPreview(
 
         // Paper Container respecting template framing & paper width
         val paperWidthCap = when {
+            style == UniversalInvoiceTemplateStyle.THERMAL_58MM -> 220.dp
             isThermal && business.printerWidthMm == 58L -> 250.dp
             isThermal -> 320.dp
             style == UniversalInvoiceTemplateStyle.COMPACT_HALF_PAGE -> 440.dp
             style == UniversalInvoiceTemplateStyle.LANDSCAPE_PRO -> 760.dp
+            style == UniversalInvoiceTemplateStyle.LANDSCAPE_A5 -> 640.dp
             else -> 600.dp
         }
         val paperBorder = when (style) {
@@ -1067,6 +1096,7 @@ private fun LiveInvoicePaperPreview(
                                     cornerRadius = 6.dp
                                 )
                             }
+                            val typeCategoryLabel = UniversalInvoiceTemplateEngine.buildBusinessTypeCategoryLabel(business)
                             Text(
                                 text = business.name.ifBlank { "Universal POS" }.uppercase(),
                                 fontFamily = FontFamily.Monospace,
@@ -1074,10 +1104,18 @@ private fun LiveInvoicePaperPreview(
                                 fontSize = 14.sp,
                                 color = Color(0xFF0F172A)
                             )
+                            if (typeCategoryLabel.isNotBlank()) {
+                                Text(
+                                    text = typeCategoryLabel,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 9.5.sp,
+                                    color = Color(0xFF475569)
+                                )
+                            }
                             if (business.receiptHeaderNote.isNotBlank()) {
                                 Text(business.receiptHeaderNote, fontSize = 10.sp, color = Color(0xFF475569), fontFamily = FontFamily.Monospace)
                             }
-                            Text("${business.printerWidthMm}mm THERMAL • #${payload.docNumber}", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = Color(0xFF475569))
+                            Text("${if (style == UniversalInvoiceTemplateStyle.THERMAL_58MM) 58 else business.printerWidthMm}mm THERMAL • #${payload.docNumber}", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = Color(0xFF475569))
                         }
                         HorizontalDivider(color = Color(0xFFCBD5E1))
                     } else {
@@ -1085,6 +1123,7 @@ private fun LiveInvoicePaperPreview(
                         when (style) {
                             UniversalInvoiceTemplateStyle.MODERN_ACCENT,
                             UniversalInvoiceTemplateStyle.PREMIUM_GRADIENT,
+                            UniversalInvoiceTemplateStyle.PREMIUM_ACK,
                             UniversalInvoiceTemplateStyle.EXECUTIVE_DARK -> {
                                 Surface(
                                     color = accentColor,
@@ -1158,7 +1197,7 @@ private fun LiveInvoicePaperPreview(
                             Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text("BILL TO", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = accentColor)
                                 Text(payload.customerName, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0F172A))
-                                if (business.invoiceShowPartyBalance && payload.customerOutstandingMinor != null) {
+                                if (business.invoiceShowPartyBalance && payload.customerOutstandingMinor != null && (printOptions["showBalance"] ?: true)) {
                                     Text(
                                         "Due: ${MoneyFormatter.format(payload.customerOutstandingMinor, currency)}",
                                         fontSize = 10.sp,
@@ -1177,6 +1216,7 @@ private fun LiveInvoicePaperPreview(
                                 Text("INVOICE REF", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = accentColor)
                                 Text("#${payload.docNumber}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0F172A))
                                 Text(payload.dateText, fontSize = 10.sp, color = Color(0xFF475569))
+                                if (printOptions["showPaymentMode"] ?: true) Text("Payment: ${payload.paymentSummary}", fontSize = 9.sp, color = Color(0xFF475569))
                             }
                         }
                     }
@@ -1188,6 +1228,7 @@ private fun LiveInvoicePaperPreview(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(Modifier.padding(horizontal = 8.dp, vertical = 5.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                            if (printOptions["showSerial"] ?: true) Text("#", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = accentColor, modifier = Modifier.width(18.dp))
                             Text("Item / Description", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = accentColor, modifier = Modifier.weight(1f))
                             Text("Qty", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = accentColor, modifier = Modifier.width(34.dp))
                             Text("Amount", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = accentColor)
@@ -1204,7 +1245,12 @@ private fun LiveInvoicePaperPreview(
                                 .padding(horizontal = 8.dp, vertical = 4.dp),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(itemName, fontSize = 10.sp, color = Color(0xFF0F172A), modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (printOptions["showSerial"] ?: true) Text("${idx + 1}", fontSize = 9.sp, color = Color(0xFF64748B), modifier = Modifier.width(18.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(itemName, fontSize = 10.sp, color = Color(0xFF0F172A), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if ((printOptions["showItemDiscount"] ?: true) && ((row["lineDiscountMinor"] as? Number)?.toLong() ?: 0L) > 0L) Text("Discount: ${MoneyFormatter.format((row["lineDiscountMinor"] as? Number)?.toLong() ?: 0L, currency)}", fontSize = 8.sp, color = Color(0xFF64748B))
+                                if (printOptions["showItemTax"] ?: true) Text("Tax: ${((row["taxRateBps"] as? Number)?.toLong() ?: business.taxRateBps) / 100.0}%", fontSize = 8.sp, color = Color(0xFF64748B))
+                            }
                             Text("$qty", fontSize = 10.sp, color = Color(0xFF334155), modifier = Modifier.width(34.dp))
                             Text(MoneyFormatter.format(net, currency), fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0F172A))
                         }
@@ -1250,11 +1296,25 @@ private fun LiveInvoicePaperPreview(
                                     color = Color.White,
                                     fontWeight = FontWeight.Bold
                                 )
+                                if (printOptions["showReceived"] ?: true) Text("Received: ${MoneyFormatter.format(payload.paidMinor, currency)}", fontSize = 8.sp, color = Color.White)
+                                if (printOptions["showBalance"] ?: true) Text("Balance: ${MoneyFormatter.format(payload.balanceMinor, currency)}", fontSize = 8.sp, color = Color.White)
                             }
                         }
                     }
 
                     // Footer: Terms, Compact Verification QR, Signatory
+                    val sigBitmap = remember(business.signatureBase64) {
+                        BusinessLogoUtils.decodeSignatureBitmap(business.signatureBase64, autoTrimWhitespace = true)
+                    }
+                    val trustedSigUrl = remember(business.signatureUrl) {
+                        BusinessLogoUtils.trustedStorageImageUrl(business.signatureUrl)
+                    }
+                    val remoteSigPainter = rememberAsyncImagePainter(model = trustedSigUrl)
+                    val remoteSigReady = sigBitmap == null &&
+                        trustedSigUrl.isNotBlank() &&
+                        remoteSigPainter.state is AsyncImagePainter.State.Success
+                    val hasSignatureGraphic = sigBitmap != null || remoteSigReady
+
                     HorizontalDivider(color = Color(0xFFE2E8F0))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1270,7 +1330,46 @@ private fun LiveInvoicePaperPreview(
                                 fontSize = 9.5.sp,
                                 color = Color(0xFF334155)
                             )
-                            if (!isThermal) {
+                            if (printOptions["acknowledgement"] == true) Text("ACKNOWLEDGEMENT · Received by: __________", fontSize = 8.sp, color = accentColor)
+                            if (!isThermal || (business.showSignatureOnInvoice && hasSignatureGraphic)) {
+                                if (business.showSignatureOnInvoice && hasSignatureGraphic) {
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(top = 4.dp, bottom = 2.dp)
+                                            .widthIn(max = 156.dp)
+                                            .height(40.dp)
+                                            .background(Color.White, RoundedCornerShape(4.dp))
+                                            .border(0.6.dp, Color(0xFFE2E8F0), RoundedCornerShape(4.dp))
+                                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                                            .testTag("invoice_preview_signature_box"),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        if (sigBitmap != null) {
+                                            Image(
+                                                bitmap = sigBitmap,
+                                                contentDescription = "Business digital signature",
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else {
+                                            Image(
+                                                painter = remoteSigPainter,
+                                                contentDescription = "Business digital signature",
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
+                                    }
+                                }
+                                if (business.showSignatureOnInvoice) {
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(top = 2.dp)
+                                            .width(120.dp)
+                                            .height(1.dp)
+                                            .background(Color(0xFFCBD5E1))
+                                    )
+                                }
                                 Text(
                                     text = business.invoiceSignatureLabel.ifBlank { "Authorized Signatory" },
                                     fontSize = 9.sp,
@@ -1282,7 +1381,9 @@ private fun LiveInvoicePaperPreview(
                         if (business.showQrOnReceipt) {
                             QrMatrixCanvas(
                                 content = payload.qrPayload,
-                                sizeDp = qrSizeDp
+                                sizeDp = qrSizeDp,
+                                showBrandLogo = business.showLogoOnQr,
+                                logoBase64 = business.logoBase64
                             )
                         }
                     }
@@ -1301,6 +1402,7 @@ private fun PreviewHeaderRow(
 ) {
     val fg = if (onDark) Color.White else Color(0xFF0F172A)
     val sub = if (onDark) Color.White.copy(alpha = 0.85f) else Color(0xFF475569)
+    val printOptions = parseInvoicePrintOptions(business.invoicePrintSettingsJson)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1319,17 +1421,18 @@ private fun PreviewHeaderRow(
                 )
             }
             Column {
+                val typeCategoryLabel = UniversalInvoiceTemplateEngine.buildBusinessTypeCategoryLabel(business)
                 Text(business.name.ifBlank { "Universal POS" }, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (business.tinNumber.isNotBlank() || business.phone.isNotBlank()) {
-                    Text(
-                        listOfNotNull(
-                            business.phone.takeIf { it.isNotBlank() },
-                            business.tinNumber.takeIf { it.isNotBlank() }?.let { "TIN: $it" }
-                        ).joinToString(" • "),
-                        fontSize = 9.sp,
-                        color = sub
-                    )
+                if (typeCategoryLabel.isNotBlank()) {
+                    Text(typeCategoryLabel, fontSize = 9.sp, color = sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+                if (business.address.isNotBlank() && (printOptions["showAddress"] ?: true)) Text(business.address, fontSize = 9.sp, color = sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val contactLines = listOfNotNull(
+                    business.phone.takeIf { it.isNotBlank() && (printOptions["showPhone"] ?: true) },
+                    business.email.takeIf { it.isNotBlank() && (printOptions["showEmail"] ?: true) },
+                    business.tinNumber.takeIf { it.isNotBlank() && (printOptions["showTaxId"] ?: true) }?.let { "TIN: $it" }
+                )
+                if (contactLines.isNotEmpty()) Text(contactLines.joinToString(" • "), fontSize = 9.sp, color = sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         Column(horizontalAlignment = Alignment.End) {
@@ -1341,3 +1444,10 @@ private fun PreviewHeaderRow(
 
 private fun parseComposeColor(hex: String, fallback: Color): Color =
     runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrDefault(fallback)
+
+private val defaultInvoicePrintOptions = mapOf("showAddress" to true, "showEmail" to true, "showPhone" to true, "showTaxId" to true, "showSerial" to true, "showItemTax" to true, "showItemDiscount" to true, "showReceived" to true, "showBalance" to true, "showPaymentMode" to true, "repeatHeader" to true, "pageNumbers" to true, "acknowledgement" to false)
+
+private fun parseInvoicePrintOptions(raw: String): Map<String, Boolean> = runCatching {
+    val json = JSONObject(raw)
+    defaultInvoicePrintOptions.mapValues { (key, fallback) -> json.optBoolean(key, fallback) }
+}.getOrDefault(defaultInvoicePrintOptions)

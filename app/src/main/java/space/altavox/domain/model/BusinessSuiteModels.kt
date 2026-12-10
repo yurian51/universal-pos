@@ -306,6 +306,8 @@ data class GlobalAnnouncement(
     @DocumentId val id: String = "",
     val title: String = "",
     val message: String = "",
+    val swahiliTitle: String = "",
+    val swahiliMessage: String = "",
     val severity: String = "INFO",
     val targetRoute: String = "DASHBOARD",
     val status: String = "PUBLISHED", // PUBLISHED or ARCHIVED
@@ -314,7 +316,41 @@ data class GlobalAnnouncement(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
     val expiresAt: Timestamp? = null
-)
+) {
+    fun localizedTitle(isSwahili: Boolean): String =
+        if (isSwahili) swahiliTitle.ifBlank { title }.ifBlank { "Tangazo la jukwaa" } else title
+
+    fun localizedMessage(isSwahili: Boolean): String =
+        if (isSwahili) swahiliMessage.ifBlank { message }.ifBlank { "Hakuna maelezo ya ziada." } else message
+}
+
+@Keep
+@IgnoreExtraProperties
+data class AppReleaseInfo(
+    @DocumentId val id: String = "",
+    val platform: String = "android",
+    val latestVersionCode: Long = 0L,
+    val latestVersionName: String = "",
+    val minSupportedVersionCode: Long = 1L,
+    val releaseChannel: String = "MAIN_CI",
+    val commitSha: String = "",
+    val releaseNotes: String = "",
+    val downloadUrl: String = "",
+    val playStoreUrl: String = "",
+    val publishedBy: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun isNewerThan(installedVersionCode: Int): Boolean =
+        latestVersionCode > installedVersionCode.toLong()
+
+    fun isBelowMinimum(installedVersionCode: Int): Boolean =
+        minSupportedVersionCode > installedVersionCode.toLong()
+
+    fun resolveUpdateUrl(): String =
+        downloadUrl.takeIf { it.startsWith("https://") }
+            ?: playStoreUrl.takeIf { it.startsWith("https://") }
+            ?: "https://play.google.com/store/apps/details?id=${AppBrand.PACKAGE_ID}"
+}
 
 data class ReturnLineItem(
     val productId: String,
@@ -350,7 +386,32 @@ data class PurchaseLineInput(
     val taxRateBps: Long = product.taxRateBps
 )
 
+data class GrnReceiveLineInput(
+    val productId: String,
+    val receiveNowQty: Long
+)
+
 data class StockCountLineInput(
     val productId: String,
     val countedQty: Long
+)
+
+@Keep
+@IgnoreExtraProperties
+data class BusinessVaultGoal(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val title: String = "",
+    val category: String = "TAX_RESERVE", // TAX_RESERVE, RESTOCK, RENT, PAYROLL, EMERGENCY, CUSTOM
+    val targetAmountMinor: Long = 0L,
+    val savedAmountMinor: Long = 0L,
+    val unlockDateIso: String = "",
+    val lockedUntilGoal: Boolean = true,
+    val status: String = "ACTIVE", // ACTIVE, COMPLETED, UNLOCKED
+    val lastContributionMethod: String = "MPESA",
+    val notes: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
 )

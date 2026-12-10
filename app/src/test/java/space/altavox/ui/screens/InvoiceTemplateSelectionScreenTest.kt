@@ -24,7 +24,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [34])
 class InvoiceTemplateSelectionScreenTest {
 
     @get:Rule
@@ -51,17 +51,22 @@ class InvoiceTemplateSelectionScreenTest {
         // Default sample wireframe badge visible when no sales exist
         composeRule.onNodeWithText("SAMPLE LAYOUT PREVIEW").performScrollTo().assertIsDisplayed()
 
-        // Filter Professional -> shows MODERN_ACCENT, EXECUTIVE_SIDEBAR, LANDSCAPE_PRO
+        // Filter Professional -> shows MODERN_ACCENT, EXECUTIVE_SIDEBAR, CORPORATE_CLASSIC, EXECUTIVE_DARK, TEAL_WAVE
         composeRule.onNodeWithTag("tpl_cat_PROFESSIONAL").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("tpl_card_MODERN_ACCENT").assertExists()
         composeRule.onNodeWithTag("tpl_card_EXECUTIVE_SIDEBAR").assertExists()
         composeRule.onNodeWithTag("tpl_card_CORPORATE_CLASSIC").assertExists()
-        composeRule.onNodeWithTag("tpl_card_PREMIUM_GRADIENT").assertExists()
         composeRule.onNodeWithTag("tpl_card_EXECUTIVE_DARK").assertExists()
         composeRule.onNodeWithTag("tpl_card_TEAL_WAVE").assertExists()
-        composeRule.onNodeWithTag("tpl_card_PREMIUM_GOLD").assertExists()
         composeRule.onNodeWithTag("tpl_card_TALLY_DOUBLE_BORDER").assertDoesNotExist()
+
+        // Filter Premium -> shows PREMIUM_GRADIENT, PREMIUM_GOLD, PREMIUM_ACK
+        composeRule.onNodeWithTag("tpl_cat_PREMIUM").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tpl_card_PREMIUM_GRADIENT").assertExists()
+        composeRule.onNodeWithTag("tpl_card_PREMIUM_GOLD").assertExists()
+        composeRule.onNodeWithTag("tpl_card_PREMIUM_ACK").assertExists()
 
         // Filter Minimal -> shows MINIMAL_ELEGANT, THERMAL_80MM
         composeRule.onNodeWithTag("tpl_cat_MINIMAL").performScrollTo().performClick()
@@ -70,8 +75,8 @@ class InvoiceTemplateSelectionScreenTest {
         composeRule.onNodeWithTag("tpl_card_THERMAL_80MM").assertExists()
         composeRule.onNodeWithTag("tpl_card_MODERN_ACCENT").assertDoesNotExist()
 
-        // Filter Classic -> shows CLASSIC_GST, TALLY_DOUBLE_BORDER
-        composeRule.onNodeWithTag("tpl_cat_CLASSIC").performScrollTo().performClick()
+        // Filter Tax Focused -> shows CLASSIC_GST, TALLY_DOUBLE_BORDER
+        composeRule.onNodeWithTag("tpl_cat_TAX_FOCUSED").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("tpl_card_CLASSIC_GST").assertExists()
         composeRule.onNodeWithTag("tpl_card_TALLY_DOUBLE_BORDER").assertExists()
@@ -121,8 +126,8 @@ class InvoiceTemplateSelectionScreenTest {
 
         composeRule.onNodeWithText("LIVE SALE PREVIEW").performScrollTo().assertIsDisplayed()
 
-        // Switch to Classic category & select TALLY_DOUBLE_BORDER
-        composeRule.onNodeWithTag("tpl_cat_CLASSIC").performScrollTo().performClick()
+        // Switch to Tax Focused category & select TALLY_DOUBLE_BORDER
+        composeRule.onNodeWithTag("tpl_cat_TAX_FOCUSED").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("tpl_card_TALLY_DOUBLE_BORDER").performScrollTo().performClick()
 
@@ -174,7 +179,7 @@ class InvoiceTemplateSelectionScreenTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("tpl_cat_PROFESSIONAL").performScrollTo().performClick()
+        composeRule.onNodeWithTag("tpl_cat_PREMIUM").performScrollTo().performClick()
         composeRule.onNodeWithTag("tpl_card_PREMIUM_GOLD").performScrollTo().performClick()
         composeRule.onNodeWithTag("invoice_templates_save_button").performClick()
         composeRule.waitForIdle()

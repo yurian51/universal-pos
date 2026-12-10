@@ -97,7 +97,7 @@ cat > "$RELEASES_DIR/BUILD_REPORT.md" <<EOF
 
 - **Developer:** Altavox Tech
 - **Application ID:** \`space.altavox.universalpos\`
-- **Version:** \`1.0.0\` (\`versionCode = 1\`)
+- **Version:** \`1.1.0\` (\`versionCode = 2\`)
 - **Build Date (UTC):** \`${BUILD_TIMESTAMP}\`
 - **Gradle Runner:** \`${GRADLE_RUNNER}\`
 - **Signature Verification:** ${APKSIGNER_STATUS}
@@ -113,7 +113,7 @@ echo "===================================================================="
 echo " UNIVERSAL POS — RELEASE BUILD REPORT SUMMARY"
 echo "===================================================================="
 echo " Application ID : space.altavox.universalpos"
-echo " Version        : 1.0.0 (versionCode 1)"
+echo " Version        : 1.1.0 (versionCode 2)"
 echo " Build Time UTC : $BUILD_TIMESTAMP"
 echo " Signing Check  : $APKSIGNER_STATUS"
 echo "--------------------------------------------------------------------"

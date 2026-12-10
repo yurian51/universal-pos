@@ -18,20 +18,28 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Business
+import androidx.compose.material.icons.filled.BusinessCenter
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DesktopWindows
+import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Factory
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.QrCode2
@@ -63,6 +71,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import space.altavox.domain.model.PosRole
 import space.altavox.ui.PosUiState
 import space.altavox.ui.components.BusinessLogoBadge
 import space.altavox.ui.theme.LocalPosColors
@@ -81,52 +90,134 @@ fun MenuHubScreen(
     state: PosUiState,
     unreadNotifications: Int,
     onNavigateRoute: (String) -> Unit,
-    onOpenNotifications: () -> Unit,
-    onOpenWhatsNew: () -> Unit
+    onOpenNotifications: () -> Unit
 ) {
     val posColors = LocalPosColors.current
     val biz = state.activeBusiness
     val completionPct = biz?.profileCompletionPercent() ?: 20
     var query by remember { mutableStateOf("") }
 
-    val modules = remember(unreadNotifications, completionPct, state.language) {
-        listOf(
-            MenuModuleEntry("POS Billing Terminal", "Fast cart, discounts, split pay", "POS", Icons.Filled.PointOfSale, "Sales & Billing"),
-            MenuModuleEntry("Scan & Sell Checkout", "Camera & USB barcode checkout", "SCAN_CHECKOUT", Icons.Filled.QrCodeScanner, "Sales & Billing"),
-            MenuModuleEntry("Print & Service Orders", "Stationery, printing, binding & jobs", "SERVICE_ORDERS", Icons.Filled.Print, "Sales & Billing"),
-            MenuModuleEntry("Bills, Quotes & Orders", "Sale orders, pro-forma, challans", "DOCUMENTS", Icons.AutoMirrored.Filled.ReceiptLong, "Sales & Billing"),
-            MenuModuleEntry("Online Storefront", "Digital catalog & online orders", "ONLINE_STORE", Icons.Filled.Storefront, "Sales & Billing"),
-            MenuModuleEntry("Invoice Themes & Style", "Modern, Classic & Minimal layouts", "INVOICE_TEMPLATES", Icons.Filled.Palette, "Sales & Billing"),
+    val modules = remember(
+        unreadNotifications,
+        completionPct,
+        state.language,
+        state.isPlatformAdmin,
+        state.businesses.size,
+        biz?.enableHrPayroll,
+        biz?.enableAssets,
+        biz?.enableFleet,
+        biz?.enableProjects,
+        biz?.enableQuality
+    ) {
+        buildList {
+            if (state.isPlatformAdmin) {
+                add(
+                    MenuModuleEntry(
+                        title = if (state.language == "sw") "Utawala Mkuu (Super Admin)" else "Super Admin Control Center",
+                        subtitle = if (state.language == "sw") {
+                            "Biashara ${state.businesses.size} za jukwaa, takwimu & matangazo"
+                        } else {
+                            "${state.businesses.size} platform tenants, telemetry & global broadcasts"
+                        },
+                        route = "PLATFORM_ADMIN",
+                        icon = Icons.Filled.AdminPanelSettings,
+                        section = "Platform Super Admin"
+                    )
+                )
+            }
+            add(MenuModuleEntry("POS Billing Terminal", "Fast cart, discounts, split pay", "POS", Icons.Filled.PointOfSale, "Sales & Billing"))
+            add(MenuModuleEntry("Scan & Sell Checkout", "Camera & USB barcode checkout", "SCAN_CHECKOUT", Icons.Filled.QrCodeScanner, "Sales & Billing"))
+            add(MenuModuleEntry("Print & Service Orders", "Stationery, printing, binding & jobs", "SERVICE_ORDERS", Icons.Filled.Print, "Sales & Billing"))
+            add(
+                MenuModuleEntry(
+                    title = if (state.language == "sw") "Kituo cha Stationary & Print Studio" else "Stationery & Print Studio",
+                    subtitle = if (state.language == "sw") "Kadiria faida, vijitabu, namba za NCR, vifurushi & huduma kipekee" else "Smart quoter, booklet spine, NCR serials, school kits & signature services",
+                    route = "STATIONERY_STUDIO",
+                    icon = Icons.Filled.MenuBook,
+                    section = "Sales & Billing"
+                )
+            )
+            add(MenuModuleEntry("Paper & Ream Management", "Ream lots, photocopy, print & office usage", "PAPER_MANAGEMENT", Icons.Filled.Description, "Inventory & Parties"))
+            add(MenuModuleEntry("Bills, Quotes & Orders", "Sale orders, pro-forma, challans", "DOCUMENTS", Icons.AutoMirrored.Filled.ReceiptLong, "Sales & Billing"))
+            add(MenuModuleEntry("Online Storefront", "Digital catalog & online orders", "ONLINE_STORE", Icons.Filled.Storefront, "Sales & Billing"))
+            add(MenuModuleEntry("Invoice Themes & Style", "Modern, Classic & Minimal layouts", "INVOICE_TEMPLATES", Icons.Filled.Palette, "Sales & Billing"))
 
-            MenuModuleEntry("Inventory & Items", "Products, services, units & barcodes", "INVENTORY", Icons.Filled.Inventory2, "Inventory & Parties"),
-            MenuModuleEntry("BOM & Manufacturing", "Production recipes & restocking", "OPERATIONS_HUB", Icons.Filled.Factory, "Inventory & Parties"),
-            MenuModuleEntry("Parties & Transfers", "Customers, suppliers, item rates", "CRM_SUPPLY", Icons.Filled.Groups, "Inventory & Parties"),
-            MenuModuleEntry(
+            add(MenuModuleEntry("Inventory & Items", "Products, services, units & barcodes", "INVENTORY", Icons.Filled.Inventory2, "Inventory & Parties"))
+            add(MenuModuleEntry("BOM, Manufacturing & QC", "Production WIP, recipes & quality checks", "OPERATIONS_HUB", Icons.Filled.Factory, "Inventory & Parties"))
+            add(MenuModuleEntry("Parties & Transfers", "Customers, suppliers, item rates", "CRM_SUPPLY", Icons.Filled.Groups, "Inventory & Parties"))
+            if (biz?.enableHrPayroll != false) {
+                add(MenuModuleEntry(
+                    if (state.language == "sw") "Wafanyakazi & Mishahara (TRA)" else "HR & Tanzania Payroll",
+                    if (state.language == "sw") "PAYE, NSSF, SDL, WCF, mahudhurio & likizo" else "PAYE brackets, NSSF, SDL, WCF, attendance & leave",
+                    "HR_PAYROLL",
+                    Icons.Filled.Badge,
+                    if (state.language == "sw") "ERP ya Biashara" else "Enterprise ERP"
+                ))
+            }
+            if (biz?.enableAssets != false) {
+                add(MenuModuleEntry(
+                    if (state.language == "sw") "Mali za Kudumu (Assets)" else "Fixed Assets & Depreciation",
+                    if (state.language == "sw") "NBV, uchakavu kwenda GL & matengenezo" else "Asset register, monthly depreciation & GL journal",
+                    "FIXED_ASSETS",
+                    Icons.Filled.BusinessCenter,
+                    if (state.language == "sw") "ERP ya Biashara" else "Enterprise ERP"
+                ))
+            }
+            if (biz?.enableFleet != false || biz?.enableProjects != false) {
+                add(MenuModuleEntry(
+                    if (state.language == "sw") "Magari & Miradi (ERP)" else "Fleet & Projects ERP",
+                    if (state.language == "sw") "Safari, mafuta, huduma & bajeti ya miradi" else "Delivery fleet fuel/odometer & project task budgets",
+                    "FLEET_PROJECTS",
+                    Icons.Filled.LocalShipping,
+                    if (state.language == "sw") "ERP ya Biashara" else "Enterprise ERP"
+                ))
+            }
+            add(MenuModuleEntry(
                 if (state.language == "sw") "QHSE na Usalama" else "QHSE & Field Safety",
                 if (state.language == "sw") "Ripoti hatari na fuatilia hatua za usalama" else "Report hazards and track corrective actions",
                 "QHSE_CENTER",
                 Icons.Filled.Shield,
                 if (state.language == "sw") "Uendeshaji & Usalama" else "Operations & Safety"
-            ),
+            ))
 
-            MenuModuleEntry("Cash, Bank & Loans", "Reconciliation, cheques & EMIs", "FINANCE", Icons.Filled.AccountBalance, "Cash, Bank & Reports"),
-            MenuModuleEntry("Expense Template & Bulk Log", "CSV/Excel fill-in, bulk upload & export", "EXPENSE_TEMPLATES", Icons.Filled.TableChart, "Cash, Bank & Reports"),
-            MenuModuleEntry("All Financial Reports", "20+ PDF & Excel analytics reports", "REPORTS", Icons.Filled.Assessment, "Cash, Bank & Reports"),
-            MenuModuleEntry("n8n Workflow Automation", "Webhooks & scheduled jobs", "AUTOMATION", Icons.Filled.Hub, "Cash, Bank & Reports"),
+            add(MenuModuleEntry("Cash, Bank & Loans", "Reconciliation, cheques & EMIs", "FINANCE", Icons.Filled.AccountBalance, "Cash, Bank & Reports"))
+            add(MenuModuleEntry(
+                if (state.language == "sw") "M-Pesa Biashara, QR & Kibubu" else "Lipa Namba, Vault & M-Pesa Hub",
+                if (state.language == "sw") "Lipa QR, hakiki SMS, kibubu cha kodi & Wakala float" else "Lipa Namba QR, SMS verify, PesaLock vaults & float contra",
+                "MPESA_HUB",
+                Icons.Filled.QrCode2,
+                "Cash, Bank & Reports"
+            ))
+            add(MenuModuleEntry(
+                if (state.language == "sw") "Hazina, Runway 30d & Kodi" else "Treasury Runway & Tax Audit",
+                if (state.language == "sw") "Utabiri wa fedha, mtaji stoo, madeni & Double-Entry" else "30d cashflow forecast, dead stock, VAT & Tally proof",
+                "TREASURY",
+                Icons.Filled.Payments,
+                "Cash, Bank & Reports"
+            ))
+            add(MenuModuleEntry("Expense Template & Bulk Log", "CSV/Excel fill-in, bulk upload & export", "EXPENSE_TEMPLATES", Icons.Filled.TableChart, "Cash, Bank & Reports"))
+            add(MenuModuleEntry("All Financial Reports", "20+ PDF & Excel analytics reports", "REPORTS", Icons.Filled.Assessment, "Cash, Bank & Reports"))
+            add(MenuModuleEntry("n8n Workflow Automation", "Webhooks & scheduled jobs", "AUTOMATION", Icons.Filled.Hub, "Cash, Bank & Reports"))
 
-            MenuModuleEntry("Business Profile", "Logo, TIN, signature ($completionPct% ready)", "BUSINESS_PROFILE", Icons.Filled.Business, "Workspace & Settings"),
-            MenuModuleEntry("Sync & Desktop App", "Workspace Sync ID & PC companion", "DESKTOP_APP", Icons.Filled.DesktopWindows, "Workspace & Settings"),
-            MenuModuleEntry("Users, Roles & Taxes", "4 Core Presets, 14 Roles, Tax Groups", "SETTINGS", Icons.Filled.Settings, "Workspace & Settings"),
-            MenuModuleEntry("QR & Warranty Hub", "Verified receipts & serial lookup", "IDENTITY_HUB", Icons.Filled.QrCode2, "Workspace & Settings"),
-            MenuModuleEntry("Profit & Risk Guard", "Discount caps & margin anomalies", "PROFIT_PROTECTION", Icons.Filled.Shield, "Intelligence & Team"),
-            MenuModuleEntry("BI & CSV AI Analyst", "Forecasting, CSV chat, charts & reports", "INTELLIGENCE", Icons.Filled.AutoAwesome, "Intelligence & Team"),
-            MenuModuleEntry("Digital Twin Lab", "What-if pricing & stock simulation", "DIGITAL_TWIN", Icons.Filled.Science, "Intelligence & Team"),
-            MenuModuleEntry("Team Command Chat", "Branch staff collaboration", "COMMAND_CENTER", Icons.Filled.Forum, "Intelligence & Team"),
-            MenuModuleEntry("Health & Extensions", "Store health & utility plugins", "HEALTH_MARKET", Icons.Filled.Favorite, "Intelligence & Team"),
-            MenuModuleEntry("Notifications Center", "$unreadNotifications unread alert(s)", "__NOTIFICATIONS__", Icons.Filled.Notifications, "Support & Updates"),
-            MenuModuleEntry("What's New", "Release highlights & capabilities", "__WHATS_NEW__", Icons.Filled.NewReleases, "Support & Updates"),
-            MenuModuleEntry("About Universal POS", "Build, license & printer info", "ABOUT", Icons.Filled.Info, "Support & Updates")
-        )
+            add(MenuModuleEntry("Business Profile", "Logo, TIN, signature ($completionPct% ready)", "BUSINESS_PROFILE", Icons.Filled.Business, "Workspace & Settings"))
+            add(MenuModuleEntry("Sync & Desktop App", "Workspace Sync ID & PC companion", "DESKTOP_APP", Icons.Filled.DesktopWindows, "Workspace & Settings"))
+            add(MenuModuleEntry("Users, Roles & Taxes", "4 Core Presets, ${PosRole.entries.size} Roles, Tax Groups", "SETTINGS", Icons.Filled.Settings, "Workspace & Settings"))
+            add(MenuModuleEntry("QR & Warranty Hub", "Verified receipts & serial lookup", "IDENTITY_HUB", Icons.Filled.QrCode2, "Workspace & Settings"))
+            add(MenuModuleEntry("Profit & Risk Guard", "Discount caps & margin anomalies", "PROFIT_PROTECTION", Icons.Filled.Shield, "Intelligence & Team"))
+            add(MenuModuleEntry(
+                if (state.language == "sw") "Studio ya Mdundo wa Biashara" else "Pulse Studio & Heatmap",
+                if (state.language == "sw") "Malengo ya mauzo, ramani ya saa 7×4 & faida" else "Goal arcs, 7×4 sales rhythm & SKU margins",
+                "PULSE_STUDIO",
+                Icons.Filled.Flag,
+                "Intelligence & Team"
+            ))
+            add(MenuModuleEntry("BI & CSV AI Analyst", "Forecasting, CSV chat, charts & reports", "INTELLIGENCE", Icons.Filled.AutoAwesome, "Intelligence & Team"))
+            add(MenuModuleEntry("Digital Twin Lab", "What-if pricing & stock simulation", "DIGITAL_TWIN", Icons.Filled.Science, "Intelligence & Team"))
+            add(MenuModuleEntry("Team Command Chat", "Branch staff collaboration", "COMMAND_CENTER", Icons.Filled.Forum, "Intelligence & Team"))
+            add(MenuModuleEntry("Health & Extensions", "Store health & utility plugins", "HEALTH_MARKET", Icons.Filled.Favorite, "Intelligence & Team"))
+            add(MenuModuleEntry("Notifications Center", "$unreadNotifications unread alert(s)", "__NOTIFICATIONS__", Icons.Filled.Notifications, "Support & Updates"))
+            add(MenuModuleEntry("About Universal POS", "Build, license & printer info", "ABOUT", Icons.Filled.Info, "Support & Updates"))
+        }
     }
 
     val filtered = remember(modules, query) {
@@ -216,7 +307,6 @@ fun MenuHubScreen(
                                     onClick = {
                                         when (entry.route) {
                                             "__NOTIFICATIONS__" -> onOpenNotifications()
-                                            "__WHATS_NEW__" -> onOpenWhatsNew()
                                             else -> onNavigateRoute(entry.route)
                                         }
                                     },

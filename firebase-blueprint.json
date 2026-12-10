@@ -86,6 +86,7 @@
         "managerOverridePin": { "type": "string" },
         "cashierMaxDiscountPct": { "type": "integer" },
         "managerMaxDiscountPct": { "type": "integer" },
+        "promoCodes": { "type": "array", "items": { "type": "object", "properties": { "code": { "type": "string" }, "type": { "type": "string", "enum": ["PERCENT", "FIXED"] }, "value": { "type": "integer" }, "validFrom": { "type": "string" }, "validTo": { "type": "string" }, "maxUses": { "type": "integer" } } } },
         "offlineConflictPolicy": { "type": "string", "enum": ["RECONCILE", "ACCEPT_NEGATIVE"] },
         "ownerId": { "type": "string" },
         "memberUids": { "type": "array" },
@@ -320,7 +321,9 @@
         "taxMinor": { "type": "integer" },
         "totalMinor": { "type": "integer" },
         "paidMinor": { "type": "integer" },
-        "balanceMinor": { "type": "integer" },
+        "balanceMinor": { "type": "integer", "deprecated": true, "description": "Backward compatibility; mirrors balanceDueMinor. Older documents may contain changeDueMinor." },
+        "balanceDueMinor": { "type": "integer", "description": "New field; missing legacy values are derived as max(totalMinor - paidMinor, 0)." },
+        "changeDueMinor": { "type": "integer", "description": "New field; missing legacy values are derived as max(paidMinor - totalMinor, 0)." },
         "refundedMinor": { "type": "integer" },
         "costOfGoodsMinor": { "type": "integer" },
         "paymentSummary": { "type": "string" },
@@ -796,6 +799,12 @@
     "/businesses/{businessId}/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/AppNotification" },
       "description": "Persisted application and transaction notifications"
+    },
+    "/global_announcements/{announcementId}": {
+      "description": "Platform-wide announcements authored by verified platform admins and readable by signed-in users"
+    },
+    "/users/{userId}/announcement_reads/{announcementId}": {
+      "description": "Per-user dismissal/read receipts for platform announcements"
     }
   }
 }

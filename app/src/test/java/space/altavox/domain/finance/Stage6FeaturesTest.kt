@@ -3,6 +3,7 @@ package space.altavox.domain.finance
 import space.altavox.domain.model.CoreRolePreset
 import space.altavox.domain.model.PosRole
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -107,6 +108,22 @@ class Stage6FeaturesTest {
     }
 
     @Test
+    fun loanEmiEngine_rejectsInvalidTenureAndStartDate() {
+        assertThrows(IllegalArgumentException::class.java) {
+            LoanEmiEngine.generateSchedule(10000L, 0L, 0, "2026-01-01")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            LoanEmiEngine.generateSchedule(10000L, 0L, 361, "2026-01-01")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            LoanEmiEngine.generateSchedule(10000L, 0L, 12, "not-a-date")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            LoanEmiEngine.generateSchedule(10000L, 0L, 12, "2026-02-30")
+        }
+    }
+
+    @Test
     fun posCalculator_handlesAdditionalChargesRoundOffAndSecondaryUnitStock() {
         val item = CartItem(
             productId = "p1",
@@ -132,13 +149,35 @@ class Stage6FeaturesTest {
         assertEquals(10500L, totals.totalMinor)
 
         // 5 boxes x 12 pcs + 2 loose pcs = 62 pcs; deduct 15 pcs -> 47 pcs = 3 boxes, 11 loose pcs
-        val (newPrimary, newRem) = PosCalculator.calculateSecondaryStockDeduction(
+        val deduction = PosCalculator.calculateSecondaryStockDeduction(
             currentPrimaryQty = 5L,
             currentRemainder = 2L,
             factor = 12L,
             deductSecondaryQty = 15L
         )
-        assertEquals(3L, newPrimary)
-        assertEquals(11L, newRem)
+        when (deduction) {
+            is SecondaryStockDeductionResult.Ok -> {
+                assertEquals(3L, deduction.newPrimaryQty)
+                assertEquals(11L, deduction.newSecondaryRemainder)
+            }
+            else -> throw AssertionError("Expected a successful stock deduction, got $deduction")
+        }
+
+        val insufficient = PosCalculator.calculateSecondaryStockDeduction(
+            currentPrimaryQty = 1L,
+            currentRemainder = 1L,
+            factor = 12L,
+            deductSecondaryQty = 14L
+        )
+        assertTrue(insufficient is SecondaryStockDeductionResult.InsufficientStock)
+        assertEquals(13L, (insufficient as SecondaryStockDeductionResult.InsufficientStock).availableSecondaryQty)
+
+        val invalid = PosCalculator.calculateSecondaryStockDeduction(
+            currentPrimaryQty = 1L,
+            currentRemainder = 12L,
+            factor = 12L,
+            deductSecondaryQty = 1L
+        )
+        assertTrue(invalid is SecondaryStockDeductionResult.InvalidInput)
     }
 }

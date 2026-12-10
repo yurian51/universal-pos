@@ -82,7 +82,8 @@ class LocalEventBus @Inject constructor(
     suspend fun drainPendingToN8n(
         orgId: String,
         config: N8nConnectionConfig,
-        webhookSecret: String
+        webhookSecret: String,
+        nowEpochMs: Long = System.currentTimeMillis()
     ): OutboxFlushResult {
         if (config.baseUrl.isBlank()) {
             val pending = eventDao.getRetryableAndQueued(orgId)
@@ -91,13 +92,13 @@ class LocalEventBus @Inject constructor(
 
         return outboxDrainMutex.withLock {
             eventDao.recoverInterruptedUploads(orgId)
-            val pending = eventDao.getDueForDelivery(orgId, System.currentTimeMillis(), DRAIN_BATCH_SIZE)
+            val pending = eventDao.getDueForDelivery(orgId, nowEpochMs, DRAIN_BATCH_SIZE)
             var delivered = 0
             var retried = 0
             var deadLettered = 0
 
             for (item in pending) {
-                eventDao.markUploading(item.id)
+                eventDao.markUploading(item.id, item.businessId)
                 val parsed = runCatching { JSONObject(item.payloadJson) }.getOrNull()
                 val slug = parsed?.optString("webhookSlug").orEmpty().ifBlank { "upos-sale-completed" }
                 val envObj = parsed?.optJSONObject("envelope")
@@ -133,21 +134,22 @@ class LocalEventBus @Inject constructor(
                     Result.failure(error)
                 }
                 if (res.isSuccess) {
-                    eventDao.markAcked(item.id)
+                    eventDao.markAcked(item.id, item.businessId)
                     delivered++
                 } else {
                     val nextRetries = item.retryCount + 1
                     val err = res.exceptionOrNull()?.message ?: "n8n delivery failed"
                     if (nextRetries >= config.maxRetries) {
-                        eventDao.recordAttemptFailure(item.id, "DEAD_LETTER", nextRetries, err, 0L)
+                        eventDao.recordAttemptFailure(item.id, item.businessId, "DEAD_LETTER", nextRetries, err, 0L)
                         deadLettered++
                     } else {
                         eventDao.recordAttemptFailure(
                             item.id,
+                            item.businessId,
                             OfflineSyncStates.FAILED_RETRYABLE,
                             nextRetries,
                             err,
-                            OutboxBackoff.nextAttemptEpochMs(nextRetries, System.currentTimeMillis())
+                            OutboxBackoff.nextAttemptEpochMs(nextRetries, nowEpochMs)
                         )
                         retried++
                     }

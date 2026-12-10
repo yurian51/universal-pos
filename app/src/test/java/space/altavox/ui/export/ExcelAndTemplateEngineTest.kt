@@ -1,7 +1,12 @@
 package space.altavox.ui.export
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import android.net.Uri
+import android.util.Base64
 import androidx.test.core.app.ApplicationProvider
 import space.altavox.domain.finance.AccountingEngine
 import space.altavox.domain.finance.AgingBuckets
@@ -33,7 +38,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [34])
 class ExcelAndTemplateEngineTest {
 
     @Test
@@ -81,6 +86,39 @@ class ExcelAndTemplateEngineTest {
         assertTrue(html.contains(taxableValue))
         assertTrue(html.contains(vatLine))
         assertTrue(html.contains(MoneyFormatter.format(2000L, "TZS")))
+    }
+
+    @Test
+    fun walkInPhoneAndIssuedCouponAppearOnReceiptAndStyledInvoice() {
+        val business = Business(id = "biz_walkin", name = "Karibu Mart", currency = "TZS")
+        val sale = Sale(
+            id = "sale_walkin",
+            businessId = business.id,
+            receiptNumber = "INV-3001",
+            customerName = "Asha Mushi",
+            customerPhone = "255712345678",
+            repeatVisitCouponCode = "AB12CD34",
+            subtotalMinor = 1000L,
+            totalMinor = 1000L,
+            paidMinor = 1000L,
+            items = listOf(mapOf("name" to "Tea", "qty" to 1L, "unitPriceMinor" to 1000L, "netLineMinor" to 1000L))
+        )
+
+        val thermal = ReceiptAndExportHelper.buildThermalReceiptText(business, null, sale)
+        val html = ReceiptAndExportHelper.buildReceiptHtml(business, null, sale, isA4Invoice = true)
+        val payload = UniversalInvoiceTemplateEngine.fromSale(business, sale)
+        val styledHtml = UniversalInvoiceTemplateEngine.buildStyledHtml(
+            business = business,
+            branch = null,
+            payload = payload,
+            overrideStyle = UniversalInvoiceTemplateStyle.MODERN_ACCENT
+        )
+
+        listOf(thermal, html, styledHtml).forEach {
+            assertTrue(it.contains("AB12CD34"))
+            assertTrue(it.contains("255712345678"))
+            assertTrue(it.contains("Asha Mushi"))
+        }
     }
 
     @Test
@@ -271,18 +309,24 @@ class ExcelAndTemplateEngineTest {
         val maximumLongWords = NumberToWordsConverter.toCurrencyWords(Long.MAX_VALUE, "TZS")
         assertTrue("Maximum Long amount must be handled without overflow", maximumLongWords.contains("Quintillion"))
 
-        assertEquals(13, UniversalInvoiceTemplateStyle.entries.size)
-        assertEquals(3, InvoiceTemplateCategory.entries.size)
+        assertEquals(18, UniversalInvoiceTemplateStyle.entries.size)
+        assertEquals(4, InvoiceTemplateCategory.entries.size)
         assertTrue("Accent palette should offer at least twelve distinct choices", INVOICE_ACCENT_PRESETS.size >= 12)
         assertEquals("Accent presets must be unique", INVOICE_ACCENT_PRESETS.size, INVOICE_ACCENT_PRESETS.map { it.hex }.distinct().size)
         listOf(
             UniversalInvoiceTemplateStyle.CORPORATE_CLASSIC,
-            UniversalInvoiceTemplateStyle.PREMIUM_GRADIENT,
             UniversalInvoiceTemplateStyle.EXECUTIVE_DARK,
             UniversalInvoiceTemplateStyle.TEAL_WAVE,
-            UniversalInvoiceTemplateStyle.PREMIUM_GOLD
+            UniversalInvoiceTemplateStyle.LANDSCAPE_A5
         ).forEach { style ->
             assertEquals("${style.code} must be in the professional gallery", InvoiceTemplateCategory.PROFESSIONAL, style.category)
+        }
+        listOf(
+            UniversalInvoiceTemplateStyle.PREMIUM_GRADIENT,
+            UniversalInvoiceTemplateStyle.PREMIUM_GOLD,
+            UniversalInvoiceTemplateStyle.PREMIUM_ACK
+        ).forEach { style ->
+            assertEquals("${style.code} must be in the premium gallery", InvoiceTemplateCategory.PREMIUM, style.category)
         }
 
         val payload = UniversalInvoiceTemplateEngine.fromSale(biz, sale, customer)
@@ -301,7 +345,7 @@ class ExcelAndTemplateEngineTest {
             if (style == UniversalInvoiceTemplateStyle.COMPACT_HALF_PAGE) {
                 assertTrue("Compact template must request A5 paper", html.contains("@page { size: A5 portrait;"))
             }
-            if (style == UniversalInvoiceTemplateStyle.THERMAL_80MM) {
+            if (style == UniversalInvoiceTemplateStyle.THERMAL_80MM || style == UniversalInvoiceTemplateStyle.THERMAL_58MM) {
                 assertTrue("Thermal HTML missing compact qr-row", html.contains("""class="qr-row""""))
             } else {
                 assertTrue("HTML for ${style.code} missing amount in words", html.contains("One Hundred Eighteen Thousand"))
@@ -633,5 +677,118 @@ class ExcelAndTemplateEngineTest {
         assertEquals(12500L, jrn.totalCreditMinor)
         assertTrue(jrn.lines.any { it["accountCode"] == "1020" && it["debitMinor"] == 12500L })
         assertTrue(jrn.lines.any { it["accountCode"] == "4100" && it["creditMinor"] == 12500L })
+    }
+
+    @Test
+    fun invoiceReceiptAndReportHtml_renderDigitalSignatureAndBusinessTypeCategoryOnlyWhenEnabled() {
+        val bmp = Bitmap.createBitmap(160, 80, Bitmap.Config.ARGB_8888)
+        val sigBase64 = try {
+            val canvas = Canvas(bmp)
+            canvas.drawColor(Color.WHITE)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.BLACK
+                strokeWidth = 4f
+            }
+            canvas.drawLine(20f, 40f, 140f, 40f, paint)
+            val baos = java.io.ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, baos)
+            Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+        } finally {
+            bmp.recycle()
+        }
+
+        val business = Business(
+            id = "biz_sig_html",
+            name = "Altavox Stationery",
+            businessType = "Stationery & Services",
+            businessCategory = "Printing & Binding",
+            signatureBase64 = sigBase64,
+            invoiceSignatureLabel = "Managing Director",
+            showSignatureOnInvoice = true,
+            showBusinessTypeOnInvoice = true,
+            showBusinessCategoryOnInvoice = true
+        )
+        val payload = UniversalInvoiceRenderPayload(
+            docTitle = "TAX INVOICE",
+            docNumber = "INV-77",
+            status = "PAID",
+            dateText = "2026-12-06",
+            validUntilText = "",
+            deliveryAddress = "",
+            vehicleNumber = "",
+            cashierOrActor = "",
+            customerName = "Juma K",
+            customerPhone = "",
+            customerOutstandingMinor = null,
+            paymentSummary = "CASH",
+            subtotalMinor = 30000L,
+            discountMinor = 0L,
+            taxMinor = 0L,
+            taxEnabled = false,
+            totalMinor = 30000L,
+            paidMinor = 30000L,
+            balanceMinor = 0L,
+            items = listOf(mapOf("name" to "A4 Paper Ream", "qty" to 2L, "unitPriceMinor" to 15000L, "netLineMinor" to 30000L)),
+            notes = "",
+            qrPayload = "UPOS|INV-77",
+            upiCode = "altavox@upos",
+            idempotencyRef = "ref-77"
+        )
+
+        val invoiceHtmlOn = UniversalInvoiceTemplateEngine.buildStyledHtml(
+            business = business,
+            branch = null,
+            payload = payload,
+            overrideStyle = UniversalInvoiceTemplateStyle.CORPORATE_CLASSIC
+        )
+        assertTrue(invoiceHtmlOn.contains("alt=\"Authorized Signature\""))
+        assertTrue(invoiceHtmlOn.contains("Managing Director"))
+        assertTrue(invoiceHtmlOn.contains("Stationery &amp; Services • Printing &amp; Binding"))
+
+        val sale = Sale(
+            id = "sale_77",
+            businessId = business.id,
+            receiptNumber = "RCP-77",
+            totalMinor = 30000L,
+            paidMinor = 30000L,
+            subtotalMinor = 30000L,
+            customerName = "Juma K",
+            items = listOf(mapOf("name" to "A4 Paper Ream", "qty" to 2L, "unitPriceMinor" to 15000L, "netLineMinor" to 30000L))
+        )
+        val receiptHtmlOn = ReceiptAndExportHelper.buildReceiptHtml(
+            business = business,
+            branch = null,
+            sale = sale,
+            isA4Invoice = true
+        )
+        assertTrue(receiptHtmlOn.contains("alt=\"Authorized Signature\""))
+        assertTrue(receiptHtmlOn.contains("Stationery &amp; Services • Printing &amp; Binding"))
+
+        val reportHtmlOn = ReceiptAndExportHelper.buildTabularReportHtml(
+            businessName = business.name,
+            businessMeta = "Stationery & Services",
+            title = "Daily Sales Report",
+            subtitle = "Branch HQ",
+            kpis = listOf("Total" to "TZS 30,000"),
+            headers = listOf("Item", "Total"),
+            rows = listOf(listOf("A4 Paper", "30,000")),
+            business = business
+        )
+        assertTrue(reportHtmlOn.contains("alt=\"Authorized Signature\""))
+        assertTrue(reportHtmlOn.contains("Managing Director"))
+
+        val disabledBiz = business.copy(
+            showSignatureOnInvoice = false,
+            showBusinessTypeOnInvoice = false,
+            showBusinessCategoryOnInvoice = false
+        )
+        val invoiceHtmlOff = UniversalInvoiceTemplateEngine.buildStyledHtml(
+            business = disabledBiz,
+            branch = null,
+            payload = payload,
+            overrideStyle = UniversalInvoiceTemplateStyle.CORPORATE_CLASSIC
+        )
+        assertFalse(invoiceHtmlOff.contains("alt=\"Authorized Signature\""))
+        assertFalse(invoiceHtmlOff.contains("Printing &amp; Binding"))
     }
 }

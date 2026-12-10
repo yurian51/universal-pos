@@ -250,15 +250,20 @@ class AutomationViewModel @Inject constructor(
         }
     }
 
-    fun flushOutbox(isOffline: Boolean) {
+    fun flushOutbox(actor: BusinessMember?, isOffline: Boolean) {
         val orgId = boundOrgId.ifBlank { return }
         viewModelScope.launch {
-            val res = repository.flushOutbox(orgId, isOffline = isOffline)
-            _uiState.update {
-                it.copy(
-                    statusBanner = "Outbox flush: ${res.deliveredCount} delivered, ${res.retriedCount} retrying, ${res.deadLetteredCount} dead-lettered"
-                )
-            }
+            repository.flushOutbox(actor, orgId, isOffline = isOffline)
+                .onSuccess { res ->
+                    _uiState.update {
+                        it.copy(
+                            statusBanner = "Outbox flush: ${res.deliveredCount} delivered, ${res.retriedCount} retrying, ${res.deadLetteredCount} dead-lettered"
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    _uiState.update { it.copy(statusBanner = error.message ?: "Outbox flush was denied or failed") }
+                }
             refreshLocalSnapshot()
         }
     }

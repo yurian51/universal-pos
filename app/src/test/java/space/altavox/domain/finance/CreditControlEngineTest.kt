@@ -49,6 +49,23 @@ class CreditControlEngineTest {
     }
 
     @Test
+    fun overdueBillsIncludesOnlyPositiveOverdueBalances() {
+        val overdue = CreditControlEngine.overdueBills(
+            listOf(
+                bill("Late", "2026-11-20", 100),
+                bill("Due today", "2026-11-30", 200),
+                bill("Upcoming", "2026-12-05", 300),
+                bill("Undated", "", 400),
+                bill("Settled", "2026-11-01", 0)
+            ),
+            today
+        )
+
+        assertEquals(listOf("Late"), overdue.map { it.bill.reference })
+        assertEquals(10L, overdue.single().daysOverdue)
+    }
+
+    @Test
     fun creditPositionWithoutLimitIsUnlimited() {
         val position = CreditControlEngine.creditPosition(0L, 5_000L)
         assertEquals(CreditStatus.NO_LIMIT, position.status)

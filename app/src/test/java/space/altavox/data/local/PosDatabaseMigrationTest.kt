@@ -16,7 +16,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [34])
 class PosDatabaseMigrationTest {
 
     private lateinit var db: PosDatabase
@@ -75,13 +75,29 @@ class PosDatabaseMigrationTest {
         assertEquals(1, pending.size)
         assertEquals(OfflineSyncStates.QUEUED, pending.first().syncStatus)
 
-        db.offlineSaleQueueDao().updateSyncState("loc_1", OfflineSyncStates.FAILED_RETRYABLE, 1, "Timeout")
+        db.offlineSaleQueueDao().updateSyncState("loc_1", "biz_1", OfflineSyncStates.FAILED_RETRYABLE, 1, "Timeout")
         val retryPending = db.offlineSaleQueueDao().getPendingItems("biz_1")
         assertEquals(1, retryPending.size)
         assertEquals(1, retryPending.first().retryCount)
 
-        db.offlineSaleQueueDao().updateSyncState("loc_1", OfflineSyncStates.VERIFIED, 1, "")
+        db.offlineSaleQueueDao().updateSyncState("loc_1", "biz_1", OfflineSyncStates.VERIFIED, 1, "")
         assertTrue(db.offlineSaleQueueDao().getPendingItems("biz_1").isEmpty())
+        db.offlineSaleQueueDao().updateSyncState(
+            "loc_1",
+            OfflineSyncStates.RECONCILIATION_REQUIRED,
+            2,
+            "Payment status unknown"
+        )
+        assertEquals(0, db.offlineSaleQueueDao().requeueForRetry("loc_1", "biz_1"))
+        assertEquals(0, db.offlineSaleQueueDao().dismissResolvedItem("loc_1", "biz_1"))
+        assertEquals(0, db.offlineSaleQueueDao().requeueForRetry("loc_1", "other_biz"))
+
+        db.offlineSaleQueueDao().updateSyncState("loc_1", OfflineSyncStates.FAILED_RETRYABLE, 3, "Temporary error")
+        assertEquals(1, db.offlineSaleQueueDao().requeueForRetry("loc_1", "biz_1"))
+        assertEquals(OfflineSyncStates.QUEUED, db.offlineSaleQueueDao().getPendingItems("biz_1").single().syncStatus)
+        db.offlineSaleQueueDao().markSynchronized("loc_1", "INV-001", 4)
+        assertEquals(1, db.offlineSaleQueueDao().dismissResolvedItem("loc_1", "biz_1"))
+        assertTrue(db.offlineSaleQueueDao().observeQueue("biz_1").first().isEmpty())
 
         val outboxEvent = OutboxEventEntity(
             id = "ob_1",
@@ -97,6 +113,52 @@ class PosDatabaseMigrationTest {
         val outboxList = db.outboxEventDao().observeOutbox("biz_1").first()
         assertEquals(1, outboxList.size)
         assertEquals("SALE_QUEUED_OFFLINE", outboxList.first().eventType)
+    }
+
+    @Test
+    fun outboxReplayOnlyRequeuesFailedEventsWithinTenant() = runBlocking {
+        val dao = db.outboxEventDao()
+        val deadLetter = OutboxEventEntity(
+            id = "ob_dead_letter",
+            businessId = "biz_1",
+            branchId = "br_1",
+            eventType = "SALE_COMPLETED",
+            correlationId = "corr_retryable",
+            payloadJson = "{}",
+            status = OfflineSyncStates.DEAD_LETTER,
+            retryCount = 3,
+            lastError = "Timeout",
+            nextAttemptEpochMs = Long.MAX_VALUE
+        )
+        val acknowledged = deadLetter.copy(id = "ob_acked", status = "ACKED")
+        val otherTenant = deadLetter.copy(id = "ob_other_tenant", businessId = "biz_2")
+        val automaticRetry = deadLetter.copy(id = "ob_automatic_retry", status = OfflineSyncStates.FAILED_RETRYABLE)
+        val localEventDaoEvent = deadLetter.copy(
+            id = "ob_local_event_dao",
+            status = OfflineSyncStates.FAILED_PERMANENT,
+            nextAttemptEpochMs = Long.MAX_VALUE
+        )
+        dao.upsert(deadLetter)
+        dao.upsert(acknowledged)
+        dao.upsert(otherTenant)
+        dao.upsert(automaticRetry)
+        dao.upsert(localEventDaoEvent)
+
+        assertEquals(1, dao.replayForTenant("ob_dead_letter", "biz_1"))
+        assertEquals(0, dao.replayForTenant("ob_acked", "biz_1"))
+        assertEquals(0, dao.replayForTenant("ob_other_tenant", "biz_1"))
+        assertEquals(0, dao.replayForTenant("ob_automatic_retry", "biz_1"))
+        assertEquals(1, db.eventDao().requeueForReplay("ob_local_event_dao", "biz_1"))
+        assertEquals(0, db.eventDao().requeueForReplay("ob_acked", "biz_1"))
+        assertEquals(0, db.eventDao().requeueForReplay("ob_other_tenant", "biz_1"))
+        assertEquals(0, db.eventDao().requeueForReplay("ob_automatic_retry", "biz_1"))
+
+        val events = dao.observeOutbox("biz_1").first().associateBy { it.id }
+        assertEquals(OfflineSyncStates.QUEUED, events.getValue("ob_dead_letter").status)
+        assertEquals(0, events.getValue("ob_dead_letter").retryCount)
+        assertEquals(0L, events.getValue("ob_dead_letter").nextAttemptEpochMs)
+        assertEquals(OfflineSyncStates.QUEUED, events.getValue("ob_local_event_dao").status)
+        assertEquals("ACKED", events.getValue("ob_acked").status)
     }
 
     @Test

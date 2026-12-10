@@ -5,6 +5,8 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.KeyguardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.content.pm.PackageManager
 import android.location.Geocoder
 import android.location.Location
@@ -24,6 +26,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -41,7 +44,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Business
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -49,6 +54,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MailOutline
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -56,6 +62,7 @@ import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -80,6 +87,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -100,9 +109,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
+import space.altavox.data.backup.BackupEntityModule
 import space.altavox.data.backup.DatabaseSnapshotExporter
 import space.altavox.data.backup.DeviceBackupRestoreManager
 import space.altavox.data.backup.DeviceOperationalBackupScheduler
+import space.altavox.data.backup.EntityWorkspaceBackupEngine
+import space.altavox.data.backup.WorkspaceBackupPreview
 import space.altavox.data.local.AppDatabase
 import space.altavox.data.security.AndroidKeystoreVault
 import space.altavox.data.security.PortableBackupArchive
@@ -116,6 +128,7 @@ import space.altavox.domain.model.Business
 import space.altavox.domain.model.BusinessDefaults
 import space.altavox.domain.model.BusinessMember
 import space.altavox.domain.model.CoreRolePreset
+import space.altavox.domain.model.CustomRoleTemplate
 import space.altavox.domain.model.IndustryProfile
 import space.altavox.domain.model.PosPermission
 import space.altavox.domain.model.PosRole
@@ -127,6 +140,7 @@ import space.altavox.domain.settings.AuditRecordFilter
 import space.altavox.domain.settings.InvoiceTemplateDefinition
 import space.altavox.domain.settings.IntegrationConnection
 import space.altavox.domain.settings.IntegrationStatus
+import space.altavox.domain.settings.LocationAccuracyEngine
 import space.altavox.domain.settings.AuditRecordView
 import space.altavox.domain.settings.exportAuditRecordsCsv
 import space.altavox.domain.settings.filterAuditRecords
@@ -140,9 +154,11 @@ import space.altavox.domain.settings.resolveIntegrationStatusAfterEdit
 import space.altavox.ui.BusinessSuiteUiState
 import space.altavox.ui.PosUiState
 import space.altavox.ui.PosViewModel
+import space.altavox.ui.auth.linkGoogleProvider
 import space.altavox.ui.auth.reauthenticateWithGoogle
 import space.altavox.ui.auth.reauthenticateWithPassword
 import space.altavox.ui.auth.signOutUser
+import space.altavox.ui.auth.unlinkAuthProvider
 import space.altavox.domain.model.UserDirectoryEntry
 import space.altavox.ui.components.BusinessLogoBadge
 import space.altavox.ui.components.BusinessLogoUtils
@@ -161,6 +177,8 @@ import space.altavox.ui.theme.JetBrainsMonoFamily
 import space.altavox.ui.theme.LocalPosColors
 import com.google.firebase.Firebase
 import com.google.firebase.auth.EmailAuthProvider
+import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.PhoneAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -182,10 +200,12 @@ fun SettingsScreen(
     prefsStore: PosPreferencesStore? = null,
     onOpenAbout: () -> Unit = {},
     onOpenInvoiceTemplates: () -> Unit = {},
+    onOpenCreativeStudio: () -> Unit = {},
+    onOpenCertificateStudio: () -> Unit = {},
+    onOpenBusinessProfile: () -> Unit = {},
     initialSection: Int = 0
 ) {
-    var selectedTab by remember(initialSection) { mutableIntStateOf(initialSection.coerceIn(0, 12)) }
-    var settingsSectionExpanded by remember { mutableStateOf(false) }
+    var selectedTab by remember(initialSection) { mutableIntStateOf(initialSection.coerceIn(0, 13)) }
     var settingsSearch by remember { mutableStateOf("") }
     var auditSearch by remember { mutableStateOf("") }
     var auditActionFilter by remember { mutableStateOf("ALL") }
@@ -206,7 +226,12 @@ fun SettingsScreen(
     var showStaffDialog by remember { mutableStateOf(false) }
     var editingStaff by remember { mutableStateOf<BusinessMember?>(null) }
     var staffToDelete by remember { mutableStateOf<BusinessMember?>(null) }
+    var showInviteDialog by remember { mutableStateOf(false) }
+    var showRoleTemplateDialog by remember { mutableStateOf(false) }
+    var editingRoleTemplate by remember { mutableStateOf<CustomRoleTemplate?>(null) }
+    var roleTemplateToDelete by remember { mutableStateOf<CustomRoleTemplate?>(null) }
 
+    val isSwahili = state.language == "sw"
     val posColors = LocalPosColors.current
     val context = LocalContext.current
     val auditExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
@@ -264,10 +289,10 @@ fun SettingsScreen(
     val tz = state.activeBusiness?.timezone?.takeIf { it.isNotBlank() } ?: TimeZone.getDefault().id
 
     val settingsTabTitles = if (state.language == "sw") listOf(
-        "Muhtasari", "Biashara", "Matawi", "Watumiaji", "Ukaguzi", "Usalama", "Ankara", "Miunganisho", "Mipangilio ya Jumla", "Recycle Bin", "Kufunga Mwaka", "Uhakiki wa Data", "Tally XML Export"
+        "Muhtasari", "Biashara", "Matawi", "Watumiaji", "Ukaguzi", "Usalama", "Ankara", "Miunganisho", "Mipangilio ya Jumla", "Recycle Bin", "Kufunga Mwaka", "Uhakiki wa Data", "Tally XML Export", "Muundo na Utambulisho"
     ) else listOf(
         "Overview", "Business OS", state.strings.branches, "People & Access",
-        "Audit Trail", "Security & Devices", "Invoice Templates", "Integrations", "General Preferences", "Recycle Bin", "Financial Year Close", "Data Verification", "Tally XML Export"
+        "Audit Trail", "Security & Devices", "Invoice Templates", "Integrations", "General Preferences", "Recycle Bin", "Financial Year Close", "Data Verification", "Tally XML Export", "Design & Identity"
     )
     val settingsTabDescriptions = listOf(
         if (state.language == "sw") "Muhtasari wa biashara, timu na shughuli zako." else "A clear snapshot of your workspace and activity.",
@@ -282,89 +307,46 @@ fun SettingsScreen(
         if (state.language == "sw") "Rejesha bidhaa zilizowekwa kwenye kumbukumbu ya muda." else "Review and restore archived products without losing their audit history.",
         if (state.language == "sw") "Kagua hesabu na mizania kabla ya kufunga mwaka wa fedha." else "Review journals and financial statements before year-end close.",
         if (state.language == "sw") "Tafuta makosa ya taarifa kwenye bidhaa, miamala na daftari kuu." else "Find integrity issues across inventory, transactions and the ledger.",
-        if (state.language == "sw") "Hamisha journal vouchers kwenda Tally kwa faili la XML." else "Export journal vouchers to a Tally-compatible XML file."
+        if (state.language == "sw") "Hamisha journal vouchers kwenda Tally kwa faili la XML." else "Export journal vouchers to a Tally-compatible XML file.",
+        if (state.language == "sw") "Fungua templeti za ankara, QR, vyeti na kadi ya biashara." else "Open invoice layouts, QR identity, certificates and your business card."
     )
 
     Column(
         modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.58f),
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f))
         ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                val activeBusiness = state.activeBusiness
+                val businessName = activeBusiness?.name
+                    ?: if (state.language == "sw") "Hakuna biashara iliyochaguliwa" else "No business selected"
+                BusinessLogoBadge(
+                    logoBase64 = activeBusiness?.logoBase64.orEmpty(),
+                    businessName = businessName,
+                    sizeDp = 48.dp,
+                    logoUrl = activeBusiness?.logoUrl.orEmpty()
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
+                    Text(state.strings.settings, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     Text(
-                        if (state.language == "sw") "WORKSPACE • USIMAMIZI" else "WORKSPACE • CONTROL CENTER",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = posColors.accentBlue,
-                        fontWeight = FontWeight.Bold
+                        businessName,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-                    ) {
-                        Text(
-                            if (state.language == "sw") "Mipangilio" else "Settings hub",
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-                Text(
-                    state.strings.settings,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    if (state.language == "sw") "Dhibiti biashara, timu, matawi, vifaa na usalama sehemu moja." else "Configure your business, people, branches, devices and security in one place.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text(
-                                if (state.language == "sw") "BIASHARA INAYOTUMIKA" else "ACTIVE WORKSPACE",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = posColors.mutedText,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                state.activeBusiness?.name ?: if (state.language == "sw") "Hakuna biashara iliyochaguliwa" else "No business selected",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                        Text(
-                            "${state.businesses.size} ${if (state.language == "sw") "biashara" else "businesses"}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = posColors.accentBlue,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
                 }
             }
         }
@@ -375,7 +357,10 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxWidth().testTag("settings_global_search"),
             singleLine = true,
             label = { Text(if (state.language == "sw") "Tafuta mipangilio" else "Search settings") },
-            placeholder = { Text(if (state.language == "sw") "Biashara, kodi, matawi, wafanyakazi, printa..." else "Business, tax, branches, staff, printer, backup...") },
+            placeholder = { Text(if (state.language == "sw") "Biashara, kodi, matawi, vyeti, kadi ya biashara..." else "Business, tax, branches, certificates, business card...") },
+            leadingIcon = {
+                Icon(Icons.Filled.Search, contentDescription = null)
+            },
             trailingIcon = {
                 if (settingsSearch.isNotBlank()) {
                     IconButton(onClick = { settingsSearch = "" }, modifier = Modifier.testTag("settings_search_clear")) {
@@ -413,6 +398,11 @@ fun SettingsScreen(
                                     SettingsSection.INTEGRATIONS -> "Miunganisho"
                                     SettingsSection.GENERAL -> "Mipangilio ya Jumla"
                                     SettingsSection.OVERVIEW -> "Muhtasari"
+                                    SettingsSection.RECYCLE_BIN -> "Recycle Bin"
+                                    SettingsSection.FINANCIAL_YEAR_CLOSE -> "Kufunga Mwaka"
+                                    SettingsSection.DATA_VERIFICATION -> "Uhakiki wa Data"
+                                    SettingsSection.TALLY_XML_EXPORT -> "Tally XML Export"
+                                    SettingsSection.DESIGN_IDENTITY -> "Muundo na Utambulisho"
                                 } else section.title
                             ) },
                             modifier = Modifier.testTag("settings_search_result_${section.name.lowercase()}")
@@ -422,61 +412,43 @@ fun SettingsScreen(
             }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Column(
+            modifier = Modifier.fillMaxWidth().testTag("settings_section_dropdown"),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
             Text(
-                if (state.language == "sw") "MAENEO YA MIPANGILIO" else "SETTINGS AREAS",
+                if (state.language == "sw") "SEHEMU" else "SECTIONS",
                 style = MaterialTheme.typography.labelSmall,
                 color = posColors.mutedText,
                 fontWeight = FontWeight.Bold
             )
-            ExposedDropdownMenuBox(
-                expanded = settingsSectionExpanded,
-                onExpandedChange = { settingsSectionExpanded = it },
-                modifier = Modifier.fillMaxWidth()
+            ScrollableTabRow(
+                selectedTabIndex = selectedTab,
+                modifier = Modifier.fillMaxWidth().testTag("settings_section_tabs"),
+                edgePadding = 0.dp,
+                divider = { HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)) }
             ) {
-                OutlinedTextField(
-                    value = settingsTabTitles[selectedTab.coerceIn(0, settingsTabTitles.lastIndex)],
-                    onValueChange = {},
-                    readOnly = true,
-                    label = { Text(if (state.language == "sw") "Sehemu" else "Section") },
-                    supportingText = {
-                        Text(settingsTabDescriptions[selectedTab.coerceIn(0, settingsTabDescriptions.lastIndex)])
-                    },
-                    trailingIcon = {
-                        ExposedDropdownMenuDefaults.TrailingIcon(expanded = settingsSectionExpanded)
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .menuAnchor()
-                        .testTag("settings_section_dropdown"),
-                    shape = RoundedCornerShape(16.dp)
-                )
-                ExposedDropdownMenu(
-                    expanded = settingsSectionExpanded,
-                    onDismissRequest = { settingsSectionExpanded = false },
-                    modifier = Modifier.heightIn(max = 420.dp)
-                ) {
-                    settingsTabTitles.forEachIndexed { index, title ->
-                        DropdownMenuItem(
-                            text = {
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(title, fontWeight = if (selectedTab == index) FontWeight.Bold else FontWeight.Medium)
-                                    Text(
-                                        settingsTabDescriptions[index],
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            },
-                            onClick = {
-                                selectedTab = index
-                                settingsSectionExpanded = false
-                            },
-                            modifier = Modifier.testTag("settings_tab_${index}")
-                        )
-                    }
+                settingsTabTitles.forEachIndexed { index, title ->
+                    Tab(
+                        selected = selectedTab == index,
+                        onClick = { selectedTab = index },
+                        modifier = Modifier.testTag("settings_tab_${index}"),
+                        text = {
+                            Text(
+                                text = title,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    )
                 }
             }
+            Text(
+                text = settingsTabDescriptions[selectedTab.coerceIn(0, settingsTabDescriptions.lastIndex)],
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 2.dp)
+            )
         }
 
         // Keep the workspace identity, search and section tabs compact above this
@@ -553,6 +525,7 @@ fun SettingsScreen(
                                 FilterChip(selected = false, onClick = { selectedTab = 6 }, label = { Text(if (state.language == "sw") "Templeti za ankara" else "Invoice templates") }, modifier = Modifier.testTag("settings_quick_templates"))
                                 FilterChip(selected = false, onClick = { selectedTab = 7 }, label = { Text(if (state.language == "sw") "Miunganisho" else "Integrations") }, modifier = Modifier.testTag("settings_quick_integrations"))
                                 FilterChip(selected = false, onClick = { selectedTab = 8 }, label = { Text(if (state.language == "sw") "Mipangilio ya jumla" else "General preferences") }, modifier = Modifier.testTag("settings_quick_general"))
+                                FilterChip(selected = false, onClick = { selectedTab = 13 }, label = { Text(if (state.language == "sw") "Muundo na utambulisho" else "Design & identity") }, modifier = Modifier.testTag("settings_quick_design"))
                             }
                         }
                     }
@@ -651,35 +624,51 @@ fun SettingsScreen(
             }
             2 -> {
                 val canManageSettings = state.hasPermission(PosPermission.MANAGE_SETTINGS)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(if (state.language == "sw") "Matawi na maghala" else "Branches & Warehouses", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Text(if (state.language == "sw") "${state.branches.size} matawi • ${state.warehouses.size} maghala" else "${state.branches.size} branches • ${state.warehouses.size} warehouses", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
-                    }
-                    if (!canManageSettings) {
-                        Text(if (state.language == "sw") "Kutazama pekee" else "View only", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(if (state.language == "sw") "Matawi na maghala" else "Branches & Warehouses", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(if (state.language == "sw") "${state.branches.size} matawi • ${state.warehouses.size} maghala" else "${state.branches.size} branches • ${state.warehouses.size} warehouses", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                        }
+                        if (!canManageSettings) {
+                            Text(if (state.language == "sw") "Kutazama pekee" else "View only", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                        }
                     }
                     if (canManageSettings) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutlinedButton(onClick = { editingWarehouse = null; showWarehouseDialog = true }, modifier = Modifier.testTag("add_warehouse_button")) {
-                                Icon(Icons.Filled.Add, contentDescription = null)
-                                Text(if (state.language == "sw") "Ghala" else "Warehouse")
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { editingWarehouse = null; showWarehouseDialog = true },
+                                modifier = Modifier.weight(1f).testTag("add_warehouse_button")
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (state.language == "sw") "Ongeza Ghala" else "Add Warehouse")
                             }
-                            Button(onClick = { showAddBranch = true }, modifier = Modifier.testTag("add_branch_button")) {
-                                Icon(Icons.Filled.Add, contentDescription = null)
-                                Text(if (state.language == "sw") "Tawi" else "Branch")
+                            Button(
+                                onClick = { showAddBranch = true },
+                                modifier = Modifier.weight(1f).testTag("add_branch_button")
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (state.language == "sw") "Ongeza Tawi" else "Add Branch")
                             }
                         }
                     }
-                }
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item {
-                        if (state.branches.isEmpty()) SettingsEmptyState(
-                            title = if (state.language == "sw") "Hakuna tawi bado" else "No branches yet",
-                            description = if (state.language == "sw") "Ongeza tawi la kwanza ili kupanga shughuli za biashara kwa maeneo." else "Create your first branch to organize business operations by location."
-                        )
-                    }
-                    item { Text(if (state.language == "sw") "MTANDAO WA MATAWI" else "BRANCH NETWORK", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold) }
+                    LazyColumn(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        contentPadding = PaddingValues(bottom = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        item {
+                            if (state.branches.isEmpty()) SettingsEmptyState(
+                                title = if (state.language == "sw") "Hakuna tawi bado" else "No branches yet",
+                                description = if (state.language == "sw") "Ongeza tawi la kwanza ili kupanga shughuli za biashara kwa maeneo." else "Create your first branch to organize business operations by location."
+                            )
+                        }
+                        item { Text(if (state.language == "sw") "MTANDAO WA MATAWI" else "BRANCH NETWORK", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold) }
                     items(state.branches, key = { it.id }) { br ->
                         Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                             Row(
@@ -699,6 +688,17 @@ fun SettingsScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = posColors.mutedText
                                     )
+                                    if (br.latitude != null && br.longitude != null) {
+                                        Text("GPS: ${"%.6f".format(Locale.US, br.latitude)} , ${"%.6f".format(Locale.US, br.longitude)}${br.locationAccuracyMeters?.let { " • ±${it.toInt()} m" }.orEmpty()}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                    }
+                                }
+                                if (br.latitude != null && br.longitude != null) {
+                                    IconButton(onClick = {
+                                        val uri = Uri.parse("geo:${br.latitude},${br.longitude}?q=${br.latitude},${br.longitude}(${Uri.encode(br.name)})")
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                                    }) {
+                                        Icon(Icons.Filled.MyLocation, contentDescription = "Open branch location")
+                                    }
                                 }
                                 if (canManageSettings) {
                                     IconButton(
@@ -724,7 +724,18 @@ fun SettingsScreen(
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     Text(warehouse.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                     Text("${state.branches.firstOrNull { it.id == warehouse.branchId }?.name ?: "Branch unavailable"} • ${warehouse.location}", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                                    if (warehouse.latitude != null && warehouse.longitude != null) {
+                                        Text("GPS: ${"%.6f".format(Locale.US, warehouse.latitude)} , ${"%.6f".format(Locale.US, warehouse.longitude)}${warehouse.locationAccuracyMeters?.let { " • ±${it.toInt()} m" }.orEmpty()}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                    }
                                     if (warehouse.isDefault) Text("DEFAULT WAREHOUSE", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold)
+                                }
+                                if (warehouse.latitude != null && warehouse.longitude != null) {
+                                    IconButton(onClick = {
+                                        val uri = Uri.parse("geo:${warehouse.latitude},${warehouse.longitude}?q=${warehouse.latitude},${warehouse.longitude}(${Uri.encode(warehouse.name)})")
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                                    }) {
+                                        Icon(Icons.Filled.MyLocation, contentDescription = "Open warehouse location")
+                                    }
                                 }
                                 if (canManageSettings) {
                                     IconButton(onClick = { editingWarehouse = warehouse; showWarehouseDialog = true }, modifier = Modifier.testTag("edit_warehouse_${warehouse.id}")) {
@@ -735,38 +746,60 @@ fun SettingsScreen(
                         }
                     }
                 }
+                }
             }
             3 -> {
                 val canManageStaff = state.hasPermission(PosPermission.MANAGE_EMPLOYEES)
                 val ownerId = state.activeBusiness?.ownerId.orEmpty()
                 val currentUid = state.userProfile?.userId.orEmpty()
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(if (state.language == "sw") "Wafanyakazi na ruhusa" else "People & Access", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            if (state.language == "sw") "${state.members.size} watumiaji • Admin, Manager, Cashier & majukumu ${PosRole.entries.size}"
-                            else "${state.members.size} team members • Owner, Admin, Manager, Cashier & ${PosRole.entries.size}-role RBAC",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = posColors.mutedText
-                        )
-                    }
-                    if (!canManageStaff) {
-                        Text(if (state.language == "sw") "Kutazama pekee" else "View only", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
-                    }
-                    if (canManageStaff) {
-                        Button(onClick = { editingStaff = null; showStaffDialog = true }, modifier = Modifier.testTag("add_staff_button")) {
-                            Icon(Icons.Filled.Add, contentDescription = null)
-                            Spacer(Modifier.width(4.dp))
-                            Text(if (state.language == "sw") "Mfanyakazi" else "Assign Role")
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(if (state.language == "sw") "Wafanyakazi na ruhusa" else "People & Access", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                if (state.language == "sw") "${state.members.size} watumiaji • ${suiteState.businessInvitations.count { it.status == "PENDING" }} mialiko • ${suiteState.roleTemplates.size} violezo"
+                                else "${state.members.size} team members • ${suiteState.businessInvitations.count { it.status == "PENDING" }} pending invites • ${suiteState.roleTemplates.size} templates",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = posColors.mutedText
+                            )
+                        }
+                        if (!canManageStaff) {
+                            Text(if (state.language == "sw") "Kutazama pekee" else "View only", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                         }
                     }
-                }
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (canManageStaff) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { showInviteDialog = true },
+                                modifier = Modifier.weight(1f).testTag("invite_staff_button")
+                            ) {
+                                Icon(Icons.Filled.MailOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (state.language == "sw") "Alika kwa Email" else "Send Invite")
+                            }
+                            OutlinedButton(
+                                onClick = { editingStaff = null; showStaffDialog = true },
+                                modifier = Modifier.weight(1f).testTag("add_staff_button")
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (state.language == "sw") "Weka Jukumu" else "Assign Role")
+                            }
+                        }
+                    }
+                    LazyColumn(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        contentPadding = PaddingValues(bottom = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                     if (state.members.isEmpty()) {
                         item {
                             SettingsEmptyState(
                                 title = if (state.language == "sw") "Hakuna mtumiaji aliyeongezwa" else "No team members yet",
-                                description = if (state.language == "sw") "Ongeza wafanyakazi na uwape majukumu pamoja na ruhusa zinazohitajika." else "Add team members by email or UID and assign Admin, Manager, Cashier, or custom roles."
+                                description = if (state.language == "sw") "Ongeza wafanyakazi na uwape majukumu pamoja na ruhusa zinazohitajika." else "Invite staff by email or assign Admin, Manager, Cashier, or custom role templates."
                             )
                         }
                     }
@@ -806,6 +839,18 @@ fun SettingsScreen(
                                 }
                                 if (canManageStaff) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (!isOwner && m.userId != currentUid) {
+                                            IconButton(
+                                                onClick = { viewModel.toggleStaffMemberActive(m) },
+                                                modifier = Modifier.testTag("toggle_staff_active_${m.userId}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (m.isActive) Icons.Filled.Block else Icons.Filled.CheckCircle,
+                                                    contentDescription = if (m.isActive) "Suspend staff" else "Restore staff",
+                                                    tint = if (m.isActive) posColors.warning else posColors.success
+                                                )
+                                            }
+                                        }
                                         IconButton(
                                             onClick = { editingStaff = m; showStaffDialog = true },
                                             modifier = Modifier.testTag("edit_staff_${m.userId}")
@@ -825,7 +870,144 @@ fun SettingsScreen(
                             }
                         }
                     }
+
+                    // Staff Email Invitations section
+                    if (suiteState.businessInvitations.isNotEmpty() || canManageStaff) {
+                        item {
+                            Row(
+                                Modifier.fillMaxWidth().padding(top = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    if (state.language == "sw") "Mialiko ya Barua Pepe (${suiteState.businessInvitations.size})"
+                                    else "Staff Email Invitations (${suiteState.businessInvitations.size})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        items(suiteState.businessInvitations, key = { "inv_${it.id}" }) { inv ->
+                            val (invFg, invBg) = when (inv.status) {
+                                "ACCEPTED" -> posColors.success to posColors.successContainer
+                                "REVOKED", "DECLINED" -> posColors.danger to posColors.dangerContainer
+                                else -> posColors.warning to posColors.warningContainer
+                            }
+                            Card(
+                                shape = RoundedCornerShape(14.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                border = BorderStroke(1.dp, posColors.border),
+                                modifier = Modifier.testTag("business_invite_card_${inv.id}")
+                            ) {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(14.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(inv.inviteeName.ifBlank { inv.inviteeEmail }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                            PosStatusBadge(label = inv.status, foreground = invFg, container = invBg)
+                                        }
+                                        Text(
+                                            "${inv.inviteeEmail} • ${inv.role} • ${inv.permissions.size} permissions",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = posColors.mutedText
+                                        )
+                                    }
+                                    if (canManageStaff && inv.status == "PENDING") {
+                                        TextButton(
+                                            onClick = { viewModel.revokeInvitation(inv) },
+                                            modifier = Modifier.testTag("revoke_invite_${inv.id}")
+                                        ) {
+                                            Text(if (state.language == "sw") "Sitisha" else "Revoke", color = posColors.danger)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Custom Role Templates section
+                    item {
+                        Row(
+                            Modifier.fillMaxWidth().padding(top = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    if (state.language == "sw") "Violezo vya Majukumu (${suiteState.roleTemplates.size})"
+                                    else "Custom Role Templates (${suiteState.roleTemplates.size})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    if (state.language == "sw") "Tumia violezo kuweka ruhusa haraka" else "Reusable permission bundles for staff invites & assignment",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = posColors.mutedText
+                                )
+                            }
+                            if (canManageStaff) {
+                                OutlinedButton(
+                                    onClick = { editingRoleTemplate = null; showRoleTemplateDialog = true },
+                                    modifier = Modifier.testTag("add_role_template_button")
+                                ) {
+                                    Icon(Icons.Filled.Shield, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(if (state.language == "sw") "Kiolezo Kipya" else "New Template")
+                                }
+                            }
+                        }
+                    }
+                    items(suiteState.roleTemplates, key = { "tpl_${it.id}" }) { tpl ->
+                        Card(
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, posColors.border),
+                            modifier = Modifier.testTag("role_template_card_${tpl.id}")
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(tpl.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                        PosStatusBadge(
+                                            label = tpl.baseRole,
+                                            foreground = posColors.accentBlue,
+                                            container = posColors.accentBlueContainer
+                                        )
+                                    }
+                                    Text(
+                                        "${tpl.permissions.size} permissions" + if (tpl.description.isNotBlank()) " • ${tpl.description}" else "",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = posColors.mutedText
+                                    )
+                                }
+                                if (canManageStaff) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = { editingRoleTemplate = tpl; showRoleTemplateDialog = true },
+                                            modifier = Modifier.testTag("edit_role_template_${tpl.id}")
+                                        ) {
+                                            Icon(Icons.Filled.Edit, contentDescription = "Edit role template")
+                                        }
+                                        IconButton(
+                                            onClick = { roleTemplateToDelete = tpl },
+                                            modifier = Modifier.testTag("delete_role_template_${tpl.id}")
+                                        ) {
+                                            Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete role template", tint = posColors.danger)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
+            }
             }
             4 -> {
                 val parsedAuditBounds = remember(auditFromDate, auditToDate, state.activeBusiness?.timezone) {
@@ -855,7 +1037,7 @@ fun SettingsScreen(
                         )
                     }
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(if (state.language == "sw") "Rekodi za ukaguzi" else "Audit activity", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(if (state.language == "sw") "Tafuta na chuja matukio ya watumiaji, mabadiliko na shughuli za mfumo." else "Search and filter user actions, changes and system activity.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
                     OutlinedTextField(
@@ -933,7 +1115,11 @@ fun SettingsScreen(
                             description = if (state.language == "sw") "Badilisha vichujio au futa utafutaji ili kuona rekodi nyingine." else "Adjust the filters or clear the search to see other activity."
                         )
                     } else {
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            contentPadding = PaddingValues(bottom = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             items(auditRecords, key = { it.id }) { log ->
                                 Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1150,6 +1336,15 @@ fun SettingsScreen(
             12 -> {
                 TallyXmlExportScreen(state = state)
             }
+            13 -> {
+                SettingsDesignHub(
+                    isSwahili = state.language == "sw",
+                    onOpenInvoiceTemplates = onOpenInvoiceTemplates,
+                    onOpenCreativeStudio = onOpenCreativeStudio,
+                    onOpenCertificateStudio = onOpenCertificateStudio,
+                    onOpenBusinessProfile = onOpenBusinessProfile
+                )
+            }
             else -> {
                 SecurityPrinterBackupTab(
                     state = state,
@@ -1168,8 +1363,33 @@ fun SettingsScreen(
         var name by remember { mutableStateOf("") }
         var code by remember { mutableStateOf("") }
         var address by remember { mutableStateOf("") }
+        var latitudeText by remember { mutableStateOf("") }
+        var longitudeText by remember { mutableStateOf("") }
+        var locationAccuracyMeters by remember { mutableStateOf<Double?>(null) }
+        var locationStatus by remember { mutableStateOf<String?>(null) }
         var phone by remember { mutableStateOf("") }
         var manager by remember { mutableStateOf("") }
+        val locationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { permissions ->
+            if (permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true || permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true) {
+                requestCurrentBusinessLocation(context.applicationContext) { location ->
+                    if (location == null) {
+                        locationStatus = if (isSwahili) "Eneo halikupatikana. Washa GPS." else "Location unavailable. Turn on GPS."
+                    } else {
+                        latitudeText = String.format(Locale.US, "%.6f", location.latitude)
+                        longitudeText = String.format(Locale.US, "%.6f", location.longitude)
+                        locationAccuracyMeters = location.accuracy.toDouble().takeIf { it.isFinite() && it >= 0.0 }
+                        val resolved = resolveBusinessLocation(context.applicationContext, location)
+                        if (address.isBlank()) address = resolved.address
+                        locationStatus = if (isSwahili) "Eneo limepatikana (usahihi: ${locationAccuracyMeters?.toInt() ?: 0} m)" else "Location captured (accuracy: ${locationAccuracyMeters?.toInt() ?: 0} m)"
+                    }
+                }
+            } else {
+                locationStatus = if (isSwahili) "Ruhusa ya eneo haijatolewa." else "Location permission was not granted."
+            }
+        }
+        val coordinateResult = remember(latitudeText, longitudeText) {
+            LocationAccuracyEngine.parseCoordinatePair(latitudeText, longitudeText)
+        }
         AlertDialog(
             onDismissRequest = { showAddBranch = false },
             title = { Text("Create Branch & Warehouse") },
@@ -1178,13 +1398,22 @@ fun SettingsScreen(
                     OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Branch Name*") }, singleLine = true)
                     OutlinedTextField(value = code, onValueChange = { code = it }, label = { Text("Code (e.g. ARU-02)") }, singleLine = true)
                     OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Address") }, singleLine = true)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = latitudeText, onValueChange = { latitudeText = it }, label = { Text("Latitude") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = longitudeText, onValueChange = { longitudeText = it }, label = { Text("Longitude") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    OutlinedButton(onClick = { locationPermissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Filled.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Use current location")
+                    }
+                    locationStatus?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
                     OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone") }, singleLine = true)
                     OutlinedTextField(value = manager, onValueChange = { manager = it }, label = { Text("Manager Name") }, singleLine = true)
                 }
             },
             confirmButton = {
-                Button(enabled = name.isNotBlank(), onClick = {
-                    viewModel.createBranch(name.trim(), code.trim(), address.trim(), phone.trim(), manager.trim())
+                Button(enabled = name.isNotBlank() && coordinateResult.isSuccess, onClick = {
+                    val coordinates = coordinateResult.getOrNull()
+                    viewModel.createBranch(name.trim(), code.trim(), address.trim(), phone.trim(), manager.trim(), coordinates?.latitude, coordinates?.longitude, locationAccuracyMeters)
                     showAddBranch = false
                 }) { Text("Create") }
             },
@@ -1196,7 +1425,32 @@ fun SettingsScreen(
         var name by remember(branch.id) { mutableStateOf(branch.name) }
         var code by remember(branch.id) { mutableStateOf(branch.code) }
         var address by remember(branch.id) { mutableStateOf(branch.address) }
+        var latitudeText by remember(branch.id) { mutableStateOf(branch.latitude?.let { String.format(Locale.US, "%.6f", it) }.orEmpty()) }
+        var longitudeText by remember(branch.id) { mutableStateOf(branch.longitude?.let { String.format(Locale.US, "%.6f", it) }.orEmpty()) }
+        var locationAccuracyMeters by remember(branch.id) { mutableStateOf(branch.locationAccuracyMeters) }
+        var locationStatus by remember(branch.id) { mutableStateOf<String?>(null) }
         var phone by remember(branch.id) { mutableStateOf(branch.phone) }
+        val locationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { permissions ->
+            if (permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true || permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true) {
+                requestCurrentBusinessLocation(context.applicationContext) { location ->
+                    if (location == null) {
+                        locationStatus = if (isSwahili) "Eneo halikupatikana. Washa GPS." else "Location unavailable. Turn on GPS."
+                    } else {
+                        latitudeText = String.format(Locale.US, "%.6f", location.latitude)
+                        longitudeText = String.format(Locale.US, "%.6f", location.longitude)
+                        locationAccuracyMeters = location.accuracy.toDouble().takeIf { it.isFinite() && it >= 0.0 }
+                        val resolved = resolveBusinessLocation(context.applicationContext, location)
+                        if (address.isBlank()) address = resolved.address
+                        locationStatus = if (isSwahili) "Eneo limepatikana (usahihi: ${locationAccuracyMeters?.toInt() ?: 0} m)" else "Location captured (accuracy: ${locationAccuracyMeters?.toInt() ?: 0} m)"
+                    }
+                }
+            } else {
+                locationStatus = if (isSwahili) "Ruhusa ya eneo haijatolewa." else "Location permission was not granted."
+            }
+        }
+        val coordinateResult = remember(latitudeText, longitudeText) {
+            LocationAccuracyEngine.parseCoordinatePair(latitudeText, longitudeText)
+        }
         var manager by remember(branch.id) { mutableStateOf(branch.managerName) }
         AlertDialog(
             onDismissRequest = { editingBranch = null },
@@ -1212,15 +1466,24 @@ fun SettingsScreen(
                     OutlinedTextField(value = name, onValueChange = { name = it.take(100) }, label = { Text("Branch name*") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = code, onValueChange = { code = it.take(20) }, label = { Text("Branch code*") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = address, onValueChange = { address = it.take(240) }, label = { Text("Address") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = latitudeText, onValueChange = { latitudeText = it }, label = { Text("Latitude") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = longitudeText, onValueChange = { longitudeText = it }, label = { Text("Longitude") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    OutlinedButton(onClick = { locationPermissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Filled.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(if (isSwahili) "Tumia eneo la sasa" else "Use current location")
+                    }
+                    locationStatus?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
                     OutlinedTextField(value = phone, onValueChange = { phone = it.take(40) }, label = { Text("Phone") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = manager, onValueChange = { manager = it.take(100) }, label = { Text("Manager name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 }
             },
             confirmButton = {
                 Button(
-                    enabled = name.trim().length in 2..100 && code.trim().length in 2..20 && state.hasPermission(PosPermission.MANAGE_SETTINGS),
+                    enabled = name.trim().length in 2..100 && code.trim().length in 2..20 && coordinateResult.isSuccess && state.hasPermission(PosPermission.MANAGE_SETTINGS),
                     onClick = {
-                        viewModel.updateBranch(branch.id, name.trim(), code.trim(), address.trim(), phone.trim(), manager.trim())
+                        val coordinates = coordinateResult.getOrNull()
+                        viewModel.updateBranch(branch.id, name.trim(), code.trim(), address.trim(), phone.trim(), manager.trim(), coordinates?.latitude, coordinates?.longitude, locationAccuracyMeters)
                         editingBranch = null
                     }
                 ) { Text("Save changes") }
@@ -1233,7 +1496,32 @@ fun SettingsScreen(
         val existing = editingWarehouse
         var name by remember(existing?.id) { mutableStateOf(existing?.name.orEmpty()) }
         var location by remember(existing?.id) { mutableStateOf(existing?.location.orEmpty()) }
+        var latitudeText by remember(existing?.id) { mutableStateOf(existing?.latitude?.let { String.format(Locale.US, "%.6f", it) }.orEmpty()) }
+        var longitudeText by remember(existing?.id) { mutableStateOf(existing?.longitude?.let { String.format(Locale.US, "%.6f", it) }.orEmpty()) }
+        var locationAccuracyMeters by remember(existing?.id) { mutableStateOf(existing?.locationAccuracyMeters) }
+        var locationStatus by remember(existing?.id) { mutableStateOf<String?>(null) }
         var branchId by remember(existing?.id) { mutableStateOf(existing?.branchId ?: state.branches.firstOrNull()?.id.orEmpty()) }
+        val locationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { permissions ->
+            if (permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true || permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true) {
+                requestCurrentBusinessLocation(context.applicationContext) { locationValue ->
+                    if (locationValue == null) {
+                        locationStatus = if (isSwahili) "Eneo halikupatikana. Washa GPS." else "Location unavailable. Turn on GPS."
+                    } else {
+                        latitudeText = String.format(Locale.US, "%.6f", locationValue.latitude)
+                        longitudeText = String.format(Locale.US, "%.6f", locationValue.longitude)
+                        locationAccuracyMeters = locationValue.accuracy.toDouble().takeIf { it.isFinite() && it >= 0.0 }
+                        val resolved = resolveBusinessLocation(context.applicationContext, locationValue)
+                        if (location.isBlank()) location = resolved.address
+                        locationStatus = if (isSwahili) "Eneo limepatikana (usahihi: ${locationAccuracyMeters?.toInt() ?: 0} m)" else "Location captured (accuracy: ${locationAccuracyMeters?.toInt() ?: 0} m)"
+                    }
+                }
+            } else {
+                locationStatus = if (isSwahili) "Ruhusa ya eneo haijatolewa." else "Location permission was not granted."
+            }
+        }
+        val coordinateResult = remember(latitudeText, longitudeText) {
+            LocationAccuracyEngine.parseCoordinatePair(latitudeText, longitudeText)
+        }
         var makeDefault by remember(existing?.id) { mutableStateOf(existing?.isDefault ?: false) }
         AlertDialog(
             onDismissRequest = { showWarehouseDialog = false; editingWarehouse = null },
@@ -1242,6 +1530,14 @@ fun SettingsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Warehouse name*") }, singleLine = true)
                     OutlinedTextField(value = location, onValueChange = { location = it }, label = { Text("Location / zone") }, singleLine = true)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = latitudeText, onValueChange = { latitudeText = it }, label = { Text("Latitude") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = longitudeText, onValueChange = { longitudeText = it }, label = { Text("Longitude") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    OutlinedButton(onClick = { locationPermissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Filled.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(if (isSwahili) "Tumia eneo la sasa" else "Use current location")
+                    }
+                    locationStatus?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
                     Text("Branch", style = MaterialTheme.typography.labelMedium)
                     state.branches.forEach { branch ->
                         FilterChip(
@@ -1259,10 +1555,11 @@ fun SettingsScreen(
             },
             confirmButton = {
                 Button(
-                    enabled = name.trim().length >= 2 && branchId.isNotBlank() && state.hasPermission(PosPermission.MANAGE_SETTINGS),
+                    enabled = name.trim().length >= 2 && branchId.isNotBlank() && coordinateResult.isSuccess && state.hasPermission(PosPermission.MANAGE_SETTINGS),
                     onClick = {
-                        if (existing == null) viewModel.createWarehouse(branchId, name.trim(), location.trim(), makeDefault)
-                        else viewModel.updateWarehouse(existing.id, branchId, name.trim(), location.trim(), makeDefault)
+                        val coordinates = coordinateResult.getOrNull()
+                        if (existing == null) viewModel.createWarehouse(branchId, name.trim(), location.trim(), makeDefault, coordinates?.latitude, coordinates?.longitude, locationAccuracyMeters)
+                        else viewModel.updateWarehouse(existing.id, branchId, name.trim(), location.trim(), makeDefault, coordinates?.latitude, coordinates?.longitude, locationAccuracyMeters)
                         showWarehouseDialog = false
                         editingWarehouse = null
                     }
@@ -1526,6 +1823,7 @@ fun SettingsScreen(
             existing = editingStaff,
             ownerId = state.activeBusiness?.ownerId.orEmpty(),
             branches = state.branches,
+            roleTemplates = suiteState.roleTemplates,
             onLookupEmail = { emailQuery, callback ->
                 viewModel.lookupUserByEmail(emailQuery, callback)
             },
@@ -1533,6 +1831,55 @@ fun SettingsScreen(
             onSave = { uid, name, email, role, branchId, perms, active ->
                 viewModel.saveStaffMember(uid, name, email, role, branchId, perms, active)
                 showStaffDialog = false
+            }
+        )
+    }
+
+    if (showInviteDialog) {
+        val isOwner = state.activeBusiness?.ownerId == state.userProfile?.userId || state.isPlatformAdmin
+        StaffInviteDialog(
+            branches = state.branches,
+            roleTemplates = suiteState.roleTemplates,
+            isOwner = isOwner,
+            language = state.language,
+            onDismiss = { showInviteDialog = false },
+            onSendInvite = { email, name, role, branchId, perms ->
+                viewModel.sendStaffInvitation(email, name, role, branchId, perms)
+                showInviteDialog = false
+            }
+        )
+    }
+
+    if (showRoleTemplateDialog) {
+        val isOwner = state.activeBusiness?.ownerId == state.userProfile?.userId || state.isPlatformAdmin
+        RoleTemplateEditorDialog(
+            existing = editingRoleTemplate,
+            isOwner = isOwner,
+            language = state.language,
+            onDismiss = { showRoleTemplateDialog = false },
+            onSave = { tplId, name, desc, baseRole, perms ->
+                viewModel.saveRoleTemplate(tplId, name, desc, baseRole, perms)
+                showRoleTemplateDialog = false
+            }
+        )
+    }
+
+    roleTemplateToDelete?.let { tpl ->
+        AlertDialog(
+            onDismissRequest = { roleTemplateToDelete = null },
+            title = { Text("Delete role template?") },
+            text = { Text("Delete custom template \"${tpl.name}\"? Existing assigned staff keep their current permissions.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.deleteRoleTemplate(tpl.id)
+                        roleTemplateToDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { roleTemplateToDelete = null }) { Text("Cancel") }
             }
         )
     }
@@ -1732,6 +2079,9 @@ private fun BusinessSettingsEditor(
     var tin by remember(biz.id) { mutableStateOf(biz.tinNumber) }
     var vat by remember(biz.id) { mutableStateOf(biz.vatNumber) }
     var address by remember(biz.id) { mutableStateOf(biz.address) }
+    var latitudeText by remember(biz.id) { mutableStateOf(biz.latitude?.let { String.format(Locale.US, "%.6f", it) }.orEmpty()) }
+    var longitudeText by remember(biz.id) { mutableStateOf(biz.longitude?.let { String.format(Locale.US, "%.6f", it) }.orEmpty()) }
+    var businessLocationAccuracyMeters by remember(biz.id) { mutableStateOf<Double?>(null) }
     var phone by remember(biz.id) { mutableStateOf(biz.phone) }
     var logoBase64 by remember(biz.id, biz.logoBase64) { mutableStateOf(biz.logoBase64) }
     var logoUrl by remember(biz.id, biz.logoUrl) { mutableStateOf(biz.logoUrl) }
@@ -1743,10 +2093,16 @@ private fun BusinessSettingsEditor(
     var footer by remember(biz.id) { mutableStateOf(biz.receiptFooter) }
     var showLogoOnReceipt by remember(biz.id) { mutableStateOf(biz.showLogoOnReceipt) }
     var showQrOnReceipt by remember(biz.id) { mutableStateOf(biz.showQrOnReceipt) }
+    var showLogoOnQr by remember(biz.id) { mutableStateOf(biz.showLogoOnQr) }
     var receiptQrSize by remember(biz.id) { mutableStateOf(biz.receiptQrSize.ifBlank { "COMPACT" }) }
     var widthMm by remember(biz.id) { mutableStateOf(biz.printerWidthMm) }
     var enableRestaurant by remember(biz.id) { mutableStateOf(biz.enableRestaurantModule) }
     var enablePharmacy by remember(biz.id) { mutableStateOf(biz.enablePharmacyModule) }
+    var enableHrPayroll by remember(biz.id) { mutableStateOf(biz.enableHrPayroll) }
+    var enableAssets by remember(biz.id) { mutableStateOf(biz.enableAssets) }
+    var enableFleet by remember(biz.id) { mutableStateOf(biz.enableFleet) }
+    var enableProjects by remember(biz.id) { mutableStateOf(biz.enableProjects) }
+    var enableQuality by remember(biz.id) { mutableStateOf(biz.enableQuality) }
     var taxInclusive by remember(biz.id) { mutableStateOf(biz.taxInclusivePricing) }
     var allowNegativeStock by remember(biz.id) { mutableStateOf(biz.allowNegativeStock) }
     var requireMobileMoneyRef by remember(biz.id) { mutableStateOf(biz.requireMobileMoneyRef) }
@@ -1756,6 +2112,9 @@ private fun BusinessSettingsEditor(
     var managerOverridePinInput by remember(biz.id) { mutableStateOf(biz.managerOverridePin.ifBlank { "1234" }) }
     var cashierMaxDiscInput by remember(biz.id) { mutableStateOf(biz.cashierMaxDiscountPct.coerceIn(0L, 100L).toString()) }
     var managerMaxDiscInput by remember(biz.id) { mutableStateOf(biz.managerMaxDiscountPct.coerceIn(0L, 100L).toString()) }
+    var repeatVisitEveryInput by remember(biz.id) { mutableStateOf(biz.repeatVisitCouponEveryN.coerceAtLeast(0L).toString()) }
+    var repeatVisitPercentInput by remember(biz.id) { mutableStateOf(biz.repeatVisitCouponPercent.coerceIn(1L, 100L).toString()) }
+    var couponValidityDaysInput by remember(biz.id) { mutableStateOf(biz.couponValidityDays.coerceIn(1L, 3650L).toString()) }
     var offlineConflictPolicy by remember(biz.id) { mutableStateOf(biz.offlineConflictPolicy.ifBlank { "RECONCILE" }) }
     var maxDiscPct by remember(biz.id) { mutableStateOf(biz.profitAlertMaxDiscountPct.toString()) }
     var minMarginPct by remember(biz.id) { mutableStateOf(biz.profitAlertMinMarginPct.toString()) }
@@ -1780,6 +2139,9 @@ private fun BusinessSettingsEditor(
                             resolveBusinessLocation(context.applicationContext, location)
                         }
                         address = details.address
+                        latitudeText = String.format(Locale.US, "%.6f", location.latitude)
+                        longitudeText = String.format(Locale.US, "%.6f", location.longitude)
+                        businessLocationAccuracyMeters = location.accuracy.toDouble().takeIf { it.isFinite() && it >= 0.0 }
                         if (details.country.isNotBlank()) country = details.country
                         timezone = TimeZone.getDefault().id
                         isResolvingBusinessLocation = false
@@ -1942,7 +2304,7 @@ private fun BusinessSettingsEditor(
                     )
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = if (logoBase64.isNotBlank() || logoUrl.isNotBlank()) "Circular logo ready (up to 1 MB, cropped to fit header & receipts)" else "Upload a business photo or logo (up to 1 MB, fitted in a circle)",
+                            text = if (logoBase64.isNotBlank() || logoUrl.isNotBlank()) "Circular business logo ready (up to 1 MB, cropped to fit header & receipts)" else "Upload a business logo (up to 1 MB, fitted in a circle)",
                             style = MaterialTheme.typography.bodySmall,
                             color = posColors.mutedText
                         )
@@ -2225,6 +2587,26 @@ private fun BusinessSettingsEditor(
                     OutlinedTextField(
                     enabled = canManageSettings,value = phone, onValueChange = { phone = it }, label = { Text("Phone") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        enabled = canManageSettings,
+                        value = latitudeText,
+                        onValueChange = { latitudeText = it },
+                        label = { Text("Latitude") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        enabled = canManageSettings,
+                        value = longitudeText,
+                        onValueChange = { longitudeText = it },
+                        label = { Text("Longitude") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
                 OutlinedButton(
                     enabled = canManageSettings && !isResolvingBusinessLocation,
                     onClick = {
@@ -2299,6 +2681,22 @@ private fun BusinessSettingsEditor(
                     Text("Include compact QR verification badge", style = MaterialTheme.typography.bodySmall)
                     Switch(enabled = canManageSettings, checked = showQrOnReceipt, onCheckedChange = { showQrOnReceipt = it }, modifier = Modifier.testTag("toggle_qr_on_receipt"))
                 }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Show uploaded business logo inside generated QR codes", style = MaterialTheme.typography.bodySmall)
+                    Switch(
+                        enabled = canManageSettings && logoBase64.isNotBlank(),
+                        checked = showLogoOnQr,
+                        onCheckedChange = { showLogoOnQr = it },
+                        modifier = Modifier.testTag("toggle_logo_on_qr")
+                    )
+                }
+                if (logoBase64.isBlank()) {
+                    Text(
+                        "Upload a business logo to enable QR branding.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = posColors.mutedText
+                    )
+                }
                 if (showQrOnReceipt) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.QrCode2, contentDescription = null, tint = posColors.mutedText, modifier = Modifier.size(18.dp))
@@ -2351,7 +2749,9 @@ private fun BusinessSettingsEditor(
                             if (showQrOnReceipt) {
                                 QrMatrixCanvas(
                                     content = "UPOS:PREVIEW:${biz.id.take(8)}",
-                                    sizeDp = BusinessLogoUtils.resolveReceiptQrSizeDp(receiptQrSize)
+                                    sizeDp = BusinessLogoUtils.resolveReceiptQrSizeDp(receiptQrSize),
+                                    showBrandLogo = showLogoOnQr,
+                                    logoBase64 = logoBase64
                                 )
                             }
                         }
@@ -2514,6 +2914,26 @@ private fun BusinessSettingsEditor(
                     Switch(enabled = canManageSettings, checked = enablePharmacy, onCheckedChange = { enablePharmacy = it }, modifier = Modifier.testTag("toggle_pharmacy_module"))
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("HR & Statutory Tanzania Payroll (PAYE, NSSF, SDL, WCF)", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    Switch(enabled = canManageSettings, checked = enableHrPayroll, onCheckedChange = { enableHrPayroll = it }, modifier = Modifier.testTag("toggle_hr_payroll_module"))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Fixed Assets & Depreciation Register", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    Switch(enabled = canManageSettings, checked = enableAssets, onCheckedChange = { enableAssets = it }, modifier = Modifier.testTag("toggle_assets_module"))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Fleet, Trips & Fuel Tracking", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    Switch(enabled = canManageSettings, checked = enableFleet, onCheckedChange = { enableFleet = it }, modifier = Modifier.testTag("toggle_fleet_module"))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Projects, Tasks & Costing", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    Switch(enabled = canManageSettings, checked = enableProjects, onCheckedChange = { enableProjects = it }, modifier = Modifier.testTag("toggle_projects_module"))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Quality Control Inspections & Work Orders", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    Switch(enabled = canManageSettings, checked = enableQuality, onCheckedChange = { enableQuality = it }, modifier = Modifier.testTag("toggle_quality_module"))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text("Tax-Inclusive Catalog Pricing", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                         Text(
@@ -2619,6 +3039,45 @@ private fun BusinessSettingsEditor(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.weight(1f).testTag("pos_manager_max_disc_input")
+                    )
+                }
+                Text(
+                    if (isSw) "Kuponi za wateja wa kurudia" else "Repeat-visit coupons",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    if (isSw) "Ziweke 0 ili kuzima; kuponi hutolewa kwa kila ziara iliyowekwa." else "Set visits to 0 to disable. Coupons are issued at each configured visit milestone.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = posColors.mutedText
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        enabled = canManageSettings,
+                        value = repeatVisitEveryInput,
+                        onValueChange = { repeatVisitEveryInput = it.filter(Char::isDigit).take(5) },
+                        label = { Text(if (isSw) "Kila ziara N (0 = zima)" else "Every N visits (0 = off)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("repeat_coupon_every_n_input")
+                    )
+                    OutlinedTextField(
+                        enabled = canManageSettings,
+                        value = repeatVisitPercentInput,
+                        onValueChange = { repeatVisitPercentInput = it.filter(Char::isDigit).take(3) },
+                        label = { Text(if (isSw) "Punguzo la kuponi %" else "Coupon discount %") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("repeat_coupon_percent_input")
+                    )
+                    OutlinedTextField(
+                        enabled = canManageSettings,
+                        value = couponValidityDaysInput,
+                        onValueChange = { couponValidityDaysInput = it.filter(Char::isDigit).take(4) },
+                        label = { Text(if (isSw) "Muda wa siku" else "Validity days") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("repeat_coupon_validity_days_input")
                     )
                 }
             }
@@ -2852,6 +3311,8 @@ private fun BusinessSettingsEditor(
                         tinNumber = tin.trim(),
                         vatNumber = vat.trim(),
                         address = address.trim(),
+                        latitude = runCatching { latitudeText.toDouble() }.getOrNull()?.takeIf { it.isFinite() && it in -90.0..90.0 },
+                        longitude = runCatching { longitudeText.toDouble() }.getOrNull()?.takeIf { it.isFinite() && it in -180.0..180.0 },
                         phone = phone.trim(),
                         logoBase64 = logoBase64,
                         logoUrl = logoUrl,
@@ -2859,10 +3320,16 @@ private fun BusinessSettingsEditor(
                         receiptFooter = footer.trim(),
                         showLogoOnReceipt = showLogoOnReceipt,
                         showQrOnReceipt = showQrOnReceipt,
+                        showLogoOnQr = showLogoOnQr,
                         receiptQrSize = receiptQrSize,
                         printerWidthMm = widthMm,
                         enableRestaurantModule = enableRestaurant,
                         enablePharmacyModule = enablePharmacy,
+                        enableHrPayroll = enableHrPayroll,
+                        enableAssets = enableAssets,
+                        enableFleet = enableFleet,
+                        enableProjects = enableProjects,
+                        enableQuality = enableQuality,
                         taxInclusivePricing = taxInclusive,
                         allowNegativeStock = allowNegativeStock,
                         requireMobileMoneyRef = requireMobileMoneyRef,
@@ -2872,6 +3339,9 @@ private fun BusinessSettingsEditor(
                         managerOverridePin = managerOverridePinInput.trim().ifBlank { "1234" },
                         cashierMaxDiscountPct = (cashierMaxDiscInput.toLongOrNull() ?: 5L).coerceIn(0L, 100L),
                         managerMaxDiscountPct = (managerMaxDiscInput.toLongOrNull() ?: 20L).coerceIn(0L, 100L),
+                        repeatVisitCouponEveryN = (repeatVisitEveryInput.toLongOrNull() ?: 5L).coerceIn(0L, 10000L),
+                        repeatVisitCouponPercent = (repeatVisitPercentInput.toLongOrNull() ?: 5L).coerceIn(1L, 100L),
+                        couponValidityDays = (couponValidityDaysInput.toLongOrNull() ?: 30L).coerceIn(1L, 3650L),
                         offlineConflictPolicy = offlineConflictPolicy,
                         profitAlertMaxDiscountPct = maxDiscount,
                         profitAlertMinMarginPct = minMargin,
@@ -3141,148 +3611,80 @@ private fun SecurityPrinterBackupTab(
     var showPrinterUtilityDialog by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf<String?>(null) }
     var showDeleteAccountDialog by remember { mutableStateOf(false) }
-    var isProfilePhotoBusy by remember { mutableStateOf(false) }
     var backupRetentionCount by remember { mutableIntStateOf(7) }
     var showPortableBackupDialog by remember { mutableStateOf(false) }
     var portableBackupMode by remember { mutableStateOf("EXPORT") }
     var portableBackupPassword by remember { mutableStateOf("") }
     var exportMenuExpanded by remember { mutableStateOf(false) }
     var importMenuExpanded by remember { mutableStateOf(false) }
-
-    val profilePhotoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null && !isProfilePhotoBusy) {
-            isProfilePhotoBusy = true
-            statusText = if (state.language == "sw") "Picha inatayarishwa..." else "Preparing profile photo..."
-            scope.launch {
-                try {
-                    val encodedPhoto = withContext(Dispatchers.IO) {
-                        BusinessLogoUtils.processPickedLogoBase64(context.applicationContext, uri).getOrThrow()
-                    }
-                    val photoBytes = Base64.decode(encodedPhoto, Base64.DEFAULT)
-                    statusText = if (state.language == "sw") "Inapakia picha ya wasifu..." else "Uploading profile photo..."
-                    viewModel.uploadUserProfilePhoto(photoBytes) { result ->
-                        isProfilePhotoBusy = false
-                        statusText = result.fold(
-                            onSuccess = {
-                                if (state.language == "sw") "Picha ya wasifu imehifadhiwa." else "Profile photo saved."
-                            },
-                            onFailure = { error ->
-                                error.localizedMessage ?: if (state.language == "sw") "Picha haikuhifadhiwa." else "Profile photo could not be saved."
-                            }
-                        )
-                    }
-                } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                    isProfilePhotoBusy = false
-                    throw cancelled
-                } catch (error: Exception) {
-                    isProfilePhotoBusy = false
-                    statusText = error.localizedMessage ?: if (state.language == "sw") {
-                        "Picha haikuweza kusomwa."
-                    } else {
-                        "Could not read the selected profile photo."
-                    }
-                }
-            }
-        }
-    }
+    var showSelectiveExportDialog by remember { mutableStateOf(false) }
+    var pendingExportModules by remember { mutableStateOf(BackupEntityModule.entries.toSet()) }
+    var restorePreview by remember { mutableStateOf<WorkspaceBackupPreview?>(null) }
 
     val manualJsonBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                statusText = "Building manual JSON workspace snapshot..."
+                statusText = "Building SHA-256 verified JSON workspace snapshot..."
                 runCatching {
                     withContext(Dispatchers.IO) {
-                        val root = JSONObject().apply {
-                            put("exportedAtEpochMs", System.currentTimeMillis())
-                            put("app", AppBrand.APP_NAME)
-                            put("business", JSONObject().apply {
-                                put("id", state.activeBusiness?.id.orEmpty())
-                                put("name", state.activeBusiness?.name.orEmpty())
-                                put("currency", state.activeBusiness?.currency ?: "TZS")
-                                put("taxRateBps", state.activeBusiness?.taxRateBps ?: 1800L)
-                            })
-                            put("counts", JSONObject().apply {
-                                put("products", state.products.size)
-                                put("customers", state.customers.size)
-                                put("suppliers", state.suppliers.size)
-                                put("sales", state.sales.size)
-                                put("purchaseOrders", state.purchases.size)
-                                put("expenses", state.expenses.size)
-                            })
-                            put("products", JSONArray().apply {
-                                state.products.forEach { p ->
-                                    put(JSONObject().apply {
-                                        put("id", p.id)
-                                        put("name", p.name)
-                                        put("sku", p.sku)
-                                        put("barcode", p.barcode)
-                                        put("category", p.category)
-                                        put("unit", p.unit)
-                                        put("purchasePriceMinor", p.purchasePriceMinor)
-                                        put("sellingPriceMinor", p.sellingPriceMinor)
-                                        put("stockQty", p.stockQty)
-                                    })
-                                }
-                            })
-                            put("customers", JSONArray().apply {
-                                state.customers.forEach { c ->
-                                    put(JSONObject().apply {
-                                        put("id", c.id)
-                                        put("name", c.name)
-                                        put("phone", c.phone)
-                                        put("email", c.email)
-                                        put("outstandingBalanceMinor", c.outstandingBalanceMinor)
-                                    })
-                                }
-                            })
-                            put("suppliers", JSONArray().apply {
-                                state.suppliers.forEach { s ->
-                                    put(JSONObject().apply {
-                                        put("id", s.id)
-                                        put("name", s.name)
-                                        put("phone", s.phone)
-                                        put("email", s.email)
-                                        put("outstandingBalanceMinor", s.outstandingBalanceMinor)
-                                    })
-                                }
-                            })
-                            put("sales", JSONArray().apply {
-                                state.sales.forEach { sale ->
-                                    put(JSONObject().apply {
-                                        put("id", sale.id)
-                                        put("receiptNumber", sale.receiptNumber)
-                                        put("customerName", sale.customerName)
-                                        put("status", sale.status)
-                                        put("totalMinor", sale.totalMinor)
-                                        put("paidMinor", sale.paidMinor)
-                                        put("balanceMinor", sale.balanceMinor)
-                                    })
-                                }
-                            })
-                            put("expenses", JSONArray().apply {
-                                state.expenses.forEach { e ->
-                                    put(JSONObject().apply {
-                                        put("id", e.id)
-                                        put("title", e.title)
-                                        put("category", e.category)
-                                        put("amountMinor", e.amountMinor)
-                                    })
-                                }
-                            })
-                        }
+                        val jsonPayload = EntityWorkspaceBackupEngine.buildSnapshotJson(
+                            business = state.activeBusiness,
+                            selectedModules = pendingExportModules,
+                            products = state.products,
+                            customers = state.customers,
+                            suppliers = state.suppliers,
+                            expenses = state.expenses,
+                            bankAccounts = suiteState.bankAccounts
+                        )
                         context.contentResolver.openOutputStream(uri)?.use { out ->
-                            out.write(root.toString(2).toByteArray(Charsets.UTF_8))
+                            out.write(jsonPayload.toByteArray(Charsets.UTF_8))
                             out.flush()
                         } ?: error("Unable to open selected JSON destination.")
                     }
                 }.onSuccess {
-                    statusText = "Manual JSON workspace snapshot exported (${state.products.size} items, ${state.sales.size} sales, ${state.customers.size + state.suppliers.size} parties)."
+                    val summary = "Exported JSON snapshot (${pendingExportModules.joinToString { it.key }})."
+                    viewModel.logBackupExport("JSON_SNAPSHOT", summary)
+                    statusText = summary
                 }.onFailure { err ->
                     statusText = "JSON export failed: ${err.message}"
+                }
+            }
+        }
+    }
+
+    val restoreJsonBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                statusText = "Verifying backup SHA-256 checksum & calculating entity diff..."
+                val previewResult = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val rawJson = context.contentResolver.openInputStream(uri)
+                            ?.bufferedReader(Charsets.UTF_8)
+                            ?.use { it.readText() }
+                            ?: error("Unable to read backup file.")
+                        EntityWorkspaceBackupEngine.parseAndPreviewDiff(
+                            rawJson = rawJson,
+                            existingProducts = state.products,
+                            existingCustomers = state.customers,
+                            existingSuppliers = state.suppliers,
+                            existingExpenses = state.expenses,
+                            existingBanks = suiteState.bankAccounts
+                        ).getOrThrow()
+                    }
+                }
+                previewResult.onSuccess { preview ->
+                    restorePreview = preview
+                    statusText = if (preview.checksumVerified) {
+                        "SHA-256 verified. Review entity diff before applying."
+                    } else {
+                        "Legacy backup loaded. Review entity diff before applying."
+                    }
+                }.onFailure { err ->
+                    statusText = "Restore verification failed: ${err.message}"
                 }
             }
         }
@@ -3572,14 +3974,14 @@ private fun SecurityPrinterBackupTab(
         ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    if (state.language == "sw") "Picha ya akaunti" else "Account profile photo",
+                    if (state.language == "sw") "Picha ya akaunti" else "Account photo",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     UserProfileAvatar(
                         userId = profileUserId,
-                        photoPath = profileUser?.photoPath.orEmpty(),
+                        photoPath = "",
                         displayName = profileDisplayName,
                         sizeDp = 72.dp,
                         contentDescription = if (state.language == "sw") "Picha ya wasifu ya $profileDisplayName" else "$profileDisplayName profile photo"
@@ -3587,73 +3989,167 @@ private fun SecurityPrinterBackupTab(
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(profileDisplayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Text(
-                            profileUser?.email?.ifBlank { Firebase.auth.currentUser?.email.orEmpty() }
-                                ?: Firebase.auth.currentUser?.email.orEmpty(),
+                            if (state.language == "sw") "Picha binafsi hutoka kwenye akaunti yako iliyoingia (Google au OAuth). Picha ya biashara huwekwa chini ya Nembo ya Biashara." else "Your personal photo syncs from your active sign-in provider. Business photo is set under Business Logo.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = posColors.mutedText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            if (state.language == "sw") "Picha hii inaonekana kwenye akaunti yako pekee." else "This photo is private to your account.",
-                            style = MaterialTheme.typography.labelSmall,
                             color = posColors.mutedText
                         )
                     }
                 }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(
-                        enabled = profileUserId.isNotBlank() && !isProfilePhotoBusy,
-                        onClick = { profilePhotoPicker.launch(arrayOf("image/*")) },
-                        modifier = Modifier.testTag("profile_photo_pick_button")
-                    ) {
-                        if (isProfilePhotoBusy) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(Icons.Filled.PhotoLibrary, contentDescription = null)
-                        }
-                        Spacer(Modifier.width(6.dp))
+                // Existing photoPath data and Storage files are intentionally retained; cleanup requires a separate migration.
+            }
+        }
+
+        val currentFirebaseUser = Firebase.auth.currentUser
+        var providerRefreshTick by remember { mutableIntStateOf(0) }
+        var linkingProviderId by remember { mutableStateOf<String?>(null) }
+        val linkedProviderIds = remember(currentFirebaseUser?.uid, providerRefreshTick) {
+            currentFirebaseUser?.providerData
+                ?.map { it.providerId }
+                ?.filter { it != "firebase" }
+                ?.toSet()
+                .orEmpty()
+        }
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = cardBorder,
+            modifier = Modifier.testTag("connected_providers_card")
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = posColors.accentBlue)
+                    Text(
+                        if (state.language == "sw") "Njia za Kuingia" else "Connected Sign-In Methods",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Text(
+                    if (state.language == "sw") {
+                        "Akaunti yako inatumia Barua pepe, Namba ya Simu, au Google. Unaweza kuunganisha Google hapa chini."
+                    } else {
+                        "Workspace sign-in is restricted to Email, Phone Number, and Google. Link or unlink Google below."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = posColors.mutedText
+                )
+                val emailLinked = EmailAuthProvider.PROVIDER_ID in linkedProviderIds
+                val phoneLinked = PhoneAuthProvider.PROVIDER_ID in linkedProviderIds
+                val googleLinked = GoogleAuthProvider.PROVIDER_ID in linkedProviderIds
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            if (isProfilePhotoBusy) {
-                                if (state.language == "sw") "Inahifadhi..." else "Saving..."
-                            } else if (profileUser?.photoPath.isNullOrBlank()) {
-                                if (state.language == "sw") "Chagua picha" else "Choose photo"
+                            if (state.language == "sw") "Barua pepe na Nenosiri" else "Email & Password",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (emailLinked) {
+                                currentFirebaseUser?.email?.takeIf { it.isNotBlank() }
+                                    ?: if (state.language == "sw") "Imeunganishwa" else "Linked"
                             } else {
-                                if (state.language == "sw") "Badilisha picha" else "Change photo"
-                            }
+                                if (state.language == "sw") "Haijaunganishwa" else "Not linked"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (emailLinked) posColors.success else posColors.mutedText
                         )
                     }
-                    if (!profileUser?.photoPath.isNullOrBlank()) {
-                        OutlinedButton(
-                            enabled = !isProfilePhotoBusy,
-                            onClick = {
-                                isProfilePhotoBusy = true
-                                statusText = if (state.language == "sw") "Inaondoa picha..." else "Removing profile photo..."
-                                viewModel.removeUserProfilePhoto { result ->
-                                    isProfilePhotoBusy = false
-                                    statusText = result.fold(
-                                        onSuccess = {
-                                            if (state.language == "sw") "Picha ya wasifu imeondolewa." else "Profile photo removed."
-                                        },
-                                        onFailure = { error ->
-                                            error.localizedMessage ?: if (state.language == "sw") "Picha haikuondolewa." else "Profile photo could not be removed."
-                                        }
-                                    )
-                                }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            if (state.language == "sw") "Namba ya Simu (SMS)" else "Phone Number (SMS)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (phoneLinked) {
+                                currentFirebaseUser?.phoneNumber?.takeIf { it.isNotBlank() }
+                                    ?: if (state.language == "sw") "Imeunganishwa" else "Linked"
+                            } else {
+                                if (state.language == "sw") "Haijaunganishwa" else "Not linked"
                             },
-                            modifier = Modifier.testTag("profile_photo_remove_button")
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (phoneLinked) posColors.success else posColors.mutedText
+                        )
+                    }
+                }
+                val isGoogleBusy = linkingProviderId == GoogleAuthProvider.PROVIDER_ID
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Google", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = if (googleLinked) {
+                                if (state.language == "sw") "Imeunganishwa" else "Linked"
+                            } else {
+                                if (state.language == "sw") "Haijaunganishwa" else "Not linked"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (googleLinked) posColors.success else posColors.mutedText
+                        )
+                    }
+                    if (googleLinked) {
+                        OutlinedButton(
+                            enabled = !isGoogleBusy && linkedProviderIds.size > 1,
+                            onClick = {
+                                linkingProviderId = GoogleAuthProvider.PROVIDER_ID
+                                unlinkAuthProvider(
+                                    providerId = GoogleAuthProvider.PROVIDER_ID,
+                                    scope = scope,
+                                    onUnlinkSuccess = {
+                                        linkingProviderId = null
+                                        providerRefreshTick++
+                                        statusText = "Google unlinked from your account."
+                                    },
+                                    onUnlinkError = { msg ->
+                                        linkingProviderId = null
+                                        statusText = msg
+                                    }
+                                )
+                            },
+                            modifier = Modifier.testTag("unlink_provider_${GoogleAuthProvider.PROVIDER_ID}")
                         ) {
-                            Icon(Icons.Filled.DeleteOutline, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (state.language == "sw") "Ondoa" else "Remove")
+                            Text(if (isGoogleBusy) "..." else if (state.language == "sw") "Tenganisha" else "Unlink")
+                        }
+                    } else {
+                        FilledTonalButton(
+                            enabled = !isGoogleBusy && linkingProviderId == null,
+                            onClick = {
+                                linkingProviderId = GoogleAuthProvider.PROVIDER_ID
+                                linkGoogleProvider(
+                                    context = context,
+                                    credentialManager = credentialManager,
+                                    scope = scope,
+                                    onLinkSuccess = {
+                                        linkingProviderId = null
+                                        providerRefreshTick++
+                                        statusText = "Google Sign-In linked to your account."
+                                    },
+                                    onLinkError = { msg ->
+                                        linkingProviderId = null
+                                        statusText = msg
+                                    }
+                                )
+                            },
+                            modifier = Modifier.testTag("link_provider_${GoogleAuthProvider.PROVIDER_ID}")
+                        ) {
+                            Text(if (isGoogleBusy) "..." else if (state.language == "sw") "Unganisha" else "Link")
                         }
                     }
                 }
-                Text(
-                    if (state.language == "sw") "Picha hupunguzwa ukubwa kabla ya kupakiwa. Firestore huhifadhi njia ya faili pekee; picha yenyewe huhifadhiwa kwenye Firebase Storage." else "The image is resized before upload. Firestore stores only its file path; the image itself stays in Firebase Storage.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = posColors.mutedText
-                )
             }
         }
 
@@ -3765,7 +4261,10 @@ private fun SecurityPrinterBackupTab(
                     OutlinedButton(
                         onClick = {
                             scope.launch {
-                                val nextId = prefsStore?.rotateDeviceSessionId()
+                                val nextId = prefsStore?.rotateDeviceSessionId().orEmpty()
+                                if (nextId.isNotBlank()) {
+                                    viewModel.updateDeviceSessionId(nextId)
+                                }
                                 statusText = "Rotated terminal session key: $nextId"
                             }
                         }
@@ -3814,7 +4313,12 @@ private fun SecurityPrinterBackupTab(
                             portableBackupPassword = ""
                             showPortableBackupDialog = true
                         }
-                    ) { Text("Portable Export") }
+                    ) {
+                        Text(
+                            if (state.language == "sw") "Backup salama kwenda Google Drive"
+                            else "Encrypted Backup to Google Drive"
+                        )
+                    }
                     OutlinedButton(
                         onClick = {
                             portableBackupMode = "RESTORE"
@@ -3855,10 +4359,10 @@ private fun SecurityPrinterBackupTab(
                             onDismissRequest = { exportMenuExpanded = false }
                         ) {
                             DropdownMenuItem(
-                                text = { Text("JSON workspace backup") },
+                                text = { Text("JSON workspace backup (Selective)") },
                                 onClick = {
                                     exportMenuExpanded = false
-                                    manualJsonBackupLauncher.launch("universal_pos_workspace_${System.currentTimeMillis()}.json")
+                                    showSelectiveExportDialog = true
                                 },
                                 modifier = Modifier.testTag("export_manual_json_backup_button")
                             )
@@ -3892,6 +4396,14 @@ private fun SecurityPrinterBackupTab(
                             expanded = importMenuExpanded,
                             onDismissRequest = { importMenuExpanded = false }
                         ) {
+                            DropdownMenuItem(
+                                text = { Text("JSON workspace restore (Diff)") },
+                                onClick = {
+                                    importMenuExpanded = false
+                                    restoreJsonBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                },
+                                modifier = Modifier.testTag("settings_restore_json_backup_button")
+                            )
                             DropdownMenuItem(
                                 text = { Text("Items (.xlsx / .csv)") },
                                 onClick = {
@@ -3954,13 +4466,17 @@ private fun SecurityPrinterBackupTab(
                     },
                     modifier = Modifier.fillMaxWidth().testTag("settings_sync_now")
                 ) { Text("Synchronize Pending Operations") }
-                Text(
-                    "This view reports this device's local queue only. Cross-device registration, revocation and server-side sync history are not connected yet.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = posColors.mutedText
-                )
             }
         }
+
+        RegisteredDevicesCard(
+            devices = suiteState.registeredDevices,
+            currentDeviceSessionId = prefs.deviceSessionId,
+            canManageDevices = state.hasPermission(PosPermission.MANAGE_EMPLOYEES) || state.hasPermission(PosPermission.MANAGE_SETTINGS),
+            language = state.language,
+            onRevokeDevice = { devId, reason -> viewModel.revokeDevice(devId, reason) },
+            onRestoreDevice = { devId -> viewModel.restoreDevice(devId) }
+        )
 
         HybridBridgeDiagnosticsCard(
             queuedOfflineCount = state.offlineQueue.size
@@ -4024,10 +4540,34 @@ private fun SecurityPrinterBackupTab(
                 showPortableBackupDialog = false
                 portableBackupPassword = ""
             },
-            title = { Text(if (portableBackupMode == "EXPORT") "Create Portable Backup" else "Restore Portable Backup") },
+            title = {
+                Text(
+                    if (portableBackupMode == "EXPORT") {
+                        if (state.language == "sw") "Tengeneza Backup Salama"
+                        else "Create Encrypted Backup"
+                    } else {
+                        if (state.language == "sw") "Rejesha Portable Backup"
+                        else "Restore Portable Backup"
+                    }
+                )
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Use a password with at least 12 characters. The password is never stored and cannot be recovered if lost.")
+                    Text(
+                        if (portableBackupMode == "EXPORT") {
+                            if (state.language == "sw") {
+                                "Hii huunda nakala iliyosimbwa ya database ya biashara. Tumia password yenye angalau herufi 12; haijahifadhiwa na haiwezi kurejeshwa ukisahau. Baada ya kuendelea, chagua Google Drive kwenye file picker. Hii ni backup ya mkono, si sync ya moja kwa moja."
+                            } else {
+                                "This creates an encrypted snapshot of the business database. Use a password with at least 12 characters; it is never stored and cannot be recovered if lost. Choose Google Drive in the next file picker to save it. This is a manual backup, not automatic sync."
+                            }
+                        } else {
+                            if (state.language == "sw") {
+                                "Chagua archive ya .upos kutoka Google Drive au eneo lingine, kisha tumia password ileile uliyoweka wakati wa kuitengeneza."
+                            } else {
+                                "Choose the .upos archive from Google Drive or another location, then enter the same password used to create it."
+                            }
+                        }
+                    )
                     OutlinedTextField(
                         value = portableBackupPassword,
                         onValueChange = { portableBackupPassword = it.take(128) },
@@ -4050,13 +4590,57 @@ private fun SecurityPrinterBackupTab(
                             portableRestoreLauncher.launch(arrayOf("application/octet-stream", "application/x-universal-pos-backup", "*/*"))
                         }
                     }
-                ) { Text(if (portableBackupMode == "EXPORT") "Create Archive" else "Choose Archive") }
+                ) {
+                    Text(
+                        if (portableBackupMode == "EXPORT") {
+                            if (state.language == "sw") "Chagua eneo la kuhifadhi"
+                            else "Choose Save Location"
+                        } else {
+                            if (state.language == "sw") "Chagua Archive"
+                            else "Choose Archive"
+                        }
+                    )
+                }
             },
             dismissButton = {
                 TextButton(onClick = {
                     showPortableBackupDialog = false
                     portableBackupPassword = ""
                 }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showSelectiveExportDialog) {
+        SelectiveBackupExportDialog(
+            isSwahili = state.language == "sw",
+            productCount = state.products.size,
+            customerCount = state.customers.size,
+            supplierCount = state.suppliers.size,
+            expenseCount = state.expenses.size,
+            bankCount = suiteState.bankAccounts.size,
+            onDismiss = { showSelectiveExportDialog = false },
+            onConfirm = { chosen ->
+                pendingExportModules = chosen
+                showSelectiveExportDialog = false
+                manualJsonBackupLauncher.launch("universal_pos_workspace_${System.currentTimeMillis()}.json")
+            }
+        )
+    }
+
+    restorePreview?.let { activePreview ->
+        WorkspaceRestoreDiffDialog(
+            preview = activePreview,
+            currentBusinessId = state.activeBusiness?.id.orEmpty(),
+            isSwahili = state.language == "sw",
+            onDismiss = { restorePreview = null },
+            onConfirmRestore = { chosenModules ->
+                restorePreview = null
+                statusText = "Applying selective workspace restore..."
+                viewModel.restoreWorkspaceBackup(activePreview, chosenModules) { res ->
+                    res.onSuccess { msg -> statusText = msg }
+                        .onFailure { err -> statusText = "Restore failed: ${err.message}" }
+                }
             }
         )
     }
@@ -4099,8 +4683,15 @@ private fun DeleteAccountSecurityDialog(
     val hasPasswordProvider = remember(user) {
         user?.providerData?.any { it.providerId == EmailAuthProvider.PROVIDER_ID } == true
     }
+    val hasGoogleProvider = remember(user) {
+        user?.providerData?.any { it.providerId == GoogleAuthProvider.PROVIDER_ID } == true
+    }
+    val hasPhoneOnlyProvider = remember(hasPasswordProvider, hasGoogleProvider, user) {
+        !hasPasswordProvider && !hasGoogleProvider &&
+            user?.providerData?.any { it.providerId == PhoneAuthProvider.PROVIDER_ID } == true
+    }
 
-    var secondaryVerified by remember { mutableStateOf(false) }
+    var secondaryVerified by remember(hasPhoneOnlyProvider) { mutableStateOf(hasPhoneOnlyProvider) }
     var deviceLockVerified by remember { mutableStateOf(false) }
     var passwordInput by remember { mutableStateOf("") }
     var impactChecked by remember { mutableStateOf(false) }
@@ -4200,30 +4791,32 @@ private fun DeleteAccountSecurityDialog(
                             Text("Verify Password")
                         }
                     }
-                    OutlinedButton(
-                        enabled = !isProcessing,
-                        onClick = {
-                            isProcessing = true
-                            authError = null
-                            reauthenticateWithGoogle(
-                                context = context,
-                                credentialManager = credentialManager,
-                                scope = scope,
-                                onReauthSuccess = {
-                                    isProcessing = false
-                                    secondaryVerified = true
-                                },
-                                onReauthError = { msg ->
-                                    isProcessing = false
-                                    authError = msg
-                                }
-                            )
-                        },
-                        modifier = Modifier.fillMaxWidth().testTag("verify_google_reauth_button")
-                    ) {
-                        Icon(Icons.Filled.Security, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Re-Verify with Google Sign-In")
+                    if (hasGoogleProvider) {
+                        OutlinedButton(
+                            enabled = !isProcessing,
+                            onClick = {
+                                isProcessing = true
+                                authError = null
+                                reauthenticateWithGoogle(
+                                    context = context,
+                                    credentialManager = credentialManager,
+                                    scope = scope,
+                                    onReauthSuccess = {
+                                        isProcessing = false
+                                        secondaryVerified = true
+                                    },
+                                    onReauthError = { msg ->
+                                        isProcessing = false
+                                        authError = msg
+                                    }
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth().testTag("verify_google_reauth_button")
+                        ) {
+                            Icon(Icons.Filled.Security, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Re-Verify with Google Sign-In")
+                        }
                     }
                 }
 
@@ -4398,6 +4991,7 @@ private fun StaffRoleDialog(
     existing: BusinessMember?,
     ownerId: String,
     branches: List<space.altavox.domain.model.Branch>,
+    roleTemplates: List<CustomRoleTemplate> = emptyList(),
     onLookupEmail: (String, (Result<UserDirectoryEntry?>) -> Unit) -> Unit,
     onDismiss: () -> Unit,
     onSave: (String, String, String, PosRole, String, List<String>, Boolean) -> Unit
@@ -4505,6 +5099,21 @@ private fun StaffRoleDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("staff_name_input")
                 )
+                if (roleTemplates.isNotEmpty() && !isEditingOwner) {
+                    Text("Custom Role Templates", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        roleTemplates.forEach { tpl ->
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    role = RolePermissionMatrix.resolveRole(tpl.baseRole) ?: PosRole.CASHIER
+                                    selectedPerms = tpl.permissions.toSet()
+                                },
+                                label = { Text(tpl.name) }
+                            )
+                        }
+                    }
+                }
                 Text("Core Role Presets (Quick Assign)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                 val activePreset = CoreRolePreset.fromPosRole(role)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -4902,5 +5511,3 @@ private fun resolveBusinessLocation(context: Context, location: Location): Busin
         country = place?.countryName.orEmpty()
     )
 }
-
-

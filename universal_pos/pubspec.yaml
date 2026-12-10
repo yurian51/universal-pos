@@ -21,6 +21,7 @@ dependencies:
   intl: ^0.19.0
   http: ^1.2.2
 
+  material_ui: any
 dev_dependencies:
   flutter_test:
     sdk: flutter

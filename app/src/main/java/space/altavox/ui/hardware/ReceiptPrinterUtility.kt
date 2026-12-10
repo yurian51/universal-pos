@@ -71,13 +71,16 @@ import space.altavox.ui.export.ReceiptAndExportHelper
 import space.altavox.ui.export.UniversalInvoiceTemplateStyle
 import space.altavox.ui.theme.JetBrainsMonoFamily
 import space.altavox.ui.theme.LocalPosColors
+import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Stable
 class SeamlessReceiptPrinterController internal constructor(
@@ -132,7 +135,7 @@ class SeamlessReceiptPrinterController internal constructor(
     }.stateIn(
         scope = scope,
         started = SharingStarted.Eagerly,
-        initialValue = computeImmediateStatus()
+        initialValue = PrinterConnectionStatus.DISCONNECTED
     )
 
     private fun computeImmediateStatus(): PrinterConnectionStatus {
@@ -152,8 +155,8 @@ class SeamlessReceiptPrinterController internal constructor(
     fun getConnectionStatus(): PrinterConnectionStatus = computeImmediateStatus()
 
     internal fun startMonitoring() {
-        usbPrinterUtility.startMonitoring()
-        bluetoothPrinterManager.startMonitoring()
+        usbPrinterUtility.startMonitoring(refreshImmediately = false)
+        bluetoothPrinterManager.startMonitoring(refreshImmediately = false)
     }
 
     internal fun stopMonitoring() {
@@ -181,6 +184,15 @@ class SeamlessReceiptPrinterController internal constructor(
             statusMessage = "Found ${discoveredPrinters.size} Bluetooth/USB receipt printer(s)."
             isErrorStatus = false
         }
+    }
+
+    internal suspend fun refreshPrintersAsync() {
+        val found = withContext(Dispatchers.IO) {
+            usbPrinterUtility.getConnectionStatus()
+            bluetoothPrinterManager.getConnectionStatus()
+            ThermalPrinterManager.listAvailablePrinters(context)
+        }
+        discoveredPrinters = found
     }
 
     fun startBluetoothDiscovery() {
@@ -580,14 +592,15 @@ fun rememberSeamlessReceiptPrinter(
     }
 
     DisposableEffect(controller) {
-        controller.startMonitoring()
         onDispose { controller.stopMonitoring() }
     }
 
-    LaunchedEffect(preferredPrinterAddress, preferredPrinterName) {
+    LaunchedEffect(controller, preferredPrinterAddress, preferredPrinterName) {
         controller.preferredAddress = preferredPrinterAddress
         controller.preferredName = preferredPrinterName
-        controller.refreshPrinters(requestBtIfMissing = false)
+        withFrameNanos { }
+        controller.startMonitoring()
+        controller.refreshPrintersAsync()
     }
 
     return controller

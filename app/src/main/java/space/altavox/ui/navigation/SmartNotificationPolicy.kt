@@ -14,7 +14,7 @@ internal fun newestUnreadIncomingMessage(
     return messages.asSequence()
         .filter { message ->
             val createdAt = message.createdAt?.toDate()?.time ?: return@filter false
-                message.senderUid != currentUid &&
+            message.senderUid != currentUid &&
                 message.conversationId !in mutedConversationIds &&
                 message.readByUids.isNotEmpty() &&
                 currentUid !in message.readByUids &&

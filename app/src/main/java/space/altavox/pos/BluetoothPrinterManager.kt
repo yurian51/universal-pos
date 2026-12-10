@@ -155,9 +155,9 @@ class BluetoothPrinterManager(
      * Registers a receiver for Bluetooth ACL disconnect and adapter state changes so
      * [connectionStatus] reacts immediately if the printer powers off or drops out of range.
      */
-    fun startMonitoring() {
+    fun startMonitoring(refreshImmediately: Boolean = true) {
         if (aclMonitorReceiver != null) {
-            getConnectionStatus()
+            if (refreshImmediately) getConnectionStatus()
             return
         }
         val receiver = object : BroadcastReceiver() {
@@ -200,7 +200,7 @@ class BluetoothPrinterManager(
         }
         ContextCompat.registerReceiver(appContext, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
         aclMonitorReceiver = receiver
-        getConnectionStatus()
+        if (refreshImmediately) getConnectionStatus()
     }
 
     fun stopMonitoring() {
