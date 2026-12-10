@@ -62,7 +62,7 @@ class IndustryCapabilityResolverTest {
         assertEquals(500L, typing.defaultSellingPriceTzs)
         assertEquals(500L, printing.defaultSellingPriceTzs)
         assertEquals(1_000L, combined.defaultSellingPriceTzs)
-        assertTrue(combined.description.contains("500 + TZS 500 = TZS 1,000"))
+        assertTrue(combined.description.contains("TZS 500 typing + TZS 500 printing = TZS 1,000"))
     }
 
     @Test
