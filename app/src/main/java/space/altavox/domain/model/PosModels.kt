@@ -156,7 +156,7 @@ data class Business(
     val requireMobileMoneyRef: Boolean = false,
     val parkedBillStaleHours: Long = 4L,
     val reserveStockForParkedBills: Boolean = false,
-    val managerOverridePin: String = "1234",
+    val managerOverridePin: String = "",
     val cashierMaxDiscountPct: Long = 5L,
     val managerMaxDiscountPct: Long = 20L,
     val promoCodes: List<BusinessPromoCode> = BusinessPromoDefaults.codes,

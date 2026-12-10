@@ -348,13 +348,14 @@ fun PosPriceOverrideKeypadDialog(
 @Composable
 fun ManagerPinOverrideDialog(
     reason: String,
-    onVerifyPin: (String) -> Boolean,
+    onVerifyPin: (String, (Boolean) -> Unit) -> Unit,
     onApproved: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val posColors = LocalPosColors.current
     var pinInput by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var isVerifying by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -417,13 +418,17 @@ fun ManagerPinOverrideDialog(
         },
         confirmButton = {
             Button(
-                enabled = pinInput.length >= 4,
+                enabled = pinInput.length >= 4 && !isVerifying,
                 onClick = {
-                    if (onVerifyPin(pinInput)) {
-                        onApproved()
-                    } else {
-                        errorMsg = "Incorrect Manager PIN. Check Settings > POS Terminal Policy."
-                        pinInput = ""
+                    isVerifying = true
+                    onVerifyPin(pinInput) { approved ->
+                        isVerifying = false
+                        if (approved) {
+                            onApproved()
+                        } else {
+                            errorMsg = "Incorrect Manager PIN. Check Settings > POS Terminal Policy."
+                            pinInput = ""
+                        }
                     }
                 },
                 modifier = Modifier

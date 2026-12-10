@@ -84,8 +84,21 @@ service cloud.firestore {
       );
     }
 
+    // Server-issued, time-boxed, revocable read access for platform staff (see functions/platform-admin.js).
+    function supportSessionPath(businessId) {
+      return /databases/$(database)/documents/support_sessions/$(request.auth.uid + '_' + businessId);
+    }
+
+    function hasActiveSupportSession(businessId) {
+      return isPlatformAdmin() && exists(supportSessionPath(businessId)) && (
+        get(supportSessionPath(businessId)).data.adminUid == request.auth.uid &&
+        get(supportSessionPath(businessId)).data.get('revokedAt', null) == null &&
+        get(supportSessionPath(businessId)).data.expiresAt > request.time
+      );
+    }
+
     function canGetBusinessSubdoc(businessId) {
-      return (isActiveMember(businessId) && (
+      return hasActiveSupportSession(businessId) || (isActiveMember(businessId) && (
         (resource == null || resource.data == null) || isMemberOfDoc(existing())
       ));
     }
@@ -1292,6 +1305,16 @@ service cloud.firestore {
     }
 
     // -------------------------------------------------------------------------
+    // /support_sessions/{adminUid_businessId}
+    // Written only by platform-admin callables (Admin SDK). An admin may read their own
+    // session so the console can show its expiry; clients can never create, edit or delete one.
+    // -------------------------------------------------------------------------
+    match /support_sessions/{sessionId} {
+      allow get: if isPlatformAdmin() && isValidId(sessionId) && resource.data.adminUid == request.auth.uid;
+      allow list, create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
     // /global_announcements/{announcementId}
     // -------------------------------------------------------------------------
     match /global_announcements/{announcementId} {
@@ -1534,6 +1557,11 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(businessId) && existing().ownerId == request.auth.uid;
 
       match /workspace_sync_codes/{syncCode} {
+        allow read, write: if false;
+      }
+
+      // Manager override PIN verifier. Written and checked only by Cloud Functions.
+      match /security/{docId} {
         allow read, write: if false;
       }
 

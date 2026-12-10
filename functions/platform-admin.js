@@ -1,11 +1,13 @@
 "use strict";
 
-const { FieldValue, getFirestore } = require("firebase-admin/firestore");
+const { FieldValue, Timestamp, getFirestore } = require("firebase-admin/firestore");
 const { HttpsError, onCall } = require("firebase-functions/v2/https");
-const { resolvePlatformAdmin, hasPermission, boundedPageSize } = require("./platform-admin-core");
+const {
+  resolvePlatformAdmin, hasPermission, boundedPageSize, isValidBusinessId, supportSessionId, parseSupportSessionRequest
+} = require("./platform-admin-core");
 
 const REGION = "us-central1";
-const DATABASE_ID = "ai-studio-android-universa-d0ae9c0b-36a0-436b-a415-82a818a9e605";
+const DATABASE_ID = "ai-studio-android-universa-faa3f273-73f6-4e4b-835b-a5c998f61f48";
 const db = getFirestore(undefined, DATABASE_ID);
 
 async function requireAdmin(auth, permission) {
@@ -24,8 +26,8 @@ async function requireAdmin(auth, permission) {
   return context;
 }
 
-async function writeAudit(context, action, targetType, targetId, metadata = {}) {
-  await db.collection("platform_audit_events").add({
+function auditEvent(context, action, targetType, targetId, metadata = {}) {
+  return {
     actorUid: context.uid,
     actorRole: context.role,
     action,
@@ -34,7 +36,11 @@ async function writeAudit(context, action, targetType, targetId, metadata = {}) 
     metadata,
     source: "universal-command-api",
     createdAt: FieldValue.serverTimestamp()
-  });
+  };
+}
+
+async function writeAudit(context, action, targetType, targetId, metadata = {}) {
+  await db.collection("platform_audit_events").add(auditEvent(context, action, targetType, targetId, metadata));
 }
 
 function timestampToIso(value) {
@@ -95,6 +101,55 @@ function safeMetrics(source) {
   if (asOf) result.asOf = asOf;
   return result;
 }
+
+exports.startSupportSession = onCall({ region: REGION }, async (request) => {
+  const context = await requireAdmin(request.auth, "platform.support.manage");
+  const parsed = parseSupportSessionRequest(request.data);
+  if (!parsed.ok) throw new HttpsError("invalid-argument", parsed.message);
+  const { businessId, reason, durationMinutes } = parsed.value;
+
+  const business = await db.collection("businesses").doc(businessId).get();
+  if (!business.exists) throw new HttpsError("not-found", "Business not found.");
+
+  const expiresAt = new Date(Date.now() + durationMinutes * 60 * 1000);
+  const batch = db.batch();
+  batch.set(db.collection("support_sessions").doc(supportSessionId(context.uid, businessId)), {
+    adminUid: context.uid,
+    businessId,
+    reason,
+    durationMinutes,
+    startedAt: FieldValue.serverTimestamp(),
+    expiresAt: Timestamp.fromDate(expiresAt),
+    revokedAt: null
+  });
+  batch.set(db.collection("platform_audit_events").doc(), auditEvent(
+    context, "support.session.start", "business", businessId,
+    { reason, durationMinutes, expiresAt: expiresAt.toISOString() }
+  ));
+  await batch.commit();
+
+  return { businessId, durationMinutes, expiresAt: expiresAt.toISOString() };
+});
+
+exports.endSupportSession = onCall({ region: REGION }, async (request) => {
+  const context = await requireAdmin(request.auth, "platform.support.manage");
+  const businessId = request.data?.businessId;
+  if (!isValidBusinessId(businessId)) throw new HttpsError("invalid-argument", "A valid businessId is required.");
+
+  const sessionRef = db.collection("support_sessions").doc(supportSessionId(context.uid, businessId));
+  await db.runTransaction(async (transaction) => {
+    const session = await transaction.get(sessionRef);
+    if (!session.exists || session.data().revokedAt) {
+      throw new HttpsError("not-found", "No active support session for this business.");
+    }
+    transaction.update(sessionRef, { revokedAt: FieldValue.serverTimestamp() });
+    transaction.set(db.collection("platform_audit_events").doc(), auditEvent(
+      context, "support.session.end", "business", businessId
+    ));
+  });
+
+  return { businessId, revoked: true };
+});
 
 exports.getPlatformAdminProfile = onCall({ region: REGION }, async (request) => {
   const context = await requireAdmin(request.auth);

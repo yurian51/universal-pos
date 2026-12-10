@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.credentials.CredentialManager
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -56,7 +57,7 @@ import space.altavox.ui.auth.AuthUiStatus
 import space.altavox.ui.auth.AuthViewModel
 import space.altavox.ui.navigation.PosAppScaffold
 import space.altavox.ui.screens.BusinessSetupScreen
-import space.altavox.ui.screens.WorkspaceLoadingScreen
+import space.altavox.ui.components.WorkspaceLoadingScreen
 import space.altavox.ui.theme.LocalPosColors
 import space.altavox.ui.theme.UniversalPosTheme
 import com.google.firebase.FirebaseApp
@@ -87,6 +88,7 @@ class MainActivity : ComponentActivity() {
     lateinit var lazyFirestoreExportService: Lazy<FirestoreDataExportService>
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
         super.onCreate(savedInstanceState)
         // Dispatch App Check + SharedPreferences debug secret persistence on IO so MainActivity
         // does not stall initial SurfaceSyncGroup frame commits while Auth/Firestore await readiness.
@@ -223,21 +225,24 @@ fun AppNavigation(
                 val uiState by viewModel.uiState.collectAsStateWithLifecycle()
                 val activeBusiness = uiState.activeBusiness
                 val hasActiveBusinessId = !uiState.userProfile?.activeBusinessId.isNullOrBlank()
+                val startupPhase = resolveWorkspaceStartupPhase(
+                    isBootstrapping = uiState.isBootstrapping,
+                    hasActiveBusiness = activeBusiness != null,
+                    hasActiveBusinessId = hasActiveBusinessId,
+                    errorMessage = uiState.errorMessage,
+                )
                 when {
-                    uiState.isBootstrapping -> {
+                    startupPhase is WorkspaceStartupPhase.Loading || activeBusiness == null -> {
                         WorkspaceLoadingScreen(isSwahili = uiState.language == "sw")
                     }
-                    activeBusiness == null && (uiState.errorMessage != null || !hasActiveBusinessId) -> {
+                    startupPhase is WorkspaceStartupPhase.Recovery -> {
                         BootstrapRecoveryScreen(
-                            errorMessage = uiState.errorMessage ?: "Workspace setup did not finish. Check internet access and retry.",
+                            errorMessage = startupPhase.errorMessage ?: "Workspace setup did not finish. Check internet access and retry.",
                             onRetry = { viewModel.retryWorkspaceBootstrap() },
                             onSignOut = {
                                 authViewModel.signOut(credentialManager = CredentialManager.create(context))
                             }
                         )
-                    }
-                    activeBusiness == null -> {
-                        WorkspaceLoadingScreen(isSwahili = uiState.language == "sw")
                     }
                     !activeBusiness.initialSetupComplete -> {
                         BusinessSetupScreen(

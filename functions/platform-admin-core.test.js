@@ -2,7 +2,9 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { ROLE_PERMISSIONS, resolvePlatformAdmin, hasPermission, boundedPageSize } = require("./platform-admin-core");
+const {
+  ROLE_PERMISSIONS, resolvePlatformAdmin, hasPermission, boundedPageSize, supportSessionId, parseSupportSessionRequest
+} = require("./platform-admin-core");
 
 test("unprovisioned, unauthenticated and unverified users are denied", () => {
   assert.equal(resolvePlatformAdmin(null, {}).reason, "UNAUTHENTICATED");
@@ -47,4 +49,19 @@ test("all declared roles have unique, non-empty permission sets", () => {
     assert.ok(permissions.length > 0);
     assert.equal(new Set(permissions).size, permissions.length);
   }
+});
+
+test("support session requests need a valid business, a real reason and a bounded duration", () => {
+  const valid = parseSupportSessionRequest({ businessId: "biz_1", reason: "Investigating a sync failure" });
+  assert.equal(valid.ok, true);
+  assert.equal(valid.value.durationMinutes, 30);
+  assert.equal(parseSupportSessionRequest({ businessId: "../biz", reason: "Investigating a sync failure" }).ok, false);
+  assert.equal(parseSupportSessionRequest({ businessId: "biz_1", reason: "short" }).ok, false);
+  assert.equal(parseSupportSessionRequest({ businessId: "biz_1", reason: "          " }).ok, false);
+  assert.equal(parseSupportSessionRequest({ businessId: "biz_1", reason: "Investigating a sync failure", durationMinutes: 240 }).ok, false);
+  assert.equal(parseSupportSessionRequest({ businessId: "biz_1", reason: "Investigating a sync failure", durationMinutes: 4.5 }).ok, false);
+});
+
+test("support session ids are derived from the admin and the business", () => {
+  assert.equal(supportSessionId("admin-1", "biz_1"), "admin-1_biz_1");
 });

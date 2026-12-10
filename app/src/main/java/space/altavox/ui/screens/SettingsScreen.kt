@@ -2109,7 +2109,7 @@ private fun BusinessSettingsEditor(
     var reserveStockForParkedBills by remember(biz.id) { mutableStateOf(biz.reserveStockForParkedBills) }
     var roundOffStepMinor by remember(biz.id) { mutableStateOf(biz.roundOffStepMinor) }
     var parkedBillStaleHoursInput by remember(biz.id) { mutableStateOf(biz.parkedBillStaleHours.coerceAtLeast(1L).toString()) }
-    var managerOverridePinInput by remember(biz.id) { mutableStateOf(biz.managerOverridePin.ifBlank { "1234" }) }
+    var managerOverridePinInput by remember(biz.id) { mutableStateOf("") }
     var cashierMaxDiscInput by remember(biz.id) { mutableStateOf(biz.cashierMaxDiscountPct.coerceIn(0L, 100L).toString()) }
     var managerMaxDiscInput by remember(biz.id) { mutableStateOf(biz.managerMaxDiscountPct.coerceIn(0L, 100L).toString()) }
     var repeatVisitEveryInput by remember(biz.id) { mutableStateOf(biz.repeatVisitCouponEveryN.coerceAtLeast(0L).toString()) }
@@ -3336,7 +3336,7 @@ private fun BusinessSettingsEditor(
                         reserveStockForParkedBills = reserveStockForParkedBills,
                         roundOffStepMinor = roundOffStepMinor,
                         parkedBillStaleHours = (parkedBillStaleHoursInput.toLongOrNull() ?: 4L).coerceIn(1L, 72L),
-                        managerOverridePin = managerOverridePinInput.trim().ifBlank { "1234" },
+                        managerOverridePin = managerOverridePinInput.trim(),
                         cashierMaxDiscountPct = (cashierMaxDiscInput.toLongOrNull() ?: 5L).coerceIn(0L, 100L),
                         managerMaxDiscountPct = (managerMaxDiscInput.toLongOrNull() ?: 20L).coerceIn(0L, 100L),
                         repeatVisitCouponEveryN = (repeatVisitEveryInput.toLongOrNull() ?: 5L).coerceIn(0L, 10000L),

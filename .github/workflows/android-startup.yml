@@ -1,0 +1,86 @@
+name: Android Startup Verification
+
+on:
+  push:
+    branches:
+      - "v0/**"
+      - "feat/**"
+      - "feature/**"
+      - "fix/**"
+    paths:
+      - "app/**"
+      - "gradle/**"
+      - "gradlew"
+      - "gradlew.bat"
+      - "settings.gradle.kts"
+      - "build.gradle.kts"
+      - ".github/workflows/android-startup.yml"
+  pull_request:
+    paths:
+      - "app/**"
+      - "gradle/**"
+      - "gradlew"
+      - "settings.gradle.kts"
+      - "build.gradle.kts"
+      - ".github/workflows/android-startup.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-startup-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  startup-tests-and-debug-build:
+    name: Startup unit tests and Android debug build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android platform and build tools
+        run: |
+          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+          sdkmanager --list_installed
+
+      - name: Configure Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Verify wrapper and Java
+        run: |
+          java -version
+          chmod +x ./gradlew
+          ./gradlew --version
+
+      - name: Run focused bootstrap cancellation tests
+        run: ./scripts/with-firebase-config.sh ./gradlew :app:testDebugUnitTest --tests "space.altavox.ui.ReplaceableCoroutineJobTest" --stacktrace --no-daemon
+
+      - name: Compile Android debug application
+        run: ./scripts/with-firebase-config.sh ./gradlew :app:assembleDebug --stacktrace --no-daemon
+
+      - name: Verify APK output
+        run: |
+          test -s app/build/outputs/apk/debug/app-debug.apk
+          ls -lh app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: universal-pos-startup-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
