@@ -665,7 +665,7 @@ object StationeryStudioEngine {
             estimatedConsumablesCost,
             estimatedMachineCost,
             estimatedLabourCost
-        ).fold(0L, Math::addExact)
+        ).fold(0L) { runningTotal, component -> Math.addExact(runningTotal, component) }
         val estimatedProfit = netQuoted - totalCost
         val marginPct = if (netQuoted > 0L) {
             BigInteger.valueOf(estimatedProfit)
