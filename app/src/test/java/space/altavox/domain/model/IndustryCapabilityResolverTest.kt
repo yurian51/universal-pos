@@ -47,4 +47,39 @@ class IndustryCapabilityResolverTest {
         assertTrue(IndustryCapabilityResolver.supports(setOf(IndustryProfile.STATIONERY_AND_SERVICES), IndustryCapability.PRINT_COPY_JOBS))
         assertTrue(IndustryCapabilityResolver.supports(setOf(IndustryProfile.STATIONERY_AND_SERVICES), IndustryCapability.BINDING_FINISHING))
     }
+
+    @Test
+    fun stationeryCatalogIncludesExplicitTypingPrintingRatesAndCombinedPerPageTotal() {
+        val services = BusinessServiceCatalog.forProfiles(
+            setOf(IndustryProfile.STATIONERY, IndustryProfile.STATIONERY_AND_SERVICES)
+        ).associateBy { it.name }
+
+        val typing = services.getValue("Typing (per page)")
+        val printing = services.getValue("Printing (per page)")
+        val combined = services.getValue("Typing + Printing (per page)")
+
+        assertEquals("Page", typing.unit)
+        assertEquals(500L, typing.defaultSellingPriceTzs)
+        assertEquals(500L, printing.defaultSellingPriceTzs)
+        assertEquals(1_000L, combined.defaultSellingPriceTzs)
+        assertTrue(combined.description.contains("500 + TZS 500 = TZS 1,000"))
+    }
+
+    @Test
+    fun stationeryServicesCatalogCoversCoreCounterAndFinishingWorkflows() {
+        val names = BusinessServiceCatalog.forProfiles(
+            setOf(IndustryProfile.STATIONERY, IndustryProfile.STATIONERY_AND_SERVICES)
+        ).map { it.name }.toSet()
+        listOf(
+            "Photocopying", "Typing (per page)", "Printing (per page)",
+            "Typing + Printing (per page)", "Black & White Printing", "Colour Printing",
+            "Document Scanning", "Document Binding", "Lamination",
+            "Spiral / Comb Binding", "CV & Resume Preparation",
+            "Letter & Application Writing", "Internet & Computer Use",
+            "PDF Conversion & Compression", "Graphic Design & Layout",
+            "Business Cards & Flyers", "Passport / Visa Photo",
+            "NCR Serial Numbered Book Printing", "Academic Project & Research Makeover",
+            "TRA / BRELA / NIDA / HESLB Portal Filing"
+        ).forEach { assertTrue("Missing stationery preset: $it", it in names) }
+    }
 }
