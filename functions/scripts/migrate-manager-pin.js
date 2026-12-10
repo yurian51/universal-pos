@@ -4,7 +4,7 @@
 //   node scripts/migrate-manager-pin.js --apply
 const { initializeApp } = require("firebase-admin/app");
 const { FieldValue, getFirestore } = require("firebase-admin/firestore");
-const { hashManagerPin, isValidManagerPin } = require("../manager-pin");
+const { hashManagerPin, isValidManagerPin, matchesManagerPin } = require("../manager-pin");
 
 const DATABASE_ID = "ai-studio-android-universa-faa3f273-73f6-4e4b-835b-a5c998f61f48";
 const shouldApply = process.argv.includes("--apply");
@@ -30,6 +30,10 @@ async function migrateBusiness(businessDoc) {
   if (!existing.exists) {
     const record = await hashManagerPin(pin);
     await pinRef.set({ ...record, updatedBy: "migration", updatedAt: FieldValue.serverTimestamp() });
+  } else if (!(await matchesManagerPin(pin, existing.data()))) {
+    // Never discard the legacy credential when a pre-existing hash conflicts.
+    console.warn(`Left ${businessDoc.id} unchanged: existing hashed PIN does not match legacy PIN.`);
+    return "conflicting pin";
   }
   await businessDoc.ref.update({ managerOverridePin: FieldValue.delete() });
   return "migrated";
