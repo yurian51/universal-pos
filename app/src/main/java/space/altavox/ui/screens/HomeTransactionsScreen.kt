@@ -105,6 +105,13 @@ private enum class HomeTxFilter(val label: String) {
     OVERDUE("Overdue")
 }
 
+private enum class HomeTxPaymentFilter(val label: String) {
+    ALL("Any payment"),
+    PAID("Paid"),
+    PARTIAL("Partial"),
+    UNPAID("Unpaid")
+}
+
 private sealed class UnifiedTxRow(val sortSeconds: Long) {
     data class SaleRow(val sale: Sale, val balanceDueMinor: Long, val isOverdue: Boolean) :
         UnifiedTxRow(sale.createdAt?.seconds ?: 0L)
@@ -144,6 +151,7 @@ fun HomeTransactionsScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
     var typeFilter by remember { mutableStateOf(HomeTxFilter.ALL) }
+    var paymentFilter by remember { mutableStateOf(HomeTxPaymentFilter.ALL) }
     var showAddTxMenu by remember { mutableStateOf(false) }
     var showExpenseDialog by remember { mutableStateOf(false) }
     var paymentPromptSale by remember { mutableStateOf<Sale?>(null) }
@@ -164,7 +172,13 @@ fun HomeTransactionsScreen(
         (saleRows + poRows + expRows).sortedByDescending { it.sortSeconds }
     }
 
-    val filteredRows = remember(unifiedRows, searchQuery, typeFilter) {
+    val grossSalesMinor = remember(state.sales) { state.sales.sumOf { it.totalMinor.coerceAtLeast(0L) } }
+    val expensesMinor = remember(state.expenses) { state.expenses.sumOf { it.amountMinor.coerceAtLeast(0L) } }
+    val receivableMinor = remember(state.sales) {
+        state.sales.sumOf { (it.totalMinor - it.paidMinor).coerceAtLeast(it.dueAmountMinor).coerceAtLeast(0L) }
+    }
+
+    val filteredRows = remember(unifiedRows, searchQuery, typeFilter, paymentFilter, currency) {
         val q = searchQuery.trim()
         unifiedRows.filter { row ->
             val matchesType = when (typeFilter) {
@@ -176,18 +190,52 @@ fun HomeTransactionsScreen(
                     (row is UnifiedTxRow.PurchaseRow && row.isOverdue)
             }
             if (!matchesType) return@filter false
+
+            val matchesPayment = when (paymentFilter) {
+                HomeTxPaymentFilter.ALL -> true
+                HomeTxPaymentFilter.PAID -> when (row) {
+                    is UnifiedTxRow.SaleRow -> row.balanceDueMinor <= 0L
+                    is UnifiedTxRow.PurchaseRow -> row.po.balanceMinor <= 0L
+                    is UnifiedTxRow.ExpenseRow -> false
+                }
+                HomeTxPaymentFilter.PARTIAL -> when (row) {
+                    is UnifiedTxRow.SaleRow -> row.balanceDueMinor > 0L && row.sale.paidMinor > 0L
+                    is UnifiedTxRow.PurchaseRow -> row.po.balanceMinor > 0L && row.po.balanceMinor < row.po.totalCostMinor
+                    is UnifiedTxRow.ExpenseRow -> false
+                }
+                HomeTxPaymentFilter.UNPAID -> when (row) {
+                    is UnifiedTxRow.SaleRow -> row.balanceDueMinor > 0L && row.sale.paidMinor <= 0L
+                    is UnifiedTxRow.PurchaseRow -> row.po.balanceMinor >= row.po.totalCostMinor && row.po.balanceMinor > 0L
+                    is UnifiedTxRow.ExpenseRow -> false
+                }
+            }
+            if (!matchesPayment) return@filter false
             if (q.isBlank()) return@filter true
             when (row) {
-                is UnifiedTxRow.SaleRow -> row.sale.receiptNumber.contains(q, true) ||
-                    row.sale.customerName.contains(q, true) ||
-                    row.sale.paymentSummary.contains(q, true)
-                is UnifiedTxRow.PurchaseRow -> row.po.poNumber.contains(q, true) ||
-                    row.po.supplierName.contains(q, true) ||
-                    row.po.invoiceNumber.contains(q, true)
-                is UnifiedTxRow.ExpenseRow -> row.expense.title.contains(q, true) ||
-                    row.expense.category.contains(q, true) ||
-                    row.expense.firmName.contains(q, true) ||
-                    row.expense.expenseNumber.contains(q, true)
+                is UnifiedTxRow.SaleRow -> {
+                    val s = row.sale
+                    s.id.contains(q, true) || s.receiptNumber.contains(q, true) ||
+                        s.customerName.contains(q, true) || s.customerPhone.contains(q, true) ||
+                        s.cashierName.contains(q, true) || s.paymentSummary.contains(q, true) ||
+                        s.status.contains(q, true) || s.syncStatus.contains(q, true) ||
+                        s.totalMinor.toString().contains(q, true) ||
+                        MoneyFormatter.format(s.totalMinor, currency).contains(q, true)
+                }
+                is UnifiedTxRow.PurchaseRow -> {
+                    val p = row.po
+                    p.id.contains(q, true) || p.poNumber.contains(q, true) ||
+                        p.supplierName.contains(q, true) || p.invoiceNumber.contains(q, true) ||
+                        p.status.contains(q, true) || p.totalCostMinor.toString().contains(q, true) ||
+                        MoneyFormatter.format(p.totalCostMinor, currency).contains(q, true)
+                }
+                is UnifiedTxRow.ExpenseRow -> {
+                    val e = row.expense
+                    e.id.contains(q, true) || e.title.contains(q, true) ||
+                        e.category.contains(q, true) || e.firmName.contains(q, true) ||
+                        e.expenseNumber.contains(q, true) || e.paymentMethod.contains(q, true) ||
+                        e.amountMinor.toString().contains(q, true) ||
+                        MoneyFormatter.format(e.amountMinor, currency).contains(q, true)
+                }
             }
         }
     }
@@ -251,12 +299,38 @@ fun HomeTransactionsScreen(
                     ) {
                         selectedTab = 0
                         typeFilter = HomeTxFilter.ALL
+                        paymentFilter = HomeTxPaymentFilter.ALL
                         searchQuery = ""
                     }
                 }
             }
 
             if (selectedTab == 0) {
+                // Live, data-derived financial pulse. No demo or synthetic figures.
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TransactionMetricCard(
+                        label = "Gross sales",
+                        value = MoneyFormatter.format(grossSalesMinor, currency),
+                        detail = "${state.sales.size} invoices",
+                        modifier = Modifier.weight(1f)
+                    )
+                    TransactionMetricCard(
+                        label = "Expenses",
+                        value = MoneyFormatter.format(expensesMinor, currency),
+                        detail = "${state.expenses.size} entries",
+                        modifier = Modifier.weight(1f)
+                    )
+                    TransactionMetricCard(
+                        label = "Receivable",
+                        value = MoneyFormatter.format(receivableMinor, currency),
+                        detail = "${state.sales.count { (it.totalMinor - it.paidMinor).coerceAtLeast(it.dueAmountMinor) > 0L }} open",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
                 Column(
                     modifier = Modifier.padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -308,6 +382,43 @@ fun HomeTransactionsScreen(
                                 onClick = { typeFilter = f },
                                 label = { Text("${f.label} ($chipCount)") },
                                 modifier = Modifier.testTag("home_filter_${f.name.lowercase()}")
+                            )
+                        }
+                    }
+                    val paymentCounts = remember(unifiedRows) {
+                        val payableRows = unifiedRows.filter { it !is UnifiedTxRow.ExpenseRow }
+                        mapOf(
+                            HomeTxPaymentFilter.ALL to payableRows.size,
+                            HomeTxPaymentFilter.PAID to payableRows.count {
+                                when (it) {
+                                    is UnifiedTxRow.SaleRow -> it.balanceDueMinor <= 0L
+                                    is UnifiedTxRow.PurchaseRow -> it.po.balanceMinor <= 0L
+                                    is UnifiedTxRow.ExpenseRow -> false
+                                }
+                            },
+                            HomeTxPaymentFilter.PARTIAL to payableRows.count {
+                                when (it) {
+                                    is UnifiedTxRow.SaleRow -> it.balanceDueMinor > 0L && it.sale.paidMinor > 0L
+                                    is UnifiedTxRow.PurchaseRow -> it.po.balanceMinor > 0L && it.po.balanceMinor < it.po.totalCostMinor
+                                    is UnifiedTxRow.ExpenseRow -> false
+                                }
+                            },
+                            HomeTxPaymentFilter.UNPAID to payableRows.count {
+                                when (it) {
+                                    is UnifiedTxRow.SaleRow -> it.balanceDueMinor > 0L && it.sale.paidMinor <= 0L
+                                    is UnifiedTxRow.PurchaseRow -> it.po.balanceMinor >= it.po.totalCostMinor && it.po.balanceMinor > 0L
+                                    is UnifiedTxRow.ExpenseRow -> false
+                                }
+                            }
+                        )
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(HomeTxPaymentFilter.entries) { f ->
+                            FilterChip(
+                                selected = paymentFilter == f,
+                                onClick = { paymentFilter = f },
+                                label = { Text("${f.label} (${paymentCounts[f] ?: 0})") },
+                                modifier = Modifier.testTag("home_payment_filter_${f.name.lowercase()}")
                             )
                         }
                     }
@@ -683,6 +794,37 @@ fun HomeTransactionsScreen(
 }
 
 @Composable
+private fun TransactionMetricCard(
+    label: String,
+    value: String,
+    detail: String,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.62f)),
+        border = BorderStroke(1.dp, LocalPosColors.current.border)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(label, style = MaterialTheme.typography.labelSmall, color = LocalPosColors.current.mutedText, maxLines = 1)
+            Text(
+                value,
+                style = MaterialTheme.typography.bodyMedium,
+                fontFamily = JetBrainsMonoFamily,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(detail, style = MaterialTheme.typography.labelSmall, color = LocalPosColors.current.mutedText, maxLines = 1)
+        }
+    }
+}
+
+@Composable
 private fun QuickActionTile(
     label: String,
     icon: ImageVector,
@@ -771,11 +913,24 @@ private fun SaleTransactionCard(
                         color = posColors.mutedText
                     )
                 }
-                TxTypeBadge(
-                    label = if (isOverdue) "OVERDUE" else "SALE",
-                    bg = if (isOverdue) posColors.dangerContainer else posColors.successContainer,
-                    fg = if (isOverdue) posColors.danger else posColors.success
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TxTypeBadge(
+                        label = if (isOverdue) "OVERDUE" else "SALE",
+                        bg = if (isOverdue) posColors.dangerContainer else posColors.successContainer,
+                        fg = if (isOverdue) posColors.danger else posColors.success
+                    )
+                    val paymentLabel = when {
+                        balanceDueMinor <= 0L -> "PAID"
+                        sale.paidMinor > 0L -> "PARTIAL"
+                        else -> "UNPAID"
+                    }
+                    val paymentColor = when (paymentLabel) {
+                        "PAID" -> posColors.success
+                        "PARTIAL" -> posColors.warning
+                        else -> posColors.danger
+                    }
+                    TxTypeBadge(label = paymentLabel, bg = paymentColor.copy(alpha = 0.13f), fg = paymentColor)
+                }
             }
             if (sale.dueDateIso.isNotBlank()) {
                 Text("Due Date: ${sale.dueDateIso}", style = MaterialTheme.typography.labelSmall, color = if (isOverdue) posColors.danger else posColors.mutedText)
@@ -798,7 +953,15 @@ private fun SaleTransactionCard(
             }
             HorizontalDivider(color = posColors.border)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(sale.paymentSummary.ifBlank { sale.status }, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(sale.paymentSummary.ifBlank { sale.status }, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        "${sale.items.size} item${if (sale.items.size == 1) "" else "s"}${sale.cashierName.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = posColors.mutedText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onPrint) { Icon(Icons.Filled.Print, contentDescription = "Print invoice") }
                     Box {
