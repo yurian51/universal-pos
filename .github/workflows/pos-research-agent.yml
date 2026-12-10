@@ -27,8 +27,9 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      - name: Build and verify with Gradle 8.14.3
-        uses: gradle/gradle-build-action@v3
+      - name: Provision Gradle 8.14.3 and cache dependencies
+        uses: gradle/actions/setup-gradle@v6
         with:
-          gradle-version: 8.14.3
-          arguments: build --no-daemon
+          gradle-version: "8.14.3"
+      - name: Build and verify
+        run: gradle build --no-daemon
