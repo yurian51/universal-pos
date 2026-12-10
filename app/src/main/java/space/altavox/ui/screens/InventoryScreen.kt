@@ -3141,21 +3141,55 @@ private suspend fun uploadCatalogImage(
     imageUri: Uri,
     mimeType: String
 ): String = suspendCancellableCoroutine { continuation ->
+    fun fail(stage: String, error: Exception) {
+        if (continuation.isActive) {
+            continuation.resumeWith(
+                Result.failure(
+                    IllegalStateException(
+                        "Catalog image $stage failed (bucket=${storageReference.bucket}, path=${storageReference.path}): ${error.message ?: error.javaClass.simpleName}",
+                        error
+                    )
+                )
+            )
+        }
+    }
+
     val uploadTask = storageReference.putFile(
         imageUri,
         StorageMetadata.Builder().setContentType(mimeType).build()
     )
     continuation.invokeOnCancellation { uploadTask.cancel() }
-    uploadTask.addOnSuccessListener {
-        storageReference.downloadUrl
-            .addOnSuccessListener { downloadUri ->
-                if (continuation.isActive) continuation.resume(downloadUri.toString())
+    uploadTask.addOnSuccessListener { snapshot ->
+        val uploadedPath = snapshot.metadata?.path
+        if (uploadedPath != null && uploadedPath != storageReference.path) {
+            fail(
+                "upload verification",
+                IllegalStateException("Upload snapshot path '$uploadedPath' does not match requested object path.")
+            )
+            return@addOnSuccessListener
+        }
+
+        // Verify the object at the exact bucket/path before asking Firebase for its
+        // tokenized download URL. This separates upload failures from missing-object
+        // or wrong-bucket failures instead of surfacing a misleading generic error.
+        storageReference.metadata
+            .addOnSuccessListener { metadata ->
+                if (metadata.path != storageReference.path) {
+                    fail(
+                        "metadata path verification",
+                        IllegalStateException("Metadata path '${metadata.path}' does not match requested object path.")
+                    )
+                    return@addOnSuccessListener
+                }
+                storageReference.downloadUrl
+                    .addOnSuccessListener { downloadUri ->
+                        if (continuation.isActive) continuation.resume(downloadUri.toString())
+                    }
+                    .addOnFailureListener { error -> fail("download URL resolution", error) }
             }
-            .addOnFailureListener { error ->
-                if (continuation.isActive) continuation.resumeWith(Result.failure(error))
-            }
+            .addOnFailureListener { error -> fail("post-upload object lookup", error) }
     }.addOnFailureListener { error ->
-        if (continuation.isActive) continuation.resumeWith(Result.failure(error))
+        fail("upload", error)
     }.addOnCanceledListener {
         if (continuation.isActive) continuation.cancel()
     }
