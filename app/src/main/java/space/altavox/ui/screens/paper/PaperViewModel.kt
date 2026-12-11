@@ -262,6 +262,7 @@ class PaperViewModel @Inject constructor(
         paidOnCredit: Boolean,
         actorUid: String,
         actorName: String,
+        stockPurpose: String = "LEGACY_UNCLASSIFIED",
         onSuccess: () -> Unit = {}
     ) {
         runMutation("Paper purchase recorded & lot created.") {
@@ -275,6 +276,7 @@ class PaperViewModel @Inject constructor(
                 supplierName = supplierName,
                 invoiceNumber = invoiceNumber,
                 lotNumberInput = lotNumberInput,
+                stockPurpose = stockPurpose,
                 storageLocation = storageLocation,
                 notes = notes,
                 paidOnCredit = paidOnCredit,

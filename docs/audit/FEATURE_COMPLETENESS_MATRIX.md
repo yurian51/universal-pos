@@ -39,3 +39,43 @@
 - `functions` pure Node tests (`checkout-totals.test.js`, `platform-admin-core.test.js`): **9 passed, 0 failed** (`checkout-preview.test.js`, `complete-cash-sale.test.js`, `index.test.js` require `functions/node_modules` install).
 - `services/ai-data-analyst`: `node --test server/lib/gcsSources.test.ts src/utils/csvExport.test.ts`: **20 passed, 0 failed**.
 - `flutter`: CLI unavailable in environment.
+
+
+## Focused integration audit — n8n / automation (2026-12-11)
+
+### Evidence reviewed
+- `N8nAutomationRepository.kt`
+- `N8nClientManager.kt` / API client surface
+- `AutomationCenterScreen.kt`
+- `docs/N8N_AUTOMATION_AND_I18N.md`
+- `infra/n8n/workflows/` (22 workflow JSON assets)
+- `infra/n8n/docker-compose.n8n.single.yml` and queue-mode compose
+
+### Decision: remove n8n from the core product path, not delete the integration assets yet
+n8n is a real external orchestration integration in this repository, with API calls for connection testing, workflow listing/import/export/activation/run, execution listing/retry and webhook/outbox dispatch. It is not safe to describe it as a dead stub or delete all 22 workflow definitions without migration/usage evidence. However, it is not a self-contained Universal POS feature: it requires a separately deployed n8n instance, credentials, webhook configuration and operational ownership.
+
+**Product disposition**
+- Core POS must not require n8n for checkout, inventory, ledger, offline mode, or payment settlement.
+- n8n should be classified as an optional advanced integration, not a core feature.
+- Do not advertise connected/healthy until a live authenticated health probe succeeds.
+- Do not auto-activate imported workflows; require explicit operator review and activation.
+- Keep the existing workflow JSON and Docker assets as optional integration examples until a separate removal/migration decision is made. Removing them now would destroy integration capability and could break deployments without proving they are unused.
+
+### Confirmed implementation risks
+- The repository stores multiple integration lifecycle collections in in-memory `ConcurrentHashMap` instances inside a singleton repository (workflow summaries, execution records, versions, approvals, audit logs, translation tasks/audits, language packs, localization policies, provider configs and country profiles). Those maps are process-memory state and do not establish durable persistence across process death/restart.
+- The durable Room outbox and callback idempotency store are positive foundations, but do not make the entire automation center persistent.
+- The UI labels itself “n8n Automation Center” and offers workflow actions; it must be surfaced as optional/advanced and must distinguish live remote data from local transient state.
+- External provider credentials and n8n endpoint are deployment-specific. The current checkout does not prove a live production n8n deployment or successful external workflow execution.
+
+### Audit disposition for follow-up engineering
+| Area | Disposition | Acceptance criteria |
+|---|---|---|
+| n8n core navigation/default onboarding | REMOVE from default/core path; retain under Integrations > Advanced | Core setup and checkout work with no n8n configuration |
+| n8n connector | OPTIONAL | Explicit opt-in; validated HTTPS endpoint; secrets protected; live health probe |
+| Workflow/audit/approval/version state | FIX before claiming enterprise-grade persistence | Room/server persistence with tenant keys, migrations, retention and restart tests |
+| Local event outbox | KEEP | Tenant-scoped durable queue, bounded retry, dead-letter visibility, idempotent replay |
+| 22 workflow JSON files and Docker deployment assets | KEEP as optional integration package for now | Document prerequisites and never imply built-in workflows are active by default |
+| Claims of production-ready automation | REMOVE unless verified | Demonstrated end-to-end tests against a configured n8n instance |
+
+### Verification caveat
+This is a source-level audit. No live n8n endpoint or credentials were available in this repository review, so external connectivity and workflow execution are **not verified**. Do not mark the integration `IMPLEMENTED_AND_TESTED` based on API client code or workflow JSON assets alone.

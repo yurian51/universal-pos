@@ -74,7 +74,8 @@ data class PaperLotEntity(
     val storageLocation: String = "",
     val notes: String = "",
     val createdEpochMs: Long = System.currentTimeMillis(),
-    val updatedEpochMs: Long = System.currentTimeMillis()
+    val updatedEpochMs: Long = System.currentTimeMillis(),
+    val stockPurpose: String = "LEGACY_UNCLASSIFIED"
 )
 
 @Entity(
