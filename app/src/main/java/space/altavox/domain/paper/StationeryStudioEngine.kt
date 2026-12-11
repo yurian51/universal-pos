@@ -2,6 +2,8 @@ package space.altavox.domain.paper
 
 import space.altavox.data.local.PaperLotEntity
 import space.altavox.data.local.PaperProductEntity
+import space.altavox.domain.finance.MoneyFormatter
+import space.altavox.domain.model.AppBrand
 import space.altavox.domain.model.Product
 import java.math.BigDecimal
 import java.math.BigInteger
@@ -150,6 +152,29 @@ data class StationeryKitEvaluation(
     val grossTotalMinor: Long,
     val discountMinor: Long,
     val bundleNetMinor: Long
+)
+
+enum class MeterReconciliationStatus(
+    val labelEn: String,
+    val labelSw: String
+) {
+    BALANCED("Balanced", "Sawa Kabisa"),
+    UNRECORDED_COPIES_WARNING("Unrecorded Copies Detected", "Nakala Zisizorekodiwa"),
+    OVER_RECORDED_INFO("Cashier Recorded Above Meter", "Rekodi Imezidi Mita")
+}
+
+data class MachineMeterReconciliation(
+    val machineName: String,
+    val startCounter: Long,
+    val endCounter: Long,
+    val grossMeteredImpressions: Long,
+    val testOrJamSheets: Long,
+    val netExpectedImpressions: Long,
+    val cashierRecordedImpressions: Long,
+    val varianceImpressions: Long,
+    val chargePerImpressionMinor: Long,
+    val estimatedLeakageMinor: Long,
+    val status: MeterReconciliationStatus
 )
 
 object StationeryStudioEngine {
@@ -771,6 +796,86 @@ object StationeryStudioEngine {
         if (active.isEmpty()) return null
         return active.maxByOrNull { product ->
             lots.filter { it.productId == product.id && it.remainingSheets > 0L }.sumOf { it.remainingSheets }
+        }
+    }
+
+    fun reconcileMachineMeter(
+        machineName: String,
+        startCounter: Long,
+        endCounter: Long,
+        testOrJamSheets: Long = 0L,
+        cashierRecordedImpressions: Long,
+        chargePerImpressionMinor: Long = 0L
+    ): MachineMeterReconciliation {
+        val cleanName = machineName.trim().ifBlank { "Photocopier / Printer" }
+        require(startCounter >= 0L) { "Start meter counter cannot be negative." }
+        require(endCounter >= startCounter) { "End meter counter cannot be lower than start counter." }
+        require(testOrJamSheets >= 0L) { "Test or jam sheets cannot be negative." }
+        require(cashierRecordedImpressions >= 0L) { "Cashier recorded impressions cannot be negative." }
+
+        val grossMetered = endCounter - startCounter
+        val netExpected = (grossMetered - testOrJamSheets).coerceAtLeast(0L)
+        val variance = netExpected - cashierRecordedImpressions
+        val safeRate = chargePerImpressionMinor.coerceAtLeast(0L)
+        val leakageMinor = if (variance > 0L && safeRate > 0L) {
+            BigInteger.valueOf(variance).multiply(BigInteger.valueOf(safeRate)).longValueExact()
+        } else {
+            0L
+        }
+        val status = when {
+            variance > 0L -> MeterReconciliationStatus.UNRECORDED_COPIES_WARNING
+            variance < 0L -> MeterReconciliationStatus.OVER_RECORDED_INFO
+            else -> MeterReconciliationStatus.BALANCED
+        }
+        return MachineMeterReconciliation(
+            machineName = cleanName,
+            startCounter = startCounter,
+            endCounter = endCounter,
+            grossMeteredImpressions = grossMetered,
+            testOrJamSheets = testOrJamSheets,
+            netExpectedImpressions = netExpected,
+            cashierRecordedImpressions = cashierRecordedImpressions,
+            varianceImpressions = variance,
+            chargePerImpressionMinor = safeRate,
+            estimatedLeakageMinor = leakageMinor,
+            status = status
+        )
+    }
+
+    fun formatCustomerQuoteSlip(
+        businessName: String,
+        customerName: String,
+        quote: StationeryJobQuote,
+        currency: String,
+        isSwahili: Boolean,
+        extraSpecLine: String = ""
+    ): String {
+        val shop = businessName.trim().ifBlank { AppBrand.APP_NAME }
+        val client = customerName.trim().ifBlank { if (isSwahili) "Mteja Mpendwa" else "Valued Customer" }
+        val serviceTitle = if (isSwahili) quote.jobType.titleSw else quote.jobType.titleEn
+        val tierLabel = if (isSwahili) quote.discountTier.labelSw else quote.discountTier.labelEn
+        val netFormatted = MoneyFormatter.format(quote.netQuotedMinor, currency)
+        val discountFormatted = MoneyFormatter.format(quote.discountMinor, currency)
+        val cleanExtra = extraSpecLine.trim()
+        return buildString {
+            appendLine(if (isSwahili) "MAKADIRIO YA HUDUMA — $shop" else "PRO-FORMA QUOTE — $shop")
+            appendLine(if (isSwahili) "Mteja: $client" else "Customer: $client")
+            appendLine(if (isSwahili) "Huduma: $serviceTitle" else "Service: $serviceTitle")
+            appendLine(
+                if (isSwahili) {
+                    "Kiasi kinachotozwa: ${quote.billableUnits} ${quote.jobType.defaultUnit} · Karatasi: ${quote.totalPhysicalSheets} sh"
+                } else {
+                    "Billable qty: ${quote.billableUnits} ${quote.jobType.defaultUnit} · Paper: ${quote.totalPhysicalSheets} sh"
+                }
+            )
+            if (cleanExtra.isNotEmpty()) {
+                appendLine(cleanExtra)
+            }
+            appendLine(if (isSwahili) "Daraja la bei: $tierLabel" else "Pricing tier: $tierLabel")
+            if (quote.discountMinor > 0L) {
+                appendLine(if (isSwahili) "Punguzo: -$discountFormatted" else "Discount: -$discountFormatted")
+            }
+            append(if (isSwahili) "JUMLA YA MALIPO: $netFormatted" else "TOTAL QUOTE: $netFormatted")
         }
     }
 }

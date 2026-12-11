@@ -218,6 +218,21 @@ fun AboutScreen(
                     }
                 }
 
+                if (androidRelease?.hasVerifiedSha256() == true) {
+                    Text(
+                        text = buildString {
+                            append("SHA-256: ${androidRelease.shortSha256()}...")
+                            if (androidRelease.signatureVerified) {
+                                append(if (isSwahili) " · Imethibitishwa (Signed)" else " · Signature verified")
+                            }
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = JetBrainsMonoFamily,
+                        color = posColors.success,
+                        modifier = Modifier.testTag("about_release_sha256_text")
+                    )
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -252,6 +267,28 @@ fun AboutScreen(
                             Text(if (isSwahili) "Angalia Toleo Jipya" else "Check for Updates")
                         }
                     }
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        val targetPortal = androidRelease?.portalUrl?.takeIf { it.startsWith("https://") }
+                            ?: AppBrand.PORTAL_URL
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetPortal)))
+                        }.onFailure {
+                            diagnosticsNotice = if (isSwahili) {
+                                "Imeshindikana kufungua kivinjari cha Altavox Portal."
+                            } else {
+                                "No browser available to open Altavox Portal."
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("about_altavox_portal_button")
+                ) {
+                    Text(if (isSwahili) "Fungua Altavox Account Portal" else "Open Altavox Account Portal")
                 }
             }
         }

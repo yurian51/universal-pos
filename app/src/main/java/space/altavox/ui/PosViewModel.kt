@@ -664,6 +664,49 @@ class PosViewModel @AssistedInject constructor(
         }
     }
 
+    fun addServiceOrderToPosCart(
+        order: ServiceOrderEntity,
+        amountOverrideMinor: Long? = null
+    ) {
+        if (order.status.equals("CANCELLED", ignoreCase = true)) {
+            notify("Cancelled order ${order.orderNumber} cannot be added to POS cart.")
+            return
+        }
+        val payableMinor = (amountOverrideMinor ?: order.balanceAmountMinor.takeIf { it > 0L } ?: order.quotedAmountMinor)
+            .coerceAtLeast(0L)
+        if (payableMinor <= 0L) {
+            notify("Order ${order.orderNumber} has no remaining balance to collect.")
+            return
+        }
+        val lineProductId = "SVCORDER_${order.id}"
+        localState.update { cur ->
+            val alreadyInCart = cur.cartItems.any { it.productId == lineProductId }
+            if (alreadyInCart) {
+                return@update cur.copy(
+                    snackbarMessage = "Order ${order.orderNumber} is already in the POS cart."
+                )
+            }
+            cur.copy(
+                cartItems = cur.cartItems + CartItem(
+                    productId = lineProductId,
+                    name = "${order.orderNumber} • ${order.serviceName} (${order.customerName})",
+                    sku = order.orderNumber,
+                    unit = order.unit.ifBlank { "Job" },
+                    qty = 1L,
+                    availableStock = 999_999L,
+                    unitCostMinor = 0L,
+                    unitPriceMinor = payableMinor,
+                    taxRateBps = 0L,
+                    taxEnabled = cur.taxEnabled,
+                    isService = true,
+                    originalUnitPriceMinor = payableMinor,
+                    lineId = "svcorder_${order.id}_${UUID.randomUUID().toString().take(6)}"
+                ),
+                snackbarMessage = "Loaded ${order.orderNumber} into POS cart for payment."
+            )
+        }
+    }
+
     private val activeRefundSaleIds = mutableSetOf<String>()
     private val refundRequestKeys = mutableMapOf<String, String>()
     private val activeCheckoutFingerprints = mutableSetOf<String>()

@@ -54,7 +54,8 @@ fun ServiceOrdersScreen(
     onOpenServiceCatalog: () -> Unit = {},
     paperProducts: List<PaperProductEntity> = emptyList(),
     onRecordOrderPaper: (ServiceOrderEntity, String, Long, Long?) -> Unit = { _, _, _, _ -> },
-    onOpenPaperManagement: () -> Unit = {}
+    onOpenPaperManagement: () -> Unit = {},
+    onChargeInPos: (ServiceOrderEntity) -> Unit = {}
 ) {
     var selectedService by remember(services) { mutableStateOf(services.firstOrNull()) }
     var serviceMenu by remember { mutableStateOf(false) }
@@ -322,9 +323,22 @@ fun ServiceOrdersScreen(
                         "READY" -> "DELIVERED"
                         else -> null
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val payableMinor = (order.balanceAmountMinor.takeIf { it > 0L } ?: order.quotedAmountMinor)
+                        .coerceAtLeast(0L)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         if (next != null) Button(onClick = { onUpdateStatus(order, next, "") }) {
                             Text("Move to ${serviceStatusLabel(next, printOrder)}")
+                        }
+                        if (!order.status.equals("CANCELLED", ignoreCase = true) && payableMinor > 0L) {
+                            OutlinedButton(
+                                onClick = { onChargeInPos(order) },
+                                modifier = Modifier.testTag("service_order_pos_${order.id}")
+                            ) {
+                                Text("Pay in POS")
+                            }
                         }
                         if (printOrder && paperProducts.isNotEmpty()) {
                             OutlinedButton(

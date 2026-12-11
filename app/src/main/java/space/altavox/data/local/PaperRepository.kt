@@ -8,6 +8,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import space.altavox.domain.paper.DEFAULT_SHEETS_PER_REAM
 import space.altavox.domain.paper.InsufficientPaperStockException
+import space.altavox.domain.paper.MachineMeterReconciliation
 import space.altavox.domain.paper.OfficeUsageCategory
 import space.altavox.domain.paper.PaperAllocationStrategy
 import space.altavox.domain.paper.PaperCalculationEngine
@@ -1161,6 +1162,62 @@ class PaperRepository @Inject constructor(
                     )
                 )
                 updated
+            }
+        }
+    }
+
+    suspend fun recordMachineMeterCheck(
+        businessId: String,
+        branchId: String,
+        machineName: String,
+        reconciliation: MachineMeterReconciliation,
+        notes: String,
+        actorUid: String,
+        actorName: String
+    ): Result<PaperAuditEntity> = runCatching {
+        require(businessId.isNotBlank()) { "Business ID is required." }
+        lockFor(businessId).withLock {
+            appDatabase.withTransaction {
+                val now = System.currentTimeMillis()
+                val auditId = UUID.randomUUID().toString()
+                val cleanMachine = machineName.trim().ifBlank { reconciliation.machineName }
+                val audit = PaperAuditEntity(
+                    id = auditId,
+                    businessId = businessId,
+                    branchId = branchId,
+                    action = "MACHINE_METER_CHECK",
+                    entityType = "STATIONERY_MACHINE",
+                    entityId = cleanMachine,
+                    actorUid = actorUid,
+                    actorName = actorName,
+                    beforeSummary = "$cleanMachine meter ${reconciliation.startCounter} -> ${reconciliation.endCounter} (jam/test=${reconciliation.testOrJamSheets})",
+                    afterSummary = "Net=${reconciliation.netExpectedImpressions}, Cashier=${reconciliation.cashierRecordedImpressions}, Variance=${reconciliation.varianceImpressions}, LeakageMinor=${reconciliation.estimatedLeakageMinor}, Status=${reconciliation.status.name}",
+                    reason = notes.trim().ifBlank { reconciliation.status.labelEn },
+                    createdEpochMs = now
+                )
+                paperDao.insertAuditLog(audit)
+                queuePaperOutbox(
+                    businessId = businessId,
+                    branchId = branchId,
+                    eventType = "PAPER_METER_RECONCILED",
+                    correlationId = auditId,
+                    payload = JSONObject().apply {
+                        put("auditId", auditId)
+                        put("machineName", cleanMachine)
+                        put("startCounter", reconciliation.startCounter)
+                        put("endCounter", reconciliation.endCounter)
+                        put("testOrJamSheets", reconciliation.testOrJamSheets)
+                        put("netExpectedImpressions", reconciliation.netExpectedImpressions)
+                        put("cashierRecordedImpressions", reconciliation.cashierRecordedImpressions)
+                        put("varianceImpressions", reconciliation.varianceImpressions)
+                        put("chargePerImpressionMinor", reconciliation.chargePerImpressionMinor)
+                        put("estimatedLeakageMinor", reconciliation.estimatedLeakageMinor)
+                        put("status", reconciliation.status.name)
+                        put("notes", notes.trim())
+                    },
+                    now = now
+                )
+                audit
             }
         }
     }

@@ -1532,7 +1532,11 @@ fun PosAppScaffold(
                                 onOpenServiceCatalog = { activeDest = PosNavDestination.INVENTORY },
                                 paperProducts = paperState.products,
                                 onRecordOrderPaper = viewModel::recordPaperForServiceOrder,
-                                onOpenPaperManagement = { activeDest = PosNavDestination.PAPER_MANAGEMENT }
+                                onOpenPaperManagement = { activeDest = PosNavDestination.PAPER_MANAGEMENT },
+                                onChargeInPos = { order ->
+                                    viewModel.addServiceOrderToPosCart(order)
+                                    activeDest = PosNavDestination.POS
+                                }
                             )
                             PosNavDestination.STATIONERY_STUDIO -> StationeryHubScreen(
                                 posState = state,
@@ -1542,6 +1546,10 @@ fun PosAppScaffold(
                                 onCreateServiceOrder = viewModel::createServiceOrder,
                                 onAddKitToCart = { items ->
                                     items.forEach { (product, qty) -> viewModel.addProductQtyToCart(product, qty) }
+                                    activeDest = PosNavDestination.POS
+                                },
+                                onSettleServiceOrderInPos = { order ->
+                                    viewModel.addServiceOrderToPosCart(order)
                                     activeDest = PosNavDestination.POS
                                 },
                                 onNotify = viewModel::notify,

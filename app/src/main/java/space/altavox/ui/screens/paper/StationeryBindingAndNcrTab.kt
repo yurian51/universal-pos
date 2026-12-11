@@ -499,6 +499,17 @@ internal fun StationeryBindingAndNcrTab(
                 }
             }
         }
+        StationeryMachineMeterCard(
+            businessId = businessId,
+            branchId = branchId,
+            actorUid = actorUid,
+            actorName = actorName,
+            currency = currency,
+            isSwahili = isSwahili,
+            isBusy = paperState.isBusy,
+            canOperatePaper = canOperatePaper,
+            paperViewModel = paperViewModel
+        )
         Spacer(Modifier.height(12.dp))
     }
 }

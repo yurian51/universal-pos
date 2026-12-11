@@ -1,5 +1,6 @@
 package space.altavox.ui.screens.paper
 
+import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -43,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -100,6 +102,7 @@ fun StationeryHubScreen(
         String, String, Long, Long, String, String, String, String, String, Long, Long
     ) -> Unit,
     onAddKitToCart: (List<Pair<Product, Long>>) -> Unit,
+    onSettleServiceOrderInPos: (ServiceOrderEntity) -> Unit = {},
     onNotify: (String) -> Unit,
     onNavigateRoute: (String) -> Unit
 ) {
@@ -189,6 +192,15 @@ fun StationeryHubScreen(
     val openOrdersCount = remember(serviceOrders) {
         serviceOrders.count { it.status !in setOf("DELIVERED", "CANCELLED") }
     }
+    val settleableOrders = remember(serviceOrders) {
+        serviceOrders
+            .filter {
+                !it.status.equals("CANCELLED", ignoreCase = true) &&
+                    !it.status.equals("DELIVERED", ignoreCase = true) &&
+                    (it.balanceAmountMinor.takeIf { b -> b > 0L } ?: it.quotedAmountMinor) > 0L
+            }
+            .take(3)
+    }
 
     Column(
         modifier = Modifier
@@ -263,6 +275,63 @@ fun StationeryHubScreen(
             }
         }
 
+        if (settleableOrders.isNotEmpty()) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().testTag("stationery_active_queue_card"),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, posColors.border)
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isSwahili) "Foleni ya Kazi Tayari Kulipiwa ($openOrdersCount)" else "Active Job Queue ($openOrdersCount open)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        TextButton(onClick = { onNavigateRoute("SERVICE_ORDERS") }) {
+                            Text(if (isSwahili) "Zote" else "View All")
+                        }
+                    }
+                    settleableOrders.forEach { order ->
+                        val dueMinor = (order.balanceAmountMinor.takeIf { it > 0L } ?: order.quotedAmountMinor)
+                            .coerceAtLeast(0L)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    text = "${order.orderNumber} • ${order.customerName}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "${order.serviceName} · ${MoneyFormatter.format(dueMinor, currency)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = posColors.mutedText
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { onSettleServiceOrderInPos(order) },
+                                modifier = Modifier.testTag("stationery_settle_order_${order.id}")
+                            ) {
+                                Text(if (isSwahili) "Lipa POS" else "Settle in POS")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
             tabTitles.forEachIndexed { idx, title ->
                 Tab(
@@ -285,6 +354,7 @@ fun StationeryHubScreen(
                 currency = currency,
                 isSwahili = isSwahili,
                 onCreateServiceOrder = ::dispatchServiceOrder,
+                onNotify = onNotify,
                 onOpenPaperManagement = { onNavigateRoute("PAPER_MANAGEMENT") }
             )
             1 -> StationeryBindingAndNcrTab(
@@ -361,8 +431,10 @@ private fun StationerySmartQuoterTab(
         String, String, String, String, String, Long, String, String, String,
         String, String, Long, Long, String, String, String, Long
     ) -> Unit,
+    onNotify: (String) -> Unit,
     onOpenPaperManagement: () -> Unit
 ) {
+    val context = LocalContext.current
     val posColors = LocalPosColors.current
     val businessId = posState.activeBusiness?.id.orEmpty()
     val branchId = posState.activeBranch?.id?.ifBlank { "main" } ?: "main"
@@ -814,6 +886,40 @@ private fun StationerySmartQuoterTab(
                             Text(if (isSwahili) "Kata Karatasi" else "Deduct Paper")
                         }
                     }
+                }
+                OutlinedButton(
+                    onClick = {
+                        val extraSpec = selectedPaperProduct?.let { "${it.paperSize} · ${it.gsmWeight}gsm" }.orEmpty()
+                        val slipText = StationeryStudioEngine.formatCustomerQuoteSlip(
+                            businessName = posState.activeBusiness?.name.orEmpty(),
+                            customerName = customerName,
+                            quote = quote,
+                            currency = currency,
+                            isSwahili = isSwahili,
+                            extraSpecLine = extraSpec
+                        )
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, "Stationery Quote")
+                            putExtra(Intent.EXTRA_TEXT, slipText)
+                        }
+                        runCatching {
+                            context.startActivity(
+                                Intent.createChooser(
+                                    sendIntent,
+                                    if (isSwahili) "Shiriki Makadirio" else "Share Customer Quote"
+                                )
+                            )
+                        }.onFailure {
+                            onNotify(
+                                if (isSwahili) "Hakuna programu ya kushiriki makadirio kwenye kifaa hiki." else "No share app available on this device."
+                            )
+                        }
+                    },
+                    enabled = quote.netQuotedMinor > 0L,
+                    modifier = Modifier.fillMaxWidth().testTag("stationery_quoter_share_quote_button")
+                ) {
+                    Text(if (isSwahili) "Shiriki Makadirio (WhatsApp / SMS)" else "Share Customer Quote")
                 }
             }
         }

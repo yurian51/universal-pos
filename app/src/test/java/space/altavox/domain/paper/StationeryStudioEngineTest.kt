@@ -306,4 +306,80 @@ class StationeryStudioEngineTest {
         assertTrue(catalogPresets.any { it.name == "NCR Serial Numbered Book Printing" })
         assertTrue(catalogPresets.any { it.name == "School Term Supply Kit Assembly" })
     }
+
+    @Test
+    fun machineMeterReconcilerDetectsUnrecordedCopiesAndBalancedShifts() {
+        val unrecorded = StationeryStudioEngine.reconcileMachineMeter(
+            machineName = "Ricoh MP 3055",
+            startCounter = 1_000L,
+            endCounter = 1_250L,
+            testOrJamSheets = 10L,
+            cashierRecordedImpressions = 225L,
+            chargePerImpressionMinor = 100L
+        )
+        assertEquals(250L, unrecorded.grossMeteredImpressions)
+        assertEquals(240L, unrecorded.netExpectedImpressions)
+        assertEquals(15L, unrecorded.varianceImpressions)
+        assertEquals(1_500L, unrecorded.estimatedLeakageMinor)
+        assertEquals(MeterReconciliationStatus.UNRECORDED_COPIES_WARNING, unrecorded.status)
+
+        val balanced = StationeryStudioEngine.reconcileMachineMeter(
+            machineName = "Canon iR",
+            startCounter = 500L,
+            endCounter = 605L,
+            testOrJamSheets = 5L,
+            cashierRecordedImpressions = 100L,
+            chargePerImpressionMinor = 100L
+        )
+        assertEquals(0L, balanced.varianceImpressions)
+        assertEquals(0L, balanced.estimatedLeakageMinor)
+        assertEquals(MeterReconciliationStatus.BALANCED, balanced.status)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun machineMeterReconcilerRejectsCounterRollback() {
+        StationeryStudioEngine.reconcileMachineMeter(
+            machineName = "Copier",
+            startCounter = 1_000L,
+            endCounter = 950L,
+            cashierRecordedImpressions = 0L
+        )
+    }
+
+    @Test
+    fun formatCustomerQuoteSlipProducesCleanBilingualQuoteSummary() {
+        val quote = StationeryStudioEngine.quoteStationeryJob(
+            input = StationeryQuoteInput(
+                jobType = StationeryJobType.PHOTOCOPY,
+                originalPages = 50L,
+                copyCount = 2L,
+                printSides = PrintSides.DOUBLE,
+                chargePerImpressionOrUnitMinor = 100L,
+                applyVolumeDiscount = true
+            ),
+            paperLots = emptyList()
+        )
+        val enSlip = StationeryStudioEngine.formatCustomerQuoteSlip(
+            businessName = "Altavox Copy Center",
+            customerName = "Amina",
+            quote = quote,
+            currency = "TZS",
+            isSwahili = false,
+            extraSpecLine = "A4 · 80gsm"
+        )
+        assertTrue(enSlip.contains("PRO-FORMA QUOTE — Altavox Copy Center"))
+        assertTrue(enSlip.contains("Customer: Amina"))
+        assertTrue(enSlip.contains("A4 · 80gsm"))
+        assertTrue(enSlip.contains("TZS 9,000"))
+
+        val swSlip = StationeryStudioEngine.formatCustomerQuoteSlip(
+            businessName = "Altavox Copy Center",
+            customerName = "Amina",
+            quote = quote,
+            currency = "TZS",
+            isSwahili = true
+        )
+        assertTrue(swSlip.contains("MAKADIRIO YA HUDUMA — Altavox Copy Center"))
+        assertTrue(swSlip.contains("JUMLA YA MALIPO: TZS 9,000"))
+    }
 }

@@ -1327,6 +1327,11 @@ service cloud.firestore {
       return v == null || (v is string && v.size() <= maxLen && (v == '' || v.matches('^https://.*')));
     }
 
+    function isValidSha256OrEmpty(data, key) {
+      let v = data.get(key, '');
+      return v == null || (v is string && (v == '' || v.matches('^[0-9a-fA-F]{64}$')));
+    }
+
     function isValidAppRelease(data, platformId) {
       return data.platform == platformId &&
              data.platform in ['android', 'desktop', 'web'] &&
@@ -1338,6 +1343,11 @@ service cloud.firestore {
              optStr(data, 'releaseNotes', 1000) &&
              isValidHttpsOrEmpty(data, 'downloadUrl', 512) &&
              isValidHttpsOrEmpty(data, 'playStoreUrl', 512) &&
+             isValidHttpsOrEmpty(data, 'altavoxDownloadUrl', 512) &&
+             isValidHttpsOrEmpty(data, 'portalUrl', 512) &&
+             isValidSha256OrEmpty(data, 'sha256Checksum') &&
+             isValidSha256OrEmpty(data, 'aabSha256Checksum') &&
+             data.get('signatureVerified', false) is bool &&
              optStr(data, 'publishedBy', 100) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -1356,10 +1366,16 @@ service cloud.firestore {
                                incoming().keys().hasOnly([
                                  'platform', 'latestVersionCode', 'latestVersionName', 'minSupportedVersionCode',
                                  'releaseChannel', 'commitSha', 'releaseNotes', 'downloadUrl', 'playStoreUrl',
-                                 'publishedBy', 'updatedAt'
+                                 'altavoxDownloadUrl', 'portalUrl', 'sha256Checksum', 'aabSha256Checksum',
+                                 'signatureVerified', 'publishedBy', 'updatedAt'
                                ]) &&
                                isValidAppRelease(incoming(), platformId);
       allow delete: if isPlatformAdmin() && platformId in ['android', 'desktop', 'web'];
+
+      match /channels/{channelId} {
+        allow get, list: if isSignedIn();
+        allow write: if false;
+      }
     }
 
     // -------------------------------------------------------------------------

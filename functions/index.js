@@ -5,8 +5,12 @@ const {
   attemptOutcome, hashManagerPin, isLockedOut, isValidBusinessId, isValidManagerPin, matchesManagerPin
 } = require("./manager-pin");
 
+const { buildPortalOverviewPayload } = require("./portal-core");
+
 initializeApp();
-const db = getFirestore(undefined, "ai-studio-android-universa-faa3f273-73f6-4e4b-835b-a5c998f61f48");
+const DEFAULT_DATABASE_ID = "ai-studio-android-universa-faa3f273-73f6-4e4b-835b-a5c998f61f48";
+const DATABASE_ID = (process.env.FIRESTORE_DATABASE_ID || "").trim() || DEFAULT_DATABASE_ID;
+const db = getFirestore(undefined, DATABASE_ID);
 
 const MANAGER_ROLES = ["ORGANIZATION_OWNER", "BUSINESS_OWNER", "SUPER_ADMIN"];
 
@@ -107,6 +111,41 @@ function assertDiscoveryAuth(auth) {
 
 exports.listMyBusinessIds = onCall({ region: "us-central1" }, async (request) => {
   return { businessIds: await listActiveBusinessIds(db, assertDiscoveryAuth(request.auth)) };
+});
+
+exports.getMyAccountPortalOverview = onCall({ region: "us-central1" }, async (request) => {
+  const uid = assertDiscoveryAuth(request.auth);
+  const businessIds = await listActiveBusinessIds(db, uid);
+  const releaseSnap = await db.collection("platform_releases").doc("android").get();
+  const androidRelease = releaseSnap.exists ? releaseSnap.data() : null;
+
+  if (businessIds.length === 0) {
+    return buildPortalOverviewPayload(uid, [], {}, androidRelease);
+  }
+
+  const businessSnaps = await db.getAll(
+    ...businessIds.slice(0, 50).map((id) => db.collection("businesses").doc(id))
+  );
+  const businesses = [];
+  const devicesByBiz = {};
+
+  await Promise.all(
+    businessSnaps
+      .filter((snap) => snap.exists)
+      .map(async (snap) => {
+        const data = snap.data() || {};
+        businesses.push({ id: snap.id, ...data });
+        const devSnap = await db
+          .collection("businesses")
+          .doc(snap.id)
+          .collection("devices")
+          .limit(50)
+          .get();
+        devicesByBiz[snap.id] = devSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+      })
+  );
+
+  return buildPortalOverviewPayload(uid, businesses, devicesByBiz, androidRelease);
 });
 
 function normalizeCode(value) {

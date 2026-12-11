@@ -337,6 +337,11 @@ data class AppReleaseInfo(
     val releaseNotes: String = "",
     val downloadUrl: String = "",
     val playStoreUrl: String = "",
+    val altavoxDownloadUrl: String = "",
+    val portalUrl: String = "",
+    val sha256Checksum: String = "",
+    val aabSha256Checksum: String = "",
+    val signatureVerified: Boolean = false,
     val publishedBy: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -346,10 +351,21 @@ data class AppReleaseInfo(
     fun isBelowMinimum(installedVersionCode: Int): Boolean =
         minSupportedVersionCode > installedVersionCode.toLong()
 
+    fun hasVerifiedSha256(): Boolean =
+        sha256Checksum.trim().matches(SHA256_REGEX)
+
+    fun shortSha256(): String =
+        sha256Checksum.trim().lowercase().take(12)
+
     fun resolveUpdateUrl(): String =
         downloadUrl.takeIf { it.startsWith("https://") }
             ?: playStoreUrl.takeIf { it.startsWith("https://") }
+            ?: altavoxDownloadUrl.takeIf { it.startsWith("https://") }
             ?: "https://play.google.com/store/apps/details?id=${AppBrand.PACKAGE_ID}"
+
+    companion object {
+        private val SHA256_REGEX = Regex("^[0-9a-fA-F]{64}$")
+    }
 }
 
 data class ReturnLineItem(

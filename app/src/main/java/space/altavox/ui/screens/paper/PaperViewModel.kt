@@ -22,6 +22,7 @@ import space.altavox.data.local.PaperMovementEntity
 import space.altavox.data.local.PaperProductEntity
 import space.altavox.data.local.PaperRepository
 import space.altavox.data.local.PaperSettingsEntity
+import space.altavox.domain.paper.MachineMeterReconciliation
 import space.altavox.domain.paper.OfficeUsageCategory
 import space.altavox.domain.paper.PaperAlert
 import space.altavox.domain.paper.PaperAllocationStrategy
@@ -450,6 +451,31 @@ class PaperViewModel @Inject constructor(
     ) {
         runMutation("Paper & ream settings saved.") {
             paperRepository.saveSettings(settings, actorUid, actorName).getOrThrow()
+        }
+    }
+
+    fun recordMachineMeterCheck(
+        businessId: String,
+        branchId: String,
+        machineName: String,
+        reconciliation: MachineMeterReconciliation,
+        notes: String,
+        actorUid: String,
+        actorName: String,
+        onSuccess: () -> Unit = {}
+    ) {
+        runMutation("Machine meter reconciliation logged.") {
+            paperRepository.recordMachineMeterCheck(
+                businessId = businessId,
+                branchId = branchId,
+                machineName = machineName,
+                reconciliation = reconciliation,
+                notes = notes,
+                actorUid = actorUid,
+                actorName = actorName
+            ).getOrThrow()
+            onSuccess()
+            "Meter logged: ${reconciliation.machineName} (variance ${reconciliation.varianceImpressions})"
         }
     }
 

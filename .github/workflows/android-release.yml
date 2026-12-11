@@ -36,6 +36,9 @@ jobs:
       download_url: ${{ steps.version_meta.outputs.download_url }}
       release_notes: ${{ steps.version_meta.outputs.release_notes }}
       release_signing_configured: ${{ steps.signing_check.outputs.configured }}
+      apk_sha256: ${{ steps.verify_release.outputs.apk_sha256 }}
+      aab_sha256: ${{ steps.verify_release.outputs.aab_sha256 }}
+      signature_verified: ${{ steps.verify_release.outputs.signature_verified }}
     env:
       GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
       KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -234,6 +237,7 @@ jobs:
           --stacktrace
 
       - name: Verify Release APK/AAB, stage src/releases/, and calculate SHA-256
+        id: verify_release
         if: ${{ env.RELEASE_SIGNING_CONFIGURED == 'true' }}
         shell: bash
         run: |
@@ -247,6 +251,8 @@ jobs:
           cp "$AAB" src/releases/app-release.aab
           sha256sum "$APK" | tee "${APK}.sha256"
           sha256sum "$AAB" | tee "${AAB}.sha256"
+          APK_HASH="$(awk '{print $1}' "${APK}.sha256")"
+          AAB_HASH="$(awk '{print $1}' "${AAB}.sha256")"
           (
             cd src/releases
             sha256sum app-release.apk > app-release.apk.sha256
@@ -254,6 +260,9 @@ jobs:
             sha256sum app-release.apk app-release.aab > SHA256SUMS.txt
           )
           apksigner verify --verbose "$APK"
+          echo "apk_sha256=${APK_HASH}" >> "$GITHUB_OUTPUT"
+          echo "aab_sha256=${AAB_HASH}" >> "$GITHUB_OUTPUT"
+          echo "signature_verified=true" >> "$GITHUB_OUTPUT"
 
       - name: Upload Debug artifacts
         uses: actions/upload-artifact@v4
@@ -408,6 +417,10 @@ jobs:
           RELEASE_CHANNEL: ${{ needs.build_and_test.outputs.release_channel }}
           RELEASE_NOTES: ${{ needs.build_and_test.outputs.release_notes }}
           DOWNLOAD_URL: ${{ needs.build_and_test.outputs.download_url }}
+          APK_SHA256: ${{ needs.build_and_test.outputs.apk_sha256 }}
+          AAB_SHA256: ${{ needs.build_and_test.outputs.aab_sha256 }}
+          SIGNATURE_VERIFIED: ${{ needs.build_and_test.outputs.signature_verified }}
+          FIRESTORE_DATABASE_ID: ${{ vars.FIRESTORE_DATABASE_ID }}
         run: |
           set -euo pipefail
           SA_FILE="${RUNNER_TEMP}/firebase-deploy-sa.json"
