@@ -35,8 +35,11 @@ import androidx.compose.ui.unit.dp
 import space.altavox.data.local.PaperLotEntity
 import space.altavox.data.local.PaperProductEntity
 import space.altavox.domain.finance.MoneyFormatter
+import space.altavox.domain.paper.DEFAULT_SHEETS_PER_REAM
 import space.altavox.domain.paper.PaperCalculationEngine
 import space.altavox.domain.paper.PaperLotStatus
+import space.altavox.domain.paper.PaperStockAccounting
+import space.altavox.domain.paper.PaperStockPurpose
 import space.altavox.ui.theme.LocalPosColors
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -56,6 +59,7 @@ fun PaperInventoryAndLotsTab(
     val posColors = LocalPosColors.current
     var search by remember { mutableStateOf("") }
     var lotFilter by remember { mutableStateOf("ACTIVE") }
+    var purposeFilter by remember { mutableStateOf<PaperStockPurpose?>(null) }
     val dateFmt = remember { SimpleDateFormat("dd MMM yyyy HH:mm", Locale.US) }
 
     val filteredProducts = remember(uiState.products, search) {
@@ -68,7 +72,7 @@ fun PaperInventoryAndLotsTab(
         }
     }
 
-    val filteredLots = remember(uiState.lots, lotFilter, search) {
+    val filteredLots = remember(uiState.lots, lotFilter, purposeFilter, search) {
         val q = search.trim()
         uiState.lots.filter { lot ->
             val matchesStatus = when (lotFilter) {
@@ -76,10 +80,11 @@ fun PaperInventoryAndLotsTab(
                 "EXHAUSTED" -> lot.status == PaperLotStatus.EXHAUSTED.name || lot.remainingSheets == 0L
                 else -> true
             }
+            val matchesPurpose = purposeFilter == null || PaperStockPurpose.fromRaw(lot.stockPurpose) == purposeFilter
             val matchesQuery = q.isBlank() ||
                 lot.lotNumber.contains(q, ignoreCase = true) ||
                 lot.supplierName.contains(q, ignoreCase = true)
-            matchesStatus && matchesQuery
+            matchesStatus && matchesPurpose && matchesQuery
         }
     }
 
@@ -150,8 +155,9 @@ fun PaperInventoryAndLotsTab(
                                 )
                             }
                         }
+                        val exactQty = PaperStockAccounting.quantity(remaining.coerceAtLeast(0L), product.sheetsPerReam)
                         Text(
-                            "Remaining: ${PaperCalculationEngine.formatReamEquivalent(remaining, product.sheetsPerReam)} • Purchased: $purchased sheets",
+                            "Remaining: ${exactQty.label} • Purchased: $purchased sheets",
                             style = MaterialTheme.typography.bodySmall
                         )
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -186,13 +192,33 @@ fun PaperInventoryAndLotsTab(
                 )
             }
         }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = purposeFilter == null,
+                onClick = { purposeFilter = null },
+                label = { Text("All Purposes") },
+                modifier = Modifier.testTag("paper_purpose_filter_ALL")
+            )
+            PaperStockPurpose.entries.forEach { purpose ->
+                FilterChip(
+                    selected = purposeFilter == purpose,
+                    onClick = { purposeFilter = purpose },
+                    label = { Text(purpose.label) },
+                    modifier = Modifier.testTag("paper_purpose_filter_${purpose.name}")
+                )
+            }
+        }
 
         if (filteredLots.isEmpty()) {
             Text("No paper lots in this filter.", color = posColors.mutedText, style = MaterialTheme.typography.bodySmall)
         } else {
             val productMap = uiState.products.associateBy { it.id }
             filteredLots.forEach { lot ->
-                val productName = productMap[lot.productId]?.name ?: "Paper"
+                val productObj = productMap[lot.productId]
+                val productName = productObj?.name ?: "Paper"
+                val lotSheetsPerReam = productObj?.sheetsPerReam ?: DEFAULT_SHEETS_PER_REAM
+                val lotQty = PaperStockAccounting.quantity(lot.remainingSheets.coerceAtLeast(0L), lotSheetsPerReam)
+                val lotPurpose = PaperStockPurpose.fromRaw(lot.stockPurpose)
                 val utilPct = PaperCalculationEngine.percentageInt(lot.purchasedSheets - lot.remainingSheets, lot.purchasedSheets)
                 val unitCost = PaperCalculationEngine.informationalUnitCostMinor(lot.totalCostMinor, lot.purchasedSheets)
                 val statusColor = when (PaperLotStatus.fromRaw(lot.status)) {
@@ -200,6 +226,12 @@ fun PaperInventoryAndLotsTab(
                     PaperLotStatus.IN_USE -> posColors.accentBlue
                     PaperLotStatus.EXHAUSTED -> posColors.danger
                     PaperLotStatus.ARCHIVED -> posColors.mutedText
+                }
+                val (purposeBg, purposeFg) = when (lotPurpose) {
+                    PaperStockPurpose.BUSINESS_OPERATION -> posColors.accentBlueContainer to posColors.accentBlue
+                    PaperStockPurpose.SALE_STOCK -> posColors.successContainer to posColors.success
+                    PaperStockPurpose.MIXED -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+                    PaperStockPurpose.LEGACY_UNCLASSIFIED -> posColors.warningContainer to posColors.warning
                 }
 
                 Card(
@@ -221,6 +253,23 @@ fun PaperInventoryAndLotsTab(
                                 )
                             }
                             Text(lot.status, color = statusColor, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        }
+
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Surface(color = purposeBg, shape = RoundedCornerShape(8.dp)) {
+                                Text(
+                                    lotPurpose.label,
+                                    color = purposeFg,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                            Text(
+                                lotQty.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = posColors.mutedText
+                            )
                         }
 
                         LinearProgressIndicator(

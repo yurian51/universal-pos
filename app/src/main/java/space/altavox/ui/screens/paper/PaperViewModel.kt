@@ -35,6 +35,7 @@ import space.altavox.domain.paper.PaperExhaustionForecast
 import space.altavox.domain.paper.PaperReportEngine
 import space.altavox.domain.paper.PaperReportTable
 import space.altavox.domain.paper.PaperReportType
+import space.altavox.domain.paper.PaperStockPurpose
 import space.altavox.domain.paper.PaperUnit
 import space.altavox.domain.paper.PrintSides
 import java.util.UUID
@@ -338,7 +339,13 @@ class PaperViewModel @Inject constructor(
             if (outcome.deduplicated) {
                 "This paper job was already recorded; no additional stock was deducted."
             } else {
-                "Deducted ${outcome.consumption.actualSheetsConsumed} sheets (${outcome.allocations.size} lot(s))."
+                val base = "Deducted ${outcome.consumption.actualSheetsConsumed} sheets (${outcome.allocations.size} lot(s))."
+                val notice = outcome.purposeNotice
+                if (notice != null && notice.warnsSaleStockUsed) {
+                    "$base Note: ${notice.saleStockSheets} sheet(s) came from For Sale stock."
+                } else {
+                    base
+                }
             }
         }
     }
@@ -426,6 +433,31 @@ class PaperViewModel @Inject constructor(
         runMutation("Lot marked exhausted.") {
             paperRepository.markLotExhaustedManually(businessId, branchId, lotId, reason, actorUid, actorName).getOrThrow()
             onSuccess()
+        }
+    }
+
+    fun reclassifyLotPurpose(
+        businessId: String,
+        branchId: String,
+        lotId: String,
+        newPurpose: PaperStockPurpose,
+        reason: String,
+        actorUid: String,
+        actorName: String,
+        onSuccess: () -> Unit = {}
+    ) {
+        runMutation("Lot stock purpose updated to ${newPurpose.label}.") {
+            paperRepository.reclassifyLotPurpose(
+                businessId = businessId,
+                branchId = branchId,
+                lotId = lotId,
+                newPurpose = newPurpose,
+                reason = reason,
+                actorUid = actorUid,
+                actorName = actorName
+            ).getOrThrow()
+            onSuccess()
+            "Lot classified as ${newPurpose.label}."
         }
     }
 

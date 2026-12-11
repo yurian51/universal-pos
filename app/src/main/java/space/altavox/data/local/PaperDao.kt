@@ -91,6 +91,17 @@ interface PaperDao {
     )
     suspend fun markLotExhausted(lotId: String, businessId: String, nowEpochMs: Long): Int
 
+    @Query(
+        "UPDATE paper_lots SET stockPurpose = :stockPurpose, updatedEpochMs = :nowEpochMs " +
+            "WHERE id = :lotId AND businessId = :businessId"
+    )
+    suspend fun updateLotStockPurpose(
+        lotId: String,
+        businessId: String,
+        stockPurpose: String,
+        nowEpochMs: Long
+    ): Int
+
     @Query("SELECT * FROM paper_movements WHERE businessId = :businessId ORDER BY createdEpochMs DESC LIMIT :limit OFFSET :offset")
     suspend fun getMovementsPaged(businessId: String, limit: Int, offset: Int): List<PaperMovementEntity>
 

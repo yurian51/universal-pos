@@ -17,6 +17,9 @@ class PaperStockAccountingTest {
     @Test fun purposeCatalogKeepsLegacyExplicitAndDistinct() {
         assertEquals(setOf("SALE_STOCK", "BUSINESS_OPERATION", "MIXED", "LEGACY_UNCLASSIFIED"), PaperStockPurpose.entries.map { it.name }.toSet())
         assertEquals("Needs classification", PaperStockPurpose.LEGACY_UNCLASSIFIED.label)
+        assertEquals(PaperStockPurpose.BUSINESS_OPERATION, PaperStockPurpose.fromRaw("business_operation"))
+        assertEquals(PaperStockPurpose.SALE_STOCK, PaperStockPurpose.fromRaw("SALE_STOCK"))
+        assertEquals(PaperStockPurpose.LEGACY_UNCLASSIFIED, PaperStockPurpose.fromRaw("UNKNOWN_VALUE"))
     }
     @Test fun balancesAndDetectsVariance() {
         assertTrue(PaperStockAccounting.reconcile(1000, 477, 523, 0).isBalanced)

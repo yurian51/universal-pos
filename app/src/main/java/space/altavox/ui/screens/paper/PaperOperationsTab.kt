@@ -38,6 +38,7 @@ import space.altavox.domain.paper.PaperAllocationStrategy
 import space.altavox.domain.paper.PaperCalculationEngine
 import space.altavox.domain.paper.PaperConsumptionType
 import space.altavox.domain.paper.PaperLotStatus
+import space.altavox.domain.paper.PaperStockPurpose
 import space.altavox.domain.paper.PrintSides
 import space.altavox.ui.theme.LocalPosColors
 import java.text.SimpleDateFormat
@@ -262,9 +263,10 @@ fun PaperOperationsTab(
 
                     if (strategy == PaperAllocationStrategy.SPECIFIC_LOT) {
                         val selectedLot = availableLotsForProduct.firstOrNull { it.id == specificLotId } ?: availableLotsForProduct.firstOrNull()
+                        val selectedPurpose = selectedLot?.let { PaperStockPurpose.fromRaw(it.stockPurpose) }
                         ExposedDropdownMenuBox(expanded = lotExpanded, onExpandedChange = { lotExpanded = it }) {
                             OutlinedTextField(
-                                value = selectedLot?.let { "${it.lotNumber} (${it.remainingSheets} sh)" } ?: "No open lots",
+                                value = selectedLot?.let { "${it.lotNumber} (${it.remainingSheets} sh • ${PaperStockPurpose.fromRaw(it.stockPurpose).label})" } ?: "No open lots",
                                 onValueChange = {},
                                 readOnly = true,
                                 label = { Text("Specific Ream Lot") },
@@ -274,13 +276,27 @@ fun PaperOperationsTab(
                             ExposedDropdownMenu(expanded = lotExpanded, onDismissRequest = { lotExpanded = false }) {
                                 availableLotsForProduct.forEach { lot ->
                                     DropdownMenuItem(
-                                        text = { Text("${lot.lotNumber} • ${lot.remainingSheets} sheets left") },
+                                        text = { Text("${lot.lotNumber} • ${lot.remainingSheets} sheets (${PaperStockPurpose.fromRaw(lot.stockPurpose).label})") },
                                         onClick = {
                                             specificLotId = lot.id
                                             lotExpanded = false
                                         }
                                     )
                                 }
+                            }
+                        }
+                        if (selectedPurpose == PaperStockPurpose.SALE_STOCK) {
+                            Surface(
+                                color = posColors.warningContainer,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth().testTag("paper_op_sale_stock_warning")
+                            ) {
+                                Text(
+                                    "Notice: This lot is marked 'For sale'. Confirm before deducting retail resale stock for a job.",
+                                    color = posColors.warning,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(10.dp)
+                                )
                             }
                         }
                     }
@@ -304,6 +320,16 @@ fun PaperOperationsTab(
                                     "Formula: ${previewCalc.theoreticalBaseSheets} theoretical (${previewCalc.originalPages}p x ${previewCalc.copyCount} copies, ${previewCalc.printSides.name}) + ${previewCalc.wastedSheets} waste",
                                     style = MaterialTheme.typography.bodySmall
                                 )
+                                if (previewCalc.operatorConfirmedActual && previewCalc.discrepancySheets != 0L) {
+                                    val sign = if (previewCalc.discrepancySheets > 0L) "+" else ""
+                                    Text(
+                                        "Confirmed override variance vs theoretical: $sign${previewCalc.discrepancySheets} sheets",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = posColors.warning,
+                                        modifier = Modifier.testTag("paper_op_variance_label")
+                                    )
+                                }
                             }
                         }
                     }

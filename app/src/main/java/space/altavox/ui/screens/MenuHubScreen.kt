@@ -71,6 +71,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import space.altavox.domain.model.IndustryCapability
+import space.altavox.domain.model.IndustryCapabilityResolver
 import space.altavox.domain.model.PosRole
 import space.altavox.ui.PosUiState
 import space.altavox.ui.components.BusinessLogoBadge
@@ -81,7 +83,8 @@ private data class MenuModuleEntry(
     val subtitle: String,
     val route: String,
     val icon: ImageVector,
-    val section: String
+    val section: String,
+    val specializedCapability: IndustryCapability? = null
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -96,6 +99,16 @@ fun MenuHubScreen(
     val biz = state.activeBusiness
     val completionPct = biz?.profileCompletionPercent() ?: 20
     var query by remember { mutableStateOf("") }
+
+    val resolvedCapabilities = remember(
+        biz?.id,
+        biz?.businessType,
+        biz?.industryProfiles,
+        biz?.enableRestaurantModule,
+        biz?.enablePharmacyModule
+    ) {
+        IndustryCapabilityResolver.resolveForBusiness(biz)
+    }
 
     val modules = remember(
         unreadNotifications,
@@ -126,24 +139,25 @@ fun MenuHubScreen(
                 )
             }
             add(MenuModuleEntry("POS Billing Terminal", "Fast cart, discounts, split pay", "POS", Icons.Filled.PointOfSale, "Sales & Billing"))
-            add(MenuModuleEntry("Scan & Sell Checkout", "Camera & USB barcode checkout", "SCAN_CHECKOUT", Icons.Filled.QrCodeScanner, "Sales & Billing"))
-            add(MenuModuleEntry("Print & Service Orders", "Stationery, printing, binding & jobs", "SERVICE_ORDERS", Icons.Filled.Print, "Sales & Billing"))
+            add(MenuModuleEntry("Scan & Sell Checkout", "Camera & USB barcode checkout", "SCAN_CHECKOUT", Icons.Filled.QrCodeScanner, "Sales & Billing", IndustryCapability.BARCODE_CHECKOUT))
+            add(MenuModuleEntry("Print & Service Orders", "Stationery, printing, binding & jobs", "SERVICE_ORDERS", Icons.Filled.Print, "Sales & Billing", IndustryCapability.SERVICE_ORDERS))
             add(
                 MenuModuleEntry(
                     title = if (state.language == "sw") "Kituo cha Stationary & Print Studio" else "Stationery & Print Studio",
                     subtitle = if (state.language == "sw") "Kadiria faida, vijitabu, namba za NCR, vifurushi & huduma kipekee" else "Smart quoter, booklet spine, NCR serials, school kits & signature services",
                     route = "STATIONERY_STUDIO",
                     icon = Icons.Filled.MenuBook,
-                    section = "Sales & Billing"
+                    section = "Sales & Billing",
+                    specializedCapability = IndustryCapability.PRINT_COPY_JOBS
                 )
             )
-            add(MenuModuleEntry("Paper & Ream Management", "Ream lots, photocopy, print & office usage", "PAPER_MANAGEMENT", Icons.Filled.Description, "Inventory & Parties"))
+            add(MenuModuleEntry("Paper & Ream Management", "Ream lots, photocopy, print & office usage", "PAPER_MANAGEMENT", Icons.Filled.Description, "Inventory & Parties", IndustryCapability.PAPER_REAM_TRACKING))
             add(MenuModuleEntry("Bills, Quotes & Orders", "Sale orders, pro-forma, challans", "DOCUMENTS", Icons.AutoMirrored.Filled.ReceiptLong, "Sales & Billing"))
-            add(MenuModuleEntry("Online Storefront", "Digital catalog & online orders", "ONLINE_STORE", Icons.Filled.Storefront, "Sales & Billing"))
+            add(MenuModuleEntry("Online Storefront", "Digital catalog & online orders", "ONLINE_STORE", Icons.Filled.Storefront, "Sales & Billing", IndustryCapability.ONLINE_CATALOG))
             add(MenuModuleEntry("Invoice Themes & Style", "Modern, Classic & Minimal layouts", "INVOICE_TEMPLATES", Icons.Filled.Palette, "Sales & Billing"))
 
             add(MenuModuleEntry("Inventory & Items", "Products, services, units & barcodes", "INVENTORY", Icons.Filled.Inventory2, "Inventory & Parties"))
-            add(MenuModuleEntry("BOM, Manufacturing & QC", "Production WIP, recipes & quality checks", "OPERATIONS_HUB", Icons.Filled.Factory, "Inventory & Parties"))
+            add(MenuModuleEntry("BOM, Manufacturing & QC", "Production WIP, recipes & quality checks", "OPERATIONS_HUB", Icons.Filled.Factory, "Inventory & Parties", IndustryCapability.BOM_PRODUCTION))
             add(MenuModuleEntry("Parties & Transfers", "Customers, suppliers, item rates", "CRM_SUPPLY", Icons.Filled.Groups, "Inventory & Parties"))
             if (biz?.enableHrPayroll != false) {
                 add(MenuModuleEntry(
@@ -330,7 +344,23 @@ fun MenuHubScreen(
                                             }
                                         }
                                         Column(Modifier.weight(1f)) {
-                                            Text(entry.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Text(entry.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                                if (entry.specializedCapability != null && entry.specializedCapability in resolvedCapabilities) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(6.dp),
+                                                        color = posColors.accentBlueContainer
+                                                    ) {
+                                                        Text(
+                                                            text = if (state.language == "sw") "Mahususi" else "Profile",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = posColors.accentBlue,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
                                             Text(entry.subtitle, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                     }

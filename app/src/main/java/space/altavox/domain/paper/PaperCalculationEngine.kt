@@ -165,13 +165,16 @@ object PaperCalculationEngine {
         specificLotId: String = "",
         manualSplits: Map<String, Long> = emptyMap(),
         costingPolicy: PaperCostingPolicy = PaperCostingPolicy.FIFO_LOT_ACTUAL,
-        preventNegativeStock: Boolean = true
+        preventNegativeStock: Boolean = true,
+        allowedPurposes: Set<PaperStockPurpose>? = null
     ): Result<PaperLotAllocationResult> {
         if (sheetsNeeded <= 0L) {
             return Result.failure(IllegalArgumentException("Consumed sheet quantity must be greater than zero."))
         }
         val openLots = lots.filter {
-            it.remainingSheets > 0L && (it.status == PaperLotStatus.AVAILABLE || it.status == PaperLotStatus.IN_USE)
+            it.remainingSheets > 0L &&
+                (it.status == PaperLotStatus.AVAILABLE || it.status == PaperLotStatus.IN_USE) &&
+                (allowedPurposes == null || it.stockPurpose in allowedPurposes)
         }
         val totalAvailable = openLots.sumOf { it.remainingSheets }
         if (preventNegativeStock && totalAvailable < sheetsNeeded) {
@@ -312,6 +315,38 @@ object PaperCalculationEngine {
             }
         }
         return result
+    }
+
+    fun evaluateStockPurposeGuard(
+        slices: List<PlannedLotSlice>,
+        lotsById: Map<String, PaperLotSnapshot>
+    ): StockPurposeAllocationNotice {
+        var saleSheets = 0L
+        var unclassifiedSheets = 0L
+        var operationalSheets = 0L
+        var mixedSheets = 0L
+        slices.forEach { slice ->
+            when (lotsById[slice.lotId]?.stockPurpose ?: PaperStockPurpose.LEGACY_UNCLASSIFIED) {
+                PaperStockPurpose.SALE_STOCK -> saleSheets += slice.sheetsTaken
+                PaperStockPurpose.BUSINESS_OPERATION -> operationalSheets += slice.sheetsTaken
+                PaperStockPurpose.MIXED -> mixedSheets += slice.sheetsTaken
+                PaperStockPurpose.LEGACY_UNCLASSIFIED -> unclassifiedSheets += slice.sheetsTaken
+            }
+        }
+        val summary = buildList {
+            if (operationalSheets > 0L) add("Ops=$operationalSheets sh")
+            if (mixedSheets > 0L) add("Mixed=$mixedSheets sh")
+            if (saleSheets > 0L) add("ForSale=$saleSheets sh")
+            if (unclassifiedSheets > 0L) add("Unclassified=$unclassifiedSheets sh")
+        }.joinToString(", ")
+        return StockPurposeAllocationNotice(
+            saleStockSheets = saleSheets,
+            unclassifiedSheets = unclassifiedSheets,
+            operationalSheets = operationalSheets,
+            mixedSheets = mixedSheets,
+            warnsSaleStockUsed = saleSheets > 0L,
+            summary = summary
+        )
     }
 
     fun buildProcurementJournal(

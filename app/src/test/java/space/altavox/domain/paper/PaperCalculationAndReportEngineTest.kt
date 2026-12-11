@@ -248,4 +248,75 @@ class PaperCalculationAndReportEngineTest {
         assertTrue(emptyForecast.insufficientData)
         assertNull(emptyForecast.estimatedDaysUntilExhaustion)
     }
+
+    @Test
+    fun lotPurposeFilteringGuardAndAlertsWorkAcrossLifecycle() {
+        val saleLot = PaperLotSnapshot(
+            id = "lotSale", productId = "p1", lotNumber = "LOT-SALE",
+            purchasedSheets = 500L, remainingSheets = 500L, consumedSheets = 0L, wastedSheets = 0L,
+            totalCostMinor = 1_000_000L, purchaseDateEpochMs = 1000L, expiryOrReviewEpochMs = null,
+            status = PaperLotStatus.AVAILABLE, stockPurpose = PaperStockPurpose.SALE_STOCK
+        )
+        val opsLot = PaperLotSnapshot(
+            id = "lotOps", productId = "p1", lotNumber = "LOT-OPS",
+            purchasedSheets = 500L, remainingSheets = 200L, consumedSheets = 300L, wastedSheets = 0L,
+            totalCostMinor = 1_000_000L, purchaseDateEpochMs = 2000L, expiryOrReviewEpochMs = null,
+            status = PaperLotStatus.IN_USE, stockPurpose = PaperStockPurpose.BUSINESS_OPERATION
+        )
+
+        // Filtering to BUSINESS_OPERATION + MIXED skips SALE_STOCK
+        val filteredPlan = PaperCalculationEngine.planLotAllocation(
+            lots = listOf(saleLot, opsLot),
+            sheetsNeeded = 150L,
+            allowedPurposes = setOf(PaperStockPurpose.BUSINESS_OPERATION, PaperStockPurpose.MIXED)
+        ).getOrThrow()
+        assertEquals("lotOps", filteredPlan.slices.single().lotId)
+
+        // Unfiltered FIFO starting from oldest saleLot triggers SALE_STOCK guard warning
+        val unfilteredPlan = PaperCalculationEngine.planLotAllocation(listOf(saleLot, opsLot), 600L).getOrThrow()
+        val guard = PaperCalculationEngine.evaluateStockPurposeGuard(
+            slices = unfilteredPlan.slices,
+            lotsById = listOf(saleLot, opsLot).associateBy { it.id }
+        )
+        assertTrue(guard.warnsSaleStockUsed)
+        assertEquals(500L, guard.saleStockSheets)
+        assertEquals(100L, guard.operationalSheets)
+
+        // Alert and report check on LEGACY_UNCLASSIFIED active lot vs classified lot
+        val prod = PaperProductEntity(
+            id = "p1", businessId = "b1", branchId = "br1",
+            name = "A4 80gsm", paperSize = "A4", gsmWeight = 80, paperType = "Bond",
+            brand = "JK", color = "White", sku = "A4-80", barcode = "123",
+            sheetsPerReam = 500
+        )
+        val unclassifiedLot = PaperLotEntity(
+            id = "lUn", businessId = "b1", branchId = "br1", productId = "p1", lotNumber = "LOT-OLD",
+            supplierId = "s1", supplierName = "OldCo", purchaseOrderRef = "", invoiceNumber = "",
+            purchasedReams = 1, purchasedSheets = 500, remainingSheets = 300, consumedSheets = 200, wastedSheets = 0,
+            totalCostMinor = 1_000_000L, purchaseDateEpochMs = 1000L, status = PaperLotStatus.IN_USE.name,
+            stockPurpose = PaperStockPurpose.LEGACY_UNCLASSIFIED.name
+        )
+        val alerts = PaperReportEngine.evaluateAlerts(
+            products = listOf(prod),
+            lots = listOf(unclassifiedLot),
+            consumptions = emptyList(),
+            auditLogs = emptyList(),
+            settings = PaperSettingsEntity(businessId = "b1")
+        )
+        assertTrue(alerts.any { it.type == PaperAlertType.UNCLASSIFIED_LOTS })
+
+        val lotReport = PaperReportEngine.buildReport(
+            reportType = PaperReportType.LOT_LEVEL_STOCK,
+            products = listOf(prod),
+            lots = listOf(unclassifiedLot),
+            movements = emptyList(),
+            consumptions = emptyList(),
+            officeUsages = emptyList(),
+            filter = PaperCostReportFilter(),
+            currency = "TZS",
+            canViewCosts = true
+        )
+        assertTrue("Stock Purpose" in lotReport.headers)
+        assertEquals(PaperStockPurpose.LEGACY_UNCLASSIFIED.label, lotReport.rows.single()[2])
+    }
 }

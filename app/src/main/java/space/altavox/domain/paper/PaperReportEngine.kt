@@ -242,6 +242,27 @@ object PaperReportEngine {
             }
         }
 
+        // Legacy unclassified lot prompt
+        val unclassifiedActive = lots.filter {
+            it.remainingSheets > 0L &&
+                it.stockPurpose == PaperStockPurpose.LEGACY_UNCLASSIFIED.name &&
+                it.status != PaperLotStatus.ARCHIVED.name
+        }
+        if (unclassifiedActive.isNotEmpty()) {
+            val totalUnclassifiedSheets = unclassifiedActive.sumOf { it.remainingSheets }
+            alerts.add(
+                PaperAlert(
+                    id = "unclassified_lots",
+                    type = PaperAlertType.UNCLASSIFIED_LOTS,
+                    severity = PaperAlertSeverity.WARNING,
+                    productId = unclassifiedActive.first().productId,
+                    productName = "Lot Classification",
+                    title = "${unclassifiedActive.size} active lot(s) need stock purpose classification",
+                    detail = "$totalUnclassifiedSheets sheets across ${unclassifiedActive.size} lot(s) are marked 'Needs classification'. Assign Internal Ops, For Sale, or Mixed in Inventory & Lots."
+                )
+            )
+        }
+
         return alerts.sortedBy {
             when (it.severity) {
                 PaperAlertSeverity.CRITICAL -> 0
@@ -342,6 +363,7 @@ object PaperReportEngine {
                     listOf(
                         l.lotNumber,
                         productMap[l.productId]?.name ?: l.productId,
+                        PaperStockPurpose.fromRaw(l.stockPurpose).label,
                         l.supplierName.ifBlank { "-" },
                         l.purchasedSheets.toString(),
                         l.remainingSheets.toString(),
@@ -354,10 +376,10 @@ object PaperReportEngine {
                     title = reportType.title,
                     subtitle = subtitle,
                     kpis = listOf("Lots" to rows.size.toString(), "Remaining Sheets" to fLots.sumOf { it.remainingSheets }.toString()),
-                    headers = listOf("Lot #", "Product", "Supplier", "Purchased", "Remaining", "Status", "Lot Cost"),
+                    headers = listOf("Lot #", "Product", "Stock Purpose", "Supplier", "Purchased", "Remaining", "Status", "Lot Cost"),
                     rows = rows,
-                    totalsRow = listOf("TOTAL", "", "", fLots.sumOf { it.purchasedSheets }.toString(), fLots.sumOf { it.remainingSheets }.toString(), "", money(fLots.sumOf { it.totalCostMinor })),
-                    rightAlignedColumns = setOf(3, 4, 6)
+                    totalsRow = listOf("TOTAL", "", "", "", fLots.sumOf { it.purchasedSheets }.toString(), fLots.sumOf { it.remainingSheets }.toString(), "", money(fLots.sumOf { it.totalCostMinor })),
+                    rightAlignedColumns = setOf(4, 5, 7)
                 )
             }
 

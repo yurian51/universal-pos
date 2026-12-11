@@ -2,7 +2,16 @@ package space.altavox.domain.paper
 
 /** Explicit lot intent; historical records remain unclassified until reviewed. */
 enum class PaperStockPurpose(val label: String) {
-    SALE_STOCK("For sale"), BUSINESS_OPERATION("Internal business use"), MIXED("Mixed purpose"), LEGACY_UNCLASSIFIED("Needs classification")
+    SALE_STOCK("For sale"),
+    BUSINESS_OPERATION("Internal business use"),
+    MIXED("Mixed purpose"),
+    LEGACY_UNCLASSIFIED("Needs classification");
+
+    companion object {
+        fun fromRaw(raw: String?): PaperStockPurpose =
+            entries.firstOrNull { it.name.equals(raw?.trim().orEmpty(), ignoreCase = true) }
+                ?: LEGACY_UNCLASSIFIED
+    }
 }
 
 data class PaperStockReconciliation(val purchasedSheets: Long, val remainingSheets: Long, val consumedSheets: Long, val wastedSheets: Long, val approvedAdjustmentSheets: Long = 0L) {

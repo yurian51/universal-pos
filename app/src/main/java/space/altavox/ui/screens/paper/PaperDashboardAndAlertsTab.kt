@@ -33,6 +33,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.paper.PaperAlertSeverity
+import space.altavox.domain.paper.PaperStockAccounting
+import space.altavox.domain.paper.PaperStockPurpose
 import space.altavox.ui.theme.LocalPosColors
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -122,13 +124,26 @@ fun PaperDashboardAndAlertsTab(
         }
 
         if (m.totalSheetsPurchased > 0L) {
+            val totalLotConsumed = uiState.lots.sumOf { it.consumedSheets.coerceAtLeast(0L) }
+            val totalLotWasted = uiState.lots.sumOf { it.wastedSheets.coerceAtLeast(0L) }
+            val totalLotPurchased = uiState.lots.sumOf { it.purchasedSheets.coerceAtLeast(0L) }
+            val totalLotRemaining = uiState.lots.sumOf { it.remainingSheets.coerceAtLeast(0L) }
+            val poolReconciliation = PaperStockAccounting.reconcile(
+                purchasedSheets = totalLotPurchased,
+                remainingSheets = totalLotRemaining,
+                consumedSheets = totalLotConsumed,
+                wastedSheets = totalLotWasted
+            )
+            val sheetsByPurpose = uiState.lots.groupBy { PaperStockPurpose.fromRaw(it.stockPurpose) }
+                .mapValues { (_, list) -> list.sumOf { it.remainingSheets.coerceAtLeast(0L) } }
+
             Card(
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, posColors.border),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().testTag("paper_reconciliation_card")
             ) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("Overall Pool Utilization", style = MaterialTheme.typography.titleSmall)
                         Text("${m.consumptionPct}%", fontWeight = FontWeight.Bold)
                     }
@@ -141,6 +156,33 @@ fun PaperDashboardAndAlertsTab(
                         style = MaterialTheme.typography.bodySmall,
                         color = posColors.mutedText
                     )
+                    Text(
+                        if (poolReconciliation.isBalanced) {
+                            "Pool Reconciliation: Balanced ($totalLotPurchased purchased = $totalLotRemaining remaining + $totalLotConsumed consumed + $totalLotWasted wasted)"
+                        } else {
+                            "Pool Reconciliation Variance: ${poolReconciliation.unexplainedDeltaSheets} sheet(s) (check manual stock adjustments)"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (poolReconciliation.isBalanced) posColors.success else posColors.warning
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        PaperStockPurpose.entries.forEach { purpose ->
+                            val sh = sheetsByPurpose[purpose] ?: 0L
+                            val isUnclassified = purpose == PaperStockPurpose.LEGACY_UNCLASSIFIED && sh > 0L
+                            Surface(
+                                color = if (isUnclassified) posColors.warningContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(
+                                    "${purpose.label}: $sh sh",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isUnclassified) posColors.warning else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = if (isUnclassified) FontWeight.Bold else FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

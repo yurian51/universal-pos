@@ -82,4 +82,20 @@ class IndustryCapabilityResolverTest {
             "TRA / BRELA / NIDA / HESLB Portal Filing"
         ).forEach { assertTrue("Missing stationery preset: $it", it in names) }
     }
+
+    @Test
+    fun businessLevelCapabilityResolutionBridgesProfilesAndLegacyFlags() {
+        val stationeryBiz = Business(
+            id = "b_stat",
+            name = "Kibo Stationery & Print",
+            businessType = "Stationery & Print Services"
+        )
+        assertTrue(IndustryCapabilityResolver.supports(stationeryBiz, IndustryCapability.PAPER_REAM_TRACKING))
+        assertTrue(IndustryCapabilityResolver.supports(stationeryBiz, IndustryCapability.PRINT_COPY_JOBS))
+        assertFalse(IndustryCapabilityResolver.supports(stationeryBiz, IndustryCapability.TABLES_AND_KDS))
+
+        val retailFallback = IndustryCapabilityResolver.resolveForBusiness(null)
+        assertTrue(IndustryCapability.BARCODE_CHECKOUT in retailFallback)
+        assertFalse(IndustryCapability.PRINT_COPY_JOBS in retailFallback)
+    }
 }

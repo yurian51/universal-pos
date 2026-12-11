@@ -61,4 +61,10 @@ object IndustryCapabilityResolver {
 
     fun capabilitiesFor(profile: IndustryProfile): Set<IndustryCapability> =
         core + byProfile[profile].orEmpty()
+
+    fun resolveForBusiness(business: Business?): Set<IndustryCapability> =
+        resolve(space.altavox.domain.engines.BusinessDnaEngine.activeProfiles(business))
+
+    fun supports(business: Business?, capability: IndustryCapability): Boolean =
+        capability in resolveForBusiness(business)
 }

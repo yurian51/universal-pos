@@ -20,6 +20,7 @@ import space.altavox.domain.paper.PaperMovementType
 import space.altavox.domain.paper.PaperStockPurpose
 import space.altavox.domain.paper.PaperUnit
 import space.altavox.domain.paper.PrintSides
+import space.altavox.domain.paper.StockPurposeAllocationNotice
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -31,7 +32,8 @@ import javax.inject.Singleton
 data class PaperConsumptionOutcome(
     val consumption: PaperConsumptionEntity,
     val allocations: List<PaperAllocationEntity>,
-    val deduplicated: Boolean
+    val deduplicated: Boolean,
+    val purposeNotice: StockPurposeAllocationNotice? = null
 )
 
 @Singleton
@@ -531,6 +533,11 @@ class PaperRepository @Inject constructor(
                     )
                 }
 
+                val purposeNotice = PaperCalculationEngine.evaluateStockPurposeGuard(
+                    slices = plan.slices,
+                    lotsById = snapshots.associateBy { it.id }
+                )
+
                 paperDao.insertAuditLog(
                     PaperAuditEntity(
                         id = UUID.randomUUID().toString(),
@@ -542,7 +549,10 @@ class PaperRepository @Inject constructor(
                         actorUid = actorUid,
                         actorName = actorName,
                         beforeSummary = "${calc.theoreticalTotalSheets} theoretical sheets",
-                        afterSummary = "$jobNumber: -${calc.actualSheetsConsumed} sheets, cost ${plan.totalAllocatedCostMinor}, rev $effectiveRevenue across ${allocations.size} lot(s)",
+                        afterSummary = buildString {
+                            append("$jobNumber: -${calc.actualSheetsConsumed} sheets, cost ${plan.totalAllocatedCostMinor}, rev $effectiveRevenue across ${allocations.size} lot(s)")
+                            if (purposeNotice.summary.isNotBlank()) append(" [${purposeNotice.summary}]")
+                        },
                         reason = notes.ifBlank { consumptionType.label },
                         createdEpochMs = now
                     )
@@ -566,11 +576,12 @@ class PaperRepository @Inject constructor(
                             put("paperCostMinor", plan.totalAllocatedCostMinor)
                             put("revenueMinor", effectiveRevenue)
                             put("journalEntryNumber", journal.entryNumber)
+                            put("stockPurposeSummary", purposeNotice.summary)
                         },
                         now = now
                     )
                 }
-                PaperConsumptionOutcome(consumption, allocations, deduplicated = false)
+                PaperConsumptionOutcome(consumption, allocations, deduplicated = false, purposeNotice = purposeNotice)
             }
         }
     }
@@ -1017,6 +1028,64 @@ class PaperRepository @Inject constructor(
         }
     }
 
+    suspend fun reclassifyLotPurpose(
+        businessId: String,
+        branchId: String,
+        lotId: String,
+        newPurpose: PaperStockPurpose,
+        reason: String,
+        actorUid: String,
+        actorName: String
+    ): Result<PaperLotEntity> = runCatching {
+        require(reason.isNotBlank()) { "Classification reason is mandatory." }
+        lockFor(businessId).withLock {
+            appDatabase.withTransaction {
+                val lot = paperDao.getLotById(lotId, businessId) ?: error("Paper lot not found.")
+                val previous = PaperStockPurpose.fromRaw(lot.stockPurpose)
+                val now = System.currentTimeMillis()
+                val updatedCount = paperDao.updateLotStockPurpose(
+                    lotId = lot.id,
+                    businessId = businessId,
+                    stockPurpose = newPurpose.name,
+                    nowEpochMs = now
+                )
+                require(updatedCount == 1) { "Failed to update lot purpose." }
+                val updatedLot = lot.copy(stockPurpose = newPurpose.name, updatedEpochMs = now)
+                paperDao.insertAuditLog(
+                    PaperAuditEntity(
+                        id = UUID.randomUUID().toString(),
+                        businessId = businessId,
+                        branchId = branchId,
+                        action = "LOT_PURPOSE_CLASSIFIED",
+                        entityType = "PAPER_LOT",
+                        entityId = lot.id,
+                        actorUid = actorUid,
+                        actorName = actorName,
+                        beforeSummary = "${lot.lotNumber}: ${previous.label} (${previous.name})",
+                        afterSummary = "${lot.lotNumber}: ${newPurpose.label} (${newPurpose.name})",
+                        reason = reason.trim(),
+                        createdEpochMs = now
+                    )
+                )
+                queuePaperOutbox(
+                    businessId = businessId,
+                    branchId = branchId,
+                    eventType = "PAPER_LOT_PURPOSE_UPDATED",
+                    correlationId = lot.id,
+                    payload = JSONObject().apply {
+                        put("lotId", lot.id)
+                        put("lotNumber", lot.lotNumber)
+                        put("previousPurpose", previous.name)
+                        put("stockPurpose", newPurpose.name)
+                        put("reason", reason.trim())
+                    },
+                    now = now
+                )
+                updatedLot
+            }
+        }
+    }
+
     suspend fun reverseConsumption(
         businessId: String,
         branchId: String,
@@ -1259,6 +1328,7 @@ class PaperRepository @Inject constructor(
         totalCostMinor = totalCostMinor,
         purchaseDateEpochMs = purchaseDateEpochMs,
         expiryOrReviewEpochMs = expiryOrReviewEpochMs,
-        status = PaperLotStatus.fromRaw(status)
+        status = PaperLotStatus.fromRaw(status),
+        stockPurpose = PaperStockPurpose.fromRaw(stockPurpose)
     )
 }

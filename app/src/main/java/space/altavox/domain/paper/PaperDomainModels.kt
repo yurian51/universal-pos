@@ -120,7 +120,8 @@ enum class PaperAlertType(val label: String) {
     UNEXPECTED_CONSUMPTION("Unexpected Consumption Spike"),
     HIGH_WASTAGE("High Wastage Rate"),
     NEGATIVE_STOCK_PREVENTED("Negative Stock Prevented"),
-    FAILED_RECONCILIATION("Failed Stock Reconciliation")
+    FAILED_RECONCILIATION("Failed Stock Reconciliation"),
+    UNCLASSIFIED_LOTS("Unclassified Lots")
 }
 
 data class PaperAlert(
@@ -159,7 +160,17 @@ data class PaperLotSnapshot(
     val totalCostMinor: Long,
     val purchaseDateEpochMs: Long,
     val expiryOrReviewEpochMs: Long?,
-    val status: PaperLotStatus
+    val status: PaperLotStatus,
+    val stockPurpose: PaperStockPurpose = PaperStockPurpose.LEGACY_UNCLASSIFIED
+)
+
+data class StockPurposeAllocationNotice(
+    val saleStockSheets: Long,
+    val unclassifiedSheets: Long,
+    val operationalSheets: Long,
+    val mixedSheets: Long,
+    val warnsSaleStockUsed: Boolean,
+    val summary: String
 )
 
 data class PlannedLotSlice(
