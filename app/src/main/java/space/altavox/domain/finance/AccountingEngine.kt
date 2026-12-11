@@ -118,12 +118,23 @@ object AccountingEngine {
         totals: SaleTotals,
         payments: List<SplitPaymentEntry>
     ): BuiltJournalPayload {
+        require(totals.totalMinor > 0L) { "Sale total must be positive." }
+        require(totals.taxMinor >= 0L && totals.taxMinor <= totals.totalMinor) {
+            "Sale tax must be non-negative and cannot exceed the sale total."
+        }
+        require(totals.costOfGoodsMinor >= 0L) { "Cost of goods cannot be negative." }
+        require(payments.all { it.amountMinor >= 0L }) { "Payment amounts cannot be negative." }
+        val tenderedTotal = safeLongSum(payments.map { it.amountMinor })
+        require(tenderedTotal >= totals.totalMinor) {
+            "Sale payments ($tenderedTotal) do not cover the total (${totals.totalMinor}); unpaid balances must be posted to receivables separately."
+        }
+
         val lines = mutableListOf<JournalLineInput>()
         var remainingToAllocate = totals.totalMinor
 
         // Allocate settled payment tender against total due (ignoring cash change over-tender)
         val nonCash = payments.filter { it.method != PaymentMethod.CASH }
-        val cashTendered = payments.filter { it.method == PaymentMethod.CASH }.sumOf { it.amountMinor }
+        val cashTendered = safeLongSum(payments.filter { it.method == PaymentMethod.CASH }.map { it.amountMinor })
 
         var arDebit = 0L
         var clearingDebit = 0L
@@ -140,9 +151,6 @@ object AccountingEngine {
         }
         val cashNetDebit = min(remainingToAllocate, max(0L, cashTendered))
         remainingToAllocate -= cashNetDebit
-        if (remainingToAllocate > 0L) {
-            clearingDebit += remainingToAllocate
-        }
 
         if (cashNetDebit > 0L) {
             lines.add(JournalLineInput("1010", "Cash on Hand & Drawer", debitMinor = cashNetDebit))

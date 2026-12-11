@@ -500,6 +500,29 @@ class PosCalculatorTest {
         }
     }
 
+    @Test
+    fun accountingEngine_rejectsUnderpaidSaleInsteadOfPostingUnreceivedClearingFunds() {
+        val totals = SaleTotals(
+            subtotalMinor = 10_000L,
+            lineDiscountsMinor = 0L,
+            cartDiscountMinor = 0L,
+            totalDiscountMinor = 0L,
+            taxableAmountMinor = 10_000L,
+            taxMinor = 1_800L,
+            totalMinor = 11_800L,
+            costOfGoodsMinor = 7_000L
+        )
+
+        assertThrows(IllegalArgumentException::class.java) {
+            AccountingEngine.buildSaleJournal(
+                saleId = "sale-underpaid",
+                receiptNumber = "RCP-UNDERPAID",
+                totals = totals,
+                payments = listOf(SplitPaymentEntry(PaymentMethod.CASH, 10_000L))
+            )
+        }
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun accountingEngine_rejectsUnbalancedJournal() {
         AccountingEngine.buildValidatedJournal(
