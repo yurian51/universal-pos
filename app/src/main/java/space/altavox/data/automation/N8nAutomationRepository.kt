@@ -143,17 +143,28 @@ class N8nAutomationRepository(
     private fun secretsFile(orgId: String): File =
         File(context.filesDir, "n8n_vault_${orgId.replace(Regex("[^a-zA-Z0-9_-]"), "_")}.enc")
 
-    private fun saveSecret(orgId: String, key: String, plaintext: String) {
+    /**
+     * Persist encrypted secrets before reporting success. A failed disk write must
+     * never leave the UI claiming credentials were saved when they exist only in RAM.
+     */
+    private fun saveSecret(orgId: String, key: String, plaintext: String): Result<Unit> = runCatching {
         val trimmed = plaintext.trim()
+        require(trimmed.isNotEmpty()) { "Secret cannot be blank" }
         val map = encryptedSecretsByTenant.getOrPut(orgId) { ConcurrentHashMap() }
-        if (trimmed.isNotEmpty()) {
-            map[key] = AndroidKeystoreVault.encrypt(trimmed)
+        val updated = map.toMutableMap()
+        updated[key] = AndroidKeystoreVault.encrypt(trimmed)
+
+        val obj = JSONObject()
+        updated.forEach { (k, v) -> obj.put(k, v) }
+        val target = secretsFile(orgId)
+        val temp = File(target.parentFile, "${target.name}.tmp")
+        temp.writeText(obj.toString())
+        if (!temp.renameTo(target)) {
+            target.writeText(obj.toString())
+            if (temp.exists()) temp.delete()
         }
-        runCatching {
-            val obj = JSONObject()
-            map.forEach { (k, v) -> obj.put(k, v) }
-            secretsFile(orgId).writeText(obj.toString())
-        }
+        map.clear()
+        map.putAll(updated)
     }
 
     internal fun loadSecret(orgId: String, key: String): String {
@@ -200,8 +211,12 @@ class N8nAutomationRepository(
             .onFailure { return Result.failure(it) }
         val validatedUrl = AutomationSecurity.validateEndpointUrl(baseUrl, allowInsecureLocalHttp)
             .getOrElse { return Result.failure(it) }
-        if (apiKey.isNotBlank()) saveSecret(orgId, "n8n_api_key", apiKey)
-        if (webhookSecret.isNotBlank()) saveSecret(orgId, "n8n_webhook_secret", webhookSecret)
+        if (apiKey.isNotBlank()) {
+            saveSecret(orgId, "n8n_api_key", apiKey).onFailure { return Result.failure(it) }
+        }
+        if (webhookSecret.isNotBlank()) {
+            saveSecret(orgId, "n8n_webhook_secret", webhookSecret).onFailure { return Result.failure(it) }
+        }
         val hasKey = loadSecret(orgId, "n8n_api_key").isNotBlank()
         val hasSecret = loadSecret(orgId, "n8n_webhook_secret").isNotBlank()
         val current = getConnectionConfig(orgId)
@@ -864,6 +879,7 @@ class N8nAutomationRepository(
             .onFailure { return Result.failure(it) }
         if (webhookSecret.isNotBlank()) {
             saveSecret(orgId, "pay_secret_${config.provider.name}", webhookSecret)
+                .onFailure { return Result.failure(it) }
         }
         val hasCreds = config.hasEncryptedCredentials || loadSecret(orgId, "pay_secret_${config.provider.name}").isNotBlank()
         val stored = config.copy(organizationId = orgId, hasEncryptedCredentials = hasCreds)
