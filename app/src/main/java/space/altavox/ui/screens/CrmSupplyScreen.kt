@@ -611,6 +611,7 @@ fun CrmSupplyScreen(
         CustomerEditorDialog(
             existing = editingCustomer,
             currency = currency,
+            isSwahili = isSwahili,
             onDismiss = { showCustomerDialog = false },
             onSave = { viewModel.saveCustomer(it); showCustomerDialog = false }
         )
@@ -848,7 +849,7 @@ fun CrmSupplyScreen(
 }
 
 @Composable
-private fun CustomerEditorDialog(existing: Customer?, currency: String, onDismiss: () -> Unit, onSave: (Customer) -> Unit) {
+private fun CustomerEditorDialog(existing: Customer?, currency: String, isSwahili: Boolean, onDismiss: () -> Unit, onSave: (Customer) -> Unit) {
     var name by remember { mutableStateOf(existing?.name ?: "") }
     var phone by remember { mutableStateOf(existing?.phone ?: "") }
     var secondaryPhone by remember { mutableStateOf(existing?.secondaryPhone ?: "") }
@@ -897,6 +898,15 @@ private fun CustomerEditorDialog(existing: Customer?, currency: String, onDismis
                         modifier = Modifier.weight(1f)
                     )
                 }
+                Text(
+                    if (isSwahili) {
+                        "Deni la mwanzo ni kiasi ambacho mteja alikua anadaiwa kabla ya kutumia mfumo. Linahesabiwa ndani ya kikomo cha mkopo."
+                    } else {
+                        "Opening debt is what the customer owed before using the system. It counts toward the credit limit."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         },
         confirmButton = {

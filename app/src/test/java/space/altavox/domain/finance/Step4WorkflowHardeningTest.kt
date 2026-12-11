@@ -54,6 +54,21 @@ class Step4WorkflowHardeningTest {
     }
 
     @Test
+    fun `opening receivable consumes credit limit before new credit sale`() {
+        val assessment = CreditControlEngine.assessCheckoutCredit(
+            customerId = "cust_legacy",
+            creditLimitMinor = 10_000L,
+            outstandingMinor = 10_000L,
+            newCreditChargeMinor = 1L,
+            customerOpenSales = emptyList()
+        )
+
+        assertEquals(0L, assessment.remainingLimitMinor)
+        assertEquals(1L, assessment.limitExceededByMinor)
+        assertTrue(assessment.requiresManagerOverride)
+    }
+
+    @Test
     fun `planPartialGrn splits multi-batch receiving and blocks FAILED QC`() {
         val initialItems = listOf(
             mapOf("productId" to "p1", "productName" to "Sugar", "orderedQty" to 20L, "receivedQty" to 0L, "unitCostMinor" to 3_000L),
