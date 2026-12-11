@@ -484,8 +484,17 @@ fun CustomerStatementDialog(
     var customRateStr by remember { mutableStateOf("") }
 
     data class StatementRow(val timeMs: Long, val label: String, val deltaMinor: Long, val runningMinor: Long)
-    val ledgerRows = remember(customer.id, custSales, custPayments) {
+    val ledgerRows = remember(customer.id, customer.openingBalanceMinor, custSales, custPayments, isSwahili) {
         val raw = mutableListOf<Triple<Long, String, Long>>()
+        if (customer.openingBalanceMinor > 0L) {
+            raw.add(
+                Triple(
+                    Long.MIN_VALUE,
+                    if (isSwahili) "Deni la mwanzo (kabla ya mfumo)" else "Opening debt (before system)",
+                    customer.openingBalanceMinor
+                )
+            )
+        }
         custSales.forEach { s ->
             raw.add(Triple(s.createdAt?.toDate()?.time ?: 0L, "Inv ${s.receiptNumber} (${s.paymentSummary})", s.totalMinor - s.paidMinor))
         }
@@ -493,7 +502,7 @@ fun CustomerStatementDialog(
             raw.add(Triple(pp.createdAt?.toDate()?.time ?: 0L, "Pay-In ${pp.receiptNumber} (${pp.method})", -pp.amountMinor))
         }
         raw.sortBy { it.first }
-        var running = customer.openingBalanceMinor
+        var running = 0L
         raw.map { (ts, lbl, delta) ->
             running += delta
             StatementRow(ts, lbl, delta, running)

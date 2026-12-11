@@ -562,6 +562,8 @@ service cloud.firestore {
              data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
              data.priceTier in ['RETAIL', 'WHOLESALE'] &&
              data.creditLimitMinor is int && data.creditLimitMinor >= 0 &&
+             (!('openingBalanceMinor' in data) || (data.openingBalanceMinor is int && data.openingBalanceMinor >= 0)) &&
+             (!('openingBalanceType' in data) || data.openingBalanceType == 'RECEIVABLE') &&
              data.outstandingBalanceMinor is int && data.outstandingBalanceMinor >= 0 &&
              data.loyaltyPoints is int && data.loyaltyPoints >= 0 &&
   (!('visitCount' in data) || (data.visitCount is int && data.visitCount >= 0)) &&

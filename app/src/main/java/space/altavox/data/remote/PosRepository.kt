@@ -5392,6 +5392,8 @@ class PosRepository(
                         "email" to customer.email.take(150),
                         "category" to customer.category.ifBlank { "Retail" }.take(60),
                         "priceTier" to customer.priceTier,
+                        "openingBalanceMinor" to customer.openingBalanceMinor.coerceAtLeast(0L),
+                        "openingBalanceType" to customer.openingBalanceType,
                         "creditLimitMinor" to customer.creditLimitMinor.coerceAtLeast(0L),
                         "outstandingBalanceMinor" to customer.outstandingBalanceMinor.coerceAtLeast(0L),
                         "loyaltyPoints" to customer.loyaltyPoints.coerceAtLeast(0L),
