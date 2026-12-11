@@ -36,4 +36,6 @@
     <string name="scan_checkout_title">Scan &amp; Sell</string>
     <string name="scan_checkout_subtitle">Live ML Kit Barcode Scanning • Auto-adds to transaction</string>
     <string name="scan_checkout_empty_cart">Point the camera at any product barcode to add it straight to this transaction.</string>
+    <string name="startup_intro_skip">Skip</string>
+    <string name="startup_intro_video_desc">Universal POS startup animation</string>
 </resources>

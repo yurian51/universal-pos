@@ -10,6 +10,9 @@ import android.net.NetworkRequest
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +23,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -32,6 +37,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -51,7 +57,9 @@ import space.altavox.data.security.PosLocalPreferences
 import space.altavox.data.security.PosPreferencesStore
 import space.altavox.domain.model.AppBrand
 import space.altavox.ui.PosViewModel
+import space.altavox.ui.StartupRecoveryCategory
 import space.altavox.ui.WorkspaceStartupPhase
+import space.altavox.ui.classifyStartupRecovery
 import space.altavox.ui.resolveWorkspaceStartupPhase
 import space.altavox.ui.auth.AppCheckCoordinator
 import space.altavox.ui.auth.AuthScreen
@@ -60,6 +68,7 @@ import space.altavox.ui.auth.AuthViewModel
 import space.altavox.ui.auth.configureAppCheck
 import space.altavox.ui.navigation.PosAppScaffold
 import space.altavox.ui.screens.BusinessSetupScreen
+import space.altavox.ui.components.StartupIntroVideoOverlay
 import space.altavox.ui.components.WorkspaceLoadingScreen
 import space.altavox.ui.theme.LocalPosColors
 import space.altavox.ui.theme.UniversalPosTheme
@@ -103,24 +112,36 @@ class MainActivity : ComponentActivity() {
             val prefs by prefsStore.preferencesFlow.collectAsStateWithLifecycle(initialValue = PosLocalPreferences())
             val systemDark = isSystemInDarkTheme()
             val isDarkTheme = prefs.darkTheme ?: systemDark
+            var showStartupIntro by rememberSaveable { mutableStateOf(true) }
 
             UniversalPosTheme(darkTheme = isDarkTheme) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    AppNavigation(
-                        isDarkTheme = isDarkTheme,
-                        prefs = prefs,
-                        prefsStore = prefsStore,
-                        onWarmWorkspaceServices = {
-                            lazyPosRepository.get()
-                            lazyFirestoreExportService.get()
-                        },
-                        onToggleDarkTheme = {
-                            scope.launch { prefsStore.setDarkTheme(!isDarkTheme) }
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        AppNavigation(
+                            isDarkTheme = isDarkTheme,
+                            prefs = prefs,
+                            prefsStore = prefsStore,
+                            onWarmWorkspaceServices = {
+                                lazyPosRepository.get()
+                                lazyFirestoreExportService.get()
+                            },
+                            onToggleDarkTheme = {
+                                scope.launch { prefsStore.setDarkTheme(!isDarkTheme) }
+                            }
+                        )
+                        AnimatedVisibility(
+                            visible = showStartupIntro,
+                            exit = fadeOut(animationSpec = tween(durationMillis = 380))
+                        ) {
+                            StartupIntroVideoOverlay(
+                                isSwahili = prefs.preferredLanguage == "sw",
+                                onFinished = { showStartupIntro = false }
+                            )
                         }
-                    )
+                    }
                 }
             }
         }
@@ -237,8 +258,11 @@ fun AppNavigation(
                         WorkspaceLoadingScreen(isSwahili = uiState.language == "sw")
                     }
                     startupPhase is WorkspaceStartupPhase.Recovery -> {
+                        val isSwahili = uiState.language.ifBlank { prefs.preferredLanguage } == "sw"
                         BootstrapRecoveryScreen(
-                            errorMessage = startupPhase.errorMessage ?: "Workspace setup did not finish. Check internet access and retry.",
+                            errorMessage = startupPhase.errorMessage,
+                            hasActiveBusinessId = hasActiveBusinessId,
+                            isSwahili = isSwahili,
                             onRetry = { viewModel.retryWorkspaceBootstrap() },
                             onSignOut = {
                                 authViewModel.signOut(credentialManager = CredentialManager.create(context))
@@ -320,11 +344,30 @@ private fun SessionCheckPlaceholder() {
 
 @Composable
 private fun BootstrapRecoveryScreen(
-    errorMessage: String,
+    errorMessage: String?,
+    hasActiveBusinessId: Boolean,
+    isSwahili: Boolean,
     onRetry: () -> Unit,
     onSignOut: () -> Unit
 ) {
     val posColors = LocalPosColors.current
+    val guidance = remember(errorMessage, hasActiveBusinessId, isSwahili) {
+        classifyStartupRecovery(
+            errorMessage = errorMessage,
+            hasActiveBusinessId = hasActiveBusinessId,
+            isSwahili = isSwahili
+        )
+    }
+    val badgeColor = when (guidance.category) {
+        StartupRecoveryCategory.NETWORK_OR_TIMEOUT,
+        StartupRecoveryCategory.WORKSPACE_MISSING -> posColors.warningContainer
+        else -> MaterialTheme.colorScheme.errorContainer
+    }
+    val badgeTextColor = when (guidance.category) {
+        StartupRecoveryCategory.NETWORK_OR_TIMEOUT,
+        StartupRecoveryCategory.WORKSPACE_MISSING -> posColors.warning
+        else -> MaterialTheme.colorScheme.onErrorContainer
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -342,33 +385,62 @@ private fun BootstrapRecoveryScreen(
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold
             )
+            Surface(
+                color = badgeColor,
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier.testTag("bootstrap_recovery_category_badge")
+            ) {
+                Text(
+                    text = guidance.badgeLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = badgeTextColor,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
             Text(
-                text = "Workspace Initialization Needed",
+                text = guidance.title,
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.error,
                 fontWeight = FontWeight.SemiBold
             )
             Text(
-                text = errorMessage,
+                text = guidance.description,
                 style = MaterialTheme.typography.bodyMedium,
                 color = posColors.mutedText
             )
+            guidance.technicalDetail?.let { detail ->
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = detail,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = posColors.mutedText,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
             Spacer(Modifier.height(8.dp))
             Button(
                 onClick = onRetry,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
                     .testTag("bootstrap_retry_button")
             ) {
-                Text("Retry Workspace Setup")
+                Text(if (isSwahili) "Jaribu Tena Kuanzisha Kazi" else "Retry Workspace Setup")
             }
             OutlinedButton(
                 onClick = onSignOut,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
                     .testTag("bootstrap_sign_out_button")
             ) {
-                Text("Sign Out")
+                Text(if (isSwahili) "Ondoka Kwenye Akaunti" else "Sign Out")
             }
         }
     }

@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenuItem
@@ -24,6 +26,7 @@ import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -31,14 +34,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import space.altavox.data.local.PaperProductEntity
 import space.altavox.data.local.ServiceOrderEntity
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.model.Product
+import space.altavox.domain.paper.PaperCalculationEngine
+import space.altavox.domain.paper.PrintSides
+import space.altavox.ui.theme.LocalPosColors
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -79,6 +87,8 @@ fun ServiceOrdersScreen(
     var deposit by remember { mutableStateOf("0") }
     var orderSearchQuery by remember { mutableStateOf("") }
     var orderStatusFilter by remember { mutableStateOf("ALL") }
+    var pendingPaperOrder by remember { mutableStateOf<ServiceOrderEntity?>(null) }
+    val posColors = LocalPosColors.current
     val showPrintSpecifications = selectedService?.let { requiresPrintSpecifications(it.category) } == true
     val parsedQuantity = quantity.toLongOrNull()
     val quotedAmountMinor = MoneyFormatter.parseInputToMinor(quote, currency)
@@ -303,9 +313,34 @@ fun ServiceOrdersScreen(
         visibleOrders.forEach { order ->
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text("${order.orderNumber} • ${order.serviceName}", style = MaterialTheme.typography.titleMedium)
-                    Text("${order.customerName} • ${order.customerPhone}")
                     val printOrder = requiresPrintSpecifications(order.serviceCategory)
+                    val (statusBg, statusFg) = when (order.status) {
+                        "DELIVERED" -> posColors.successContainer to posColors.success
+                        "READY" -> posColors.accentBlueContainer to posColors.accentBlue
+                        "CANCELLED" -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
+                        else -> posColors.warningContainer to posColors.warning
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "${order.orderNumber} • ${order.serviceName}",
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Surface(color = statusBg, shape = RoundedCornerShape(999.dp)) {
+                            Text(
+                                text = serviceStatusLabel(order.status, printOrder),
+                                color = statusFg,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    Text("${order.customerName} • ${order.customerPhone}")
                     Text(
                         if (printOrder) {
                             "${order.quantity} ${order.unit} • ${order.paperSize} • ${order.colourMode}"
@@ -313,8 +348,18 @@ fun ServiceOrdersScreen(
                             "${order.quantity} ${order.unit} • ${order.serviceCategory}"
                         }
                     )
-                    Text("Due: ${order.dueDateIso.ifBlank { "Not set" }} • Status: ${serviceStatusLabel(order.status, printOrder)}")
-                    Text("Quote: ${MoneyFormatter.format(order.quotedAmountMinor, currency)} • Balance: ${MoneyFormatter.format(order.balanceAmountMinor, currency)}")
+                    Text(
+                        "Due: ${order.dueDateIso.ifBlank { "Not set" }}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = posColors.mutedText
+                    )
+                    Text(
+                        "Quote: ${MoneyFormatter.format(order.quotedAmountMinor, currency)} • " +
+                            "Deposit: ${MoneyFormatter.format(order.depositAmountMinor, currency)} • " +
+                            "Balance: ${MoneyFormatter.format(order.balanceAmountMinor, currency)}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium
+                    )
                     val next = when (order.status) {
                         "RECEIVED" -> "DESIGN"
                         "DESIGN" -> "APPROVED"
@@ -340,14 +385,9 @@ fun ServiceOrdersScreen(
                                 Text("Pay in POS")
                             }
                         }
-                        if (printOrder && paperProducts.isNotEmpty()) {
+                        if (printOrder && paperProducts.isNotEmpty() && !order.status.equals("CANCELLED", ignoreCase = true)) {
                             OutlinedButton(
-                                onClick = {
-                                    val preferred = paperProducts.firstOrNull {
-                                        it.paperSize.equals(order.paperSize, ignoreCase = true)
-                                    } ?: paperProducts.first()
-                                    onRecordOrderPaper(order, preferred.id, 0L, null)
-                                },
+                                onClick = { pendingPaperOrder = order },
                                 modifier = Modifier.testTag("service_order_deduct_paper_${order.id}")
                             ) {
                                 Text("Deduct Paper")
@@ -362,6 +402,121 @@ fun ServiceOrdersScreen(
         }
         Spacer(Modifier.height(20.dp))
     }
+
+    pendingPaperOrder?.let { order ->
+        ServiceOrderPaperDeductionDialog(
+            order = order,
+            paperProducts = paperProducts,
+            onDismiss = { pendingPaperOrder = null },
+            onConfirm = { productId, wastedSheets, confirmedSheets ->
+                onRecordOrderPaper(order, productId, wastedSheets, confirmedSheets)
+                pendingPaperOrder = null
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ServiceOrderPaperDeductionDialog(
+    order: ServiceOrderEntity,
+    paperProducts: List<PaperProductEntity>,
+    onDismiss: () -> Unit,
+    onConfirm: (productId: String, wastedSheets: Long, confirmedSheets: Long?) -> Unit
+) {
+    val activePaperProducts = remember(paperProducts) { paperProducts.filter { it.isActive }.ifEmpty { paperProducts } }
+    var selectedPaper by remember(order.id, activePaperProducts) {
+        mutableStateOf(suggestPaperProductForServiceOrder(order, activePaperProducts))
+    }
+    var paperDropdownExpanded by remember { mutableStateOf(false) }
+    var wastedText by remember(order.id) { mutableStateOf("0") }
+    var confirmedText by remember(order.id) { mutableStateOf("") }
+
+    val parsedWasted = wastedText.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+    val parsedConfirmed = confirmedText.trim().takeIf { it.isNotEmpty() }?.toLongOrNull()
+    val estimatedSheets = remember(order, parsedWasted) {
+        estimateServiceOrderSheets(order, parsedWasted)
+    }
+    val isConfirmedValid = confirmedText.isBlank() || (parsedConfirmed != null && parsedConfirmed > 0L)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Deduct Paper • ${order.orderNumber}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "${order.serviceName} (${order.pageCount.coerceAtLeast(1L)} pg × ${order.copyCount.coerceAtLeast(1L)} copies • ${order.printSides})",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                ExposedDropdownMenuBox(
+                    expanded = paperDropdownExpanded,
+                    onExpandedChange = { paperDropdownExpanded = it }
+                ) {
+                    OutlinedTextField(
+                        value = selectedPaper?.let { "${it.name} (${it.paperSize} ${it.gsmWeight}gsm)" }.orEmpty(),
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("Paper Stock Item") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = paperDropdownExpanded) },
+                        modifier = Modifier.fillMaxWidth().menuAnchor().testTag("service_order_paper_product_dropdown")
+                    )
+                    ExposedDropdownMenu(
+                        expanded = paperDropdownExpanded,
+                        onDismissRequest = { paperDropdownExpanded = false }
+                    ) {
+                        activePaperProducts.forEach { product ->
+                            DropdownMenuItem(
+                                text = { Text("${product.name} (${product.paperSize} ${product.gsmWeight}gsm)") },
+                                onClick = {
+                                    selectedPaper = product
+                                    paperDropdownExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = "Estimated physical sheets: $estimatedSheets",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.testTag("service_order_paper_estimate")
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = wastedText,
+                        onValueChange = { wastedText = it.filter(Char::isDigit) },
+                        label = { Text("Spoiled / Waste") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f).testTag("service_order_paper_wasted_input")
+                    )
+                    OutlinedTextField(
+                        value = confirmedText,
+                        onValueChange = { confirmedText = it.filter(Char::isDigit) },
+                        label = { Text("Override Total (Opt.)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f).testTag("service_order_paper_confirmed_input")
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = selectedPaper != null && isConfirmedValid,
+                onClick = {
+                    val chosen = selectedPaper ?: return@Button
+                    onConfirm(chosen.id, parsedWasted, parsedConfirmed)
+                },
+                modifier = Modifier.testTag("service_order_paper_confirm_button")
+            ) {
+                Text("Confirm Deduction")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
 }
 
 private fun requiresPrintSpecifications(category: String): Boolean {
@@ -416,3 +571,32 @@ internal fun filterServiceOrders(
         matchesStatus && matchesQuery
     }
 }
+
+internal fun suggestPaperProductForServiceOrder(
+    order: ServiceOrderEntity,
+    paperProducts: List<PaperProductEntity>
+): PaperProductEntity? {
+    val candidates = paperProducts.filter { it.isActive }.ifEmpty { paperProducts }
+    if (candidates.isEmpty()) return null
+    val sizeQuery = order.paperSize.trim()
+    val typeQuery = order.paperType.trim().lowercase()
+    return candidates.firstOrNull {
+        it.paperSize.equals(sizeQuery, ignoreCase = true) &&
+            typeQuery.isNotBlank() &&
+            ("${it.paperType} ${it.gsmWeight}gsm ${it.name}".lowercase().contains(typeQuery))
+    } ?: candidates.firstOrNull {
+        it.paperSize.equals(sizeQuery, ignoreCase = true)
+    } ?: candidates.first()
+}
+
+internal fun estimateServiceOrderSheets(
+    order: ServiceOrderEntity,
+    wastedSheets: Long = 0L
+): Long = PaperCalculationEngine.calculatePhysicalSheets(
+    originalPages = order.pageCount.coerceAtLeast(1L),
+    copyCount = order.copyCount.coerceAtLeast(1L),
+    printSides = PrintSides.fromRaw(order.printSides),
+    pagesPerSheet = 1,
+    wastedSheets = wastedSheets.coerceAtLeast(0L)
+).actualSheetsConsumed
+

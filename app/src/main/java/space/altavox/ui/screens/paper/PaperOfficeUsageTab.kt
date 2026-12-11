@@ -3,6 +3,8 @@ package space.altavox.ui.screens.paper
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -14,6 +16,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -30,13 +33,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import space.altavox.domain.finance.MoneyFormatter
+import space.altavox.domain.paper.DEFAULT_SHEETS_PER_REAM
 import space.altavox.domain.paper.OfficeUsageCategory
+import space.altavox.domain.paper.PaperLotStatus
+import space.altavox.domain.paper.PaperStockAccounting
+import space.altavox.domain.paper.PaperStockPurpose
 import space.altavox.ui.theme.LocalPosColors
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun PaperOfficeUsageTab(
     uiState: PaperWorkspaceUiState,
@@ -55,6 +62,9 @@ fun PaperOfficeUsageTab(
     var selectedProduct by remember(activeProducts) { mutableStateOf(activeProducts.firstOrNull()) }
     var productExpanded by remember { mutableStateOf(false) }
 
+    var selectedLotId by remember(selectedProduct?.id) { mutableStateOf("") }
+    var lotExpanded by remember { mutableStateOf(false) }
+
     var category by remember { mutableStateOf(OfficeUsageCategory.INTERNAL_OFFICE_PRINTING) }
     var categoryExpanded by remember { mutableStateOf(false) }
 
@@ -62,7 +72,27 @@ fun PaperOfficeUsageTab(
     var department by remember { mutableStateOf("Administration") }
     var reason by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
+    var statusFilter by remember { mutableStateOf("ALL") }
     val dateFmt = remember { SimpleDateFormat("dd MMM HH:mm", Locale.US) }
+
+    val openLotsForProduct = remember(uiState.lots, selectedProduct?.id) {
+        val pid = selectedProduct?.id ?: return@remember emptyList()
+        uiState.lots.filter {
+            it.productId == pid &&
+                it.remainingSheets > 0L &&
+                it.status in setOf(PaperLotStatus.AVAILABLE.name, PaperLotStatus.IN_USE.name)
+        }
+    }
+    val selectedLot = remember(openLotsForProduct, selectedLotId) {
+        openLotsForProduct.firstOrNull { it.id == selectedLotId }
+    }
+    val totalAvailableSheets = remember(openLotsForProduct) {
+        openLotsForProduct.sumOf { it.remainingSheets }
+    }
+    val sheetsPerReam = selectedProduct?.sheetsPerReam ?: DEFAULT_SHEETS_PER_REAM
+    val availabilityDisplay = remember(totalAvailableSheets, sheetsPerReam) {
+        PaperStockAccounting.quantity(totalAvailableSheets.coerceAtLeast(0L), sheetsPerReam.coerceAtLeast(1))
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Internal Office Paper Consumption", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -99,8 +129,76 @@ fun PaperOfficeUsageTab(
                                     text = { Text("${prod.name} (${prod.paperSize} ${prod.gsmWeight}gsm)") },
                                     onClick = {
                                         selectedProduct = prod
+                                        selectedLotId = ""
                                         productExpanded = false
                                     }
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        color = if (totalAvailableSheets > 0L) MaterialTheme.colorScheme.surfaceVariant else posColors.warningContainer,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("office_paper_stock_summary")
+                    ) {
+                        Text(
+                            text = if (totalAvailableSheets > 0L) {
+                                "Available stock: ${availabilityDisplay.label} across ${openLotsForProduct.size} open lot(s)"
+                            } else {
+                                "No open paper lots remaining for ${selectedProduct?.name ?: "selected product"}."
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (totalAvailableSheets > 0L) posColors.mutedText else posColors.warning,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                        )
+                    }
+
+                    if (openLotsForProduct.isNotEmpty()) {
+                        val lotDisplay = selectedLot?.let {
+                            "${it.lotNumber} (${it.remainingSheets} sh • ${PaperStockPurpose.fromRaw(it.stockPurpose).label})"
+                        } ?: "Auto (Workspace Allocation Policy)"
+                        ExposedDropdownMenuBox(expanded = lotExpanded, onExpandedChange = { lotExpanded = it }) {
+                            OutlinedTextField(
+                                value = lotDisplay,
+                                onValueChange = {},
+                                readOnly = true,
+                                label = { Text("Source Lot") },
+                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = lotExpanded) },
+                                modifier = Modifier.fillMaxWidth().menuAnchor().testTag("office_paper_lot_dropdown")
+                            )
+                            ExposedDropdownMenu(expanded = lotExpanded, onDismissRequest = { lotExpanded = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("Auto (Workspace Allocation Policy)") },
+                                    onClick = {
+                                        selectedLotId = ""
+                                        lotExpanded = false
+                                    }
+                                )
+                                openLotsForProduct.forEach { lot ->
+                                    val purpose = PaperStockPurpose.fromRaw(lot.stockPurpose)
+                                    DropdownMenuItem(
+                                        text = { Text("${lot.lotNumber} • ${lot.remainingSheets} sheets • ${purpose.label}") },
+                                        onClick = {
+                                            selectedLotId = lot.id
+                                            lotExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        if (selectedLot != null && PaperStockPurpose.fromRaw(selectedLot.stockPurpose) == PaperStockPurpose.SALE_STOCK) {
+                            Surface(
+                                color = posColors.warningContainer,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.fillMaxWidth().testTag("office_paper_sale_stock_warning")
+                            ) {
+                                Text(
+                                    "Warning: Lot ${selectedLot.lotNumber} is marked For Sale. Consider selecting an Internal Business Use lot instead.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = posColors.warning,
+                                    modifier = Modifier.padding(9.dp)
                                 )
                             }
                         }
@@ -159,8 +257,23 @@ fun PaperOfficeUsageTab(
                     )
 
                     val parsedSheets = sheetsText.toLongOrNull() ?: 0L
+                    val lotLimit = selectedLot?.remainingSheets ?: totalAvailableSheets
+                    val exceedsAvailable = parsedSheets > 0L && parsedSheets > lotLimit
+                    if (exceedsAvailable) {
+                        Text(
+                            text = if (selectedLot != null) {
+                                "Requested $parsedSheets sheets exceeds lot ${selectedLot.lotNumber} ($lotLimit sheets available)."
+                            } else {
+                                "Requested $parsedSheets sheets exceeds available stock ($lotLimit sheets)."
+                            },
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.testTag("office_paper_insufficient_stock_error")
+                        )
+                    }
+
                     Button(
-                        enabled = !uiState.isBusy && selectedProduct != null && parsedSheets > 0L && reason.isNotBlank(),
+                        enabled = !uiState.isBusy && selectedProduct != null && parsedSheets > 0L && !exceedsAvailable && reason.isNotBlank(),
                         onClick = {
                             val prod = selectedProduct ?: return@Button
                             viewModel.recordOfficeUsage(
@@ -174,7 +287,7 @@ fun PaperOfficeUsageTab(
                                 employeeName = actorName,
                                 reason = reason,
                                 notes = notes,
-                                specificLotId = "",
+                                specificLotId = selectedLotId,
                                 canApproveDirectly = canApproveOfficeUsage
                             ) {
                                 reason = ""
@@ -189,12 +302,35 @@ fun PaperOfficeUsageTab(
             }
         }
 
-        Text("Office Consumption Log (${uiState.officeUsages.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        val filteredUsages = remember(uiState.officeUsages, statusFilter) {
+            when (statusFilter) {
+                "PENDING_APPROVAL" -> uiState.officeUsages.filter { it.approvalStatus == "PENDING_APPROVAL" }
+                "APPROVED" -> uiState.officeUsages.filter { it.approvalStatus == "APPROVED" }
+                else -> uiState.officeUsages
+            }
+        }
+
+        Text("Office Consumption Log (${filteredUsages.size} of ${uiState.officeUsages.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("ALL" to "All", "PENDING_APPROVAL" to "Pending", "APPROVED" to "Approved").forEach { (key, label) ->
+                FilterChip(
+                    selected = statusFilter == key,
+                    onClick = { statusFilter = key },
+                    label = { Text(label) },
+                    modifier = Modifier.testTag("office_usage_filter_$key")
+                )
+            }
+        }
+
         val productMap = uiState.products.associateBy { it.id }
-        if (uiState.officeUsages.isEmpty()) {
-            Text("No internal office usage logged yet.", color = posColors.mutedText, style = MaterialTheme.typography.bodySmall)
+        if (filteredUsages.isEmpty()) {
+            Text(
+                if (uiState.officeUsages.isEmpty()) "No internal office usage logged yet." else "No office usage entries match this filter.",
+                color = posColors.mutedText,
+                style = MaterialTheme.typography.bodySmall
+            )
         } else {
-            uiState.officeUsages.take(40).forEach { entry ->
+            filteredUsages.take(40).forEach { entry ->
                 Card(shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, posColors.border), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -232,3 +368,4 @@ fun PaperOfficeUsageTab(
         }
     }
 }
+

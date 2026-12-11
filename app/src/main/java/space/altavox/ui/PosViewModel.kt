@@ -656,7 +656,13 @@ class PosViewModel @AssistedInject constructor(
                 if (outcome.deduplicated) {
                     notify("Paper already deducted for order ${order.orderNumber}")
                 } else {
-                    notify("Deducted ${outcome.consumption.actualSheetsConsumed} sheets for ${order.orderNumber}")
+                    val base = "Deducted ${outcome.consumption.actualSheetsConsumed} sheets for ${order.orderNumber}."
+                    val notice = outcome.purposeNotice
+                    if (notice != null && notice.warnsSaleStockUsed) {
+                        notify("$base Note: ${notice.saleStockSheets} sheet(s) came from For Sale stock.")
+                    } else {
+                        notify(base)
+                    }
                 }
             }.onFailure { err ->
                 notify(err.message ?: "Failed to deduct paper for ${order.orderNumber}")

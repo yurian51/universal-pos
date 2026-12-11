@@ -59,4 +59,63 @@ class WorkspaceStartupPhaseTest {
         )
         assertEquals(WorkspaceStartupPhase.Ready, phase)
     }
+
+    @Test
+    fun classifyStartupRecoveryDetectsNetworkTimeoutAndCleansPrefix() {
+        val guidance = classifyStartupRecovery(
+            errorMessage = "java.net.SocketTimeoutException: Connect timeout waiting for Firestore",
+            hasActiveBusinessId = true,
+            isSwahili = false,
+        )
+        assertEquals(StartupRecoveryCategory.NETWORK_OR_TIMEOUT, guidance.category)
+        assertEquals("Connection Issue", guidance.badgeLabel)
+        assertEquals("Connect timeout waiting for Firestore", guidance.technicalDetail)
+    }
+
+    @Test
+    fun classifyStartupRecoveryDetectsPermissionInSwahili() {
+        val guidance = classifyStartupRecovery(
+            errorMessage = "PERMISSION_DENIED: Missing or insufficient permissions",
+            hasActiveBusinessId = true,
+            isSwahili = true,
+        )
+        assertEquals(StartupRecoveryCategory.AUTH_OR_PERMISSION, guidance.category)
+        assertEquals("Ruhusa / Akaunti", guidance.badgeLabel)
+        assertEquals("Uthibitisho wa Akaunti Unahitajika", guidance.title)
+    }
+
+    @Test
+    fun classifyStartupRecoveryDetectsMissingBusinessProfile() {
+        val guidance = classifyStartupRecovery(
+            errorMessage = null,
+            hasActiveBusinessId = false,
+            isSwahili = false,
+        )
+        assertEquals(StartupRecoveryCategory.WORKSPACE_MISSING, guidance.category)
+        assertEquals("Workspace Setup", guidance.badgeLabel)
+        assertEquals(null, guidance.technicalDetail)
+    }
+
+    @Test
+    fun classifyStartupRecoveryDetectsStorageAndConfigErrors() {
+        val guidance = classifyStartupRecovery(
+            errorMessage = "SQLiteException: Room database migration failed",
+            hasActiveBusinessId = true,
+            isSwahili = false,
+        )
+        assertEquals(StartupRecoveryCategory.CONFIGURATION_OR_STORAGE, guidance.category)
+        assertEquals("Storage & Config", guidance.badgeLabel)
+    }
+
+    @Test
+    fun classifyStartupRecoveryFallsBackToUnknownForUnrecognizedErrors() {
+        val guidance = classifyStartupRecovery(
+            errorMessage = "Unexpected state invariant",
+            hasActiveBusinessId = true,
+            isSwahili = true,
+        )
+        assertEquals(StartupRecoveryCategory.UNKNOWN, guidance.category)
+        assertEquals("Kosa Lisilotarajiwa", guidance.badgeLabel)
+    }
 }
+
