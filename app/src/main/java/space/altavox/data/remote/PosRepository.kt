@@ -1048,6 +1048,88 @@ class PosRepository(
         )
     }
 
+    fun observePlatformReleases(): Flow<List<AppReleaseInfo>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("platform_releases")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(AppReleaseInfo::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    if (error.isFirestorePermissionDenied()) {
+                        emit(emptyList())
+                    } else {
+                        val exceptionToLog = firestoreError ?: (error as? Exception)
+                        if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                            handleFirestoreError(exceptionToLog, OperationType.LIST, "platform_releases")
+                        }
+                        throw error
+                    }
+                }
+        )
+    }
+
+    suspend fun publishPlatformRelease(
+        platformId: String,
+        latestVersionCode: Long,
+        latestVersionName: String,
+        minSupportedVersionCode: Long,
+        releaseChannel: String,
+        releaseNotes: String,
+        downloadUrl: String,
+        playStoreUrl: String
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            if (!resolvePlatformAdminUser(forceRefresh = true)) {
+                return Result.failure(SecurityException("Verified platform administrator access is required."))
+            }
+            val cleanPlatform = platformId.trim().lowercase(java.util.Locale.ROOT)
+            require(cleanPlatform in setOf("android", "desktop", "web")) { "Platform must be android, desktop, or web." }
+            require(latestVersionCode in 1L..100_000_000L) { "Version code must be between 1 and 100,000,000." }
+            val cleanVersionName = latestVersionName.trim()
+            require(cleanVersionName.length in 1..64) { "Version name is required (max 64 chars)." }
+            val cleanMinSupported = minSupportedVersionCode.coerceIn(1L, 100_000_000L)
+            val cleanChannel = releaseChannel.trim()
+            require(cleanChannel.length in 2..32) { "Release channel must be 2-32 chars." }
+            val cleanNotes = releaseNotes.trim().take(1000)
+            val cleanDownloadUrl = downloadUrl.trim()
+            val cleanPlayUrl = playStoreUrl.trim()
+            require(cleanDownloadUrl.isEmpty() || (cleanDownloadUrl.startsWith("https://") && cleanDownloadUrl.length <= 512)) {
+                "Download URL must start with https://"
+            }
+            require(cleanPlayUrl.isEmpty() || (cleanPlayUrl.startsWith("https://") && cleanPlayUrl.length <= 512)) {
+                "Play Store URL must start with https://"
+            }
+            val publisher = (auth.currentUser?.email ?: uid).take(100)
+            db.collection("platform_releases").document(cleanPlatform).set(
+                mapOf(
+                    "platform" to cleanPlatform,
+                    "latestVersionCode" to latestVersionCode,
+                    "latestVersionName" to cleanVersionName,
+                    "minSupportedVersionCode" to cleanMinSupported,
+                    "releaseChannel" to cleanChannel,
+                    "releaseNotes" to cleanNotes,
+                    "downloadUrl" to cleanDownloadUrl,
+                    "playStoreUrl" to cleanPlayUrl,
+                    "publishedBy" to publisher,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "platform_releases/$platformId")
+            Result.failure(e)
+        }
+    }
+
     fun observeBranches(businessId: String): Flow<List<Branch>> {
         val path = "businesses/$businessId/branches"
         return safeCollectionFlow(path) { uid ->

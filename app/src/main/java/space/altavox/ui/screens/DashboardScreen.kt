@@ -102,11 +102,13 @@ import space.altavox.domain.engines.TreasuryAndRunwayEngine
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.model.ReplenishmentRecommendation
 import space.altavox.domain.model.Sale
+import space.altavox.domain.model.SubscriptionPlanCatalog
 import space.altavox.ui.DailyChartPoint
 import space.altavox.ui.EngineUiState
 import space.altavox.ui.PosUiState
 import space.altavox.ui.BusinessSuiteUiState
 import space.altavox.ui.components.BusinessLogoBadge
+import space.altavox.ui.components.SubscriptionTierPill
 import space.altavox.ui.screens.engines.RadialGoalArcGauge
 import space.altavox.ui.theme.JetBrainsMonoFamily
 import space.altavox.ui.theme.LocalPosColors
@@ -245,14 +247,25 @@ fun DashboardScreen(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                Text(
-                                    text = state.activeBusiness?.name ?: "Universal POS",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = state.activeBusiness?.name ?: "Universal POS",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    SubscriptionTierPill(
+                                        tierCode = SubscriptionPlanCatalog.tierOf(state.activeBusiness),
+                                        onClick = { onNavigateRoute("SETTINGS:PLAN") },
+                                        modifier = Modifier.testTag("dashboard_tier_badge")
+                                    )
+                                }
                                 Text(
                                     text = "${state.activeBranch?.name ?: "Main Branch"} · $currency",
                                     style = MaterialTheme.typography.labelMedium,

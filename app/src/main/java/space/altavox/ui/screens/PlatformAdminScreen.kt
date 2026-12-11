@@ -19,19 +19,25 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Analytics
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -42,9 +48,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -164,11 +170,20 @@ fun PlatformAdminScreen(
         }
     }
 
+    val activeTenantCount = remember(state.businesses) {
+        state.businesses.count { !it.isSuspended }
+    }
+    val suspendedTenantCount = remember(state.businesses) {
+        state.businesses.count { it.isSuspended }
+    }
+    val setupDoneCount = remember(state.businesses) {
+        state.businesses.count { it.initialSetupComplete }
+    }
     val publishedCount = remember(state.globalAnnouncements) {
         state.globalAnnouncements.count { it.status == "PUBLISHED" }
     }
-    val currenciesCount = remember(state.businesses) {
-        state.businesses.map { it.currency.ifBlank { "TZS" } }.distinct().size
+    val countriesCount = remember(state.businesses) {
+        state.businesses.map { it.country.trim() }.filter { it.isNotBlank() }.distinctBy { it.lowercase() }.size
     }
     val enterpriseCount = remember(state.businesses) {
         state.businesses.count { it.subscriptionTier == "ENTERPRISE" }
@@ -255,8 +270,18 @@ fun PlatformAdminScreen(
                                 modifier = Modifier.testTag("admin_metric_tenants")
                             )
                             AdminMetricPill(
-                                label = if (isSw) "Sarafu" else "Currencies",
-                                value = "$currenciesCount"
+                                label = if (isSw) "Hai" else "Active",
+                                value = "$activeTenantCount",
+                                modifier = Modifier.testTag("admin_metric_active_tenants")
+                            )
+                            AdminMetricPill(
+                                label = if (isSw) "Zimesimamishwa" else "Suspended",
+                                value = "$suspendedTenantCount",
+                                modifier = Modifier.testTag("admin_metric_suspended_tenants")
+                            )
+                            AdminMetricPill(
+                                label = if (isSw) "Nchi" else "Countries",
+                                value = "$countriesCount"
                             )
                             AdminMetricPill(
                                 label = "Enterprise",
@@ -264,9 +289,18 @@ fun PlatformAdminScreen(
                                 modifier = Modifier.testTag("admin_metric_enterprise")
                             )
                             AdminMetricPill(
-                                label = if (isSw) "Matangazo Hai" else "Live Broadcasts",
+                                label = if (isSw) "Setup Tayari" else "Setup Done",
+                                value = "$setupDoneCount/${state.businesses.size}"
+                            )
+                            AdminMetricPill(
+                                label = if (isSw) "Matangazo Hai" else "Broadcasts",
                                 value = "$publishedCount",
                                 modifier = Modifier.testTag("admin_metric_broadcasts")
+                            )
+                            AdminMetricPill(
+                                label = if (isSw) "Matoleo" else "Releases",
+                                value = "${state.platformReleases.size}",
+                                modifier = Modifier.testTag("admin_metric_releases")
                             )
                             if (state.isInspectingExternalTenant) {
                                 OutlinedButton(
@@ -328,7 +362,7 @@ fun PlatformAdminScreen(
         }
 
         item {
-            TabRow(selectedTabIndex = selectedTab) {
+            ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 8.dp) {
                 Tab(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
@@ -344,12 +378,18 @@ fun PlatformAdminScreen(
                 Tab(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
-                    text = { Text(if (isSw) "Usalama" else "Security") },
-                    modifier = Modifier.testTag("admin_tab_security")
+                    text = { Text(if (isSw) "Matoleo (${state.platformReleases.size})" else "Releases (${state.platformReleases.size})") },
+                    modifier = Modifier.testTag("admin_tab_releases")
                 )
                 Tab(
                     selected = selectedTab == 3,
                     onClick = { selectedTab = 3 },
+                    text = { Text(if (isSw) "Usalama" else "Security") },
+                    modifier = Modifier.testTag("admin_tab_security")
+                )
+                Tab(
+                    selected = selectedTab == 4,
+                    onClick = { selectedTab = 4 },
                     text = { Text("AI Copilot") },
                     modifier = Modifier.testTag("admin_tab_ai_copilot")
                 )
@@ -358,6 +398,11 @@ fun PlatformAdminScreen(
 
         when (selectedTab) {
             0 -> {
+                if (state.businesses.isNotEmpty()) {
+                    item {
+                        ModuleAdoptionStrip(businesses = state.businesses, isSw = isSw)
+                    }
+                }
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
@@ -469,6 +514,7 @@ fun PlatformAdminScreen(
                             isSw = isSw,
                             onInspect = { viewModel.inspectTenantDiagnostics(biz.id) },
                             onManageEntitlements = { managingEntitlementBiz = biz },
+                            onToggleSuspension = { viewModel.quickToggleTenantSuspension(biz) },
                             onSwitchInto = {
                                 viewModel.switchBusiness(biz.id)
                                 onOpenWorkspaceDashboard()
@@ -599,7 +645,28 @@ fun PlatformAdminScreen(
                 }
             }
 
-            3 -> {
+            2 -> {
+                item {
+                    PlatformReleasesSection(
+                        releases = state.platformReleases,
+                        isSw = isSw,
+                        onPublishRelease = { platformId, latestCode, latestName, minCode, channel, notes, downloadUrl, playStoreUrl ->
+                            viewModel.publishPlatformRelease(
+                                platformId = platformId,
+                                latestVersionCode = latestCode,
+                                latestVersionName = latestName,
+                                minSupportedVersionCode = minCode,
+                                releaseChannel = channel,
+                                releaseNotes = notes,
+                                downloadUrl = downloadUrl,
+                                playStoreUrl = playStoreUrl
+                            )
+                        }
+                    )
+                }
+            }
+
+            4 -> {
                 item {
                     PlatformAdminCopilotSection(
                         isSw = isSw,
@@ -696,6 +763,60 @@ private fun AdminMetricPill(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+private fun ModuleAdoptionStrip(
+    businesses: List<Business>,
+    isSw: Boolean
+) {
+    val adoptionCounts = remember(businesses) {
+        listOf(
+            "HR" to businesses.count { it.enableHrPayroll },
+            "Assets" to businesses.count { it.enableAssets },
+            "Fleet" to businesses.count { it.enableFleet },
+            "Projects" to businesses.count { it.enableProjects },
+            "QC" to businesses.count { it.enableQuality },
+            "BOM" to businesses.count { it.enableManufacturingBom },
+            "Restaurant" to businesses.count { it.enableRestaurantModule },
+            "Pharmacy" to businesses.count { it.enablePharmacyModule },
+            "Online Store" to businesses.count { it.onlineStoreEnabled }
+        )
+    }
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+        modifier = Modifier.fillMaxWidth().testTag("admin_module_adoption_strip")
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = if (isSw) "Matumizi ya Moduli Katika Biashara" else "Platform Module Adoption",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                adoptionCounts.forEach { (label, count) ->
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (count > 0) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f) else MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Text(
+                            text = "$label: $count",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun TenantOversightCard(
     business: Business,
     isOwnWorkspace: Boolean,
@@ -705,9 +826,11 @@ private fun TenantOversightCard(
     isSw: Boolean,
     onInspect: () -> Unit,
     onManageEntitlements: () -> Unit,
+    onToggleSuspension: () -> Unit,
     onSwitchInto: () -> Unit
 ) {
     val posColors = LocalPosColors.current
+    var showDetails by remember(business.id) { mutableStateOf(false) }
     val currency = business.currency.ifBlank { "TZS" }
     val tierLabel = business.subscriptionTier.ifBlank { "STANDARD" }
     Card(
@@ -843,23 +966,95 @@ private fun TenantOversightCard(
                 }
             }
 
+            AnimatedVisibility(visible = showDetails) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth().testTag("admin_tenant_details_panel_${business.id}")
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "ID: ${business.id} · Owner: ${business.ownerId.take(12)}…",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = JetBrainsMonoFamily,
+                            color = posColors.mutedText
+                        )
+                        Text(
+                            text = listOf(
+                                if (business.initialSetupComplete) "Setup: Complete" else "Setup: Pending",
+                                "Fiscal: ${business.fiscalPeriodLabel.ifBlank { "—" }}",
+                                "Tax: ${String.format(java.util.Locale.US, "%.1f%%", business.taxRateBps / 100.0)}"
+                            ).joinToString(" · "),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        val enabledModules = listOfNotNull(
+                            if (business.enableHrPayroll) "HR" else null,
+                            if (business.enableAssets) "Assets" else null,
+                            if (business.enableFleet) "Fleet" else null,
+                            if (business.enableProjects) "Projects" else null,
+                            if (business.enableQuality) "QC" else null,
+                            if (business.enableManufacturingBom) "BOM" else null,
+                            if (business.enableRestaurantModule) "Restaurant" else null,
+                            if (business.enablePharmacyModule) "Pharmacy" else null,
+                            if (business.onlineStoreEnabled) "Online Store" else null
+                        )
+                        Text(
+                            text = if (enabledModules.isEmpty()) {
+                                if (isSw) "Moduli: Msingi pekee (POS)" else "Modules: Core POS only"
+                            } else {
+                                "${if (isSw) "Moduli" else "Modules"}: ${enabledModules.joinToString(", ")}"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (!isOwnWorkspace) {
+                            Text(
+                                text = if (isSw) {
+                                    "Ulinzi wa Faragha: Mauzo, bidhaa na ujumbe wa mteja vimefungwa kwa wanachama wa biashara hii pekee."
+                                } else {
+                                    "Tenant Privacy Isolation: Operational sales, inventory, and chat records are restricted to active workspace members."
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = posColors.mutedText
+                            )
+                        }
+                    }
+                }
+            }
+
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedButton(
-                    onClick = onInspect,
-                    enabled = !isInspecting,
-                    modifier = Modifier.minimumInteractiveComponentSize().testTag("admin_inspect_tenant_${business.id}")
-                ) {
-                    if (isInspecting) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Filled.Analytics, contentDescription = null, modifier = Modifier.size(16.dp))
+                if (isOwnWorkspace) {
+                    OutlinedButton(
+                        onClick = onInspect,
+                        enabled = !isInspecting,
+                        modifier = Modifier.minimumInteractiveComponentSize().testTag("admin_inspect_tenant_${business.id}")
+                    ) {
+                        if (isInspecting) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Filled.Analytics, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isSw) "Takwimu" else "Inspect")
                     }
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (isSw) "Takwimu" else "Inspect")
+                } else {
+                    OutlinedButton(
+                        onClick = { showDetails = !showDetails },
+                        modifier = Modifier.minimumInteractiveComponentSize().testTag("admin_details_tenant_${business.id}")
+                    ) {
+                        Icon(
+                            if (showDetails) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isSw) "Maelezo" else "Details")
+                    }
                 }
                 OutlinedButton(
                     onClick = onManageEntitlements,
@@ -867,23 +1062,47 @@ private fun TenantOversightCard(
                 ) {
                     Text(if (isSw) "Moduli" else "Tier & Modules")
                 }
-                Button(
-                    onClick = onSwitchInto,
-                    enabled = !isActiveWorkspace,
-                    modifier = Modifier.minimumInteractiveComponentSize().testTag("admin_switch_tenant_${business.id}")
-                ) {
-                    Icon(
-                        if (isActiveWorkspace) Icons.Filled.CheckCircle else Icons.Filled.OpenInNew,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        when {
-                            isActiveWorkspace -> if (isSw) "Imeunganishwa" else "Active"
-                            else -> if (isSw) "Fungua" else "Switch In"
-                        }
-                    )
+                if (isOwnWorkspace) {
+                    Button(
+                        onClick = onSwitchInto,
+                        enabled = !isActiveWorkspace,
+                        modifier = Modifier.minimumInteractiveComponentSize().testTag("admin_switch_tenant_${business.id}")
+                    ) {
+                        Icon(
+                            if (isActiveWorkspace) Icons.Filled.CheckCircle else Icons.Filled.OpenInNew,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            when {
+                                isActiveWorkspace -> if (isSw) "Imeunganishwa" else "Active"
+                                else -> if (isSw) "Fungua" else "Switch In"
+                            }
+                        )
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = onToggleSuspension,
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = if (business.isSuspended) posColors.success else posColors.danger
+                        ),
+                        modifier = Modifier.minimumInteractiveComponentSize().testTag("admin_toggle_suspend_${business.id}")
+                    ) {
+                        Icon(
+                            if (business.isSuspended) Icons.Filled.PlayArrow else Icons.Filled.Block,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            if (business.isSuspended) {
+                                if (isSw) "Washa" else "Activate"
+                            } else {
+                                if (isSw) "Simamisha" else "Suspend"
+                            }
+                        )
+                    }
                 }
             }
         }

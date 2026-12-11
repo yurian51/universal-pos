@@ -69,8 +69,7 @@ class CommandCenterUiTest {
             id = "muted_chat",
             name = "Warehouse",
             channelType = "GROUP",
-            memberUids = listOf("viewer-1", "staff-2"),
-            mutedByUids = listOf("viewer-1")
+            memberUids = listOf("viewer-1", "staff-2")
         )
         var toggledChannelId = ""
         composeRule.setContent {
@@ -84,7 +83,8 @@ class CommandCenterUiTest {
                     canChat = true,
                     onSelect = {},
                     onNewChannel = {},
-                    onToggleMute = { toggledChannelId = it.id }
+                    onToggleMute = { toggledChannelId = it.id },
+                    mutedConversationIds = setOf("muted_chat")
                 )
             }
         }

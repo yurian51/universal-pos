@@ -243,19 +243,21 @@ fun HomeTransactionsScreen(
         }
     }
 
+    val sw = state.language == "sw"
+
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             TabRow(selectedTabIndex = selectedTab) {
                 Tab(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
-                    text = { Text("Transaction Details") },
+                    text = { Text(if (sw) "Miamala" else "Transaction Details") },
                     modifier = Modifier.testTag("home_tab_transactions")
                 )
                 Tab(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    text = { Text("Party Details") },
+                    text = { Text(if (sw) "Wateja & Wauzaji" else "Party Details") },
                     modifier = Modifier.testTag("home_tab_parties")
                 )
             }
@@ -267,7 +269,7 @@ fun HomeTransactionsScreen(
             ) {
                 item {
                     QuickActionTile(
-                        label = "Add Transaction",
+                        label = if (sw) "Ongeza Muamala" else "Add Transaction",
                         icon = Icons.Filled.Add,
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -276,7 +278,7 @@ fun HomeTransactionsScreen(
                 }
                 item {
                     QuickActionTile(
-                        label = "Sale Report",
+                        label = if (sw) "Ripoti ya Mauzo" else "Sale Report",
                         icon = Icons.Filled.Assessment,
                         containerColor = MaterialTheme.colorScheme.surfaceVariant,
                         contentColor = MaterialTheme.colorScheme.onSurface,
@@ -285,16 +287,16 @@ fun HomeTransactionsScreen(
                 }
                 item {
                     QuickActionTile(
-                        label = "Tx Settings",
+                        label = if (sw) "Mipango & Mipangilio" else "Plans & Settings",
                         icon = Icons.Filled.Settings,
                         containerColor = MaterialTheme.colorScheme.surfaceVariant,
                         contentColor = MaterialTheme.colorScheme.onSurface,
                         tag = "home_quick_tx_settings"
-                    ) { onNavigateRoute("SETTINGS") }
+                    ) { onNavigateRoute("SETTINGS:PLAN") }
                 }
                 item {
                     QuickActionTile(
-                        label = "Show All",
+                        label = if (sw) "Onyesha Yote" else "Show All",
                         icon = Icons.Filled.ViewList,
                         containerColor = MaterialTheme.colorScheme.surfaceVariant,
                         contentColor = MaterialTheme.colorScheme.onSurface,
@@ -348,7 +350,12 @@ fun HomeTransactionsScreen(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
                         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                        placeholder = { Text("Search invoice #, party, category or firm") },
+                        placeholder = {
+                            Text(
+                                if (sw) "Tafuta namba ya risiti, mteja, muuzaji au kategoria"
+                                else "Search invoice #, party, category or firm"
+                            )
+                        },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("home_tx_search_input"),
                         shape = RoundedCornerShape(16.dp),
@@ -386,10 +393,19 @@ fun HomeTransactionsScreen(
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(HomeTxFilter.entries) { f ->
                             val chipCount = filterCounts[f] ?: 0
+                            val chipLabel = if (sw) {
+                                when (f) {
+                                    HomeTxFilter.ALL -> "Zote"
+                                    HomeTxFilter.SALE -> "Mauzo"
+                                    HomeTxFilter.PURCHASE -> "Manunuzi"
+                                    HomeTxFilter.EXPENSE -> "Matumizi"
+                                    HomeTxFilter.OVERDUE -> "Yaliyopitwa"
+                                }
+                            } else f.label
                             FilterChip(
                                 selected = typeFilter == f,
                                 onClick = { typeFilter = f },
-                                label = { Text("${f.label} ($chipCount)") },
+                                label = { Text("$chipLabel ($chipCount)") },
                                 modifier = Modifier.testTag("home_filter_${f.name.lowercase()}")
                             )
                         }

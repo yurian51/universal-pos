@@ -46,7 +46,9 @@ import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Business
+import androidx.compose.material.icons.filled.BusinessCenter
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.CheckCircle
@@ -68,6 +70,8 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.LocalShipping
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Mic
@@ -147,10 +151,14 @@ import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.model.NotificationSeverity
 import space.altavox.domain.model.PosPermission
 import space.altavox.domain.model.RolePermissionMatrix
+import space.altavox.domain.model.SubscriptionPlanCatalog
+import space.altavox.domain.model.SubscriptionTierCode
 import space.altavox.ui.PosUiState
 import space.altavox.ui.PosViewModel
 import space.altavox.ui.automation.AutomationViewModel
 import space.altavox.ui.components.BusinessLogoBadge
+import space.altavox.ui.components.LockedEnterpriseModuleScreen
+import space.altavox.ui.components.SubscriptionTierPill
 import space.altavox.ui.components.SyncStatusBar
 import space.altavox.ui.components.SyncStatusKind
 import space.altavox.ui.components.UserProfileAvatar
@@ -188,6 +196,9 @@ import space.altavox.ui.screens.engines.OperationsHubScreen
 import space.altavox.ui.screens.engines.QhseCenterScreen
 import space.altavox.ui.screens.engines.ProfitProtectionScreen
 import space.altavox.ui.screens.engines.PulseStudioScreen
+import space.altavox.ui.screens.erp.FixedAssetsScreen
+import space.altavox.ui.screens.erp.FleetProjectsScreen
+import space.altavox.ui.screens.erp.HrPayrollScreen
 import space.altavox.BuildConfig
 import space.altavox.ui.screens.engines.TreasuryCommandScreen
 import space.altavox.ui.screens.engines.UniversalCreativeStudioScreen
@@ -209,6 +220,7 @@ enum class NavGroup(val titleEn: String, val titleSw: String) {
     WORKSPACE("WORKSPACE", "BIASHARA"),
     COMMERCE("COMMERCE", "BIASHARA NA MAUZO"),
     OPERATIONS("OPERATIONS", "SHUGHULI"),
+    ERP("ENTERPRISE ERP", "ERP YA BIASHARA"),
     FINANCE("FINANCE", "FEDHA"),
     INTELLIGENCE("INTELLIGENCE", "UCHAMBUZI"),
     COMMUNICATION("COMMUNICATION", "MAWASILIANO"),
@@ -238,6 +250,9 @@ enum class PosNavDestination(
     OPERATIONS_HUB(Icons.Filled.Factory, NavGroup.OPERATIONS, "BOM & Restock"),
     QHSE_CENTER(Icons.Filled.Shield, NavGroup.OPERATIONS, "QHSE & Safety"),
     CRM_SUPPLY(Icons.Filled.Groups, NavGroup.OPERATIONS, "CRM & Supply"),
+    HR_PAYROLL(Icons.Filled.Badge, NavGroup.ERP, "HR & Payroll"),
+    FIXED_ASSETS(Icons.Filled.BusinessCenter, NavGroup.ERP, "Fixed Assets"),
+    FLEET_PROJECTS(Icons.Filled.LocalShipping, NavGroup.ERP, "Fleet & Projects"),
     FINANCE(Icons.Filled.AccountBalance, NavGroup.FINANCE, "Finance"),
     TREASURY(Icons.Filled.Payments, NavGroup.FINANCE, "Treasury 30d"),
     EXPENSE_TEMPLATES(Icons.Filled.TableChart, NavGroup.FINANCE, "Expense Templates"),
@@ -396,6 +411,9 @@ fun PosAppScaffold(
         PosNavDestination.PAPER_MANAGEMENT -> if (state.language == "sw") "Karatasi & Rimu" else "Paper & Reams"
         PosNavDestination.CRM_SUPPLY -> state.strings.contacts
         PosNavDestination.QHSE_CENTER -> if (state.language == "sw") "QHSE na Usalama" else "QHSE & Safety"
+        PosNavDestination.HR_PAYROLL -> if (state.language == "sw") "Wafanyakazi & Mishahara" else "HR & Payroll"
+        PosNavDestination.FIXED_ASSETS -> if (state.language == "sw") "Mali za Kudumu" else "Fixed Assets"
+        PosNavDestination.FLEET_PROJECTS -> if (state.language == "sw") "Magari & Miradi" else "Fleet & Projects"
         PosNavDestination.FINANCE -> state.strings.finance
         PosNavDestination.TREASURY -> if (state.language == "sw") "Hazina & Kodi 30d" else "Treasury & Audit"
         PosNavDestination.EXPENSE_TEMPLATES -> if (state.language == "sw") "Template za Matumizi" else "Expense Templates"
@@ -411,6 +429,19 @@ fun PosAppScaffold(
         val base = parts.first().uppercase()
         val param = parts.getOrNull(1)
         if (base == "REPORTS") requestedReportKey = param
+        if (base == "SETTINGS") {
+            settingsInitialSection = when (param?.uppercase()) {
+                "PLAN", "SUBSCRIPTION", "TIERS", "OVERVIEW" -> 0
+                "BUSINESS", "MODULES" -> 1
+                "BRANCHES" -> 2
+                "PEOPLE", "STAFF" -> 3
+                "AUDIT" -> 4
+                "SECURITY", "DEVICES" -> 5
+                "TEMPLATES" -> 6
+                "INTEGRATIONS" -> 7
+                else -> 0
+            }
+        }
         if (base == "FINANCE") {
             val financeSection = param?.uppercase()
             requestedFinanceTab = when (financeSection) {
@@ -444,6 +475,9 @@ fun PosAppScaffold(
             "OPERATIONS_HUB" -> PosNavDestination.OPERATIONS_HUB
             "QHSE_CENTER", "FIELD_SAFETY" -> PosNavDestination.QHSE_CENTER
             "CRM_SUPPLY" -> PosNavDestination.CRM_SUPPLY
+            "HR_PAYROLL" -> PosNavDestination.HR_PAYROLL
+            "FIXED_ASSETS" -> PosNavDestination.FIXED_ASSETS
+            "FLEET_PROJECTS" -> PosNavDestination.FLEET_PROJECTS
             "FINANCE" -> PosNavDestination.FINANCE
             "TREASURY", "RUNWAY", "CASHFLOW_AUDIT" -> PosNavDestination.TREASURY
             "EXPENSE_TEMPLATES", "EXPENSE_BULK" -> PosNavDestination.EXPENSE_TEMPLATES
@@ -630,6 +664,7 @@ fun PosAppScaffold(
                 GroupedNavigationSidebar(
                     activeDest = activeDest,
                     isPlatformAdmin = state.isPlatformAdmin,
+                    activeBusiness = state.activeBusiness,
                     labelFor = ::labelFor,
                     language = state.language,
                     workspaceName = state.activeBusiness?.name ?: "Universal POS",
@@ -782,10 +817,11 @@ fun PosAppScaffold(
                                     val roleTag = if (state.isPlatformAdmin) {
                                         if (b.ownerId == currentUid || currentUid in b.memberUids) " · Yours" else " · Tenant"
                                     } else ""
+                                    val tierLabel = SubscriptionPlanCatalog.tierOf(b).code
                                     DropdownMenuItem(
                                         text = {
                                             Text(
-                                                "${b.name} (${b.currency})$roleTag",
+                                                "${b.name} (${b.currency}) · $tierLabel$roleTag",
                                                 fontWeight = if (b.id == state.activeBusiness?.id) FontWeight.Bold else FontWeight.Normal
                                             )
                                         },
@@ -1190,6 +1226,36 @@ fun PosAppScaffold(
                         }
                     }
                 }
+                AnimatedVisibility(visible = state.activeBusiness?.isSuspended == true) {
+                    Surface(
+                        color = posColors.dangerContainer,
+                        modifier = Modifier.fillMaxWidth().testTag("workspace_suspended_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.Lock,
+                                contentDescription = if (state.language == "sw") "Biashara imesimamishwa" else "Workspace suspended",
+                                tint = posColors.danger,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = if (state.language == "sw") {
+                                    "Biashara hii imesimamishwa kwa muda. Mauzo mapya yamezuiwa hadi irejeshwe."
+                                } else {
+                                    "This workspace is temporarily suspended. Checkout is disabled until reactivated."
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = posColors.danger,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
                 HorizontalDivider(color = posColors.border)
                 }
             },
@@ -1304,6 +1370,37 @@ fun PosAppScaffold(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
+                if (state.activeBusiness?.isSuspended == true) {
+                    Surface(
+                        color = posColors.dangerContainer,
+                        border = BorderStroke(1.dp, posColors.danger.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).testTag("suspended_workspace_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = if (state.language == "sw") "Biashara imesitishwa" else "Workspace suspended",
+                                tint = posColors.danger,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = if (state.language == "sw") {
+                                    "Biashara hii imesitishwa kwa muda. Miamala mipya ya wingu imesimamishwa; historia inabaki salama."
+                                } else {
+                                    "Workspace suspended: new cloud transactions are paused while historical records stay readable."
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = posColors.danger,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
                 BoxWithConstraints(
                     modifier = Modifier
                         .weight(1f)
@@ -1315,6 +1412,7 @@ fun PosAppScaffold(
                         GroupedNavigationSidebar(
                             activeDest = activeDest,
                             isPlatformAdmin = state.isPlatformAdmin,
+                            activeBusiness = state.activeBusiness,
                             labelFor = ::labelFor,
                             language = state.language,
                             workspaceName = state.activeBusiness?.name ?: "Universal POS",
@@ -1475,6 +1573,114 @@ fun PosAppScaffold(
                                 onUpdateEventStatus = viewModel.engines::updateQhseEventStatus
                             )
                             PosNavDestination.CRM_SUPPLY -> CrmSupplyScreen(state = state, viewModel = viewModel)
+                            PosNavDestination.HR_PAYROLL -> {
+                                val sw = state.language == "sw"
+                                if (SubscriptionPlanCatalog.isErpRouteEntitled(state.activeBusiness, "HR_PAYROLL")) {
+                                    HrPayrollScreen(
+                                        posState = state,
+                                        erpState = erpState,
+                                        erpDelegate = viewModel.erp
+                                    )
+                                } else {
+                                    LockedEnterpriseModuleScreen(
+                                        moduleTitle = if (sw) "Wafanyakazi & Mishahara (TRA)" else "HR & Tanzania Payroll",
+                                        moduleDescription = if (sw) {
+                                            "Kokotoa mishahara ya wafanyakazi kwa kanuni za TRA Tanzania moja kwa moja na uyatume kwenye daftari kuu."
+                                        } else {
+                                            "Automated monthly payroll runs compliant with Tanzania statutory deductions and direct GL posting."
+                                        },
+                                        highlights = if (sw) {
+                                            listOf(
+                                                "Ukokotoaji wa PAYE, NSSF 10%/10%, SDL 3.5% na WCF 0.5%",
+                                                "Usimamizi wa mahudhurio na maombi ya likizo",
+                                                "Orodha kamili ya wafanyakazi na mishahara yao"
+                                            )
+                                        } else {
+                                            listOf(
+                                                "PAYE brackets, NSSF 10%/10%, SDL 3.5% & WCF 0.5%",
+                                                "Staff attendance logs & leave approval workflow",
+                                                "One-click payroll summary & GL journal posting"
+                                            )
+                                        },
+                                        currentTier = SubscriptionPlanCatalog.tierOf(state.activeBusiness),
+                                        isSw = sw,
+                                        onViewPlans = { navigateByRouteName("SETTINGS:PLAN") },
+                                        onBackToMenu = { activeDest = PosNavDestination.MENU }
+                                    )
+                                }
+                            }
+                            PosNavDestination.FIXED_ASSETS -> {
+                                val sw = state.language == "sw"
+                                if (SubscriptionPlanCatalog.isErpRouteEntitled(state.activeBusiness, "FIXED_ASSETS")) {
+                                    FixedAssetsScreen(
+                                        posState = state,
+                                        erpState = erpState,
+                                        erpDelegate = viewModel.erp
+                                    )
+                                } else {
+                                    LockedEnterpriseModuleScreen(
+                                        moduleTitle = if (sw) "Mali za Kudumu (Assets)" else "Fixed Assets & Depreciation",
+                                        moduleDescription = if (sw) {
+                                            "Fuatilia mali za kudumu za kampuni, thamani halisi (NBV) na uchakavu wa kila mwezi."
+                                        } else {
+                                            "Track company fixed assets, net book value (NBV), maintenance logs, and monthly depreciation schedules."
+                                        },
+                                        highlights = if (sw) {
+                                            listOf(
+                                                "Daftari la mali na gharama za ununuzi",
+                                                "Uchakavu wa mwezi kwenda kwenye hesabu (GL)",
+                                                "Kumbukumbu za matengenezo ya vifaa"
+                                            )
+                                        } else {
+                                            listOf(
+                                                "Complete asset register with acquisition cost & NBV",
+                                                "Monthly straight-line/reducing balance depreciation GL",
+                                                "Asset maintenance scheduling & service history"
+                                            )
+                                        },
+                                        currentTier = SubscriptionPlanCatalog.tierOf(state.activeBusiness),
+                                        isSw = sw,
+                                        onViewPlans = { navigateByRouteName("SETTINGS:PLAN") },
+                                        onBackToMenu = { activeDest = PosNavDestination.MENU }
+                                    )
+                                }
+                            }
+                            PosNavDestination.FLEET_PROJECTS -> {
+                                val sw = state.language == "sw"
+                                if (SubscriptionPlanCatalog.isErpRouteEntitled(state.activeBusiness, "FLEET_PROJECTS")) {
+                                    FleetProjectsScreen(
+                                        posState = state,
+                                        erpState = erpState,
+                                        erpDelegate = viewModel.erp
+                                    )
+                                } else {
+                                    LockedEnterpriseModuleScreen(
+                                        moduleTitle = if (sw) "Magari & Miradi (ERP)" else "Fleet & Projects ERP",
+                                        moduleDescription = if (sw) {
+                                            "Simamia safari za magari ya usambazaji, mafuta na gharama za miradi ya biashara."
+                                        } else {
+                                            "Monitor delivery fleet odometer & fuel efficiency alongside project task budgets and costing."
+                                        },
+                                        highlights = if (sw) {
+                                            listOf(
+                                                "Daftari la magari, safari na matumizi ya mafuta",
+                                                "Bajeti za miradi, kazi na ufuatiliaji wa gharama",
+                                                "Muhtasari wa ufanisi kwa kila gari na mradi"
+                                            )
+                                        } else {
+                                            listOf(
+                                                "Vehicle registry, trip odometer & fuel consumption logs",
+                                                "Project milestone tracking & budget vs actual cost",
+                                                "Consolidated operations KPI summary"
+                                            )
+                                        },
+                                        currentTier = SubscriptionPlanCatalog.tierOf(state.activeBusiness),
+                                        isSw = sw,
+                                        onViewPlans = { navigateByRouteName("SETTINGS:PLAN") },
+                                        onBackToMenu = { activeDest = PosNavDestination.MENU }
+                                    )
+                                }
+                            }
                             PosNavDestination.FINANCE -> FinanceScreen(
                                 state = state,
                                 viewModel = viewModel,
@@ -1842,6 +2048,7 @@ fun PosAppScaffold(
 private fun GroupedNavigationSidebar(
     activeDest: PosNavDestination,
     isPlatformAdmin: Boolean,
+    activeBusiness: space.altavox.domain.model.Business?,
     labelFor: (PosNavDestination) -> String,
     language: String,
     workspaceName: String,
@@ -1852,6 +2059,7 @@ private fun GroupedNavigationSidebar(
     modifier: Modifier = Modifier
 ) {
     val posColors = LocalPosColors.current
+    val activeTier = SubscriptionPlanCatalog.tierOf(activeBusiness)
     var navigationSearch by remember { mutableStateOf("") }
     val normalizedSearch = navigationSearch.trim()
     var expandedGroups by remember(activeDest.group, isPlatformAdmin) {
@@ -1881,7 +2089,7 @@ private fun GroupedNavigationSidebar(
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(
                 text = "UNIVERSAL POS",
@@ -1890,7 +2098,7 @@ private fun GroupedNavigationSidebar(
                 color = MaterialTheme.colorScheme.onSurface
             )
             Surface(
-                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant
             ) {
@@ -1907,7 +2115,7 @@ private fun GroupedNavigationSidebar(
                     )
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Text(
                             workspaceName,
@@ -1922,6 +2130,10 @@ private fun GroupedNavigationSidebar(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
+                        )
+                        SubscriptionTierPill(
+                            tierCode = activeTier,
+                            modifier = Modifier.testTag("drawer_tier_badge")
                         )
                     }
                 }
@@ -2002,6 +2214,8 @@ private fun GroupedNavigationSidebar(
                 }
                 if (isExpanded) items.forEach { dest ->
                     val selected = activeDest == dest
+                    val isLockedErp = dest.group == NavGroup.ERP &&
+                        !SubscriptionPlanCatalog.isErpRouteEntitled(activeBusiness, dest.name)
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
@@ -2034,8 +2248,17 @@ private fun GroupedNavigationSidebar(
                                 text = labelFor(dest),
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
                             )
+                            if (isLockedErp) {
+                                Icon(
+                                    imageVector = Icons.Filled.Lock,
+                                    contentDescription = if (language == "sw") "Imefungwa kwa mpango" else "Locked by plan",
+                                    tint = posColors.mutedText,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
                         }
                     }
                 }

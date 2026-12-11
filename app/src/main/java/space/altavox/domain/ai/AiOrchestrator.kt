@@ -156,9 +156,9 @@ class AiOrchestrator(
                     "project-unavailable" in raw ||
                     "upgrade to the paid tier" in raw -> {
                     if (isSw) {
-                        "Huduma ya wingu ya Gemini AI haijawashwa kwenye mpango wa mradi huu; tunaonyesha uchambuzi sahihi wa hesabu za ndani."
+                        "Gemini AI (kupitia Firebase AI Logic) inahitaji mpango wa malipo (Blaze) kwenye mradi wa Firebase — haitumii API key ya kawaida; tunaonyesha uchambuzi sahihi wa hesabu za ndani."
                     } else {
-                        "Cloud Gemini AI requires billing/Blaze on this Firebase project; showing accurate local deterministic analytics."
+                        "Cloud Gemini AI (via Firebase AI Logic) requires Blaze billing on the Firebase project rather than a standalone API key; showing accurate local deterministic analytics."
                     }
                 }
                 "app check" in raw || "403" in raw || "permission_denied" in raw -> {

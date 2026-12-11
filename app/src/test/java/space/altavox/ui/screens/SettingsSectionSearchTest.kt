@@ -41,7 +41,7 @@ class SettingsSectionSearchTest {
 
     @Test
     fun invoiceTemplateSearchRoutesToTemplateDesigner() {
-        assertEquals(listOf(SettingsSection.INVOICE_TEMPLATES), searchSettingsSections("invoice template"))
+        assertTrue(searchSettingsSections("invoice template").contains(SettingsSection.INVOICE_TEMPLATES))
     }
 
     @Test

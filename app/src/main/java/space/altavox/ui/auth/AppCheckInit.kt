@@ -67,17 +67,27 @@ object AppCheckCoordinator {
         }
     }
 
+    internal fun markConfiguredSync() {
+        synchronized(lock) {
+            configured = true
+            inFlight = false
+            if (!readySignal.isCompleted) {
+                readySignal.complete(Unit)
+            }
+        }
+    }
+
     suspend fun awaitAppCheckReady() {
         readySignal.await()
     }
 }
 
 /**
- * Configures Firebase App Check before Firebase calls execute. Kept synchronous for direct
- * callers and tests while startup invokes [AppCheckCoordinator.configureAppCheckAsync].
+ * Configures Firebase App Check synchronously before UI rendering, ViewModels, or Firebase calls.
  */
 fun configureAppCheck(context: Context, intent: Intent?) {
     configureAppCheckInternal(context.applicationContext, intent?.getStringExtra(DEBUG_TOKEN_EXTRA))
+    AppCheckCoordinator.markConfiguredSync()
 }
 
 private fun configureAppCheckInternal(context: Context, debugToken: String?) {
@@ -111,23 +121,14 @@ private fun configureAppCheckInternal(context: Context, debugToken: String?) {
             )
             Log.d(TAG, "DebugAppCheckProviderFactory installed.")
         } else {
-            val resId = context.resources.getIdentifier(
-                RECAPTCHA_SITE_KEY_RES,
-                "string",
-                context.packageName
-            ).takeIf { it != 0 } ?: R.string.recaptcha_site_key
-            if (resId != 0) {
-                val siteKey = context.getString(resId)
-                if (siteKey.isNotBlank()) {
-                    FirebaseAppCheck.getInstance(firebaseApp).installAppCheckProviderFactory(
-                        RecaptchaAppCheckProviderFactory.getInstance(siteKey)
-                    )
-                    Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
-                } else {
-                    Log.e(TAG, "recaptcha_site_key resource string is blank.")
-                }
+            val siteKey = runCatching { context.getString(R.string.recaptcha_site_key) }.getOrNull().orEmpty()
+            if (siteKey.isNotBlank()) {
+                FirebaseAppCheck.getInstance(firebaseApp).installAppCheckProviderFactory(
+                    RecaptchaAppCheckProviderFactory.getInstance(siteKey)
+                )
+                Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
             } else {
-                Log.e(TAG, "recaptcha_site_key string resource not found in package.")
+                Log.e(TAG, "recaptcha_site_key resource string is missing or blank.")
             }
         }
     } catch (e: Exception) {

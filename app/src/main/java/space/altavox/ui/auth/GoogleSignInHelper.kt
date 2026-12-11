@@ -21,13 +21,14 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import space.altavox.R
 
 private const val AUTH_TAG = "UniversalPosAuth"
 
-@android.annotation.SuppressLint("DiscouragedApi")
+@Suppress("DiscouragedApi")
 private fun resolveDefaultWebClientId(context: Context): String? = try {
     val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
-    if (resId == 0) null else context.getString(resId).takeIf { it.isNotBlank() }
+    if (resId != 0) context.getString(resId).takeIf { it.isNotBlank() } else null
 } catch (_: Exception) {
     null
 }

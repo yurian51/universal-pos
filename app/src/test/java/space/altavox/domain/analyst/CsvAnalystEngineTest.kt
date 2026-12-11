@@ -74,6 +74,15 @@ class CsvAnalystEngineTest {
         val (httpsName, httpsUrls) = CsvAndGcsLoader.buildGcsCandidateUrls("https://example.com/data/orders.csv?token=1")
         assertEquals("orders.csv", httpsName)
         assertEquals(listOf("https://example.com/data/orders.csv?token=1"), httpsUrls)
+
+        val (localName, localUrls) = CsvAndGcsLoader.buildGcsCandidateUrls("http://127.0.0.1:8080/test.csv")
+        assertEquals("test.csv", localName)
+        assertEquals(listOf("http://127.0.0.1:8080/test.csv"), localUrls)
+
+        val rejectedRemoteHttp = runCatching {
+            CsvAndGcsLoader.buildGcsCandidateUrls("http://example.com/data/orders.csv")
+        }
+        assertTrue(rejectedRemoteHttp.isFailure)
     }
 
     @Test

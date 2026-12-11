@@ -4,8 +4,13 @@ service firebase.storage {
   match /b/{bucket}/o {
     function isVerifiedOwner(uid) {
       return request.auth != null &&
-        request.auth.uid == uid &&
-        request.auth.token.email_verified == true;
+        request.auth.uid == uid && (
+          request.auth.token.get('email_verified', false) == true ||
+          request.auth.token.get('firebase', {}).get('sign_in_provider', '') in [
+            'google.com',
+            'phone'
+          ]
+        );
     }
 
     match /users/{uid}/businesses/{businessId}/branding/{imageFile} {

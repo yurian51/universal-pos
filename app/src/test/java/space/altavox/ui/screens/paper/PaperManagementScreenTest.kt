@@ -1,10 +1,15 @@
 package space.altavox.ui.screens.paper
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -68,18 +73,20 @@ class PaperManagementScreenTest {
 
         composeRule.setContent {
             UniversalPosTheme {
-                PaperInventoryAndLotsTab(
-                    uiState = state,
-                    currency = "TZS",
-                    canPurchase = true,
-                    canViewCosts = true,
-                    onOpenNewProductDialog = {},
-                    onOpenPurchaseDialog = {},
-                    onOpenLotDetails = {}
-                )
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    PaperInventoryAndLotsTab(
+                        uiState = state,
+                        currency = "TZS",
+                        canPurchase = true,
+                        canViewCosts = true,
+                        onOpenNewProductDialog = {},
+                        onOpenPurchaseDialog = {},
+                        onOpenLotDetails = {}
+                    )
+                }
             }
         }
-        composeRule.onNodeWithTag("paper_product_card_p1").assertIsDisplayed()
-        composeRule.onNodeWithTag("paper_lot_card_l1").assertIsDisplayed()
+        composeRule.onNodeWithTag("paper_product_card_p1").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("paper_lot_card_l1").performScrollTo().assertIsDisplayed()
     }
 }

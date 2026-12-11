@@ -2514,9 +2514,7 @@ class BusinessSuiteRepository(
             val docId = rate.id.ifBlank { newDocId("taxr") }
             val ref = db.collection("businesses").document(business.id)
                 .collection("tax_rates").document(docId)
-            val payload = mapOf(
-                "businessId" to business.id,
-                "ownerId" to business.ownerId,
+            val mutablePayload = mapOf(
                 "memberUids" to business.memberUids,
                 "name" to rate.name.take(80),
                 "rateBps" to rate.rateBps.coerceIn(0L, 10000L),
@@ -2526,9 +2524,15 @@ class BusinessSuiteRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             if (rate.id.isBlank()) {
-                ref.set(payload + ("createdAt" to FieldValue.serverTimestamp())).await()
+                ref.set(
+                    mutablePayload + mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
             } else {
-                ref.update(payload).await()
+                ref.update(mutablePayload).await()
             }
             Result.success(docId)
         } catch (e: CancellationException) {

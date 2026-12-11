@@ -264,11 +264,21 @@ class AuthViewModel @Inject constructor(
                     )
                 }
             } catch (e: GetCredentialCancellationException) {
-                Log.w(AUTH_VM_TAG, "Google Sign-In flow cancelled or rejected: ${e.message}", e)
+                val detail = e.errorMessage?.toString()?.trim()?.takeIf { it.isNotBlank() }
+                    ?: e.message?.trim()?.takeIf { it.isNotBlank() }
+                Log.w(AUTH_VM_TAG, "Google Sign-In flow cancelled or rejected (${e.type}): $detail", e)
                 localState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = "Google Sign-In was cancelled or blocked by Google Play Services. Make sure a Google account is active on this device and try again."
+                        errorMessage = buildString {
+                            append("Google Sign-In was cancelled or blocked by Google Play Services.")
+                            if (detail != null) {
+                                append(" (")
+                                append(detail)
+                                append(")")
+                            }
+                            append(" Make sure a Google account is active on this device and try again.")
+                        }
                     )
                 }
             } catch (e: GetCredentialException) {
@@ -680,10 +690,10 @@ class AuthViewModel @Inject constructor(
         }
     }
 
-    @android.annotation.SuppressLint("DiscouragedApi")
+    @Suppress("DiscouragedApi")
     private fun resolveWebClientId(context: Context): String? = try {
         val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
-        if (resId == 0) null else context.getString(resId).takeIf { it.isNotBlank() }
+        if (resId != 0) context.getString(resId).takeIf { it.isNotBlank() } else null
     } catch (_: Exception) {
         null
     }

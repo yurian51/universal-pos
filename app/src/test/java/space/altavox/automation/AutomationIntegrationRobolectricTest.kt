@@ -483,5 +483,11 @@ class AutomationIntegrationRobolectricTest {
             .build()
         val okRes = okWorker.doWork()
         assertTrue(okRes is ListenableWorker.Result.Success)
+        val outData = (okRes as ListenableWorker.Result.Success).outputData
+        assertEquals("org_worker_test", outData.getString(PosSyncWorker.KEY_BUSINESS_ID))
+        assertEquals(0, outData.getInt(PosSyncWorker.KEY_PENDING_SALES_COUNT, -1))
+        assertEquals(0, outData.getInt(PosSyncWorker.KEY_PENDING_OUTBOX_COUNT, -1))
+        assertEquals(0, outData.getInt(PosSyncWorker.KEY_SYNCED_SALES_COUNT, -1))
+        assertEquals(0, outData.getInt(PosSyncWorker.KEY_SYNCED_EXPENSES_COUNT, -1))
     }
 }

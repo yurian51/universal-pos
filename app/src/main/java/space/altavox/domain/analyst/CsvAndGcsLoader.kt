@@ -232,7 +232,15 @@ object CsvAndGcsLoader {
      */
     fun buildGcsCandidateUrls(uriString: String): Pair<String, List<String>> {
         val trimmed = uriString.trim()
-        if (trimmed.startsWith("https://", ignoreCase = true) || trimmed.startsWith("http://", ignoreCase = true)) {
+        if (trimmed.startsWith("https://", ignoreCase = true)) {
+            val fileName = trimmed.substringAfterLast('/').substringBefore('?').ifBlank { "remote_dataset.csv" }
+            return fileName to listOf(trimmed)
+        }
+        if (trimmed.startsWith("http://", ignoreCase = true)) {
+            val host = runCatching { java.net.URI(trimmed).host?.lowercase(Locale.ROOT) }.getOrNull()
+            require(host in setOf("localhost", "127.0.0.1", "10.0.2.2")) {
+                "Remote CSV URLs must use HTTPS for transport security (cleartext HTTP is restricted to localhost)."
+            }
             val fileName = trimmed.substringAfterLast('/').substringBefore('?').ifBlank { "remote_dataset.csv" }
             return fileName to listOf(trimmed)
         }

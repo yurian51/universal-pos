@@ -281,6 +281,7 @@ data class PosUiState(
     val globalAnnouncements: List<GlobalAnnouncement> = emptyList(),
     val globalAnnouncementReadIds: Set<String> = emptySet(),
     val androidRelease: AppReleaseInfo? = null,
+    val platformReleases: List<AppReleaseInfo> = emptyList(),
     val businesses: List<Business> = emptyList(),
     val activeBusiness: Business? = null,
     val branches: List<Branch> = emptyList(),
@@ -382,6 +383,7 @@ private data class PlatformUiData(
     val readAnnouncementIds: Set<String> = emptySet(),
     val crossTenantRulesPending: Boolean = false,
     val androidRelease: AppReleaseInfo? = null,
+    val platformReleases: List<AppReleaseInfo> = emptyList(),
     val incomingInvitations: List<BusinessInvitation> = emptyList()
 )
 
@@ -455,9 +457,10 @@ class PosViewModel @AssistedInject constructor(
     }
     private val platformUiDataFlow = combine(
         safeRepoFlow(emptyList(), reportToGlobalError = true) { repository.observeBusinesses() },
+        safeRepoFlow(emptyList()) { repository.observePlatformReleases() },
         platformAnnouncementsAndInvitesFlow
-    ) { businesses, rest ->
-        rest.copy(businesses = businesses)
+    ) { businesses, platformReleases, rest ->
+        rest.copy(businesses = businesses, platformReleases = platformReleases)
     }
     val serviceOrders: StateFlow<List<ServiceOrderEntity>> = activeBizIdFlow
         .flatMapLatest { businessId ->
@@ -987,6 +990,7 @@ class PosViewModel @AssistedInject constructor(
             globalAnnouncements = platform.announcements,
             globalAnnouncementReadIds = platform.readAnnouncementIds,
             androidRelease = platform.androidRelease,
+            platformReleases = platform.platformReleases,
             incomingInvitations = platform.incomingInvitations,
             businesses = platform.businesses,
             activeBusiness = activeBiz,
@@ -1214,16 +1218,30 @@ class PosViewModel @AssistedInject constructor(
     // -------------------------------------------------------------------------
     // Cart & POS Actions
     // -------------------------------------------------------------------------
+    private val managerPinThrottle = ManagerPinThrottle()
+
     fun verifyManagerPin(pin: String, onResult: (Boolean) -> Unit) {
         val businessId = uiState.value.activeBusiness?.id
         if (businessId.isNullOrBlank()) {
             onResult(false)
             return
         }
+        val lockoutSec = managerPinThrottle.remainingLockoutSeconds()
+        if (lockoutSec > 0) {
+            notify("Too many wrong PIN attempts. Try again in ${lockoutSec}s")
+            onResult(false)
+            return
+        }
         viewModelScope.launch {
             val result = repository.verifyManagerOverridePin(businessId, pin.trim())
-            result.onFailure { notify(it.message ?: "Manager PIN check failed") }
-            onResult(result.getOrDefault(false))
+            val matched = result.getOrDefault(false)
+            val attempt = managerPinThrottle.recordOutcome(matched)
+            if (attempt.lockedRemainingSeconds > 0) {
+                notify("Too many wrong PIN attempts. Locked for ${attempt.lockedRemainingSeconds}s")
+            } else {
+                result.onFailure { notify(it.message ?: "Manager PIN check failed") }
+            }
+            onResult(attempt.matched)
         }
     }
 
@@ -4065,6 +4083,50 @@ class PosViewModel @AssistedInject constructor(
                 enableManufacturingBom = enableManufacturingBom
             ).onSuccess { notify("Tenant entitlements updated") }
                 .onFailure { notify(it.message ?: "Failed to update tenant entitlements") }
+        }
+    }
+
+    fun quickToggleTenantSuspension(business: Business) {
+        updateTenantEntitlements(
+            businessId = business.id,
+            subscriptionTier = business.subscriptionTier.ifBlank { "STANDARD" },
+            isSuspended = !business.isSuspended,
+            enableHrPayroll = business.enableHrPayroll,
+            enableAssets = business.enableAssets,
+            enableFleet = business.enableFleet,
+            enableProjects = business.enableProjects,
+            enableQuality = business.enableQuality,
+            enableManufacturingBom = business.enableManufacturingBom
+        )
+    }
+
+    fun publishPlatformRelease(
+        platformId: String,
+        latestVersionCode: Long,
+        latestVersionName: String,
+        minSupportedVersionCode: Long,
+        releaseChannel: String,
+        releaseNotes: String,
+        downloadUrl: String,
+        playStoreUrl: String
+    ) {
+        val state = uiState.value
+        if (!state.isPlatformAdmin) {
+            notify("Verified platform administrator access is required")
+            return
+        }
+        viewModelScope.launch {
+            repository.publishPlatformRelease(
+                platformId = platformId,
+                latestVersionCode = latestVersionCode,
+                latestVersionName = latestVersionName,
+                minSupportedVersionCode = minSupportedVersionCode,
+                releaseChannel = releaseChannel,
+                releaseNotes = releaseNotes,
+                downloadUrl = downloadUrl,
+                playStoreUrl = playStoreUrl
+            ).onSuccess { notify("Published release manifest for $platformId") }
+                .onFailure { notify(it.message ?: "Failed to publish release manifest") }
         }
     }
 

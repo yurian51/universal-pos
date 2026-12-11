@@ -51,10 +51,13 @@ import space.altavox.data.security.PosLocalPreferences
 import space.altavox.data.security.PosPreferencesStore
 import space.altavox.domain.model.AppBrand
 import space.altavox.ui.PosViewModel
+import space.altavox.ui.WorkspaceStartupPhase
+import space.altavox.ui.resolveWorkspaceStartupPhase
 import space.altavox.ui.auth.AppCheckCoordinator
 import space.altavox.ui.auth.AuthScreen
 import space.altavox.ui.auth.AuthUiStatus
 import space.altavox.ui.auth.AuthViewModel
+import space.altavox.ui.auth.configureAppCheck
 import space.altavox.ui.navigation.PosAppScaffold
 import space.altavox.ui.screens.BusinessSetupScreen
 import space.altavox.ui.components.WorkspaceLoadingScreen
@@ -90,9 +93,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
-        // Dispatch App Check + SharedPreferences debug secret persistence on IO so MainActivity
-        // does not stall initial SurfaceSyncGroup frame commits while Auth/Firestore await readiness.
-        AppCheckCoordinator.configureAppCheckAsync(this, intent)
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
 
         setContent {
@@ -128,7 +129,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        AppCheckCoordinator.configureAppCheckAsync(this, intent)
+        configureAppCheck(this, intent)
     }
 }
 

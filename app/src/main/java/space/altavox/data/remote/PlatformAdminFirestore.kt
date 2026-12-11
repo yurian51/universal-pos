@@ -8,8 +8,8 @@ import com.google.firebase.firestore.QuerySnapshot
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import space.altavox.domain.model.PlatformAdminAccess
@@ -17,12 +17,20 @@ import space.altavox.domain.model.PlatformAdminAccess
 internal object PlatformAdminSession {
     @Volatile
     private var resolvedSession: Pair<String, Boolean>? = null
+    private val sessionStateFlow = MutableStateFlow<Pair<String, Boolean>?>(null)
 
     fun isPlatformAdminFor(uid: String?): Boolean =
         uid != null && resolvedSession?.let { it.first == uid && it.second } == true
 
+    fun observeIsPlatformAdminFor(uid: String?): Flow<Boolean> =
+        sessionStateFlow
+            .map { uid != null && it?.first == uid && it.second }
+            .distinctUntilChanged()
+
     fun update(uid: String?, isPlatformAdmin: Boolean) {
-        resolvedSession = uid?.let { it to isPlatformAdmin }
+        val next = uid?.let { it to isPlatformAdmin }
+        resolvedSession = next
+        sessionStateFlow.value = next
     }
 }
 
@@ -65,63 +73,35 @@ internal fun Throwable.isFirestorePermissionDenied(): Boolean =
 
 internal fun CollectionReference.memberScopedQuery(
     uid: String,
-    platformAdmin: Boolean = false
-): Query = if (platformAdmin) this else whereArrayContains("memberUids", uid)
+    @Suppress("UNUSED_PARAMETER") platformAdmin: Boolean = false
+): Query = whereArrayContains("memberUids", uid)
 
 internal fun <T> CollectionReference.resilientAdminSnapshotsFlow(
     uid: String,
-    platformAdmin: Boolean,
+    @Suppress("UNUSED_PARAMETER") platformAdmin: Boolean,
     onPrimarySuccess: () -> Unit = {},
-    onPermissionFallback: () -> Unit = {},
+    @Suppress("UNUSED_PARAMETER") onPermissionFallback: () -> Unit = {},
     mapper: suspend (QuerySnapshot) -> T
 ): Flow<T> {
-    if (!platformAdmin) {
-        return whereArrayContains("memberUids", uid)
-            .snapshots()
-            .map(mapper)
-    }
-    var fellBack = false
-    return snapshots()
+    var notifiedSuccess = false
+    return whereArrayContains("memberUids", uid)
+        .snapshots()
         .map { snapshot ->
-            if (!fellBack) onPrimarySuccess()
-            mapper(snapshot)
-        }
-        .catch { error ->
-            if (error.isFirestorePermissionDenied()) {
-                fellBack = true
-                onPermissionFallback()
-                emitAll(
-                    whereArrayContains("memberUids", uid)
-                        .snapshots()
-                        .map(mapper)
-                )
-            } else {
-                throw error
+            if (!notifiedSuccess) {
+                notifiedSuccess = true
+                onPrimarySuccess()
             }
+            mapper(snapshot)
         }
 }
 
 internal suspend fun CollectionReference.resilientAdminGet(
     uid: String,
-    platformAdmin: Boolean,
+    @Suppress("UNUSED_PARAMETER") platformAdmin: Boolean,
     onPrimarySuccess: () -> Unit = {},
-    onPermissionFallback: () -> Unit = {}
+    @Suppress("UNUSED_PARAMETER") onPermissionFallback: () -> Unit = {}
 ): QuerySnapshot {
-    if (!platformAdmin) {
-        return whereArrayContains("memberUids", uid).get().await()
-    }
-    return try {
-        val snap = get().await()
-        onPrimarySuccess()
-        snap
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        if (e.isFirestorePermissionDenied()) {
-            onPermissionFallback()
-            whereArrayContains("memberUids", uid).get().await()
-        } else {
-            throw e
-        }
-    }
+    val snap = whereArrayContains("memberUids", uid).get().await()
+    onPrimarySuccess()
+    return snap
 }

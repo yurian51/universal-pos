@@ -717,8 +717,13 @@ fun GlobalCommandSearchDialog(
                 add(Triple(if (isSw) "Utawala Mkuu (Admin)" else "Admin Console", "PLATFORM_ADMIN", true))
             }
             add(Triple(if (isSw) "POS Mauzo" else "POS (F8)", "POS", true))
+            add(Triple(if (isSw) "Mipango & Moduli" else "Plans & Modules", "SETTINGS:PLAN", true))
             add(Triple(if (isSw) "Hazina 30d" else "Treasury 30d", "TREASURY", true))
             add(Triple(if (isSw) "Malengo 7×4" else "Pulse Studio", "PULSE_STUDIO", true))
+            add(Triple(if (isSw) "Mishahara & HR" else "HR & Payroll", "HR_PAYROLL", false))
+            add(Triple(if (isSw) "Mali za Kudumu" else "Fixed Assets", "FIXED_ASSETS", false))
+            add(Triple(if (isSw) "Magari & Miradi" else "Fleet & Projects", "FLEET_PROJECTS", false))
+            add(Triple(if (isSw) "Uzalishaji & QC" else "BOM & QC Hub", "OPERATIONS_HUB", false))
             add(Triple(if (isSw) "Matumizi" else "Expenses (F7)", "FINANCE:EXPENSES", false))
             add(Triple(if (isSw) "Pande/Madeni" else "Parties (F6)", "CRM_SUPPLY", false))
             add(Triple(if (isSw) "Kitabu cha Siku" else "Day Book", "REPORTS:DAY_BOOK", false))
