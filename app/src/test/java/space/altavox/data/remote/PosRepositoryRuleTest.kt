@@ -57,7 +57,8 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
                     wholesalePriceMinor = 2600L,
                     taxRateBps = 1800L,
                     stockQty = 20L,
-                    minStockLevel = 5L
+                    minStockLevel = 5L,
+                    imageUrl = "https://example.invalid/catalog/juice-front.jpg"
                 ),
                 actorName = "Alice Mushi",
                 actorRole = "BUSINESS_OWNER"
@@ -69,6 +70,23 @@ class PosRepositoryRuleTest : FirestoreEmulatorTestBase() {
         }
         val savedProduct = products.first { it.id == prodId }
         assertEquals(20L, savedProduct.stockQty)
+        assertEquals("https://example.invalid/catalog/juice-front.jpg", savedProduct.imageUrl)
+
+        val updatedImageUrl = "https://example.invalid/catalog/juice-front-v2.jpg"
+        withTimeout(TIMEOUT_MS) {
+            repo.saveProduct(
+                business = business,
+                product = savedProduct.copy(imageUrl = updatedImageUrl),
+                actorName = "Alice Mushi",
+                actorRole = "BUSINESS_OWNER"
+            ).getOrThrow()
+        }
+        val imageUpdatedProduct = withTimeout(FLOW_TIMEOUT_MS) {
+            repo.observeProducts(business.id).first { rows ->
+                rows.any { it.id == prodId && it.imageUrl == updatedImageUrl }
+            }
+        }.first { it.id == prodId }
+        assertEquals(updatedImageUrl, imageUpdatedProduct.imageUrl)
 
         val cartItem = CartItem(
             productId = savedProduct.id,
