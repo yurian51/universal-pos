@@ -46,8 +46,35 @@ class SyncOrchestrator {
     const conflicts = 0;
 
     for (final row in pending) {
-      final ok = await remoteUpload(row);
-      if (ok) synced++;
+      final outboxId = row['id']?.toString();
+      if (outboxId == null || outboxId.isEmpty) {
+        // A malformed queue row cannot be acknowledged or safely retried by key.
+        continue;
+      }
+      try {
+        final acknowledged = await remoteUpload(row);
+        if (acknowledged) {
+          final changed = await sqliteRepo.acknowledgeOutbox(
+            outboxId: outboxId,
+            businessId: businessId,
+          );
+          if (changed == 1) synced++;
+        } else {
+          await sqliteRepo.markOutboxRetryable(
+            outboxId: outboxId,
+            businessId: businessId,
+            error: 'Remote endpoint did not acknowledge upload',
+          );
+        }
+      } catch (error) {
+        // Keep the event durable. An uncertain network result must be replayed
+        // with the same idempotency key, not silently dropped or counted synced.
+        await sqliteRepo.markOutboxRetryable(
+          outboxId: outboxId,
+          businessId: businessId,
+          error: error.toString(),
+        );
+      }
     }
 
     final nativeSync = await backgroundBridge.triggerImmediateSync(
@@ -56,9 +83,11 @@ class SyncOrchestrator {
       true,
     );
 
+    final remaining = await sqliteRepo.listPendingOutbox(businessId);
+
     return SyncResultSummary(
       syncedCount: synced,
-      remainingCount: (pending.length - synced).clamp(0, pending.length),
+      remainingCount: remaining.length,
       conflictCount: conflicts,
       message: nativeSync.statusMessage.isNotEmpty
           ? nativeSync.statusMessage
