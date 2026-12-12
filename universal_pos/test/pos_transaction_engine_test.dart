@@ -247,7 +247,19 @@ void main() {
       openingFloatMinor: 50000,
       status: 'OPEN',
     );
+    const productB = ProductModel(
+      id: 'product-business-b',
+      businessId: 'business-b',
+      branchId: 'branch-1',
+      sku: 'SKU-B',
+      name: 'Business B product',
+      costMinor: 400,
+      priceMinor: 1000,
+      taxRateBps: 1800,
+      stockQty: 2,
+    );
     const lines = [CartLineItem(product: product, quantity: 1)];
+    const linesB = [CartLineItem(product: productB, quantity: 1)];
     const payments = [
       PaymentSplitRequest(
         idempotencyKey: 'pay-tenant',
@@ -276,7 +288,7 @@ void main() {
       branchId: 'branch-1',
       activeShift: shiftB,
       actorRole: PosRole.owner,
-      items: lines,
+      items: linesB,
       payments: payments,
       currency: 'TZS',
       paymentBridge: bridge,
