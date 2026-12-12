@@ -210,6 +210,33 @@ class OfflineSqliteRepository {
     );
   }
 
+  /// Marks a queued outbox row acknowledged only after the remote endpoint confirms it.
+  /// Tenant-scoped predicates prevent a caller from acknowledging another business' row.
+  Future<int> acknowledgeOutbox({
+    required String outboxId,
+    required String businessId,
+  }) {
+    return _db.update(
+      'sync_outbox',
+      {'status': 'ACKED', 'last_error': ''},
+      where: 'id = ? AND business_id = ? AND status IN (?, ?)',
+      whereArgs: [outboxId, businessId, 'QUEUED', 'FAILED_RETRYABLE'],
+    );
+  }
+
+  /// Preserves the event for retry when upload fails or the response is uncertain.
+  Future<int> markOutboxRetryable({
+    required String outboxId,
+    required String businessId,
+    required String error,
+  }) {
+    return _db.rawUpdate(
+      'UPDATE sync_outbox SET status = ?, retry_count = retry_count + 1, last_error = ? '
+      'WHERE id = ? AND business_id = ? AND status IN (?, ?)',
+      ['FAILED_RETRYABLE', error, outboxId, businessId, 'QUEUED', 'FAILED_RETRYABLE'],
+    );
+  }
+
   Future<void> recordSyncConflict(ConflictRecord conflict) async {
     await _db.transaction((txn) async {
       await txn.update(
