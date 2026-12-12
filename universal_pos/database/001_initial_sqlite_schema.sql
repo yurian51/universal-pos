@@ -145,3 +145,26 @@ CREATE TABLE IF NOT EXISTS security_audit_log (
   detail TEXT NOT NULL,
   created_at_ms INTEGER NOT NULL
 );
+
+
+-- Durable payment-operation journal. Persist PREPARED before gateway I/O;
+-- retain UNKNOWN on timeout so recovery can query/replay by provider idempotency key.
+CREATE TABLE IF NOT EXISTS payment_operations (
+  id TEXT PRIMARY KEY,
+  business_id TEXT NOT NULL,
+  branch_id TEXT NOT NULL,
+  sale_id TEXT NOT NULL,
+  idempotency_key TEXT NOT NULL,
+  method_code TEXT NOT NULL,
+  amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),
+  currency TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('PREPARED', 'CONFIRMED', 'DECLINED', 'UNKNOWN')),
+  gateway_configured INTEGER NOT NULL DEFAULT 0,
+  external_reference TEXT NOT NULL DEFAULT '',
+  response_message TEXT NOT NULL DEFAULT '',
+  created_at_ms INTEGER NOT NULL,
+  updated_at_ms INTEGER NOT NULL,
+  UNIQUE (business_id, idempotency_key)
+);
+CREATE INDEX IF NOT EXISTS idx_payment_operations_recovery
+  ON payment_operations (business_id, state, updated_at_ms);
