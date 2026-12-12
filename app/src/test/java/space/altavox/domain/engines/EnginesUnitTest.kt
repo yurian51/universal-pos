@@ -157,6 +157,46 @@ class EnginesUnitTest {
     }
 
     @Test
+    fun engine02_digitalTwin_exposesEstimateOnlyResultsAndPreservesAllBaselineInputs() {
+        val products = sampleProducts()
+        val sales = listOf(
+            Sale(id = "sandbox-sale", branchId = "br_1", status = "COMPLETED", totalMinor = 120000L, costOfGoodsMinor = 72000L)
+        )
+        val expenses = listOf(Expense(id = "sandbox-expense", amountMinor = 15000L))
+        val baseline = BusinessIntelligenceEngine.computeSnapshot(
+            products = products,
+            sales = sales,
+            expenses = expenses,
+            customers = emptyList(),
+            suppliers = emptyList(),
+            branches = listOf(Branch(id = "br_1", name = "HQ")),
+            currency = "TZS"
+        )
+        val before = baseline.copy()
+        val simulation = DigitalTwinEngine.runSimulation(
+            SimulationInput(
+                name = "Sandbox isolation test",
+                type = SimulationType.PRICE_CHANGE,
+                horizonDays = 30,
+                priceChangePct = 5.0,
+                demandVolumeChangePct = 10.0,
+                costInflationPct = 3.0,
+                extraMonthlyOpexMinor = 5000L,
+                initialCapexMinor = 20000L,
+                promoDiscountPct = 0.0
+            ),
+            baseline
+        )
+
+        assertEquals(before, baseline)
+        assertTrue(simulation.disclaimer.contains("ESTIMATE ONLY", ignoreCase = true))
+        assertTrue(simulation.bestCase.projectedRevenueMinor >= 0L)
+        assertTrue(simulation.baseCase.projectedGrossProfitMinor <= simulation.baseCase.projectedRevenueMinor)
+        assertTrue(simulation.baseCase.requiredWorkingCapitalMinor >= 0L)
+        assertTrue(simulation.worstCase.stockoutRiskLevel.isNotBlank())
+    }
+
+    @Test
     fun engine03_profitProtection_flagsExcessDiscountNegativeMarginAndCashVariance() {
         val biz = sampleBusiness()
         val sales = listOf(
