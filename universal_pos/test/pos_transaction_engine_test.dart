@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:universal_pos/domain/engines/transaction_engine.dart';
+import 'package:universal_pos/domain/engines/payment_operation_store.dart';
 import 'package:universal_pos/domain/models/pos_models.dart';
 import 'package:universal_pos/core/security/rbac_guard.dart';
 import 'package:universal_pos/integrations/pigeon_generated/universal_pos_bridges.g.dart';
@@ -55,6 +56,21 @@ class _ConfirmedPaymentBridge implements PaymentTerminalBridge {
   bool cancel(String operationId) => true;
 }
 
+class _MemoryPaymentOperationStore implements PaymentOperationStore {
+  final events = <String>[];
+  @override
+  Future<void> preparePaymentOperation({
+    required String operationId, required String businessId, required String branchId,
+    required String saleId, required String idempotencyKey, required String methodCode,
+    required int amountMinor, required String currency,
+  }) async { events.add('PREPARED:$idempotencyKey'); }
+  @override
+  Future<int> recordPaymentOperationOutcome({
+    required String businessId, required String idempotencyKey, required String state,
+    required bool gatewayConfigured, required String externalReference, required String responseMessage,
+  }) async { events.add('$state:$idempotencyKey'); return 1; }
+}
+
 void main() {
   const shift = CashShiftModel(
     id: 'shift-1',
@@ -76,6 +92,24 @@ void main() {
     taxRateBps: 1800,
     stockQty: 2,
   );
+
+  test('journals durable payment intent before gateway and confirmed outcome after', () async {
+    final store = _MemoryPaymentOperationStore();
+    final bridge = _ConfirmedPaymentBridge();
+    final engine = PosTransactionEngine(paymentOperationStore: store);
+    await engine.executeSale(
+      transactionId: 'tx-journal', idempotencyKey: 'idem-journal',
+      businessId: 'business-1', branchId: 'branch-1', activeShift: shift,
+      actorRole: PosRole.owner,
+      items: const [CartLineItem(product: product, quantity: 1)],
+      payments: const [PaymentSplitRequest(
+        idempotencyKey: 'pay-journal', methodCode: 'CASH', amountMinor: 1180,
+      )],
+      currency: 'TZS', paymentBridge: bridge, isOnline: true,
+    );
+    expect(store.events, ['PREPARED:pay-journal', 'CONFIRMED:pay-journal']);
+    expect(bridge.chargeCalls, 1);
+  });
 
   test('rejects underpayment before calling payment bridge', () async {
     final engine = PosTransactionEngine();
