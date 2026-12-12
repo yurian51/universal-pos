@@ -50,16 +50,19 @@ class PosTransactionEngine {
       throw PosTransactionException('SHIFT_CLOSED', 'An open cash shift is required to finalize a sale');
     }
 
-    // Idempotency replay & conflict verification
+    // Idempotency keys are tenant-scoped. A replay must match the original
+    // payload and the original transaction ID; otherwise reject as a conflict.
+    final scopedIdempotencyKey = '$businessId|$idempotencyKey';
     final fingerprint = _computeFingerprint(businessId, branchId, items, payments, currency);
-    if (_idempotencyCache.containsKey(idempotencyKey)) {
-      if (_idempotencyFingerprints[idempotencyKey] != fingerprint) {
+    if (_idempotencyCache.containsKey(scopedIdempotencyKey)) {
+      if (_idempotencyFingerprints[scopedIdempotencyKey] != fingerprint ||
+          _idempotencyCache[scopedIdempotencyKey]!.transactionId != transactionId) {
         throw PosTransactionException(
           'IDEMPOTENCY_CONFLICT',
-          'Idempotency key $idempotencyKey already committed for a different payload',
+          'Idempotency key was already used for a different transaction or payload',
         );
       }
-      return _idempotencyCache[idempotencyKey]!;
+      return _idempotencyCache[scopedIdempotencyKey]!;
     }
 
     // Stage 1 & 2: CART + PRICE_VALIDATION
@@ -230,8 +233,8 @@ class PosTransactionEngine {
       syncState: syncState,
     );
 
-    _idempotencyCache[idempotencyKey] = result;
-    _idempotencyFingerprints[idempotencyKey] = fingerprint;
+    _idempotencyCache[scopedIdempotencyKey] = result;
+    _idempotencyFingerprints[scopedIdempotencyKey] = fingerprint;
     return result;
   }
 
