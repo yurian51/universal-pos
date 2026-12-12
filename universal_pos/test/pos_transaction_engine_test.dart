@@ -259,7 +259,7 @@ void main() {
     final first = await engine.executeSale(
       transactionId: 'tx-tenant-a',
       idempotencyKey: 'shared-key',
-      businessId: 'business-a',
+      businessId: 'business-1',
       branchId: 'branch-1',
       activeShift: shift,
       actorRole: PosRole.owner,
