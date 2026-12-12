@@ -89,12 +89,15 @@ service cloud.firestore {
       return /databases/$(database)/documents/support_sessions/$(request.auth.uid + '_' + businessId);
     }
 
+    function isValidSupportSessionDoc(s) {
+      return s.adminUid == request.auth.uid &&
+        s.get('revokedAt', null) == null &&
+        s.expiresAt > request.time;
+    }
+
     function hasActiveSupportSession(businessId) {
-      return isPlatformAdmin() && exists(supportSessionPath(businessId)) && (
-        get(supportSessionPath(businessId)).data.adminUid == request.auth.uid &&
-        get(supportSessionPath(businessId)).data.get('revokedAt', null) == null &&
-        get(supportSessionPath(businessId)).data.expiresAt > request.time
-      );
+      let sp = supportSessionPath(businessId);
+      return isPlatformAdmin() && exists(sp) && isValidSupportSessionDoc(get(sp).data);
     }
 
     function canGetBusinessSubdoc(businessId) {
@@ -122,14 +125,18 @@ service cloud.firestore {
       );
     }
 
-    function isActiveMember(businessId) {
-      return isSignedIn() && businessExists(businessId) && (
-        businessDoc(businessId).data.ownerId == request.auth.uid || (
-          request.auth.uid in businessDoc(businessId).data.memberUids &&
-          exists(memberPath(businessId)) &&
-          memberData(businessId).isActive == true
-        )
+    function isActiveMemberForBiz(businessId, biz) {
+      let mp = memberPath(businessId);
+      return biz.ownerId == request.auth.uid || (
+        request.auth.uid in biz.memberUids &&
+        exists(mp) &&
+        get(mp).data.isActive == true
       );
+    }
+
+    function isActiveMember(businessId) {
+      return isSignedIn() && businessExists(businessId) &&
+        isActiveMemberForBiz(businessId, businessDoc(businessId).data);
     }
 
     function isOperationalTenant(businessId) {
@@ -198,11 +205,12 @@ service cloud.firestore {
     }
 
     function subdocMemberAllowed(biz, businessId, prev, perms) {
+      let mp = memberPath(businessId);
       return (biz.ownerId == request.auth.uid && prev.ownerId == request.auth.uid) || (
         request.auth.uid in biz.memberUids &&
         request.auth.uid in prev.memberUids &&
-        exists(memberPath(businessId)) &&
-        memberAllows(memberData(businessId), perms)
+        exists(mp) &&
+        memberAllows(get(mp).data, perms)
       );
     }
 
@@ -211,14 +219,18 @@ service cloud.firestore {
              subdocMemberAllowed(businessDoc(businessId).data, businessId, prev, perms);
     }
 
-    function hasAnyPermission(businessId, perms) {
-      return isSignedIn() && businessExists(businessId) && (
-        businessDoc(businessId).data.ownerId == request.auth.uid || (
-          request.auth.uid in businessDoc(businessId).data.memberUids &&
-          exists(memberPath(businessId)) &&
-          memberAllows(memberData(businessId), perms)
-        )
+    function hasAnyPermForBiz(businessId, biz, perms) {
+      let mp = memberPath(businessId);
+      return biz.ownerId == request.auth.uid || (
+        request.auth.uid in biz.memberUids &&
+        exists(mp) &&
+        memberAllows(get(mp).data, perms)
       );
+    }
+
+    function hasAnyPermission(businessId, perms) {
+      return isSignedIn() && businessExists(businessId) &&
+             hasAnyPermForBiz(businessId, businessDoc(businessId).data, perms);
     }
 
     function hasPermission(businessId, perm) {
@@ -556,7 +568,8 @@ service cloud.firestore {
              optStr(data, 'expiryDateIso', 32) &&
              data.get('requiresPrescription', false) is bool &&
              optStr(data, 'manufacturer', 120) &&
-             optStr(data, 'registrationRef', 80);
+             optStr(data, 'registrationRef', 80) &&
+             optStr(data, 'imageUrl', 120000);
     }
 
     function isValidProduct(data) {
@@ -573,7 +586,7 @@ service cloud.firestore {
               isValidProductCore(data)) &&
              (!affected.hasAny(['taxRateBps', 'taxCalculationType', 'fixedTaxMinorPerUnit', 'hsnCode', 'mrpMinor', 'stockQty', 'minStockLevel', 'damagedQty', 'expiredQty', 'isQuarantined']) ||
               isValidProductTaxStock(data)) &&
-             (!affected.hasAny(['barcode', 'brand', 'variantName', 'size', 'color', 'weightOrMeasure', 'description', 'warrantyMonths', 'batchNumber', 'serialNumber', 'expiryDateIso', 'requiresPrescription', 'manufacturer', 'registrationRef']) ||
+             (!affected.hasAny(['barcode', 'brand', 'variantName', 'size', 'color', 'weightOrMeasure', 'description', 'warrantyMonths', 'batchNumber', 'serialNumber', 'expiryDateIso', 'requiresPrescription', 'manufacturer', 'registrationRef', 'imageUrl']) ||
               isValidProductMeta(data));
     }
 
@@ -1910,7 +1923,7 @@ service cloud.firestore {
                   data.ownerId in data.memberUids &&
                   prev.ownerId == request.auth.uid) ||
                  (!isStockPatch &&
-                  affected.hasOnly(['branchId', 'warehouseId', 'name', 'sku', 'barcode', 'category', 'brand', 'variantName', 'size', 'color', 'weightOrMeasure', 'itemType', 'description', 'unit', 'purchasePriceMinor', 'sellingPriceMinor', 'wholesalePriceMinor', 'taxRateBps', 'taxCalculationType', 'fixedTaxMinorPerUnit', 'hsnCode', 'mrpMinor', 'stockQty', 'minStockLevel', 'damagedQty', 'expiredQty', 'batchNumber', 'serialNumber', 'warrantyMonths', 'expiryDateIso', 'requiresPrescription', 'manufacturer', 'registrationRef', 'isQuarantined', 'isActive', 'memberUids', 'updatedAt']) &&
+                  affected.hasOnly(['branchId', 'warehouseId', 'name', 'sku', 'barcode', 'category', 'brand', 'variantName', 'size', 'color', 'weightOrMeasure', 'itemType', 'description', 'unit', 'purchasePriceMinor', 'sellingPriceMinor', 'wholesalePriceMinor', 'taxRateBps', 'taxCalculationType', 'fixedTaxMinorPerUnit', 'hsnCode', 'mrpMinor', 'stockQty', 'minStockLevel', 'damagedQty', 'expiredQty', 'batchNumber', 'serialNumber', 'warrantyMonths', 'expiryDateIso', 'requiresPrescription', 'manufacturer', 'registrationRef', 'isQuarantined', 'imageUrl', 'isActive', 'memberUids', 'updatedAt']) &&
                   subdocHasAnyPerm(bizId, prev, ['MANAGE_INVENTORY']) &&
                   isValidProductUpdate(data, affected))
                );
@@ -2844,7 +2857,7 @@ service cloud.firestore {
                          hasAnyPermission(businessId, ['CREATE_SALES', 'MANAGE_INVENTORY', 'MANAGE_SETTINGS']) &&
                          hasBusinessTenantFields(incoming(), businessId);
         allow update: if isSignedIn() &&
-                         isValidId(businessId) && isValidId(rateId) &&
+                         isValidId(rateId) &&
                          isValidPartyItemRate(incoming()) &&
                          isMemberOfDoc(existing()) &&
                          immutableTenantFields() &&
@@ -2854,16 +2867,16 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'partyName', 'productName', 'customRateMinor', 'discountBps', 'memberUids', 'updatedAt'
                          ]);
-        allow delete: if isSignedIn() && isValidId(businessId) && isValidId(rateId) &&
+        allow delete: if isSignedIn() && isValidId(rateId) &&
                          hasAnyPermission(businessId, ['MANAGE_INVENTORY', 'MANAGE_SETTINGS']);
       }
 
       // Business Suite Party-to-Party Journal Transfers (Immutable ledger)
       match /party_transfers/{transferId} {
-        allow get: if isValidId(businessId) && isValidId(transferId) && canGetBusinessSubdoc(businessId);
+        allow get: if isValidId(transferId) && canGetBusinessSubdoc(businessId);
         allow list: if (isActiveMember(businessId) && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
-                         isValidId(businessId) && isValidId(transferId) &&
+                         isValidId(transferId) &&
                          isValidPartyTransfer(incoming()) &&
                          incoming().recordedByUid == request.auth.uid &&
                          hasAnyPermission(businessId, ['ACCESS_FINANCIALS', 'MANAGE_ACCOUNTING', 'CREATE_SALES']) &&
@@ -2873,15 +2886,15 @@ service cloud.firestore {
 
       // Business Suite Tax Rates
       match /tax_rates/{rateId} {
-        allow get: if isValidId(businessId) && isValidId(rateId) && canGetBusinessSubdoc(businessId);
+        allow get: if isValidId(rateId) && canGetBusinessSubdoc(businessId);
         allow list: if (isActiveMember(businessId) && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
-                         isValidId(businessId) && isValidId(rateId) &&
+                         isValidId(rateId) &&
                          isValidTaxRate(incoming()) &&
                          hasAnyPermission(businessId, ['MANAGE_SETTINGS', 'MANAGE_ACCOUNTING', 'ACCESS_FINANCIALS']) &&
                          hasBusinessTenantFields(incoming(), businessId);
         allow update: if isSignedIn() &&
-                         isValidId(businessId) && isValidId(rateId) &&
+                         isValidId(rateId) &&
                          isValidTaxRate(incoming()) &&
                          isMemberOfDoc(existing()) &&
                          immutableTenantFields() &&
@@ -2889,21 +2902,21 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'name', 'rateBps', 'taxType', 'isDefault', 'isActive', 'memberUids', 'updatedAt'
                          ]);
-        allow delete: if isSignedIn() && isValidId(businessId) && isValidId(rateId) &&
+        allow delete: if isSignedIn() && isValidId(rateId) &&
                          hasAnyPermission(businessId, ['MANAGE_SETTINGS', 'MANAGE_ACCOUNTING']);
       }
 
       // Business Suite Tax Groups
       match /tax_groups/{groupId} {
-        allow get: if isValidId(businessId) && isValidId(groupId) && canGetBusinessSubdoc(businessId);
+        allow get: if isValidId(groupId) && canGetBusinessSubdoc(businessId);
         allow list: if (isActiveMember(businessId) && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
-                         isValidId(businessId) && isValidId(groupId) &&
+                         isValidId(groupId) &&
                          isValidTaxGroup(incoming()) &&
                          hasAnyPermission(businessId, ['MANAGE_SETTINGS', 'MANAGE_ACCOUNTING', 'ACCESS_FINANCIALS']) &&
                          hasBusinessTenantFields(incoming(), businessId);
         allow update: if isSignedIn() &&
-                         isValidId(businessId) && isValidId(groupId) &&
+                         isValidId(groupId) &&
                          isValidTaxGroup(incoming()) &&
                          isMemberOfDoc(existing()) &&
                          immutableTenantFields() &&
@@ -2911,41 +2924,41 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'name', 'componentRateIds', 'combinedRateBps', 'isDefault', 'isActive', 'memberUids', 'updatedAt'
                          ]);
-        allow delete: if isSignedIn() && isValidId(businessId) && isValidId(groupId) &&
+        allow delete: if isSignedIn() && isValidId(groupId) &&
                          hasAnyPermission(businessId, ['MANAGE_SETTINGS', 'MANAGE_ACCOUNTING']);
       }
 
       // Business Suite App & Transaction Notifications
       match /notifications/{notificationId} {
-        allow get: if isValidId(businessId) && isValidId(notificationId) && canGetBusinessSubdoc(businessId);
+        allow get: if isValidId(notificationId) && canGetBusinessSubdoc(businessId);
         allow list: if (isActiveMember(businessId) && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
-                         isValidId(businessId) && isValidId(notificationId) &&
+                         isValidId(notificationId) &&
                          isValidAppNotification(incoming()) &&
                          isActiveMember(businessId) &&
                          hasBusinessTenantFields(incoming(), businessId);
         allow update: if isSignedIn() &&
-                         isValidId(businessId) && isValidId(notificationId) &&
+                         isValidId(notificationId) &&
                          isMemberOfDoc(existing()) &&
                          immutableTenantFields() &&
                          isActiveMember(businessId) &&
                          incoming().isRead is bool &&
                          isValidTimestamp(incoming().updatedAt) &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'memberUids', 'updatedAt']);
-        allow delete: if isSignedIn() && isValidId(businessId) && isValidId(notificationId) && isBusinessOwner(businessId);
+        allow delete: if isSignedIn() && isValidId(notificationId) && isBusinessOwner(businessId);
       }
 
       // ERP Employees
       match /employees/{employeeId} {
-        allow get: if isValidId(businessId) && isValidId(employeeId) && canGetBusinessSubdoc(businessId);
+        allow get: if isValidId(employeeId) && canGetBusinessSubdoc(businessId);
         allow list: if (isActiveMember(businessId) && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
-                         isValidId(businessId) && isValidId(employeeId) &&
+                         isValidId(employeeId) &&
                          isValidEmployee(incoming()) &&
                          hasAnyPermission(businessId, ['MANAGE_EMPLOYEES', 'MANAGE_SETTINGS']) &&
                          hasBusinessTenantFields(incoming(), businessId);
         allow update: if isSignedIn() &&
-                         isValidId(businessId) && isValidId(employeeId) &&
+                         isValidId(employeeId) &&
                          isValidEmployee(incoming()) &&
                          isMemberOfDoc(existing()) &&
                          immutableTenantFields() &&
@@ -2955,15 +2968,15 @@ service cloud.firestore {
                            'branchId', 'basicSalaryMinor', 'allowancesMinor', 'tinNumber', 'nssfNumber',
                            'employmentType', 'isActive', 'memberUids', 'updatedAt'
                          ]);
-        allow delete: if isSignedIn() && isValidId(businessId) && isValidId(employeeId) && isBusinessOwner(businessId);
+        allow delete: if isSignedIn() && isValidId(employeeId) && isBusinessOwner(businessId);
       }
 
       // ERP Attendance Logs (Append-only)
       match /attendance_logs/{logId} {
-        allow get: if isValidId(businessId) && isValidId(logId) && canGetBusinessSubdoc(businessId);
+        allow get: if isValidId(logId) && canGetBusinessSubdoc(businessId);
         allow list: if (isActiveMember(businessId) && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
-                         isValidId(businessId) && isValidId(logId) &&
+                         isValidId(logId) &&
                          isValidAttendanceLog(incoming()) &&
                          incoming().createdByUid == request.auth.uid &&
                          isActiveMember(businessId) &&
@@ -2973,17 +2986,17 @@ service cloud.firestore {
 
       // ERP Leave Requests
       match /leave_requests/{requestId} {
-        allow get: if isValidId(businessId) && isValidId(requestId) && canGetBusinessSubdoc(businessId);
+        allow get: if isValidId(requestId) && canGetBusinessSubdoc(businessId);
         allow list: if (isActiveMember(businessId) && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
-                         isValidId(businessId) && isValidId(requestId) &&
+                         isValidId(requestId) &&
                          isValidLeaveRequest(incoming()) &&
                          incoming().status == 'PENDING' &&
                          incoming().createdByUid == request.auth.uid &&
                          isActiveMember(businessId) &&
                          hasBusinessTenantFields(incoming(), businessId);
         allow update: if isSignedIn() &&
-                         isValidId(businessId) && isValidId(requestId) &&
+                         isValidId(requestId) &&
                          isValidLeaveRequest(incoming()) &&
                          isMemberOfDoc(existing()) &&
                          immutableTenantFields() &&
@@ -2996,13 +3009,13 @@ service cloud.firestore {
 
       // ERP Statutory Payroll Runs (Restricted to HR / Finance / Owner; immutable)
       match /payroll_runs/{runId} {
-        allow get: if isValidId(businessId) && isValidId(runId) &&
+        allow get: if isValidId(runId) &&
                       canGetBusinessSubdoc(businessId) &&
                       hasAnyPermission(businessId, ['MANAGE_EMPLOYEES', 'MANAGE_ACCOUNTING', 'ACCESS_FINANCIALS']);
         allow list: if hasAnyPermission(businessId, ['MANAGE_EMPLOYEES', 'MANAGE_ACCOUNTING', 'ACCESS_FINANCIALS']) &&
                        (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
         allow create: if isSignedIn() &&
-                         isValidId(businessId) && isValidId(runId) &&
+                         isValidId(runId) &&
                          isValidPayrollRun(incoming()) &&
                          incoming().runByUid == request.auth.uid &&
                          hasAnyPermission(businessId, ['MANAGE_EMPLOYEES', 'MANAGE_ACCOUNTING', 'ACCESS_FINANCIALS']) &&
@@ -3012,15 +3025,15 @@ service cloud.firestore {
 
       // ERP Fixed Assets
       match /fixed_assets/{assetId} {
-        allow get: if isValidId(businessId) && isValidId(assetId) && canGetBusinessSubdoc(businessId);
+        allow get: if isValidId(assetId) && canGetBusinessSubdoc(businessId);
         allow list: if (isActiveMember(businessId) && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
-                         isValidId(businessId) && isValidId(assetId) &&
+                         isValidId(assetId) &&
                          isValidFixedAsset(incoming()) &&
                          hasAnyPermission(businessId, ['MANAGE_INVENTORY', 'MANAGE_ACCOUNTING', 'MANAGE_SETTINGS']) &&
                          hasBusinessTenantFields(incoming(), businessId);
         allow update: if isSignedIn() &&
-                         isValidId(businessId) && isValidId(assetId) &&
+                         isValidId(assetId) &&
                          isValidFixedAsset(incoming()) &&
                          isMemberOfDoc(existing()) &&
                          immutableTenantFields() &&
@@ -3029,15 +3042,15 @@ service cloud.firestore {
                            'name', 'category', 'assignedToName', 'accumulatedDepreciationMinor',
                            'netBookValueMinor', 'lastDepreciatedPeriod', 'status', 'memberUids', 'updatedAt'
                          ]);
-        allow delete: if isSignedIn() && isValidId(businessId) && isValidId(assetId) && isBusinessOwner(businessId);
+        allow delete: if isSignedIn() && isValidId(assetId) && isBusinessOwner(businessId);
       }
 
       // ERP Asset Maintenance Logs (Append-only)
       match /asset_maintenance/{maintenanceId} {
-        allow get: if isValidId(businessId) && isValidId(maintenanceId) && canGetBusinessSubdoc(businessId);
+        allow get: if isValidId(maintenanceId) && canGetBusinessSubdoc(businessId);
         allow list: if (isActiveMember(businessId) && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
-                         isValidId(businessId) && isValidId(maintenanceId) &&
+                         isValidId(maintenanceId) &&
                          isValidAssetMaintenance(incoming()) &&
                          incoming().recordedByUid == request.auth.uid &&
                          isActiveMember(businessId) &&
@@ -3047,15 +3060,15 @@ service cloud.firestore {
 
       // ERP Fleet Vehicles
       match /fleet_vehicles/{vehicleId} {
-        allow get: if isValidId(businessId) && isValidId(vehicleId) && canGetBusinessSubdoc(businessId);
+        allow get: if isValidId(vehicleId) && canGetBusinessSubdoc(businessId);
         allow list: if (isActiveMember(businessId) && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
-                         isValidId(businessId) && isValidId(vehicleId) &&
+                         isValidId(vehicleId) &&
                          isValidFleetVehicle(incoming()) &&
                          hasAnyPermission(businessId, ['MANAGE_INVENTORY', 'MANAGE_SETTINGS', 'MANAGE_PRODUCTION']) &&
                          hasBusinessTenantFields(incoming(), businessId);
         allow update: if isSignedIn() &&
-                         isValidId(businessId) && isValidId(vehicleId) &&
+                         isValidId(vehicleId) &&
                          isValidFleetVehicle(incoming()) &&
                          isMemberOfDoc(existing()) &&
                          immutableTenantFields() &&
@@ -3070,15 +3083,15 @@ service cloud.firestore {
                               'currentOdometerKm', 'nextServiceOdometerKm', 'status', 'updatedAt'
                             ]))
                          );
-        allow delete: if isSignedIn() && isValidId(businessId) && isValidId(vehicleId) && isBusinessOwner(businessId);
+        allow delete: if isSignedIn() && isValidId(vehicleId) && isBusinessOwner(businessId);
       }
 
       // ERP Fleet Trip, Fuel & Service Logs (Append-only)
       match /fleet_logs/{logId} {
-        allow get: if isValidId(businessId) && isValidId(logId) && canGetBusinessSubdoc(businessId);
+        allow get: if isValidId(logId) && canGetBusinessSubdoc(businessId);
         allow list: if (isActiveMember(businessId) && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
-                         isValidId(businessId) && isValidId(logId) &&
+                         isValidId(logId) &&
                          isValidFleetLog(incoming()) &&
                          incoming().recordedByUid == request.auth.uid &&
                          isActiveMember(businessId) &&
@@ -3088,15 +3101,15 @@ service cloud.firestore {
 
       // ERP Projects
       match /projects/{projectId} {
-        allow get: if isValidId(businessId) && isValidId(projectId) && canGetBusinessSubdoc(businessId);
+        allow get: if isValidId(projectId) && canGetBusinessSubdoc(businessId);
         allow list: if (isActiveMember(businessId) && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
-                         isValidId(businessId) && isValidId(projectId) &&
+                         isValidId(projectId) &&
                          isValidProject(incoming()) &&
                          hasAnyPermission(businessId, ['MANAGE_PRODUCTION', 'MANAGE_SETTINGS', 'MANAGE_ACCOUNTING']) &&
                          hasBusinessTenantFields(incoming(), businessId);
         allow update: if isSignedIn() &&
-                         isValidId(businessId) && isValidId(projectId) &&
+                         isValidId(projectId) &&
                          isValidProject(incoming()) &&
                          isMemberOfDoc(existing()) &&
                          immutableTenantFields() &&
@@ -3108,20 +3121,20 @@ service cloud.firestore {
                            (isActiveMember(businessId) &&
                             incoming().diff(existing()).affectedKeys().hasOnly(['spentCostMinor', 'updatedAt']))
                          );
-        allow delete: if isSignedIn() && isValidId(businessId) && isValidId(projectId) && isBusinessOwner(businessId);
+        allow delete: if isSignedIn() && isValidId(projectId) && isBusinessOwner(businessId);
       }
 
       // ERP Project Tasks
       match /project_tasks/{taskId} {
-        allow get: if isValidId(businessId) && isValidId(taskId) && canGetBusinessSubdoc(businessId);
+        allow get: if isValidId(taskId) && canGetBusinessSubdoc(businessId);
         allow list: if (isActiveMember(businessId) && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
-                         isValidId(businessId) && isValidId(taskId) &&
+                         isValidId(taskId) &&
                          isValidProjectTask(incoming()) &&
                          isActiveMember(businessId) &&
                          hasBusinessTenantFields(incoming(), businessId);
         allow update: if isSignedIn() &&
-                         isValidId(businessId) && isValidId(taskId) &&
+                         isValidId(taskId) &&
                          isValidProjectTask(incoming()) &&
                          isMemberOfDoc(existing()) &&
                          immutableTenantFields() &&
@@ -3129,21 +3142,21 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'title', 'assigneeName', 'actualCostMinor', 'status', 'memberUids', 'updatedAt'
                          ]);
-        allow delete: if isSignedIn() && isValidId(businessId) && isValidId(taskId) && isBusinessOwner(businessId);
+        allow delete: if isSignedIn() && isValidId(taskId) && isBusinessOwner(businessId);
       }
 
       // ERP Quality Inspections
       match /quality_inspections/{inspectionId} {
-        allow get: if isValidId(businessId) && isValidId(inspectionId) && canGetBusinessSubdoc(businessId);
+        allow get: if isValidId(inspectionId) && canGetBusinessSubdoc(businessId);
         allow list: if (isActiveMember(businessId) && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
-                         isValidId(businessId) && isValidId(inspectionId) &&
+                         isValidId(inspectionId) &&
                          isValidQualityInspection(incoming()) &&
                          incoming().createdByUid == request.auth.uid &&
                          hasAnyPermission(businessId, ['MANAGE_PRODUCTION', 'MANAGE_INVENTORY', 'MANAGE_SETTINGS']) &&
                          hasBusinessTenantFields(incoming(), businessId);
         allow update: if isSignedIn() &&
-                         isValidId(businessId) && isValidId(inspectionId) &&
+                         isValidId(inspectionId) &&
                          isValidQualityInspection(incoming()) &&
                          isMemberOfDoc(existing()) &&
                          immutableTenantFields() &&
@@ -3153,20 +3166,20 @@ service cloud.firestore {
                            'inspectionType', 'referenceNumber', 'productName', 'inspectorName',
                            'inspectedQty', 'defectQty', 'status', 'findings', 'memberUids', 'updatedAt'
                          ]);
-        allow delete: if isSignedIn() && isValidId(businessId) && isValidId(inspectionId) && isBusinessOwner(businessId);
+        allow delete: if isSignedIn() && isValidId(inspectionId) && isBusinessOwner(businessId);
       }
 
       // Business Suite PesaLock Business Vault Goals
       match /vault_goals/{goalId} {
-        allow get: if isValidId(businessId) && isValidId(goalId) && canGetBusinessSubdoc(businessId);
+        allow get: if isValidId(goalId) && canGetBusinessSubdoc(businessId);
         allow list: if (isActiveMember(businessId) && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
-                         isValidId(businessId) && isValidId(goalId) &&
+                         isValidId(goalId) &&
                          isValidVaultGoal(incoming()) &&
                          hasAnyPermission(businessId, ['ACCESS_FINANCIALS', 'MANAGE_ACCOUNTING', 'MANAGE_SETTINGS']) &&
                          hasBusinessTenantFields(incoming(), businessId);
         allow update: if isSignedIn() &&
-                         isValidId(businessId) && isValidId(goalId) &&
+                         isValidId(goalId) &&
                          isValidVaultGoal(incoming()) &&
                          isMemberOfDoc(existing()) &&
                          immutableTenantFields() &&
@@ -3183,13 +3196,13 @@ service cloud.firestore {
                             ]))
                          );
         allow delete: if isSignedIn() &&
-                         isValidId(businessId) && isValidId(goalId) &&
+                         isValidId(goalId) &&
                          hasAnyPermission(businessId, ['ACCESS_FINANCIALS', 'MANAGE_ACCOUNTING', 'MANAGE_SETTINGS']);
       }
 
       // Staff Governance: Business Invitations
       match /invitations/{inviteId} {
-        allow get: if isValidId(businessId) && isValidId(inviteId) && (
+        allow get: if isValidId(inviteId) && (
           canGetBusinessSubdoc(businessId) ||
           (isSignedIn() &&
            request.auth.token.get('email_verified', false) == true &&
@@ -3197,7 +3210,7 @@ service cloud.firestore {
         );
         allow list: if (isActiveMember(businessId) && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
-                         isValidId(businessId) && isValidId(inviteId) &&
+                         isValidId(inviteId) &&
                          isValidBusinessInvitation(incoming()) &&
                          incoming().invitedByUid == request.auth.uid &&
                          incoming().status == 'PENDING' &&
@@ -3206,7 +3219,7 @@ service cloud.firestore {
                          (isBusinessOwner(businessId) ||
                            (incoming().role != 'ADMIN' && !incoming().permissions.hasAny(['MANAGE_EMPLOYEES', 'MANAGE_SETTINGS'])));
         allow update: if isSignedIn() &&
-                         isValidId(businessId) && isValidId(inviteId) &&
+                         isValidId(inviteId) &&
                          isValidBusinessInvitation(incoming()) &&
                          immutableTenantFields() &&
                          incoming().inviteeEmail == existing().inviteeEmail &&
@@ -3251,10 +3264,10 @@ service cloud.firestore {
 
       // Staff Governance: Custom Role Templates
       match /role_templates/{templateId} {
-        allow get: if isValidId(businessId) && isValidId(templateId) && canGetBusinessSubdoc(businessId);
+        allow get: if isValidId(templateId) && canGetBusinessSubdoc(businessId);
         allow list: if (isActiveMember(businessId) && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
-                         isValidId(businessId) && isValidId(templateId) &&
+                         isValidId(templateId) &&
                          isValidRoleTemplate(incoming()) &&
                          incoming().createdByUid == request.auth.uid &&
                          hasPermission(businessId, 'MANAGE_EMPLOYEES') &&
@@ -3262,7 +3275,7 @@ service cloud.firestore {
                          (isBusinessOwner(businessId) ||
                            (incoming().baseRole != 'ADMIN' && !incoming().permissions.hasAny(['MANAGE_EMPLOYEES', 'MANAGE_SETTINGS'])));
         allow update: if isSignedIn() &&
-                         isValidId(businessId) && isValidId(templateId) &&
+                         isValidId(templateId) &&
                          isValidRoleTemplate(incoming()) &&
                          isMemberOfDoc(existing()) &&
                          immutableTenantFields() &&
@@ -3272,15 +3285,15 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'name', 'description', 'baseRole', 'permissions', 'memberUids', 'updatedAt'
                          ]);
-        allow delete: if isSignedIn() && isValidId(businessId) && isValidId(templateId) && hasPermission(businessId, 'MANAGE_EMPLOYEES');
+        allow delete: if isSignedIn() && isValidId(templateId) && hasPermission(businessId, 'MANAGE_EMPLOYEES');
       }
 
       // Staff Governance: Registered Devices & Terminal Revocation
       match /devices/{deviceId} {
-        allow get: if isValidId(businessId) && isValidId(deviceId) && canGetBusinessSubdoc(businessId);
+        allow get: if isValidId(deviceId) && canGetBusinessSubdoc(businessId);
         allow list: if (isActiveMember(businessId) && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids));
         allow create: if isSignedIn() &&
-                         isValidId(businessId) && isValidId(deviceId) &&
+                         isValidId(deviceId) &&
                          isValidRegisteredDevice(incoming()) &&
                          incoming().deviceId == deviceId &&
                          incoming().userId == request.auth.uid &&
@@ -3289,7 +3302,7 @@ service cloud.firestore {
                          isActiveMember(businessId) &&
                          hasBusinessTenantFields(incoming(), businessId);
         allow update: if isSignedIn() &&
-                         isValidId(businessId) && isValidId(deviceId) &&
+                         isValidId(deviceId) &&
                          isValidRegisteredDevice(incoming()) &&
                          isMemberOfDoc(existing()) &&
                          immutableTenantFields() &&
@@ -3308,7 +3321,7 @@ service cloud.firestore {
                               'status', 'isRevoked', 'revokedByUid', 'revokedReason', 'memberUids', 'updatedAt'
                             ]))
                          );
-        allow delete: if isSignedIn() && isValidId(businessId) && isValidId(deviceId) && isBusinessOwner(businessId);
+        allow delete: if isSignedIn() && isValidId(deviceId) && isBusinessOwner(businessId);
       }
     }
   }

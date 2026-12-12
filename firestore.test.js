@@ -3613,4 +3613,83 @@ test("Staff Governance invitations, user_invitations, role_templates, and device
   }));
 });
 
+test("Product catalog allows owner imageUrl create/update with compact data URI and rejects oversized payloads or unauthorized users", async () => {
+  await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
+  const ownerDb = verifiedAuthContext(ALICE_UID).firestore();
+  const cashierDb = verifiedAuthContext(CASHIER_UID).firestore();
+  const rivalDb = verifiedAuthContext(BOB_UID).firestore();
+  const prodRef = ownerDb.collection("businesses").doc("biz_1").collection("products").doc("env_a4");
+  const created = nowTs();
+
+  await assertSucceeds(prodRef.set({
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID, CASHIER_UID],
+    branchId: "br_1",
+    warehouseId: "",
+    itemType: "PRODUCT",
+    description: "",
+    name: "Printing Envelope A4",
+    sku: "SKU-6838",
+    barcode: "",
+    hsnCode: "",
+    mrpMinor: 0,
+    category: "General",
+    brand: "Generic",
+    variantName: "",
+    size: "",
+    color: "",
+    weightOrMeasure: "",
+    unit: "Pcs",
+    purchasePriceMinor: 300,
+    sellingPriceMinor: 500,
+    wholesalePriceMinor: 450,
+    taxRateBps: 1800,
+    taxCalculationType: "PERCENTAGE",
+    fixedTaxMinorPerUnit: 0,
+    stockQty: 10,
+    minStockLevel: 5,
+    damagedQty: 0,
+    expiredQty: 0,
+    batchNumber: "",
+    serialNumber: "",
+    warrantyMonths: 0,
+    expiryDateIso: "",
+    requiresPrescription: false,
+    manufacturer: "",
+    registrationRef: "",
+    isQuarantined: false,
+    imageUrl: "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+    isActive: true,
+    createdAt: created,
+    updatedAt: created,
+  }));
+
+  await assertSucceeds(prodRef.update({
+    imageUrl: "https://firebasestorage.googleapis.com/v0/b/demo/o/env.jpg?alt=media",
+    updatedAt: nowTs(),
+  }));
+
+  await assertSucceeds(prodRef.update({
+    imageUrl: "data:image/jpeg;base64," + "A".repeat(10000),
+    updatedAt: nowTs(),
+  }));
+
+  await assertFails(prodRef.update({
+    imageUrl: "data:image/jpeg;base64," + "A".repeat(120001),
+    updatedAt: nowTs(),
+  }));
+
+  await assertFails(cashierDb.collection("businesses").doc("biz_1").collection("products").doc("env_a4").update({
+    imageUrl: "https://example.com/hijack.jpg",
+    updatedAt: nowTs(),
+  }));
+
+  await assertFails(rivalDb.collection("businesses").doc("biz_1").collection("products").doc("env_a4").update({
+    imageUrl: "https://example.com/hijack.jpg",
+    updatedAt: nowTs(),
+  }));
+});
+
+
 

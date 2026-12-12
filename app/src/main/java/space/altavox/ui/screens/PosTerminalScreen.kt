@@ -1219,10 +1219,13 @@ private fun CatalogPane(
                                     .background(MaterialTheme.colorScheme.surfaceVariant)
                                     .testTag("pos_catalog_image_${prod.sku}")
                             ) {
+                                val imageModel = remember(prod.imageUrl) {
+                                    space.altavox.ui.components.CatalogImageUtils.resolveCatalogImageModel(prod.imageUrl)
+                                }
                                 var imageLoadFailed by remember(prod.id, prod.imageUrl) { mutableStateOf(false) }
-                                if (prod.imageUrl.isNotBlank() && !imageLoadFailed) {
+                                if (imageModel != null && !imageLoadFailed) {
                                     AsyncImage(
-                                        model = prod.imageUrl,
+                                        model = imageModel,
                                         contentDescription = if (prod.isService) "${prod.name} service image" else "${prod.name} product image",
                                         contentScale = ContentScale.Crop,
                                         onError = { imageLoadFailed = true },

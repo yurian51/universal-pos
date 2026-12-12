@@ -1,12 +1,16 @@
 package space.altavox.ui.screens.paper
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -98,23 +102,30 @@ class PaperViewModel @Inject constructor(
         val settings: PaperSettingsEntity? = null
     )
 
+    private fun <T> safePaperFlow(fallback: T, block: () -> Flow<T>): Flow<T> =
+        block().catch { error ->
+            if (error is CancellationException) throw error
+            Log.w("PaperViewModel", "Paper Room stream error", error)
+            emit(fallback)
+        }
+
     val uiState: StateFlow<PaperWorkspaceUiState> = activeBusinessId.flatMapLatest { bizId ->
         if (bizId.isBlank()) {
             flowOf(PaperWorkspaceUiState())
         } else {
             val coreFlow = combine(
-                paperRepository.observeProducts(bizId),
-                paperRepository.observeLots(bizId),
-                paperRepository.observeRecentMovements(bizId),
-                paperRepository.observeRecentConsumptions(bizId),
-                paperRepository.observeRecentAllocations(bizId)
+                safePaperFlow(emptyList()) { paperRepository.observeProducts(bizId) },
+                safePaperFlow(emptyList()) { paperRepository.observeLots(bizId) },
+                safePaperFlow(emptyList()) { paperRepository.observeRecentMovements(bizId) },
+                safePaperFlow(emptyList()) { paperRepository.observeRecentConsumptions(bizId) },
+                safePaperFlow(emptyList()) { paperRepository.observeRecentAllocations(bizId) }
             ) { products, lots, movements, consumptions, allocations ->
                 CorePaperStreams(products, lots, movements, consumptions, allocations)
             }
             val secFlow = combine(
-                paperRepository.observeOfficeUsage(bizId),
-                paperRepository.observeRecentAuditLogs(bizId),
-                paperRepository.observeSettings(bizId)
+                safePaperFlow(emptyList()) { paperRepository.observeOfficeUsage(bizId) },
+                safePaperFlow(emptyList()) { paperRepository.observeRecentAuditLogs(bizId) },
+                safePaperFlow<PaperSettingsEntity?>(null) { paperRepository.observeSettings(bizId) }
             ) { office, audits, settings ->
                 SecondaryPaperStreams(office, audits, settings)
             }

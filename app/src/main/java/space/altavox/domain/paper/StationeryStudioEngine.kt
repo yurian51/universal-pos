@@ -597,7 +597,7 @@ object StationeryStudioEngine {
         val unitRate = input.chargePerImpressionOrUnitMinor.coerceAtLeast(0L)
         val grossCharge = BigInteger.valueOf(billableUnits)
             .multiply(BigInteger.valueOf(unitRate))
-            .longValueExact()
+            .toExactLong()
 
         val discountTier = if (input.manualDiscountBps != null) {
             val clamped = input.manualDiscountBps.coerceIn(0L, 5000L)
@@ -611,7 +611,7 @@ object StationeryStudioEngine {
         val discountMinor = BigInteger.valueOf(grossCharge)
             .multiply(BigInteger.valueOf(discountTier.discountBps))
             .divide(BigInteger.valueOf(10_000L))
-            .longValueExact()
+            .toExactLong()
         val netQuoted = (grossCharge - discountMinor).coerceAtLeast(0L)
 
         val finishingCost = BigInteger.valueOf(
@@ -624,7 +624,7 @@ object StationeryStudioEngine {
                     StationeryJobType.LARGE_FORMAT_BANNER
                 )
             ) safeCopies else safeCopies
-        ).multiply(BigInteger.valueOf(input.finishingUnitCostMinor.coerceAtLeast(0L))).longValueExact()
+        ).multiply(BigInteger.valueOf(input.finishingUnitCostMinor.coerceAtLeast(0L))).toExactLong()
 
         val snapshots = paperLots.map {
             PaperLotSnapshot(
@@ -666,14 +666,14 @@ object StationeryStudioEngine {
                 BigInteger.valueOf(totalSheets)
                     .multiply(BigInteger.valueOf(totalCostSum))
                     .divide(BigInteger.valueOf(totalPurchasedSum))
-                    .longValueExact()
+                    .toExactLong()
             } else 0L
         }
 
         fun unitCost(totalUnits: Long, perUnitMinor: Long): Long =
             BigInteger.valueOf(totalUnits)
                 .multiply(BigInteger.valueOf(perUnitMinor.coerceAtLeast(0L)))
-                .longValueExact()
+                .toExactLong()
 
         val estimatedConsumablesCost = unitCost(
             billableUnits,
@@ -741,7 +741,7 @@ object StationeryStudioEngine {
             val matched = findBestMatchingProduct(spec, activeNonServices)
             val qty = (qtyOverrides[idx] ?: spec.defaultQty).coerceAtLeast(1L)
             val unitPrice = matched?.sellingPriceMinor?.coerceAtLeast(0L) ?: 0L
-            val gross = BigInteger.valueOf(qty).multiply(BigInteger.valueOf(unitPrice)).longValueExact()
+            val gross = BigInteger.valueOf(qty).multiply(BigInteger.valueOf(unitPrice)).toExactLong()
             val canSell = matched != null && !matched.isQuarantined && matched.sellingPriceMinor > 0L && matched.stockQty >= qty
             MatchedKitLine(
                 spec = spec,
@@ -757,7 +757,7 @@ object StationeryStudioEngine {
         val discountMinor = BigInteger.valueOf(grossTotal)
             .multiply(BigInteger.valueOf(discountBps))
             .divide(BigInteger.valueOf(10_000L))
-            .longValueExact()
+            .toExactLong()
         return StationeryKitEvaluation(
             template = template,
             lines = lines,
@@ -818,7 +818,7 @@ object StationeryStudioEngine {
         val variance = netExpected - cashierRecordedImpressions
         val safeRate = chargePerImpressionMinor.coerceAtLeast(0L)
         val leakageMinor = if (variance > 0L && safeRate > 0L) {
-            BigInteger.valueOf(variance).multiply(BigInteger.valueOf(safeRate)).longValueExact()
+            BigInteger.valueOf(variance).multiply(BigInteger.valueOf(safeRate)).toExactLong()
         } else {
             0L
         }
@@ -877,5 +877,12 @@ object StationeryStudioEngine {
             }
             append(if (isSwahili) "JUMLA YA MALIPO: $netFormatted" else "TOTAL QUOTE: $netFormatted")
         }
+    }
+
+    private fun BigInteger.toExactLong(): Long {
+        if (bitLength() > 63) {
+            throw ArithmeticException("BigInteger out of long range")
+        }
+        return toLong()
     }
 }

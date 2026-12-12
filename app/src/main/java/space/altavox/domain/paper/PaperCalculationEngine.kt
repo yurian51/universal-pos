@@ -124,7 +124,7 @@ object PaperCalculationEngine {
         val totalSheetsBig = BigInteger.valueOf(purchasedSheets)
         val cumBefore = BigInteger.valueOf(before).multiply(totalCostBig).divide(totalSheetsBig)
         val cumAfter = BigInteger.valueOf(after).multiply(totalCostBig).divide(totalSheetsBig)
-        return (cumAfter - cumBefore).longValueExact().coerceAtLeast(0L)
+        return (cumAfter - cumBefore).toExactLong().coerceAtLeast(0L)
     }
 
     fun informationalUnitCostMinor(totalCostMinor: Long, purchasedSheets: Long): Long {
@@ -146,7 +146,7 @@ object PaperCalculationEngine {
         val den = BigInteger.valueOf(totalRemainingSheets)
         val (quotient, remainder) = num.divideAndRemainder(den)
         val roundUp = remainder.multiply(BigInteger.valueOf(2L)) >= den
-        return (if (roundUp) quotient + BigInteger.ONE else quotient).longValueExact().coerceAtMost(totalRemainingValueMinor)
+        return (if (roundUp) quotient + BigInteger.ONE else quotient).toExactLong().coerceAtMost(totalRemainingValueMinor)
     }
 
     fun remainingLotValueMinor(lot: PaperLotSnapshot): Long {
@@ -155,7 +155,7 @@ object PaperCalculationEngine {
         val totalCostBig = BigInteger.valueOf(lot.totalCostMinor)
         val totalSheetsBig = BigInteger.valueOf(lot.purchasedSheets)
         val depletedCost = BigInteger.valueOf(alreadyDepleted).multiply(totalCostBig).divide(totalSheetsBig)
-        return (lot.totalCostMinor - depletedCost.longValueExact()).coerceAtLeast(0L)
+        return (lot.totalCostMinor - depletedCost.toExactLong()).coerceAtLeast(0L)
     }
 
     fun planLotAllocation(
@@ -271,7 +271,7 @@ object PaperCalculationEngine {
                     val share = BigInteger.valueOf(take)
                         .multiply(BigInteger.valueOf(remainingWeightedToAssign))
                         .divide(BigInteger.valueOf(remainingWeightedSheets))
-                        .longValueExact()
+                        .toExactLong()
                         .coerceAtMost(remainingWeightedToAssign)
                     remainingWeightedToAssign -= share
                     remainingWeightedSheets -= take
@@ -432,5 +432,12 @@ object PaperCalculationEngine {
                 JournalLineInput(creditCode, creditName, creditMinor = costMinor)
             )
         )
+    }
+
+    private fun BigInteger.toExactLong(): Long {
+        if (bitLength() > 63) {
+            throw ArithmeticException("BigInteger out of long range")
+        }
+        return toLong()
     }
 }

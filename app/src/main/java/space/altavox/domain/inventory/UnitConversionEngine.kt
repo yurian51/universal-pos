@@ -107,7 +107,7 @@ object UnitConversionEngine {
             .multiply(BigInteger.valueOf(from.denominatorToBase))
         val denominator = BigInteger.valueOf(from.numeratorToBase)
             .multiply(BigInteger.valueOf(to.denominatorToBase))
-        return divideHalfUp(numerator, denominator).longValueExact()
+        return divideHalfUp(numerator, denominator).toExactLong()
     }
 
     private fun findUnit(units: List<UnitDefinition>, code: String): UnitDefinition =

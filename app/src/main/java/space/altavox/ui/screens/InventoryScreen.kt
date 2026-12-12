@@ -5,6 +5,7 @@ import android.net.Uri
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.spring
@@ -112,8 +113,11 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.storage.FirebaseStorage
 import com.google.firebase.storage.StorageMetadata
 import com.google.firebase.storage.StorageReference
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
+import space.altavox.ui.components.CatalogImageUtils
 import space.altavox.data.security.PosLocalPreferences
 import space.altavox.data.security.PosPreferencesStore
 import space.altavox.nativebridge.services.InventoryAlertEvaluator
@@ -2295,9 +2299,11 @@ private fun ProductEditorDialog(
     var catalogImageUrl by remember(seed?.id) { mutableStateOf(seed?.imageUrl.orEmpty()) }
     var imageUploadError by remember(seed?.id) { mutableStateOf<String?>(null) }
     var isSaving by remember { mutableStateOf(false) }
-    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        selectedImageUri = uri
-        imageUploadError = null
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            selectedImageUri = uri
+            imageUploadError = null
+        }
     }
     fun minorToInputOrBlank(minor: Long?): String =
         minor?.takeIf { it > 0L }?.let { MoneyFormatter.minorToPlainInput(it, currency) } ?: ""
@@ -2419,7 +2425,9 @@ private fun ProductEditorDialog(
                     modifier = Modifier.fillMaxWidth().testTag("catalog_image_editor")
                 ) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val previewModel: Any? = selectedImageUri ?: catalogImageUrl.takeIf { it.isNotBlank() }
+                        val previewModel: Any? = selectedImageUri ?: remember(catalogImageUrl) {
+                            CatalogImageUtils.resolveCatalogImageModel(catalogImageUrl)
+                        }
                         if (previewModel != null) {
                             AsyncImage(
                                 model = previewModel,
@@ -2440,7 +2448,11 @@ private fun ProductEditorDialog(
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             OutlinedButton(
-                                onClick = { imagePicker.launch("image/*") },
+                                onClick = {
+                                    imagePicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
                                 modifier = Modifier.weight(1f).testTag("catalog_image_pick_button")
                             ) {
                                 Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -3063,17 +3075,29 @@ private fun ProductEditorDialog(
                                 val mimeType = context.contentResolver.getType(imageUri)?.lowercase()
                                 val selectedSizeBytes = context.contentResolver
                                     .openAssetFileDescriptor(imageUri, "r")?.use { it.length } ?: -1L
-                                require(selectedSizeBytes <= 2_097_152L || selectedSizeBytes < 0L) {
-                                    "Image is larger than 2 MB. Choose a smaller/compressed JPEG or PNG."
+                                val canUploadRawToStorage =
+                                    (mimeType == "image/jpeg" || mimeType == "image/png") &&
+                                        (selectedSizeBytes in 1L..2_097_152L)
+                                if (canUploadRawToStorage) {
+                                    val extension = if (mimeType == "image/png") "png" else "jpg"
+                                    val imageRef = FirebaseStorage.getInstance().reference.child(
+                                        "users/$uid/businesses/$businessId/catalog/${UUID.randomUUID()}.$extension"
+                                    )
+                                    runCatching {
+                                        uploadCatalogImage(imageRef, imageUri, mimeType)
+                                    }.getOrElse { storageError ->
+                                        if (!CatalogImageUtils.isStorageUnavailableFallback(storageError)) {
+                                            throw storageError
+                                        }
+                                        withContext(Dispatchers.IO) {
+                                            CatalogImageUtils.encodeCompactCatalogDataUri(context, imageUri).getOrThrow()
+                                        }
+                                    }
+                                } else {
+                                    withContext(Dispatchers.IO) {
+                                        CatalogImageUtils.encodeCompactCatalogDataUri(context, imageUri).getOrThrow()
+                                    }
                                 }
-                                require(mimeType == "image/jpeg" || mimeType == "image/png") {
-                                    "Please choose a JPEG or PNG image. Other image formats are not accepted yet."
-                                }
-                                val extension = if (mimeType == "image/png") "png" else "jpg"
-                                val imageRef = FirebaseStorage.getInstance().reference.child(
-                                    "users/$uid/businesses/$businessId/catalog/${UUID.randomUUID()}.$extension"
-                                )
-                                uploadCatalogImage(imageRef, imageUri, mimeType)
                             } ?: catalogImageUrl
                             val sell = MoneyFormatter.parseInputToMinor(sellPrice, currency)
                     val qty = (existing?.stockQty ?: stockQty.toLongOrNull() ?: 0L).coerceAtLeast(0L)

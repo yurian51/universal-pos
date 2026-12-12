@@ -1267,45 +1267,49 @@ class PosRepository(
             db.collection("businesses").document(businessId).collection("products")
                 .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true }) { snap ->
                     val list = snap.toObjects(Product::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    localDb?.productCacheDao()?.upsertAll(
-                        list.map { p ->
-                            CachedProductEntity(
-                                id = p.id,
-                                businessId = p.businessId,
-                                branchId = p.branchId,
-                                name = p.name,
-                                sku = p.sku,
-                                barcode = p.barcode,
-                                hsnCode = p.hsnCode,
-                                mrpMinor = p.mrpMinor,
-                                category = p.category,
-                                brand = p.brand,
-                                variantName = p.variantName,
-                                unit = p.unit,
-                                purchasePriceMinor = p.purchasePriceMinor,
-                                sellingPriceMinor = p.sellingPriceMinor,
-                                wholesalePriceMinor = p.wholesalePriceMinor,
-                                taxRateBps = p.taxRateBps,
-                                taxCalculationType = p.taxCalculationType,
-                                fixedTaxMinorPerUnit = p.fixedTaxMinorPerUnit,
-                                stockQty = p.stockQty,
-                                minStockLevel = p.minStockLevel,
-                                damagedQty = p.damagedQty,
-                                expiredQty = p.expiredQty,
-                                batchNumber = p.batchNumber,
-                                expiryDateIso = p.expiryDateIso,
-                                requiresPrescription = p.requiresPrescription,
-                                manufacturer = p.manufacturer,
-                                registrationRef = p.registrationRef,
-                                isQuarantined = p.isQuarantined,
-                                size = p.size,
-                                color = p.color,
-                                weightOrMeasure = p.weightOrMeasure,
-                                warrantyMonths = p.warrantyMonths,
-                                isActive = p.isActive
-                            )
-                        }
-                    )
+                    runCatching {
+                        localDb?.productCacheDao()?.upsertAll(
+                            list.map { p ->
+                                CachedProductEntity(
+                                    id = p.id,
+                                    businessId = p.businessId,
+                                    branchId = p.branchId,
+                                    name = p.name,
+                                    sku = p.sku,
+                                    barcode = p.barcode,
+                                    hsnCode = p.hsnCode,
+                                    mrpMinor = p.mrpMinor,
+                                    category = p.category,
+                                    brand = p.brand,
+                                    variantName = p.variantName,
+                                    unit = p.unit,
+                                    purchasePriceMinor = p.purchasePriceMinor,
+                                    sellingPriceMinor = p.sellingPriceMinor,
+                                    wholesalePriceMinor = p.wholesalePriceMinor,
+                                    taxRateBps = p.taxRateBps,
+                                    taxCalculationType = p.taxCalculationType,
+                                    fixedTaxMinorPerUnit = p.fixedTaxMinorPerUnit,
+                                    stockQty = p.stockQty,
+                                    minStockLevel = p.minStockLevel,
+                                    damagedQty = p.damagedQty,
+                                    expiredQty = p.expiredQty,
+                                    batchNumber = p.batchNumber,
+                                    expiryDateIso = p.expiryDateIso,
+                                    requiresPrescription = p.requiresPrescription,
+                                    manufacturer = p.manufacturer,
+                                    registrationRef = p.registrationRef,
+                                    isQuarantined = p.isQuarantined,
+                                    size = p.size,
+                                    color = p.color,
+                                    weightOrMeasure = p.weightOrMeasure,
+                                    warrantyMonths = p.warrantyMonths,
+                                    isActive = p.isActive
+                                )
+                            }
+                        )
+                    }.onFailure { error ->
+                        android.util.Log.w("PosRepository", "Product cache upsert skipped: ${error.message}")
+                    }
                     list
                 }
         }
@@ -1321,45 +1325,49 @@ class PosRepository(
             val prodSnap = bizRef.collection("products")
                 .resilientAdminGet(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true })
             val products = prodSnap.toObjects(Product::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-            localDb?.productCacheDao()?.upsertAll(
-                products.map { p ->
-                    CachedProductEntity(
-                        id = p.id,
-                        businessId = p.businessId,
-                        branchId = p.branchId,
-                        name = p.name,
-                        sku = p.sku,
-                        barcode = p.barcode,
-                        hsnCode = p.hsnCode,
-                        mrpMinor = p.mrpMinor,
-                        category = p.category,
-                        brand = p.brand,
-                        variantName = p.variantName,
-                        unit = p.unit,
-                        purchasePriceMinor = p.purchasePriceMinor,
-                        sellingPriceMinor = p.sellingPriceMinor,
-                        wholesalePriceMinor = p.wholesalePriceMinor,
-                        taxRateBps = p.taxRateBps,
-                        taxCalculationType = p.taxCalculationType,
-                        fixedTaxMinorPerUnit = p.fixedTaxMinorPerUnit,
-                        stockQty = p.stockQty,
-                        minStockLevel = p.minStockLevel,
-                        damagedQty = p.damagedQty,
-                        expiredQty = p.expiredQty,
-                        batchNumber = p.batchNumber,
-                        expiryDateIso = p.expiryDateIso,
-                        requiresPrescription = p.requiresPrescription,
-                        manufacturer = p.manufacturer,
-                        registrationRef = p.registrationRef,
-                        isQuarantined = p.isQuarantined,
-                        size = p.size,
-                        color = p.color,
-                        weightOrMeasure = p.weightOrMeasure,
-                        warrantyMonths = p.warrantyMonths,
-                        isActive = p.isActive
-                    )
-                }
-            )
+            runCatching {
+                localDb?.productCacheDao()?.upsertAll(
+                    products.map { p ->
+                        CachedProductEntity(
+                            id = p.id,
+                            businessId = p.businessId,
+                            branchId = p.branchId,
+                            name = p.name,
+                            sku = p.sku,
+                            barcode = p.barcode,
+                            hsnCode = p.hsnCode,
+                            mrpMinor = p.mrpMinor,
+                            category = p.category,
+                            brand = p.brand,
+                            variantName = p.variantName,
+                            unit = p.unit,
+                            purchasePriceMinor = p.purchasePriceMinor,
+                            sellingPriceMinor = p.sellingPriceMinor,
+                            wholesalePriceMinor = p.wholesalePriceMinor,
+                            taxRateBps = p.taxRateBps,
+                            taxCalculationType = p.taxCalculationType,
+                            fixedTaxMinorPerUnit = p.fixedTaxMinorPerUnit,
+                            stockQty = p.stockQty,
+                            minStockLevel = p.minStockLevel,
+                            damagedQty = p.damagedQty,
+                            expiredQty = p.expiredQty,
+                            batchNumber = p.batchNumber,
+                            expiryDateIso = p.expiryDateIso,
+                            requiresPrescription = p.requiresPrescription,
+                            manufacturer = p.manufacturer,
+                            registrationRef = p.registrationRef,
+                            isQuarantined = p.isQuarantined,
+                            size = p.size,
+                            color = p.color,
+                            weightOrMeasure = p.weightOrMeasure,
+                            warrantyMonths = p.warrantyMonths,
+                            isActive = p.isActive
+                        )
+                    }
+                )
+            }.onFailure { error ->
+                android.util.Log.w("PosRepository", "Dashboard product cache upsert skipped: ${error.message}")
+            }
             // Refresh sales; finance collections are observed separately with their own permissions.
             bizRef.collection("sales")
                 .resilientAdminGet(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true })
@@ -1403,21 +1411,25 @@ class PosRepository(
             db.collection("businesses").document(businessId).collection("customers")
                 .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true }) { snap ->
                     val list = snap.toObjects(Customer::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    localDb?.customerCacheDao()?.upsertAll(
-                        list.map { c ->
-                            CachedCustomerEntity(
-                                id = c.id,
-                                businessId = c.businessId,
-                                name = c.name,
-                                phone = c.phone,
-                                category = c.category,
-                                priceTier = c.priceTier,
-                                creditLimitMinor = c.creditLimitMinor,
-                                outstandingBalanceMinor = c.outstandingBalanceMinor,
-                                loyaltyPoints = c.loyaltyPoints
-                            )
-                        }
-                    )
+                    runCatching {
+                        localDb?.customerCacheDao()?.upsertAll(
+                            list.map { c ->
+                                CachedCustomerEntity(
+                                    id = c.id,
+                                    businessId = c.businessId,
+                                    name = c.name,
+                                    phone = c.phone,
+                                    category = c.category,
+                                    priceTier = c.priceTier,
+                                    creditLimitMinor = c.creditLimitMinor,
+                                    outstandingBalanceMinor = c.outstandingBalanceMinor,
+                                    loyaltyPoints = c.loyaltyPoints
+                                )
+                            }
+                        )
+                    }.onFailure { error ->
+                        android.util.Log.w("PosRepository", "Customer cache upsert skipped: ${error.message}")
+                    }
                     list
                 }
         }
@@ -2689,7 +2701,7 @@ class PosRepository(
                         "manufacturer" to product.manufacturer.take(120),
                         "registrationRef" to product.registrationRef.take(80),
                         "isQuarantined" to product.isQuarantined,
-                        "imageUrl" to product.imageUrl.trim().take(2048),
+                        "imageUrl" to product.imageUrl.trim().take(120_000),
                         "isActive" to true,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
@@ -2764,7 +2776,7 @@ class PosRepository(
                         "manufacturer" to product.manufacturer.take(120),
                         "registrationRef" to product.registrationRef.take(80),
                         "isQuarantined" to product.isQuarantined,
-                        "imageUrl" to product.imageUrl.trim().take(2048),
+                        "imageUrl" to product.imageUrl.trim().take(120_000),
                         "isActive" to product.isActive,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )

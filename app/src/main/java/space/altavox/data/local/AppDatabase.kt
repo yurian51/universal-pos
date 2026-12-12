@@ -548,7 +548,9 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "universal_pos_offline.db"
-                ).addMigrations(*ALL_MIGRATIONS).build().also { INSTANCE = it }
+                ).addMigrations(*ALL_MIGRATIONS)
+                    .fallbackToDestructiveMigrationFrom(1)
+                    .build().also { INSTANCE = it }
             }
         }
     }

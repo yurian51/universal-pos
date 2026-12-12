@@ -432,6 +432,10 @@ class PosViewModel @AssistedInject constructor(
     }
 
     val localProducts: StateFlow<List<LocalProduct>> = productDao.observeAll()
+        .catch { error ->
+            Log.w(TAG, "Local product Room stream error", error)
+            emit(emptyList())
+        }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000L),
@@ -465,26 +469,12 @@ class PosViewModel @AssistedInject constructor(
     val serviceOrders: StateFlow<List<ServiceOrderEntity>> = activeBizIdFlow
         .flatMapLatest { businessId ->
             if (businessId.isBlank()) flowOf(emptyList())
-            else serviceOrderDao.observeForBusiness(businessId)
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
-
-    init {
-        viewModelScope.launch {
-            activeBizIdFlow.flatMapLatest { businessId ->
-                if (businessId.isBlank()) flowOf(emptyList())
-                else repository.observeServiceOrders(businessId).catch { error ->
-                    Log.w("PosViewModel", "Service order listener failed: ${error.message}")
-                }
-            }.collect { remoteOrders ->
-                // Never clear local orders from an empty/stale remote snapshot.
-                // Remote records are merged by stable document ID into the tenant's Room cache.
-                if (remoteOrders.isNotEmpty()) {
-                    serviceOrderDao.upsertAll(remoteOrders)
-                }
+            else serviceOrderDao.observeForBusiness(businessId).catch { error ->
+                Log.w(TAG, "Service order Room stream error", error)
+                emit(emptyList())
             }
         }
-    }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
     fun createServiceOrder(
         serviceProductId: String,
@@ -718,10 +708,6 @@ class PosViewModel @AssistedInject constructor(
     private val activeCheckoutFingerprints = mutableSetOf<String>()
     private val checkoutRequestKeys = mutableMapOf<String, String>()
 
-    init {
-        bootstrapWorkspace()
-    }
-
     fun retryWorkspaceBootstrap() {
         localState.update { it.copy(isBootstrapping = true, errorMessage = null) }
         bootstrapWorkspace()
@@ -840,7 +826,7 @@ class PosViewModel @AssistedInject constructor(
                 safeRepoFlow(emptyList()) { repository.observeIntegrationConnections(bizId) },
                 safeRepoFlow(emptyList()) { repository.observeMembers(bizId) },
                 safeRepoFlow(emptyList()) { repository.observeProducts(bizId) },
-                repository.observeCachedProducts(bizId)
+                safeRepoFlow(emptyList()) { repository.observeCachedProducts(bizId) }
             ) { values ->
                 @Suppress("UNCHECKED_CAST")
                 CoreBusinessData(
@@ -873,14 +859,14 @@ class PosViewModel @AssistedInject constructor(
                 safeRepoFlow(emptyList()) { repository.observeExpenses(bizId) },
                 safeRepoFlow(emptyList()) { repository.observeCashSessions(bizId) },
                 safeRepoFlow(emptyList()) { repository.observeAuditLogs(bizId) },
-                repository.observeOfflineQueue(bizId),
-                repository.observeParkedCarts(bizId)
+                safeRepoFlow(emptyList()) { repository.observeOfflineQueue(bizId) },
+                safeRepoFlow(emptyList()) { repository.observeParkedCarts(bizId) }
             ) { arr -> arr }
             val partC = combine(
                 safeRepoFlow(emptyList()) { repository.observeLedgerAccounts(bizId) },
                 safeRepoFlow(emptyList()) { repository.observeJournalEntries(bizId) },
                 safeRepoFlow(emptyList()) { repository.observeDiningTables(bizId) },
-                repository.observeOfflineExpenses(bizId)
+                safeRepoFlow(emptyList()) { repository.observeOfflineExpenses(bizId) }
             ) { accounts, journals, tables, offlineExps ->
                 listOf<Any>(accounts, journals, tables, offlineExps)
             }
@@ -1130,6 +1116,25 @@ class PosViewModel @AssistedInject constructor(
         baseStateFlow = uiState,
         notifyFn = { notify(it) }
     )
+
+    init {
+        viewModelScope.launch {
+            activeBizIdFlow.flatMapLatest { businessId ->
+                if (businessId.isBlank()) flowOf(emptyList())
+                else repository.observeServiceOrders(businessId).catch { error ->
+                    Log.w("PosViewModel", "Service order listener failed: ${error.message}")
+                }
+            }.collect { remoteOrders ->
+                // Never clear local orders from an empty/stale remote snapshot.
+                // Remote records are merged by stable document ID into the tenant's Room cache.
+                if (remoteOrders.isNotEmpty()) {
+                    runCatching { serviceOrderDao.upsertAll(remoteOrders) }
+                        .onFailure { error -> Log.w(TAG, "Service order cache upsert failed", error) }
+                }
+            }
+        }
+        bootstrapWorkspace()
+    }
 
     // -------------------------------------------------------------------------
     // Dashboard Cloud Firestore Refresh
