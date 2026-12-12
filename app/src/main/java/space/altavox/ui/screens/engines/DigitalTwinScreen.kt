@@ -272,6 +272,21 @@ fun DigitalTwinScreen(
                     MetricSummaryCard("Baseline net profit", MoneyFormatter.format(sim.baselineNetProfitMinor, currency), "Reference only · not a live ledger balance")
                 }
             }
+            if (sim.dataQualityNotes.isNotEmpty()) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = posColors.warningContainer)
+                    ) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Data quality & assumptions", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = posColors.warning)
+                            sim.dataQualityNotes.forEach { note ->
+                                Text("• $note", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                            }
+                        }
+                    }
+                }
+            }
             item {
                 Text("Scenario comparison", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             }
