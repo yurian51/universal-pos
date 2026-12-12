@@ -212,6 +212,60 @@ void main() {
     expect(second.transactionId, 'tx-tenant-b');
   });
 
+  test('idempotency fingerprint rejects changed unit price for same key', () async {
+    final engine = PosTransactionEngine();
+    final bridge = _ConfirmedPaymentBridge();
+    const baseProduct = product;
+    const changedProduct = ProductModel(
+      id: 'product-1',
+      businessId: 'business-1',
+      branchId: 'branch-1',
+      sku: 'SKU-1',
+      name: 'Test product',
+      costMinor: 400,
+      priceMinor: 1200,
+      taxRateBps: 1800,
+      stockQty: 2,
+    );
+    await engine.executeSale(
+      transactionId: 'tx-fingerprint',
+      idempotencyKey: 'idem-fingerprint',
+      businessId: 'business-1',
+      branchId: 'branch-1',
+      activeShift: shift,
+      actorRole: PosRole.owner,
+      items: const [CartLineItem(product: baseProduct, quantity: 1)],
+      payments: const [
+        PaymentSplitRequest(idempotencyKey: 'pay-fingerprint', methodCode: 'CASH', amountMinor: 1180),
+      ],
+      currency: 'TZS',
+      paymentBridge: bridge,
+      isOnline: true,
+    );
+    await expectLater(
+      engine.executeSale(
+        transactionId: 'tx-fingerprint',
+        idempotencyKey: 'idem-fingerprint',
+        businessId: 'business-1',
+        branchId: 'branch-1',
+        activeShift: shift,
+        actorRole: PosRole.owner,
+        items: const [CartLineItem(product: changedProduct, quantity: 1)],
+        payments: const [
+          PaymentSplitRequest(idempotencyKey: 'pay-fingerprint', methodCode: 'CASH', amountMinor: 1416),
+        ],
+        currency: 'TZS',
+        paymentBridge: bridge,
+        isOnline: true,
+      ),
+      throwsA(isA<PosTransactionException>().having(
+        (error) => error.code,
+        'code',
+        'IDEMPOTENCY_CONFLICT',
+      )),
+    );
+  });
+
   test('calculates tax-inclusive line total and balanced sale', () async {
     final engine = PosTransactionEngine();
     final result = await engine.executeSale(
