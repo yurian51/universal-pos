@@ -5,6 +5,7 @@ import 'package:universal_pos/core/security/rbac_guard.dart';
 import 'package:universal_pos/integrations/pigeon_generated/universal_pos_bridges.g.dart';
 
 class _ConfirmedPaymentBridge implements PaymentTerminalBridge {
+  int chargeCalls = 0;
   @override
   Future<TerminalTransactionResponse> getTerminalStatus(
     String operationId,
@@ -21,8 +22,9 @@ class _ConfirmedPaymentBridge implements PaymentTerminalBridge {
   @override
   Future<TerminalTransactionResponse> initiateCharge(
     TerminalChargeRequest request,
-  ) async =>
-      TerminalTransactionResponse(
+  ) async {
+    chargeCalls++;
+    return TerminalTransactionResponse(
         operationId: request.operationId,
         idempotencyKey: request.idempotencyKey,
         confirmed: true,
@@ -30,6 +32,7 @@ class _ConfirmedPaymentBridge implements PaymentTerminalBridge {
         gatewayConfigured: true,
         externalReference: 'TEST-PAYMENT',
       );
+  }
 
   @override
   Future<TerminalTransactionResponse> initiateRefund(
@@ -73,6 +76,69 @@ void main() {
     taxRateBps: 1800,
     stockQty: 2,
   );
+
+  test('rejects underpayment before calling payment bridge', () async {
+    final engine = PosTransactionEngine();
+    final bridge = _ConfirmedPaymentBridge();
+    await expectLater(
+      engine.executeSale(
+        transactionId: 'tx-preflight-underpay',
+        idempotencyKey: 'idem-preflight-underpay',
+        businessId: 'business-1',
+        branchId: 'branch-1',
+        activeShift: shift,
+        actorRole: PosRole.owner,
+        items: const [CartLineItem(product: product, quantity: 1)],
+        payments: const [
+          PaymentSplitRequest(
+            idempotencyKey: 'pay-preflight-underpay',
+            methodCode: 'CASH',
+            amountMinor: 1000,
+          ),
+        ],
+        currency: 'TZS',
+        paymentBridge: bridge,
+        isOnline: true,
+      ),
+      throwsA(isA<PosTransactionException>().having(
+        (error) => error.code, 'code', 'UNDERPAYMENT',
+      )),
+    );
+    expect(bridge.chargeCalls, 0, reason: 'No gateway side effect before tender validation');
+  });
+
+  test('aggregates repeated cart lines before stock validation', () async {
+    final engine = PosTransactionEngine();
+    final bridge = _ConfirmedPaymentBridge();
+    await expectLater(
+      engine.executeSale(
+        transactionId: 'tx-duplicate-lines-stock',
+        idempotencyKey: 'idem-duplicate-lines-stock',
+        businessId: 'business-1',
+        branchId: 'branch-1',
+        activeShift: shift,
+        actorRole: PosRole.owner,
+        items: const [
+          CartLineItem(product: product, quantity: 2),
+          CartLineItem(product: product, quantity: 1),
+        ],
+        payments: const [
+          PaymentSplitRequest(
+            idempotencyKey: 'pay-duplicate-lines-stock',
+            methodCode: 'CASH',
+            amountMinor: 3540,
+          ),
+        ],
+        currency: 'TZS',
+        paymentBridge: bridge,
+        isOnline: true,
+      ),
+      throwsA(isA<PosTransactionException>().having(
+        (error) => error.code, 'code', 'INSUFFICIENT_STOCK',
+      )),
+    );
+    expect(bridge.chargeCalls, 0);
+  });
 
   test('blocks checkout when requested quantity exceeds stock', () async {
     final engine = PosTransactionEngine();
