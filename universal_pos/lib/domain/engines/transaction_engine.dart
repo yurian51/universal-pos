@@ -4,6 +4,7 @@ import '../../core/security/rbac_guard.dart';
 import '../../integrations/pigeon_generated/universal_pos_bridges.g.dart';
 import '../models/pos_models.dart';
 import 'document_numbering.dart';
+import 'payment_operation_store.dart';
 
 class PosTransactionException implements Exception {
   PosTransactionException(this.code, this.message);
@@ -19,11 +20,13 @@ class PosTransactionException implements Exception {
 /// 5. PAYMENT_CONFIRMATION -> 6. RECEIPT_GENERATION -> 7. INVENTORY_UPDATE ->
 /// 8. ACCOUNTING_POSTING -> 9. RECONCILIATION
 class PosTransactionEngine {
-  PosTransactionEngine({this.documentNumbers});
+  PosTransactionEngine({this.documentNumbers, this.paymentOperationStore});
 
   /// When provided, receipts get sequential numbers; otherwise the legacy
   /// transaction-id based receipt number is used.
   final DocumentNumberService? documentNumbers;
+  /// Inject the SQLite-backed store in production to enable crash recovery.
+  final PaymentOperationStore? paymentOperationStore;
 
   final Map<String, CompletedSaleResult> _idempotencyCache = {};
   final Map<String, String> _idempotencyFingerprints = {};
@@ -50,16 +53,26 @@ class PosTransactionEngine {
       throw PosTransactionException('SHIFT_CLOSED', 'An open cash shift is required to finalize a sale');
     }
 
-    // Idempotency replay & conflict verification
-    final fingerprint = _computeFingerprint(businessId, branchId, items, payments, currency);
-    if (_idempotencyCache.containsKey(idempotencyKey)) {
-      if (_idempotencyFingerprints[idempotencyKey] != fingerprint) {
+    if (activeShift.businessId != businessId || activeShift.branchId != branchId) {
+      throw PosTransactionException(
+        'SHIFT_TENANT_MISMATCH',
+        'The active shift does not belong to the requested business and branch',
+      );
+    }
+
+    // Idempotency keys are tenant-scoped. A replay must match the original
+    // payload and the original transaction ID; otherwise reject as a conflict.
+    final scopedIdempotencyKey = '$businessId|$idempotencyKey';
+    final fingerprint = _computeFingerprint(businessId, branchId, activeShift.id, items, payments, currency);
+    if (_idempotencyCache.containsKey(scopedIdempotencyKey)) {
+      if (_idempotencyFingerprints[scopedIdempotencyKey] != fingerprint ||
+          _idempotencyCache[scopedIdempotencyKey]!.transactionId != transactionId) {
         throw PosTransactionException(
           'IDEMPOTENCY_CONFLICT',
-          'Idempotency key $idempotencyKey already committed for a different payload',
+          'Idempotency key was already used for a different transaction or payload',
         );
       }
-      return _idempotencyCache[idempotencyKey]!;
+      return _idempotencyCache[scopedIdempotencyKey]!;
     }
 
     // Stage 1 & 2: CART + PRICE_VALIDATION
@@ -69,14 +82,23 @@ class PosTransactionEngine {
     var stage = TransactionLifecycleStage.priceValidation;
     int subtotalMinor = 0;
     int totalDiscountMinor = 0;
+    final requestedByProduct = <String, int>{};
     for (final line in items) {
+      if (line.product.businessId != businessId || line.product.branchId != branchId) {
+        throw PosTransactionException(
+          'PRODUCT_TENANT_MISMATCH',
+          'Product ${line.product.sku} does not belong to the sale business and branch',
+        );
+      }
       if (line.quantity <= 0) {
         throw PosTransactionException('INVALID_QTY', 'Quantity for ${line.product.name} must be > 0');
       }
-      if (line.quantity > line.product.stockQty) {
+      final aggregateQty = (requestedByProduct[line.product.id] ?? 0) + line.quantity;
+      requestedByProduct[line.product.id] = aggregateQty;
+      if (aggregateQty > line.product.stockQty) {
         throw PosTransactionException(
           'INSUFFICIENT_STOCK',
-          'Insufficient stock for ${line.product.name}: available ${line.product.stockQty}, requested ${line.quantity}',
+          'Insufficient stock for ${line.product.name}: available ${line.product.stockQty}, requested ${aggregateQty}',
         );
       }
       if (line.product.priceMinor < 0) {
@@ -99,32 +121,87 @@ class PosTransactionEngine {
     if (payments.isEmpty) {
       throw PosTransactionException('NO_PAYMENT', 'At least one payment split is required');
     }
-    final allocations = <RecordedPaymentAllocation>[];
-    int tenderedTotal = 0;
-    int confirmedPaid = 0;
 
+    // Validate the complete tender before contacting any payment provider.
+    // The current model has no explicit change/refund field, so over-tender
+    // cannot be safely represented; credit must be entered as a split too.
+    final paymentKeys = <String>{};
     for (final split in payments) {
+      if (split.idempotencyKey.trim().isEmpty || !paymentKeys.add(split.idempotencyKey)) {
+        throw PosTransactionException(
+          'INVALID_PAYMENT_IDEMPOTENCY',
+          'Each payment split must have a non-empty, unique idempotency key',
+        );
+      }
+      if (split.methodCode.trim().isEmpty || split.amountMinor <= 0) {
+        throw PosTransactionException(
+          'INVALID_PAYMENT',
+          'Payment method must be specified and each split amount must be positive',
+        );
+      }
       RbacGuard.assertNoRawCardSecrets(
         rawCardNumber: split.rawCardNumber,
         rawCvv: split.rawCvv,
       );
-      if (split.amountMinor <= 0) {
-        throw PosTransactionException('INVALID_PAYMENT', 'Split payment amount must be positive');
-      }
-      tenderedTotal += split.amountMinor;
-      final res = await paymentBridge.initiateCharge(
-        TerminalChargeRequest(
-          operationId: '${transactionId}_${split.idempotencyKey}',
-          idempotencyKey: split.idempotencyKey,
-          saleId: transactionId,
-          paymentMethodCode: split.methodCode,
-          amountMinor: split.amountMinor,
-          currency: currency,
-          reference: split.reference,
-          rawCardNumber: split.rawCardNumber,
-          rawCvv: split.rawCvv,
-        ),
+    }
+
+    final tenderedTotal = payments.fold<int>(0, (sum, split) => sum + split.amountMinor);
+    if (tenderedTotal < totalMinor) {
+      throw PosTransactionException(
+        'UNDERPAYMENT',
+        'Tendered ${tenderedTotal} is less than total ${totalMinor}; no payment was initiated',
       );
+    }
+    if (tenderedTotal > totalMinor) {
+      throw PosTransactionException(
+        'OVERPAYMENT_UNSUPPORTED',
+        'Tendered ${tenderedTotal} exceeds total ${totalMinor}; change handling is not modeled',
+      );
+    }
+
+    final allocations = <RecordedPaymentAllocation>[];
+    int confirmedPaid = 0;
+
+    for (final split in payments) {
+      final operationId = '${transactionId}_${split.idempotencyKey}';
+      final operationStore = paymentOperationStore;
+      if (operationStore != null) {
+        await operationStore.preparePaymentOperation(
+          operationId: operationId, businessId: businessId, branchId: branchId,
+          saleId: transactionId, idempotencyKey: split.idempotencyKey,
+          methodCode: split.methodCode, amountMinor: split.amountMinor, currency: currency,
+        );
+      }
+      TerminalTransactionResponse res;
+      try {
+        res = await paymentBridge.initiateCharge(
+          TerminalChargeRequest(
+            operationId: operationId, idempotencyKey: split.idempotencyKey,
+            saleId: transactionId, paymentMethodCode: split.methodCode,
+            amountMinor: split.amountMinor, currency: currency, reference: split.reference,
+            rawCardNumber: split.rawCardNumber, rawCvv: split.rawCvv,
+          ),
+        );
+      } catch (error) {
+        if (operationStore != null) {
+          await operationStore.recordPaymentOperationOutcome(
+            businessId: businessId, idempotencyKey: split.idempotencyKey,
+            state: 'UNKNOWN', gatewayConfigured: true, externalReference: '',
+            responseMessage: error.toString(),
+          );
+        }
+        rethrow;
+      }
+      if (operationStore != null) {
+        final status = res.confirmed ? 'CONFIRMED' :
+          ((res.error?.retryable == true || res.status.toUpperCase().contains('PENDING') ||
+            res.status.toUpperCase().contains('UNKNOWN')) ? 'UNKNOWN' : 'DECLINED');
+        await operationStore.recordPaymentOperationOutcome(
+          businessId: businessId, idempotencyKey: split.idempotencyKey, state: status,
+          gatewayConfigured: res.gatewayConfigured, externalReference: res.externalReference,
+          responseMessage: res.message,
+        );
+      }
       if (res.error?.code == BridgeErrorCode.securityViolation) {
         throw SecurityViolationException('PCI_BLOCKED', res.error!.message);
       }
@@ -148,12 +225,6 @@ class PosTransactionEngine {
       );
     }
 
-    if (tenderedTotal < totalMinor && !payments.any((p) => p.methodCode.toUpperCase() == 'CUSTOMER_CREDIT')) {
-      throw PosTransactionException(
-        'UNDERPAYMENT',
-        'Tendered $tenderedTotal is less than total $totalMinor',
-      );
-    }
     stage = TransactionLifecycleStage.paymentConfirmation;
 
     // Stage 6: RECEIPT_GENERATION
@@ -230,8 +301,8 @@ class PosTransactionEngine {
       syncState: syncState,
     );
 
-    _idempotencyCache[idempotencyKey] = result;
-    _idempotencyFingerprints[idempotencyKey] = fingerprint;
+    _idempotencyCache[scopedIdempotencyKey] = result;
+    _idempotencyFingerprints[scopedIdempotencyKey] = fingerprint;
     return result;
   }
 
@@ -262,12 +333,21 @@ class PosTransactionEngine {
   String _computeFingerprint(
     String businessId,
     String branchId,
+    String shiftId,
     List<CartLineItem> items,
     List<PaymentSplitRequest> payments,
     String currency,
   ) {
-    final itemPart = items.map((e) => '${e.product.id}:${e.quantity}:${e.discountMinor}').join(',');
-    final payPart = payments.map((p) => '${p.methodCode}:${p.amountMinor}').join(',');
-    return '$businessId|$branchId|$currency|$itemPart|$payPart';
+    // Include all material financial inputs; never include raw card secrets.
+    final itemPart = items
+        .map((e) =>
+            '${e.product.id}:${e.quantity}:${e.discountMinor}:${e.product.priceMinor}:${e.product.costMinor}:${e.product.taxRateBps}')
+        .toList()
+      ..sort();
+    final payPart = payments
+        .map((p) => '${p.idempotencyKey}:${p.methodCode}:${p.amountMinor}:${p.reference}')
+        .toList()
+      ..sort();
+    return '$businessId|$branchId|$shiftId|$currency|$itemPart|$payPart';
   }
 }

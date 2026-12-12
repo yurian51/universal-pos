@@ -90,14 +90,64 @@ fun DigitalTwinScreen(
             )
         }
         item {
-            Surface(shape = RoundedCornerShape(10.dp), color = posColors.warningContainer, modifier = Modifier.fillMaxWidth()) {
-                Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Filled.Science, contentDescription = null, tint = posColors.warning)
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = posColors.warningContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Filled.Science, contentDescription = null, tint = posColors.warning)
+                        Text(
+                            "BUSINESS SIMULATION SANDBOX",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = posColors.warning
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = posColors.warning.copy(alpha = 0.14f)
+                    ) {
+                        Text(
+                            "SAFE MODE · ESTIMATES ONLY",
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = posColors.warning
+                        )
+                    }
                     Text(
-                        "SIMULATION SANDBOX — ESTIMATE ONLY. Projections never mutate real accounting ledgers or stock quantities.",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = posColors.warning
+                        "Run what-if scenarios for pricing, demand, supplier costs, promotions and expansion. Projections are separate from live records and must never post transactions, change balances, or adjust stock.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+        item {
+            Card(
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Projection data rules", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Results are estimates based on the business snapshot available to this workspace. Missing or incomplete sales, cost, expense or stock history can reduce reliability; review source data before making decisions.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        "Saved estimates are planning records only. They are not sales, purchases, journal entries, payments or inventory movements.",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = posColors.mutedText
                     )
                 }
             }
@@ -106,7 +156,7 @@ fun DigitalTwinScreen(
         item {
             Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Business Digital Twin Parameters", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("Scenario assumptions", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     OutlinedTextField(
                         value = scenarioName,
                         onValueChange = { scenarioName = it },
@@ -200,13 +250,73 @@ fun DigitalTwinScreen(
 
         engineState.latestSimulationResult?.let { sim ->
             item {
-                Text("Best / Base / Worst Case (${sim.horizonDays}-day Horizon)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Projection results", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Surface(shape = RoundedCornerShape(50), color = posColors.accentBlue.copy(alpha = 0.12f)) {
+                            Text(
+                                "ESTIMATE · ${sim.horizonDays} DAYS",
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = posColors.accentBlue
+                            )
+                        }
+                    }
+                    Text("Projected vs baseline", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                }
             }
             item {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ScenarioCard(sim.bestCase, currency, Modifier.weight(1f))
-                    ScenarioCard(sim.baseCase, currency, Modifier.weight(1f))
-                    ScenarioCard(sim.worstCase, currency, Modifier.weight(1f))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MetricSummaryCard("Baseline revenue", MoneyFormatter.format(sim.baselineRevenueMinor, currency), "Reference snapshot scaled to the selected horizon")
+                    MetricSummaryCard("Baseline net profit", MoneyFormatter.format(sim.baselineNetProfitMinor, currency), "Reference only · not a live ledger balance")
+                }
+            }
+            if (sim.dataQualityNotes.isNotEmpty()) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = posColors.warningContainer)
+                    ) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Data quality & assumptions", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = posColors.warning)
+                            sim.dataQualityNotes.forEach { note ->
+                                Text("• $note", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                            }
+                        }
+                    }
+                }
+            }
+            item {
+                Text("Scenario comparison", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ScenarioCard(sim.bestCase, currency, Modifier.fillMaxWidth())
+                    ScenarioCard(sim.baseCase, currency, Modifier.fillMaxWidth())
+                    ScenarioCard(sim.worstCase, currency, Modifier.fillMaxWidth())
+                }
+            }
+            item {
+                Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text("Break-even & investment review", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Initial investment: ${MoneyFormatter.format(currentInput().initialCapexMinor, currency)}",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            sim.baseCase.estimatedPaybackMonths?.let { "Estimated payback: ${String.format("%.1f", it)} months" }
+                                ?: "Payback: unavailable from the current projection assumptions",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = posColors.mutedText
+                        )
+                        Text(
+                            "A break-even revenue or quantity is not published unless a validated fixed-cost and contribution-margin basis is available.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }
@@ -247,16 +357,51 @@ private fun ScenarioCard(
         "WORST" -> posColors.danger
         else -> posColors.accentBlue
     }
-    Card(modifier = modifier, shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(caseProj.caseLabel, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = headerColor)
-            Text("Rev: ${MoneyFormatter.format(caseProj.projectedRevenueMinor, currency)}", style = MaterialTheme.typography.labelSmall)
-            Text("Net: ${MoneyFormatter.format(caseProj.projectedNetProfitMinor, currency)}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
-            Text("Δ Base: ${MoneyFormatter.format(caseProj.deltaVsBaselineNetMinor, currency)}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
-            Text("Stock Risk: ${caseProj.stockoutRiskLevel}", style = MaterialTheme.typography.labelSmall)
+    Card(modifier = modifier, shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    when (caseProj.caseLabel) {
+                        "BEST" -> "Best case"
+                        "WORST" -> "Worst case"
+                        else -> "Base case"
+                    },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = headerColor
+                )
+                Text("ESTIMATE", style = MaterialTheme.typography.labelSmall, color = posColors.warning, fontWeight = FontWeight.Bold)
+            }
+            MetricLine("Projected revenue", MoneyFormatter.format(caseProj.projectedRevenueMinor, currency))
+            MetricLine("Projected gross profit", MoneyFormatter.format(caseProj.projectedGrossProfitMinor, currency))
+            MetricLine("Projected operating expenses", MoneyFormatter.format(caseProj.projectedOpexMinor, currency))
+            MetricLine("Projected net profit", MoneyFormatter.format(caseProj.projectedNetProfitMinor, currency), emphasize = true)
+            MetricLine("Change vs baseline", MoneyFormatter.format(caseProj.deltaVsBaselineNetMinor, currency))
+            MetricLine("Working capital estimate", MoneyFormatter.format(caseProj.requiredWorkingCapitalMinor, currency))
+            MetricLine("Stock coverage risk", caseProj.stockoutRiskLevel.replace('_', ' '))
             caseProj.estimatedPaybackMonths?.let {
-                Text("Payback: ${String.format("%.1f", it)} mo", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                MetricLine("Estimated payback", "${String.format("%.1f", it)} months")
             }
         }
+    }
+}
+
+
+@Composable
+private fun MetricSummaryCard(title: String, value: String, note: String) {
+    Card(shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun MetricLine(label: String, value: String, emphasize: Boolean = false) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+        Text(value, style = if (emphasize) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodySmall, fontWeight = if (emphasize) FontWeight.Bold else FontWeight.Medium)
     }
 }

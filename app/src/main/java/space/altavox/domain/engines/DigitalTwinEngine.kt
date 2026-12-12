@@ -22,16 +22,18 @@ object DigitalTwinEngine {
         // Normalize baseline to requested horizonDays (assume observed baseline represents ~30 days if small,
         // or exact total scaled proportionally across horizon months).
         val months = max(1.0, input.horizonDays / 30.0)
-        val baseMonthlyRevenue = if (baseline.totalRevenueMinor > 0L) {
-            baseline.totalRevenueMinor.toDouble()
-        } else {
-            // Fall back strictly to inventory retail turnover estimate only if zero sales exist
-            max(0.0, baseline.inventoryValuationRetailMinor * 0.25)
-        }
-        val baseMonthlyCogs = if (baseline.totalCogsMinor > 0L) {
-            baseline.totalCogsMinor.toDouble()
-        } else {
-            baseMonthlyRevenue * 0.65
+        // Use recorded snapshot values only. Inventory-based turnover and percentage COGS
+        // fallbacks fabricate financial activity and can make a projection look authoritative.
+        val baseMonthlyRevenue = baseline.totalRevenueMinor.coerceAtLeast(0L).toDouble()
+        val baseMonthlyCogs = baseline.totalCogsMinor.coerceAtLeast(0L).toDouble()
+        val dataQualityNotes = buildList {
+            if (baseline.completedSalesCount == 0 || baseline.totalRevenueMinor <= 0L) {
+                add("No recorded completed-sale revenue in the baseline snapshot; revenue projections remain zero rather than being inferred from inventory.")
+            }
+            if (baseline.totalCogsMinor <= 0L && baseline.totalRevenueMinor > 0L) {
+                add("Recorded cost of goods sold is missing or zero; gross and net profit projections are not decision-grade.")
+            }
+            add("The snapshot does not carry an explicit reporting-period field. Horizon scaling treats its totals as a 30-day reference; validate the source period before relying on extrapolation.")
         }
         val baseMonthlyOpex = baseline.totalExpensesMinor.toDouble()
 
@@ -93,7 +95,8 @@ object DigitalTwinEngine {
             horizonDays = input.horizonDays,
             bestCase = projectCase("BEST", demandMultiplier = 1.15, costStressMultiplier = 0.96),
             baseCase = projectCase("BASE", demandMultiplier = 1.00, costStressMultiplier = 1.00),
-            worstCase = projectCase("WORST", demandMultiplier = 0.80, costStressMultiplier = 1.06)
+            worstCase = projectCase("WORST", demandMultiplier = 0.80, costStressMultiplier = 1.06),
+            dataQualityNotes = dataQualityNotes
         )
     }
 }

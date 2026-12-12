@@ -157,6 +157,71 @@ class EnginesUnitTest {
     }
 
     @Test
+    fun engine02_digitalTwin_exposesEstimateOnlyResultsAndPreservesAllBaselineInputs() {
+        val products = sampleProducts()
+        val sales = listOf(
+            Sale(id = "sandbox-sale", branchId = "br_1", status = "COMPLETED", totalMinor = 120000L, costOfGoodsMinor = 72000L)
+        )
+        val expenses = listOf(Expense(id = "sandbox-expense", amountMinor = 15000L))
+        val baseline = BusinessIntelligenceEngine.computeSnapshot(
+            products = products,
+            sales = sales,
+            expenses = expenses,
+            customers = emptyList(),
+            suppliers = emptyList(),
+            branches = listOf(Branch(id = "br_1", name = "HQ")),
+            currency = "TZS"
+        )
+        val before = baseline.copy()
+        val simulation = DigitalTwinEngine.runSimulation(
+            SimulationInput(
+                name = "Sandbox isolation test",
+                type = SimulationType.PRICE_CHANGE,
+                horizonDays = 30,
+                priceChangePct = 5.0,
+                demandVolumeChangePct = 10.0,
+                costInflationPct = 3.0,
+                extraMonthlyOpexMinor = 5000L,
+                initialCapexMinor = 20000L,
+                promoDiscountPct = 0.0
+            ),
+            baseline
+        )
+
+        assertEquals(before, baseline)
+        assertTrue(simulation.disclaimer.contains("ESTIMATE ONLY", ignoreCase = true))
+        assertTrue(simulation.bestCase.projectedRevenueMinor >= 0L)
+        assertTrue(simulation.baseCase.projectedGrossProfitMinor <= simulation.baseCase.projectedRevenueMinor)
+        assertTrue(simulation.baseCase.requiredWorkingCapitalMinor >= 0L)
+        assertTrue(simulation.worstCase.stockoutRiskLevel.isNotBlank())
+    }
+
+    @Test
+    fun engine02_digitalTwin_doesNotInventRevenueOrCogsWhenBaselineIsEmpty() {
+        val emptySalesSnapshot = BiSnapshot(
+            totalRevenueMinor = 0L,
+            totalCogsMinor = 0L,
+            completedSalesCount = 0,
+            inventoryValuationRetailMinor = 2_000_000L
+        )
+        val result = DigitalTwinEngine.runSimulation(
+            SimulationInput(
+                name = "No-data safety",
+                type = SimulationType.PRICE_CHANGE,
+                horizonDays = 30
+            ),
+            emptySalesSnapshot
+        )
+
+        assertEquals(0L, result.baselineRevenueMinor)
+        assertEquals(0L, result.bestCase.projectedRevenueMinor)
+        assertEquals(0L, result.baseCase.projectedRevenueMinor)
+        assertEquals(0L, result.worstCase.projectedRevenueMinor)
+        assertTrue(result.dataQualityNotes.any { it.contains("No recorded completed-sale revenue") })
+        assertTrue(result.dataQualityNotes.any { it.contains("reporting-period") })
+    }
+
+    @Test
     fun engine03_profitProtection_flagsExcessDiscountNegativeMarginAndCashVariance() {
         val biz = sampleBusiness()
         val sales = listOf(

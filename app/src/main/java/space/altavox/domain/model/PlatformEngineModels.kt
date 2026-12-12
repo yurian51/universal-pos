@@ -119,7 +119,8 @@ data class SimulationComparisonResult(
     val bestCase: ScenarioCaseProjection,
     val baseCase: ScenarioCaseProjection,
     val worstCase: ScenarioCaseProjection,
-    val disclaimer: String = "ESTIMATE ONLY — NON-AUTHORITATIVE SIMULATION. DOES NOT MODIFY REAL LEDGER OR INVENTORY."
+    val disclaimer: String = "ESTIMATE ONLY — NON-AUTHORITATIVE SIMULATION. DOES NOT MODIFY REAL LEDGER OR INVENTORY.",
+    val dataQualityNotes: List<String> = emptyList()
 )
 
 @IgnoreExtraProperties
