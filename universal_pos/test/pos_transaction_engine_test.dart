@@ -239,6 +239,14 @@ void main() {
   test('same idempotency key can be used independently by another business', () async {
     final engine = PosTransactionEngine();
     final bridge = _ConfirmedPaymentBridge();
+    const shiftB = CashShiftModel(
+      id: 'shift-business-b',
+      businessId: 'business-b',
+      branchId: 'branch-1',
+      cashierId: 'cashier-b',
+      openingFloatMinor: 50000,
+      status: 'OPEN',
+    );
     const lines = [CartLineItem(product: product, quantity: 1)];
     const payments = [
       PaymentSplitRequest(
@@ -266,7 +274,7 @@ void main() {
       idempotencyKey: 'shared-key',
       businessId: 'business-b',
       branchId: 'branch-1',
-      activeShift: shift,
+      activeShift: shiftB,
       actorRole: PosRole.owner,
       items: lines,
       payments: payments,
