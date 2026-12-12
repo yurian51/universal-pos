@@ -28,6 +28,77 @@ class OfflineSqliteRepository {
   OfflineSqliteRepository(this._db);
   final Database _db;
 
+
+/// Immutable payment intent persisted before a provider call. Reusing a tenant
+/// idempotency key with different financial details is a hard conflict.
+Future<void> preparePaymentOperation({
+  required String operationId,
+  required String businessId,
+  required String branchId,
+  required String saleId,
+  required String idempotencyKey,
+  required String methodCode,
+  required int amountMinor,
+  required String currency,
+}) async {
+  if (idempotencyKey.trim().isEmpty || amountMinor <= 0 || methodCode.trim().isEmpty) {
+    throw ArgumentError('Payment intent requires key, method and positive amount');
+  }
+  await _db.transaction((txn) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final existing = await txn.query('payment_operations',
+      where: 'business_id = ? AND idempotency_key = ?',
+      whereArgs: [businessId, idempotencyKey], limit: 1);
+    if (existing.isNotEmpty) {
+      final row = existing.single;
+      final same = row['id'] == operationId && row['branch_id'] == branchId &&
+          row['sale_id'] == saleId && row['method_code'] == methodCode &&
+          row['amount_minor'] == amountMinor && row['currency'] == currency;
+      if (!same) {
+        throw StateError('PAYMENT_IDEMPOTENCY_CONFLICT: intent key already binds different details');
+      }
+      return;
+    }
+    await txn.insert('payment_operations', {
+      'id': operationId, 'business_id': businessId, 'branch_id': branchId,
+      'sale_id': saleId, 'idempotency_key': idempotencyKey,
+      'method_code': methodCode, 'amount_minor': amountMinor, 'currency': currency,
+      'state': 'PREPARED', 'gateway_configured': 0, 'external_reference': '',
+      'response_message': '', 'created_at_ms': now, 'updated_at_ms': now,
+    });
+  });
+}
+
+/// Record provider outcome. UNKNOWN is intentionally durable for timeouts or
+/// ambiguous responses; do not treat it as declined or initiate a fresh key.
+Future<int> recordPaymentOperationOutcome({
+  required String businessId,
+  required String idempotencyKey,
+  required String state,
+  required bool gatewayConfigured,
+  required String externalReference,
+  required String responseMessage,
+}) {
+  const allowed = {'CONFIRMED', 'DECLINED', 'UNKNOWN'};
+  if (!allowed.contains(state)) throw ArgumentError.value(state, 'state');
+  return _db.update('payment_operations', {
+    'state': state,
+    'gateway_configured': gatewayConfigured ? 1 : 0,
+    'external_reference': externalReference,
+    'response_message': responseMessage,
+    'updated_at_ms': DateTime.now().millisecondsSinceEpoch,
+  }, where: 'business_id = ? AND idempotency_key = ? AND state IN (?, ?, ?)',
+     whereArgs: [businessId, idempotencyKey, 'PREPARED', 'UNKNOWN', state]);
+}
+
+/// Recovery queue for prepared/ambiguous operations, scoped to a tenant.
+Future<List<Map<String, Object?>>> listRecoverablePaymentOperations(String businessId) {
+  return _db.query('payment_operations',
+    where: 'business_id = ? AND state IN (?, ?)',
+    whereArgs: [businessId, 'PREPARED', 'UNKNOWN'],
+    orderBy: 'created_at_ms ASC');
+}
+
   Future<void> upsertProduct(ProductModel p) async {
     await _db.insert(
       'products',
