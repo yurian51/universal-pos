@@ -107,6 +107,111 @@ void main() {
     );
   });
 
+  test('idempotency replay rejects a changed transaction ID', () async {
+    final engine = PosTransactionEngine();
+    final bridge = _ConfirmedPaymentBridge();
+    const lines = [CartLineItem(product: product, quantity: 1)];
+    const payments = [
+      PaymentSplitRequest(
+        idempotencyKey: 'pay-replay',
+        methodCode: 'CASH',
+        amountMinor: 1180,
+      ),
+    ];
+
+    final first = await engine.executeSale(
+      transactionId: 'tx-idem-original',
+      idempotencyKey: 'idem-replay',
+      businessId: 'business-1',
+      branchId: 'branch-1',
+      activeShift: shift,
+      actorRole: PosRole.owner,
+      items: lines,
+      payments: payments,
+      currency: 'TZS',
+      paymentBridge: bridge,
+      isOnline: true,
+    );
+
+    final replay = await engine.executeSale(
+      transactionId: 'tx-idem-original',
+      idempotencyKey: 'idem-replay',
+      businessId: 'business-1',
+      branchId: 'branch-1',
+      activeShift: shift,
+      actorRole: PosRole.owner,
+      items: lines,
+      payments: payments,
+      currency: 'TZS',
+      paymentBridge: bridge,
+      isOnline: true,
+    );
+    expect(replay.transactionId, first.transactionId);
+
+    await expectLater(
+      engine.executeSale(
+        transactionId: 'tx-idem-different',
+        idempotencyKey: 'idem-replay',
+        businessId: 'business-1',
+        branchId: 'branch-1',
+        activeShift: shift,
+        actorRole: PosRole.owner,
+        items: lines,
+        payments: payments,
+        currency: 'TZS',
+        paymentBridge: bridge,
+        isOnline: true,
+      ),
+      throwsA(isA<PosTransactionException>().having(
+        (error) => error.code,
+        'code',
+        'IDEMPOTENCY_CONFLICT',
+      )),
+    );
+  });
+
+  test('same idempotency key can be used independently by another business', () async {
+    final engine = PosTransactionEngine();
+    final bridge = _ConfirmedPaymentBridge();
+    const lines = [CartLineItem(product: product, quantity: 1)];
+    const payments = [
+      PaymentSplitRequest(
+        idempotencyKey: 'pay-tenant',
+        methodCode: 'CASH',
+        amountMinor: 1180,
+      ),
+    ];
+
+    final first = await engine.executeSale(
+      transactionId: 'tx-tenant-a',
+      idempotencyKey: 'shared-key',
+      businessId: 'business-a',
+      branchId: 'branch-1',
+      activeShift: shift,
+      actorRole: PosRole.owner,
+      items: lines,
+      payments: payments,
+      currency: 'TZS',
+      paymentBridge: bridge,
+      isOnline: true,
+    );
+    final second = await engine.executeSale(
+      transactionId: 'tx-tenant-b',
+      idempotencyKey: 'shared-key',
+      businessId: 'business-b',
+      branchId: 'branch-1',
+      activeShift: shift,
+      actorRole: PosRole.owner,
+      items: lines,
+      payments: payments,
+      currency: 'TZS',
+      paymentBridge: bridge,
+      isOnline: true,
+    );
+    expect(first.transactionId, 'tx-tenant-a');
+    expect(second.transactionId, 'tx-tenant-b');
+  });
+
   test('calculates tax-inclusive line total and balanced sale', () async {
     final engine = PosTransactionEngine();
     final result = await engine.executeSale(
