@@ -4,6 +4,7 @@ import '../../core/security/rbac_guard.dart';
 import '../../integrations/pigeon_generated/universal_pos_bridges.g.dart';
 import '../models/pos_models.dart';
 import 'document_numbering.dart';
+import 'payment_operation_store.dart';
 
 class PosTransactionException implements Exception {
   PosTransactionException(this.code, this.message);
@@ -19,11 +20,13 @@ class PosTransactionException implements Exception {
 /// 5. PAYMENT_CONFIRMATION -> 6. RECEIPT_GENERATION -> 7. INVENTORY_UPDATE ->
 /// 8. ACCOUNTING_POSTING -> 9. RECONCILIATION
 class PosTransactionEngine {
-  PosTransactionEngine({this.documentNumbers});
+  PosTransactionEngine({this.documentNumbers, this.paymentOperationStore});
 
   /// When provided, receipts get sequential numbers; otherwise the legacy
   /// transaction-id based receipt number is used.
   final DocumentNumberService? documentNumbers;
+  /// Inject the SQLite-backed store in production to enable crash recovery.
+  final PaymentOperationStore? paymentOperationStore;
 
   final Map<String, CompletedSaleResult> _idempotencyCache = {};
   final Map<String, String> _idempotencyFingerprints = {};
@@ -160,19 +163,45 @@ class PosTransactionEngine {
     int confirmedPaid = 0;
 
     for (final split in payments) {
-      final res = await paymentBridge.initiateCharge(
-        TerminalChargeRequest(
-          operationId: '${transactionId}_${split.idempotencyKey}',
-          idempotencyKey: split.idempotencyKey,
-          saleId: transactionId,
-          paymentMethodCode: split.methodCode,
-          amountMinor: split.amountMinor,
-          currency: currency,
-          reference: split.reference,
-          rawCardNumber: split.rawCardNumber,
-          rawCvv: split.rawCvv,
-        ),
-      );
+      final operationId = '${transactionId}_${split.idempotencyKey}';
+      final operationStore = paymentOperationStore;
+      if (operationStore != null) {
+        await operationStore.preparePaymentOperation(
+          operationId: operationId, businessId: businessId, branchId: branchId,
+          saleId: transactionId, idempotencyKey: split.idempotencyKey,
+          methodCode: split.methodCode, amountMinor: split.amountMinor, currency: currency,
+        );
+      }
+      TerminalTransactionResponse res;
+      try {
+        res = await paymentBridge.initiateCharge(
+          TerminalChargeRequest(
+            operationId: operationId, idempotencyKey: split.idempotencyKey,
+            saleId: transactionId, paymentMethodCode: split.methodCode,
+            amountMinor: split.amountMinor, currency: currency, reference: split.reference,
+            rawCardNumber: split.rawCardNumber, rawCvv: split.rawCvv,
+          ),
+        );
+      } catch (error) {
+        if (operationStore != null) {
+          await operationStore.recordPaymentOperationOutcome(
+            businessId: businessId, idempotencyKey: split.idempotencyKey,
+            state: 'UNKNOWN', gatewayConfigured: true, externalReference: '',
+            responseMessage: error.toString(),
+          );
+        }
+        rethrow;
+      }
+      if (operationStore != null) {
+        final status = res.confirmed ? 'CONFIRMED' :
+          ((res.error?.retryable == true || res.status.toUpperCase().contains('PENDING') ||
+            res.status.toUpperCase().contains('UNKNOWN')) ? 'UNKNOWN' : 'DECLINED');
+        await operationStore.recordPaymentOperationOutcome(
+          businessId: businessId, idempotencyKey: split.idempotencyKey, state: status,
+          gatewayConfigured: res.gatewayConfigured, externalReference: res.externalReference,
+          responseMessage: res.message,
+        );
+      }
       if (res.error?.code == BridgeErrorCode.securityViolation) {
         throw SecurityViolationException('PCI_BLOCKED', res.error!.message);
       }
