@@ -53,7 +53,7 @@ class PosTransactionEngine {
     // Idempotency keys are tenant-scoped. A replay must match the original
     // payload and the original transaction ID; otherwise reject as a conflict.
     final scopedIdempotencyKey = '$businessId|$idempotencyKey';
-    final fingerprint = _computeFingerprint(businessId, branchId, items, payments, currency);
+    final fingerprint = _computeFingerprint(businessId, branchId, activeShift.id, items, payments, currency);
     if (_idempotencyCache.containsKey(scopedIdempotencyKey)) {
       if (_idempotencyFingerprints[scopedIdempotencyKey] != fingerprint ||
           _idempotencyCache[scopedIdempotencyKey]!.transactionId != transactionId) {
@@ -265,12 +265,21 @@ class PosTransactionEngine {
   String _computeFingerprint(
     String businessId,
     String branchId,
+    String shiftId,
     List<CartLineItem> items,
     List<PaymentSplitRequest> payments,
     String currency,
   ) {
-    final itemPart = items.map((e) => '${e.product.id}:${e.quantity}:${e.discountMinor}').join(',');
-    final payPart = payments.map((p) => '${p.methodCode}:${p.amountMinor}').join(',');
-    return '$businessId|$branchId|$currency|$itemPart|$payPart';
+    // Include all material financial inputs; never include raw card secrets.
+    final itemPart = items
+        .map((e) =>
+            '${e.product.id}:${e.quantity}:${e.discountMinor}:${e.product.priceMinor}:${e.product.costMinor}:${e.product.taxRateBps}')
+        .toList()
+      ..sort();
+    final payPart = payments
+        .map((p) => '${p.idempotencyKey}:${p.methodCode}:${p.amountMinor}:${p.reference}')
+        .toList()
+      ..sort();
+    return '$businessId|$branchId|$shiftId|$currency|$itemPart|$payPart';
   }
 }
