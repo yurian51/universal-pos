@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:sqflite/sqflite.dart';
 import '../../domain/models/pos_models.dart';
+import '../../domain/engines/payment_operation_store.dart';
 
 class ConflictRecord {
   const ConflictRecord({
@@ -24,7 +25,7 @@ class ConflictRecord {
 
 /// Offline-first SQLite repository guaranteeing tenant isolation, atomic stock
 /// deduction + sale persistence + outbox enqueue, and duplicate/conflict handling.
-class OfflineSqliteRepository {
+class OfflineSqliteRepository implements PaymentOperationStore {
   OfflineSqliteRepository(this._db);
   final Database _db;
 
