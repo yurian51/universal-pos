@@ -101,14 +101,59 @@ class OfflineSqliteRepository {
         whereArgs: [sale.idempotencyKey],
       );
       if (existing.isNotEmpty) {
-        return; // Idempotent duplicate commit ignored safely
+        final prior = existing.single;
+        final sameHeader = prior['id'] == sale.transactionId &&
+            prior['business_id'] == businessId &&
+            prior['branch_id'] == branchId &&
+            prior['shift_id'] == shiftId &&
+            prior['cashier_id'] == cashierId &&
+            prior['currency'] == currency &&
+            prior['subtotal_minor'] == sale.subtotalMinor &&
+            prior['discount_minor'] == sale.discountMinor &&
+            prior['tax_minor'] == sale.taxMinor &&
+            prior['total_minor'] == sale.totalMinor &&
+            prior['paid_minor'] == sale.paidConfirmedMinor &&
+            prior['balance_due_minor'] == sale.balanceDueMinor;
+
+        final priorLines = await txn.query(
+          'pos_transaction_lines',
+          where: 'transaction_id = ?',
+          whereArgs: [sale.transactionId],
+        );
+        final expectedLines = items.map((l) =>
+          '${l.product.id}|${l.product.sku}|${l.quantity}|${l.product.priceMinor}|${l.taxMinor}|${l.lineTotalMinor}'
+        ).toList()..sort();
+        final storedLines = priorLines.map((l) =>
+          '${l['product_id']}|${l['sku']}|${l['quantity']}|${l['unit_price_minor']}|${l['tax_minor']}|${l['line_total_minor']}'
+        ).toList()..sort();
+
+        final priorPayments = await txn.query(
+          'payment_allocations',
+          where: 'transaction_id = ?',
+          whereArgs: [sale.transactionId],
+        );
+        final expectedPayments = sale.allocations.map((a) =>
+          '${a.idempotencyKey}|${a.methodCode}|${a.amountMinor}|${a.externalReference}|${a.confirmed ? 1 : 0}|${a.status}'
+        ).toList()..sort();
+        final storedPayments = priorPayments.map((a) =>
+          '${a['idempotency_key']}|${a['method_code']}|${a['amount_minor']}|${a['external_reference']}|${a['confirmed']}|${a['status']}'
+        ).toList()..sort();
+
+        if (!sameHeader ||
+            expectedLines.length != storedLines.length ||
+            expectedLines.join(';') != storedLines.join(';') ||
+            expectedPayments.length != storedPayments.length ||
+            expectedPayments.join(';') != storedPayments.join(';')) {
+          throw StateError('IDEMPOTENCY_CONFLICT: key already belongs to a different tenant or sale payload');
+        }
+        return; // Exact durable replay: no second stock deduction or outbox event.
       }
 
       for (final line in items) {
         final updated = await txn.rawUpdate(
           'UPDATE products SET stock_qty = stock_qty - ?, updated_at_ms = ? '
-          'WHERE id = ? AND business_id = ? AND stock_qty >= ?',
-          [line.quantity, nowMs, line.product.id, businessId, line.quantity],
+          'WHERE id = ? AND business_id = ? AND branch_id = ? AND stock_qty >= ?',
+          [line.quantity, nowMs, line.product.id, businessId, branchId, line.quantity],
         );
         if (updated != 1) {
           throw StateError('Atomic stock deduction failed for ${line.product.sku}');
