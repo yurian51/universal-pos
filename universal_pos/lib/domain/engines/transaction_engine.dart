@@ -79,6 +79,7 @@ class PosTransactionEngine {
     var stage = TransactionLifecycleStage.priceValidation;
     int subtotalMinor = 0;
     int totalDiscountMinor = 0;
+    final requestedByProduct = <String, int>{};
     for (final line in items) {
       if (line.product.businessId != businessId || line.product.branchId != branchId) {
         throw PosTransactionException(
@@ -89,10 +90,12 @@ class PosTransactionEngine {
       if (line.quantity <= 0) {
         throw PosTransactionException('INVALID_QTY', 'Quantity for ${line.product.name} must be > 0');
       }
-      if (line.quantity > line.product.stockQty) {
+      final aggregateQty = (requestedByProduct[line.product.id] ?? 0) + line.quantity;
+      requestedByProduct[line.product.id] = aggregateQty;
+      if (aggregateQty > line.product.stockQty) {
         throw PosTransactionException(
           'INSUFFICIENT_STOCK',
-          'Insufficient stock for ${line.product.name}: available ${line.product.stockQty}, requested ${line.quantity}',
+          'Insufficient stock for ${line.product.name}: available ${line.product.stockQty}, requested ${aggregateQty}',
         );
       }
       if (line.product.priceMinor < 0) {
@@ -115,8 +118,25 @@ class PosTransactionEngine {
     if (payments.isEmpty) {
       throw PosTransactionException('NO_PAYMENT', 'At least one payment split is required');
     }
+
+    // Validate the complete tender before contacting any payment provider.
+    // The current model has no explicit change/refund field, so over-tender
+    // cannot be safely represented; credit must be entered as a split too.
+    final tenderedTotal = payments.fold<int>(0, (sum, split) => sum + split.amountMinor);
+    if (tenderedTotal < totalMinor) {
+      throw PosTransactionException(
+        'UNDERPAYMENT',
+        'Tendered ${tenderedTotal} is less than total ${totalMinor}; no payment was initiated',
+      );
+    }
+    if (tenderedTotal > totalMinor) {
+      throw PosTransactionException(
+        'OVERPAYMENT_UNSUPPORTED',
+        'Tendered ${tenderedTotal} exceeds total ${totalMinor}; change handling is not modeled',
+      );
+    }
+
     final allocations = <RecordedPaymentAllocation>[];
-    int tenderedTotal = 0;
     int confirmedPaid = 0;
 
     for (final split in payments) {
@@ -127,7 +147,6 @@ class PosTransactionEngine {
       if (split.amountMinor <= 0) {
         throw PosTransactionException('INVALID_PAYMENT', 'Split payment amount must be positive');
       }
-      tenderedTotal += split.amountMinor;
       final res = await paymentBridge.initiateCharge(
         TerminalChargeRequest(
           operationId: '${transactionId}_${split.idempotencyKey}',
@@ -164,12 +183,6 @@ class PosTransactionEngine {
       );
     }
 
-    if (tenderedTotal < totalMinor && !payments.any((p) => p.methodCode.toUpperCase() == 'CUSTOMER_CREDIT')) {
-      throw PosTransactionException(
-        'UNDERPAYMENT',
-        'Tendered $tenderedTotal is less than total $totalMinor',
-      );
-    }
     stage = TransactionLifecycleStage.paymentConfirmation;
 
     // Stage 6: RECEIPT_GENERATION
