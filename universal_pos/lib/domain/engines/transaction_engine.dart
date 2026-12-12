@@ -122,6 +122,26 @@ class PosTransactionEngine {
     // Validate the complete tender before contacting any payment provider.
     // The current model has no explicit change/refund field, so over-tender
     // cannot be safely represented; credit must be entered as a split too.
+    final paymentKeys = <String>{};
+    for (final split in payments) {
+      if (split.idempotencyKey.trim().isEmpty || !paymentKeys.add(split.idempotencyKey)) {
+        throw PosTransactionException(
+          'INVALID_PAYMENT_IDEMPOTENCY',
+          'Each payment split must have a non-empty, unique idempotency key',
+        );
+      }
+      if (split.methodCode.trim().isEmpty || split.amountMinor <= 0) {
+        throw PosTransactionException(
+          'INVALID_PAYMENT',
+          'Payment method must be specified and each split amount must be positive',
+        );
+      }
+      RbacGuard.assertNoRawCardSecrets(
+        rawCardNumber: split.rawCardNumber,
+        rawCvv: split.rawCvv,
+      );
+    }
+
     final tenderedTotal = payments.fold<int>(0, (sum, split) => sum + split.amountMinor);
     if (tenderedTotal < totalMinor) {
       throw PosTransactionException(
@@ -140,13 +160,6 @@ class PosTransactionEngine {
     int confirmedPaid = 0;
 
     for (final split in payments) {
-      RbacGuard.assertNoRawCardSecrets(
-        rawCardNumber: split.rawCardNumber,
-        rawCvv: split.rawCvv,
-      );
-      if (split.amountMinor <= 0) {
-        throw PosTransactionException('INVALID_PAYMENT', 'Split payment amount must be positive');
-      }
       final res = await paymentBridge.initiateCharge(
         TerminalChargeRequest(
           operationId: '${transactionId}_${split.idempotencyKey}',
