@@ -11,6 +11,7 @@ abstract class PaymentOperationStore {
     required int amountMinor,
     required String currency,
   });
+  Future<List<Map<String, Object?>>> listRecoverablePaymentOperations(String businessId);
   Future<int> recordPaymentOperationOutcome({
     required String businessId,
     required String idempotencyKey,
