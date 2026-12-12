@@ -100,6 +100,16 @@ Future<List<Map<String, Object?>>> listRecoverablePaymentOperations(String busin
     orderBy: 'created_at_ms ASC');
 }
 
+  @override
+  Future<List<Map<String, Object?>>> listRecoverablePaymentOperations(String businessId) {
+    return _db.query(
+      'payment_operations',
+      where: 'business_id = ? AND state IN (?, ?)',
+      whereArgs: [businessId, 'PREPARED', 'UNKNOWN'],
+      orderBy: 'created_at_ms ASC',
+    );
+  }
+
   Future<void> upsertProduct(ProductModel p) async {
     await _db.insert(
       'products',
