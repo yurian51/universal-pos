@@ -266,6 +266,65 @@ void main() {
     );
   });
 
+  test('rejects a shift from another business or branch', () async {
+    final engine = PosTransactionEngine();
+    await expectLater(
+      engine.executeSale(
+        transactionId: 'tx-wrong-shift',
+        idempotencyKey: 'idem-wrong-shift',
+        businessId: 'business-other',
+        branchId: 'branch-1',
+        activeShift: shift,
+        actorRole: PosRole.owner,
+        items: const [CartLineItem(product: product, quantity: 1)],
+        payments: const [
+          PaymentSplitRequest(idempotencyKey: 'pay-wrong-shift', methodCode: 'CASH', amountMinor: 1180),
+        ],
+        currency: 'TZS',
+        paymentBridge: _ConfirmedPaymentBridge(),
+        isOnline: true,
+      ),
+      throwsA(isA<PosTransactionException>().having(
+        (error) => error.code, 'code', 'SHIFT_TENANT_MISMATCH',
+      )),
+    );
+  });
+
+  test('rejects products from another business or branch at checkout', () async {
+    final engine = PosTransactionEngine();
+    const foreignProduct = ProductModel(
+      id: 'foreign-product',
+      businessId: 'business-other',
+      branchId: 'branch-1',
+      sku: 'FOREIGN',
+      name: 'Foreign product',
+      costMinor: 400,
+      priceMinor: 1000,
+      taxRateBps: 1800,
+      stockQty: 2,
+    );
+    await expectLater(
+      engine.executeSale(
+        transactionId: 'tx-foreign-product',
+        idempotencyKey: 'idem-foreign-product',
+        businessId: 'business-1',
+        branchId: 'branch-1',
+        activeShift: shift,
+        actorRole: PosRole.owner,
+        items: const [CartLineItem(product: foreignProduct, quantity: 1)],
+        payments: const [
+          PaymentSplitRequest(idempotencyKey: 'pay-foreign-product', methodCode: 'CASH', amountMinor: 1180),
+        ],
+        currency: 'TZS',
+        paymentBridge: _ConfirmedPaymentBridge(),
+        isOnline: true,
+      ),
+      throwsA(isA<PosTransactionException>().having(
+        (error) => error.code, 'code', 'PRODUCT_TENANT_MISMATCH',
+      )),
+    );
+  });
+
   test('calculates tax-inclusive line total and balanced sale', () async {
     final engine = PosTransactionEngine();
     final result = await engine.executeSale(
