@@ -197,6 +197,31 @@ class EnginesUnitTest {
     }
 
     @Test
+    fun engine02_digitalTwin_doesNotInventRevenueOrCogsWhenBaselineIsEmpty() {
+        val emptySalesSnapshot = BiSnapshot(
+            totalRevenueMinor = 0L,
+            totalCogsMinor = 0L,
+            completedSalesCount = 0,
+            inventoryValuationRetailMinor = 2_000_000L
+        )
+        val result = DigitalTwinEngine.runSimulation(
+            SimulationInput(
+                name = "No-data safety",
+                type = SimulationType.PRICE_CHANGE,
+                horizonDays = 30
+            ),
+            emptySalesSnapshot
+        )
+
+        assertEquals(0L, result.baselineRevenueMinor)
+        assertEquals(0L, result.bestCase.projectedRevenueMinor)
+        assertEquals(0L, result.baseCase.projectedRevenueMinor)
+        assertEquals(0L, result.worstCase.projectedRevenueMinor)
+        assertTrue(result.dataQualityNotes.any { it.contains("No recorded completed-sale revenue") })
+        assertTrue(result.dataQualityNotes.any { it.contains("reporting-period") })
+    }
+
+    @Test
     fun engine03_profitProtection_flagsExcessDiscountNegativeMarginAndCashVariance() {
         val biz = sampleBusiness()
         val sales = listOf(
