@@ -218,7 +218,7 @@ class OfflineSqliteRepository {
   }) {
     return _db.update(
       'sync_outbox',
-      {'status': 'ACKED', 'last_error': ''},
+      {'status': 'SYNCED', 'last_error': ''},
       where: 'id = ? AND business_id = ? AND status IN (?, ?)',
       whereArgs: [outboxId, businessId, 'QUEUED', 'FAILED_RETRYABLE'],
     );
