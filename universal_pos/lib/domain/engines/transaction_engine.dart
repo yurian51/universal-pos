@@ -50,6 +50,13 @@ class PosTransactionEngine {
       throw PosTransactionException('SHIFT_CLOSED', 'An open cash shift is required to finalize a sale');
     }
 
+    if (activeShift.businessId != businessId || activeShift.branchId != branchId) {
+      throw PosTransactionException(
+        'SHIFT_TENANT_MISMATCH',
+        'The active shift does not belong to the requested business and branch',
+      );
+    }
+
     // Idempotency keys are tenant-scoped. A replay must match the original
     // payload and the original transaction ID; otherwise reject as a conflict.
     final scopedIdempotencyKey = '$businessId|$idempotencyKey';
@@ -73,6 +80,12 @@ class PosTransactionEngine {
     int subtotalMinor = 0;
     int totalDiscountMinor = 0;
     for (final line in items) {
+      if (line.product.businessId != businessId || line.product.branchId != branchId) {
+        throw PosTransactionException(
+          'PRODUCT_TENANT_MISMATCH',
+          'Product ${line.product.sku} does not belong to the sale business and branch',
+        );
+      }
       if (line.quantity <= 0) {
         throw PosTransactionException('INVALID_QTY', 'Quantity for ${line.product.name} must be > 0');
       }
